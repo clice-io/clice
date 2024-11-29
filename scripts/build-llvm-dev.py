@@ -16,6 +16,7 @@ args = [
     '-DLLVM_TARGETS_TO_BUILD=X86',
     '-DLLVM_ENABLE_PROJECTS=clang',
     '-DCMAKE_INSTALL_PREFIX=./build-install',
+    '-DLLVM_USE_SANITIZER=Address',
 ]
 
 subprocess.run(['cmake'] + args)
