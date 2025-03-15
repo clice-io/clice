@@ -20,14 +20,8 @@ int main() {
     params.command = "clang++ -std=c++20 main.cpp";
     params.file = "main.cpp";
 
-    auto result = feature::codeCompletion(params, 5, 7, "main.cpp", {});
-    // for(auto& item: result) {
-    //     llvm::outs() << std::format("kind: {}, label: {}, range: {}\n",
-    //                                 item.kind.name(),
-    //                                 item.label,
-    //                                 json::serialize(item.textEdit.range))
-    //                  << "\n";
-    // }
+    config::CodeCompletionOption options = {};
+    auto result = feature::codeCompletion(params, options);
 }
 
 }  // namespace
