@@ -682,12 +682,11 @@ private:
         }
     }
 
-    /// The argument a function template's parameter took in the template's
-    /// only instantiation: a generic lambda's `auto` parameter stands for
-    /// the type the lambda is called with. Several instantiations give no
-    /// one answer. A class template's parameters stay as they are: the
-    /// resolver reads its patterns with them unbound, save where a query
-    /// binds them first (TemplateResolver::deduce).
+    /// The argument a function or a class template's parameter took in the
+    /// template's only instantiation: a generic lambda's `auto` parameter
+    /// stands for the type the lambda is called with, a class template's
+    /// parameter in its members for the argument it is instantiated with.
+    /// Several instantiations give no one answer.
     const clang::TemplateArgument* only_instantiation_argument(const clang::NamedDecl* param,
                                                                unsigned index) const;
 
