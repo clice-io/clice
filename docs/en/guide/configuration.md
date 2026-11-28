@@ -50,7 +50,7 @@ clice looks at files on disk in the background to notice changes made outside th
 
 The index lives in the cache directory, so it must be on a local disk clice can write: a project whose cache directory is on a network filesystem (NFS, SMB, a Windows drive under WSL) or cannot be written serves nothing, and clice says why; point `cache_dir` at a local directory and restart clice. On macOS, Time Machine and iCloud back up and sync a cache directory inside the project; a `cache_dir` under `~/Library/Caches` keeps them away.
 
-The PCHs and PCMs clice builds live apart from the index, each project's in a directory of its own under `precompiled_dir`, in the user's cache directory by default. Losing them costs only building them again, so clice removes the ones no clice used for 15 days, keeps each project's within the sizes of the `[cache]` section, and removes the directory of a project no clice opened for 15 days.
+The PCHs and PCMs clice builds live in `precompiled_dir`, by default beside the index in the cache directory, each project's in a directory of its own. Losing them costs only building them again, so clice removes the ones no clice used for 15 days and keeps each project's within the sizes of the `[cache]` section; in a `precompiled_dir` several projects share, it also removes the directory of a project no clice opened for 15 days.
 
 <!-- BEGIN GENERATED CONFIG: root -->
 
@@ -80,7 +80,7 @@ Directory for the index, relative to the project root. Empty defaults to `${work
 | ----------------- | -------- | ------- |
 | `precompiled_dir` | `string` | `""`    |
 
-Directory for the PCHs and PCMs clice builds, relative to the project root; each project keeps them in a subdirectory of its own. Empty defaults to clice's directory in the user's cache directory: `~/.cache/clice` (`$XDG_CACHE_HOME/clice` when it is an absolute path), `~/Library/Caches/clice` on macOS, `%LOCALAPPDATA%\clice` on Windows. A PCH or PCM no clice used for 15 days is removed, and so is the subdirectory of a project no clice opened for 15 days. A directory the system empties at boot makes a restart of the machine remove them, each built again when next needed; on many Linux systems `/tmp` is one, held in memory. A file served apart from every project keeps them in clice's temporary directory, removed when the server exits.
+Directory for the PCHs and PCMs clice builds, relative to the project root; empty derives `${cache_dir}/precompiled`. Each project keeps them in a subdirectory of its own, so several projects can name one directory. A PCH or PCM no clice used for 15 days is removed, and so is the subdirectory of a project no clice opened for 15 days. A directory the system empties at boot makes a restart of the machine remove them, each built again when next needed; on many Linux systems `/tmp` is one, held in memory. A file served apart from every project keeps them in clice's temporary directory, removed when the server exits.
 
 </div>
 
