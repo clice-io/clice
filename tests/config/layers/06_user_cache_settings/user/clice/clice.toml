@@ -1,0 +1,4 @@
+precompiled_dir = "pre"
+
+[cache]
+pch_size = "2G"
