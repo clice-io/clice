@@ -20,7 +20,7 @@ import { watchTree, type TreeWatch } from "../memory.ts";
 import { loggingDir } from "../prepare.ts";
 import { computeStats, parsePerfLines, summarize } from "./logs.ts";
 import type { PerfFailure, RunResult, ServerName } from "./results.ts";
-import { CAPABILITIES, cliceDir, indexToken, isClice } from "./servers.ts";
+import { CAPABILITIES, cliceDir, indexToken, isClice, PRECOMPILED } from "./servers.ts";
 
 /// What every run of a job shares: the checkout, the database's directory,
 /// the build directory whose generated files no scenario changes, the
@@ -213,9 +213,14 @@ export class Session {
             cwd: isClice(this.server) ? undefined : database,
             checked: false,
             // clice writes the [perf:*] lines collectPerf reads only when
-            // asked, and reads no user's file, as clangd reads no config.
+            // asked, reads no user's file, as clangd reads no config, and
+            // keeps its PCHs and PCMs beside its cache, where a cold run
+            // wipes them.
             env: isClice(this.server)
-                ? (withoutUserSettings({ CLICE_PERF: "1" }) as Record<string, string>)
+                ? (withoutUserSettings({
+                      CLICE_PERF: "1",
+                      CLICE_TEST_PRECOMPILED_DIR: PRECOMPILED,
+                  }) as Record<string, string>)
                 : undefined,
         });
         this.connected = client;

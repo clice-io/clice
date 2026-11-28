@@ -5,7 +5,8 @@ import :support.prelude;
 namespace clice {
 
 /// Static configuration of a cache namespace: rebuildable large files
-/// (PCH, PCM), size-capped with least-recently-used eviction.
+/// (PCH, PCM), size-capped with least-recently-used eviction and removed
+/// once unused for long.
 struct CacheNamespace {
     /// Directory name under the store root, e.g. "pch".
     std::string name;
@@ -30,7 +31,8 @@ struct CacheNamespace {
 ///
 /// Responsibility split: the store only manages blob lifecycle — atomic
 /// two-phase writes (begin_store/commit), LRU accounting and eviction,
-/// orphan cleanup and the manifest checkpoint.  Keys are opaque,
+/// the removal of entries unused for long, orphan cleanup and the manifest
+/// checkpoint.  Keys are opaque,
 /// filename-safe strings constructed by the caller (project convention:
 /// hex of llvm::xxh3_128bits, optionally with a readable prefix).
 /// Dependency tracking and staleness decisions are the caller's job.
@@ -42,7 +44,8 @@ struct CacheNamespace {
 /// name a blob of their own build (key plus nonce), never one another
 /// writer rewrites.
 ///
-/// On-disk layout under `{root}/cache/v{version}/`:
+/// On-disk layout under `{dir}/v{version}/`, beside the `store.lock` every
+/// layout of the directory shares:
 ///   manifest.json        last-accessed checkpoint (not a source of truth)
 ///   tmp/{pid}/           in-flight writes of one live instance
 ///   {ns}/{key}{ext}      committed blobs
@@ -60,6 +63,10 @@ struct CacheNamespace {
 /// mid-operation state.
 class CacheStore {
 public:
+    /// The longest an entry stays unused — neither looked up nor committed —
+    /// before it is removed, and a whole store (remove_unused).
+    constexpr static chrono::days max_unused{15};
+
     /// A two-phase write in progress.  The caller (or a worker process on
     /// its behalf) writes the blob to tmp_path, then commits — except a
     /// transfer (begin_transfer), which is only read.  Self-cleaning:
@@ -112,18 +119,25 @@ public:
         void remove_tmp();
     };
 
-    /// Open (creating if necessary) the store under `root`.  Any sibling
-    /// version directory other than v{version} is deleted.  Loads the
-    /// manifest if present and removes tmp directories of dead instances.
+    /// Open (creating if necessary) the store in `dir`, its layout
+    /// `{dir}/v{version}`.  Any sibling version directory other than
+    /// v{version} is deleted.  Loads the manifest if present and removes tmp
+    /// directories of dead instances.
     ///
     /// `read_only` opens for inspection without touching the disk: nothing
     /// is created, removed or discarded — a store another process (possibly
     /// an older layout version) is live on must survive being inspected.
     /// Fails with `no_such_file_or_directory` when the versioned directory
     /// does not exist; only lookups may be used.
-    static std::expected<CacheStore, std::error_code> open(llvm::StringRef root,
+    static std::expected<CacheStore, std::error_code> open(llvm::StringRef dir,
                                                            std::uint32_t version,
                                                            bool read_only = false);
+
+    /// Remove the store in `dir` — every layout and the lock file — when no
+    /// live process uses it and none opened it or saved its list of entries
+    /// for max_unused; whether it did. A directory no store was opened in
+    /// (no lock file), or one a store is opening right now, stays.
+    static bool remove_unused(llvm::StringRef dir);
 
     /// Drop self-ignore markers into `root` (created if missing): a
     /// `.gitignore` and a CACHEDIR.TAG. Sessions call this right after
@@ -150,6 +164,13 @@ public:
     /// last-accessed time (persisted on the next checkpoint).  No disk IO.
     std::optional<std::string> lookup(llvm::StringRef ns, llvm::StringRef key);
 
+    /// The blob's path — its aux blob's with `aux` — while the store holds
+    /// it, without counting a use as lookup does: a load of the records
+    /// naming it is no use of it.
+    std::optional<std::string> find(llvm::StringRef ns,
+                                    llvm::StringRef key,
+                                    bool aux = false) const;
+
     /// Return the key's aux blob path when the entry exists and its aux
     /// blob was committed.  Also refreshes last-accessed.  A miss with a
     /// present primary means the pair is incomplete (crash between the two
@@ -172,7 +193,8 @@ public:
 
     /// Finish a two-phase write: fsync the tmp file and atomically rename
     /// it to its final path.  Triggers LRU eviction when the namespace
-    /// exceeds its budget.  Returns the final blob path.
+    /// exceeds its budget, and removes the entries unused for long.
+    /// Returns the final blob path.
     ///
     /// On a rename collision (Windows, destination open) the existing blob
     /// is kept only when verified byte-identical to the new one; otherwise
@@ -190,7 +212,7 @@ public:
     /// for the stats endpoint; scans the directory, so not free.
     std::size_t pending_tmp_files() const;
 
-    /// A blob the LRU budget evicted, reported so owners of derived
+    /// A blob the LRU budget evicted, or one unused for long, reported so owners of derived
     /// in-memory state (e.g. the PCH cache's entry metadata) can drop it:
     /// eviction happens inside commit — possibly on a worker thread — so
     /// the store records instead of calling back, and the owner drains on
@@ -203,14 +225,10 @@ public:
     /// Drain the evictions recorded since the last call.
     std::vector<EvictedBlob> take_evictions();
 
-    /// The versioned root directory, e.g. `{root}/cache/v1`.  Callers may
-    /// place their own metadata files directly under it (the store only
-    /// manages namespace subdirectories); they die with the version.
+    /// The versioned layout directory, e.g. `{dir}/v1`.  Callers may place
+    /// their own metadata files directly under it (the store only manages
+    /// namespace subdirectories); they die with the version.
     llvm::StringRef base_dir() const;
-
-    /// The directory the store was opened under (`cache_dir`), which
-    /// outlives any layout version.
-    llvm::StringRef root_dir() const;
 
     /// Whether the store was opened in read-only inspection mode.
     bool read_only() const;
