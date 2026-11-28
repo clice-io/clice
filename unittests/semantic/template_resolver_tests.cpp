@@ -181,24 +181,28 @@ ZEST_CASE(StandardScan) {
 }
 
 ZEST_CASE(ScopedBindingStaysLocal) {
-    /// `Inner<U>::type` is `int` under `Holder<int>`'s binding and stays
-    /// dependent without it, whichever the resolver meets first.
+    /// The definition outside its class names `Holder`'s parameter through
+    /// a list of its own, which a deduction binds for its query alone:
+    /// `Wrap<T>::type` is `int` under that binding and stays dependent
+    /// without it, whichever the resolver meets first.
     for(bool deduce_first: {true, false}) {
         Tester tester;
         tester.add_focus("main.cpp", R"code(
+            template <typename X>
+            struct Wrap {
+                using type = X;
+            };
+
             template <typename T>
             struct Holder {
-                template <typename U>
-                struct Inner {
-                    using type = T;
-                };
-
-                template <typename U>
-                void reset() {
-                    auto first = typename Inner<U>::type();
-                    using input = typename Inner<U>::type;
-                }
+                void reset();
             };
+
+            template <typename T>
+            void Holder<T>::reset() {
+                auto first = typename Wrap<T>::type();
+                using input = typename Wrap<T>::type;
+            }
 
             template struct Holder<int>;
         )code");

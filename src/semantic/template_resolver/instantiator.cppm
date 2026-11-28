@@ -392,6 +392,12 @@ struct UnitCache {
     /// (PseudoInstantiator::explicit_specializations).
     llvm::DenseMap<const clang::Decl*, llvm::SmallVector<clang::NamedDecl*, 0>>
         explicit_specializations;
+
+    /// The instantiation a class template's parameters answer as, by its
+    /// pattern; null where it has none or several
+    /// (PseudoInstantiator::only_instantiation_argument).
+    llvm::DenseMap<const clang::Decl*, const clang::ClassTemplateSpecializationDecl*>
+        class_instantiations;
 };
 
 /// Where a query's folding of a dependent member's value was cut short by
@@ -685,7 +691,8 @@ private:
     /// The argument a function or a class template's parameter took in the
     /// template's only instantiation: a generic lambda's `auto` parameter
     /// stands for the type the lambda is called with, a class template's
-    /// parameter in its members for the argument it is instantiated with.
+    /// parameter in its members for the argument it is instantiated with,
+    /// unless that instantiation specializes a member function itself.
     /// Several instantiations give no one answer.
     const clang::TemplateArgument* only_instantiation_argument(const clang::NamedDecl* param,
                                                                unsigned index) const;

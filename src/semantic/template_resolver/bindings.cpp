@@ -628,8 +628,23 @@ const clang::TemplateArgument*
     /// specialization's stays as written.
     if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(param->getDeclContext());
        record && record->getDescribedClassTemplate()) {
-        auto* instantiation = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
-            decls::only_instantiation(const_cast<clang::CXXRecordDecl*>(record)));
+        auto [it, fresh] = cache.class_instantiations.try_emplace(record);
+        if(fresh) {
+            auto* instantiation = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+                decls::only_instantiation(const_cast<clang::CXXRecordDecl*>(record)));
+            // Which member's text a query reads is not known here: an
+            // instantiation specializing a member function itself never
+            // instantiates that member's body.
+            if(instantiation &&
+               ranges::none_of(instantiation->decls(), [](const clang::Decl* member) {
+                   const auto* function = llvm::dyn_cast<clang::FunctionDecl>(member);
+                   return function && function->getTemplateSpecializationKind() ==
+                                          clang::TSK_ExplicitSpecialization;
+               })) {
+                it->second = instantiation;
+            }
+        }
+        const auto* instantiation = it->second;
         if(!instantiation || index >= instantiation->getTemplateArgs().size()) {
             return nullptr;
         }
