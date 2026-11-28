@@ -7,7 +7,14 @@ import * as path from "node:path";
 import * as proto from "vscode-languageserver-protocol";
 import { CliceClient } from "../../client/client.ts";
 import { Workspace } from "../../client/workspace.ts";
-import { logFaults, readLogLines, sessionLogs, sessionsIn, textLines } from "../../process_gate.ts";
+import {
+    logFaults,
+    readLogLines,
+    sessionLogs,
+    sessionsIn,
+    textLines,
+    withoutUserSettings,
+} from "../../process_gate.ts";
 import { TimeoutError, withTimeout } from "../../promise.ts";
 import { watchTree, type TreeWatch } from "../memory.ts";
 import { loggingDir } from "../prepare.ts";
@@ -206,13 +213,14 @@ export class Session {
             cwd: isClice(this.server) ? undefined : database,
             checked: false,
             // clice writes the [perf:*] lines collectPerf reads only when
-            // asked, and keeps its PCHs and PCMs beside its cache, where a
-            // cold run wipes them.
+            // asked, reads no user's file, as clangd reads no config, and
+            // keeps its PCHs and PCMs beside its cache, where a cold run
+            // wipes them.
             env: isClice(this.server)
-                ? {
+                ? (withoutUserSettings({
                       CLICE_PERF: "1",
                       CLICE_TEST_PRECOMPILED_DIR: PRECOMPILED,
-                  }
+                  }) as Record<string, string>)
                 : undefined,
         });
         this.connected = client;
