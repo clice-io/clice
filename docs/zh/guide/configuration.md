@@ -50,7 +50,7 @@ clice 会在后台检查磁盘上的文件，以便感知编辑器之外发生�
 
 索引存放在缓存目录中，因此该目录必须位于 clice 可写入的本地磁盘上：若项目的缓存目录位于网络文件系统（NFS、SMB、WSL 下的 Windows 盘符）上或无法写入，该项目将不提供任何服务，clice 会说明原因；此时请将 `cache_dir` 指向本地目录并重启 clice。在 macOS 上，Time Machine 和 iCloud 会备份并同步项目内的缓存目录，将 `cache_dir` 设在 `~/Library/Caches` 下即可避开它们。
 
-clice 构建的 PCH 和 PCM 与索引分开存放，每个项目各占 `precompiled_dir` 下的一个目录，默认位于用户的缓存目录中。丢失它们的代价只是重新构建一次，因此 clice 会删除连续 15 天未被任何 clice 使用的 PCH 和 PCM，把每个项目的这些文件控制在 `[cache]` 节规定的大小以内，并删除连续 15 天未被任何 clice 打开的项目的目录。
+clice 构建的 PCH 和 PCM 存放在 `precompiled_dir` 中，默认与索引一起位于缓存目录下，每个项目各占其中的一个目录。丢失它们的代价只是重新构建一次，因此 clice 会删除连续 15 天未被任何 clice 使用的 PCH 和 PCM，并把每个项目的这些文件控制在 `[cache]` 节规定的大小以内；若多个项目共用同一个 `precompiled_dir`，clice 还会删除其中连续 15 天未被任何 clice 打开的项目的目录。
 
 <!-- BEGIN GENERATED CONFIG: root -->
 
@@ -80,7 +80,7 @@ clice 构建的 PCH 和 PCM 与索引分开存放，每个项目各占 `precompi
 | ----------------- | -------- | ------ |
 | `precompiled_dir` | `string` | `""`   |
 
-存放 clice 所构建 PCH 和 PCM 的目录，相对于项目根目录；每个项目各自使用其中的一个子目录。留空时默认为用户缓存目录下 clice 的目录：`~/.cache/clice`（XDG_CACHE_HOME 为绝对路径时则为 `$XDG_CACHE_HOME/clice`），macOS 上为 `~/Library/Caches/clice`，Windows 上为 `%LOCALAPPDATA%\clice`。连续 15 天未被任何 clice 使用的 PCH 或 PCM 会被删除；连续 15 天未被任何 clice 打开的项目，其子目录也会被删除。若将其设为系统启动时会清空的目录，机器重启后这些文件都会被清除，下次需要时再逐一重新构建；在许多 Linux 系统上，`/tmp` 就是这样的目录，它位于内存中。不属于任何项目、单独提供服务的文件，其 PCH 和 PCM 保存在 clice 的临时目录中，并在服务器退出时删除。
+存放 clice 所构建 PCH 和 PCM 的目录，相对于项目根目录；留空时取 `${cache_dir}/precompiled`。每个项目各自使用其中的一个子目录，因此多个项目可以指定同一个目录。连续 15 天未被任何 clice 使用的 PCH 或 PCM 会被删除；连续 15 天未被任何 clice 打开的项目，其子目录也会被删除。若将其设为系统启动时会清空的目录，机器重启后这些文件都会被清除，下次需要时再逐一重新构建；在许多 Linux 系统上，`/tmp` 就是这样的目录，它位于内存中。不属于任何项目、单独提供服务的文件，其 PCH 和 PCM 保存在 clice 的临时目录中，并在服务器退出时删除。
 
 </div>
 
