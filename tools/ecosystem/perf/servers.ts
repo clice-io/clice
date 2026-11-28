@@ -110,14 +110,9 @@ function cacheDirs(workspace: string, database: string, server: ServerName): str
         : [...new Set([workspace, database])].map((dir) => path.join(dir, ".cache", "clangd"));
 }
 
-/// Where a clice keeps its PCHs and PCMs in a run, relative to its cache
-/// directory (CLICE_TEST_PRECOMPILED_DIR), each project's in a directory of
-/// its own there.
-export const PRECOMPILED = "precompiled";
-
 /// The server's whole cache gone, or for clice its PCHs alone: every `pch`
-/// directory of a store layout (`v<N>`) in its cache, as a clice that keeps
-/// them in its cache directory lays them out too.
+/// directory of a store layout (`v<N>`) in its cache, wherever the clice
+/// of either side of a run keeps them.
 export function wipeCache(
     workspace: string,
     database: string,
@@ -176,7 +171,7 @@ function diskBytes(file: string): number {
 /// Bytes the server's cache holds on disk, clice's logs aside: all of it,
 /// and its index alone. clangd keeps nothing but the index there (its
 /// preambles live in memory or in temporary files); clice keeps its index
-/// under cache/<version>/index, beside its PCHs and PCMs (PRECOMPILED).
+/// under cache/<version>/index, its PCHs and PCMs under precompiled.
 export function cacheBytes(
     workspace: string,
     database: string,

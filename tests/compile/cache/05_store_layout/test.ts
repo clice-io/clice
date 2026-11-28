@@ -29,7 +29,7 @@ test("store layout", async (t) => {
     // The store is final once the server is gone: no write in flight.
     await s.stop();
     // The index in the cache directory, the PCHs and PCMs in the project's
-    // directory of them, here the tests' `.clice/precompiled`.
+    // directory under `.clice/precompiled`.
     await t.show("store", store(t, "cache"));
     await t.show("precompiled", store(t, "precompiled"));
 });

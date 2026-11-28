@@ -204,15 +204,6 @@ bool names_project(llvm::StringRef name) {
 /// nothing was ever built.
 bool open_precompiled_store(Project& project, bool read_only, Project::Opened& opened) {
     auto& settings = project.settings;
-    if(settings.precompiled_dir.empty()) {
-        if(read_only) {
-            return true;
-        }
-        opened.unwritable =
-            "There is no user cache directory for PCHs and PCMs; set `precompiled_dir` in "
-            "clice.toml to a directory clice can write";
-        return false;
-    }
     auto dir = path::join(settings.precompiled_dir, cache_key({settings.cache_identity.str()}));
     if(!read_only) {
         if(auto entries = fs::Directory::open(settings.precompiled_dir)) {

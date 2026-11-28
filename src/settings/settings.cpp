@@ -190,22 +190,6 @@ static std::optional<std::uint64_t> parse_size(llvm::StringRef text) {
     return number << shift;
 }
 
-/// Where `precompiled_dir` defaults to: `clice` in the user's cache
-/// directory, empty when there is none. Test hook: CLICE_TEST_PRECOMPILED_DIR
-/// names it instead, relative to the cache directory, so that a test's
-/// PCHs and PCMs go with its cache (none without a cache directory: a
-/// project without a folder keeps them in clice's temporary directory).
-static std::string default_precompiled_dir(llvm::StringRef cache_dir) {
-    if(auto test = env_string("CLICE_TEST_PRECOMPILED_DIR")) {
-        return cache_dir.empty() ? std::string() : path::join(cache_dir, *test);
-    }
-    std::string user;
-    if(sys::cache_dir(user)) {
-        return {};
-    }
-    return path::join(user, "clice");
-}
-
 std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
     std::vector<codec::rich_error> problems;
     auto problem = [&](std::string message, std::vector<codec::rich_error::path_segment> path) {
@@ -317,11 +301,10 @@ std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
     if(!cache_dir.empty()) {
         resolve_dir("cache_dir", cache_dir);
     }
-    if(precompiled_dir.empty()) {
-        precompiled_dir = default_precompiled_dir(cache_dir);
-    }
     if(!precompiled_dir.empty()) {
         resolve_dir("precompiled_dir", precompiled_dir);
+    } else if(!cache_dir.empty()) {
+        precompiled_dir = path::join(cache_dir, "precompiled");
     }
     if(!logging_dir.empty()) {
         resolve_dir("logging_dir", logging_dir);

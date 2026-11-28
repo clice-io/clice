@@ -29,16 +29,10 @@ export function withoutUserSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /// The environment servers under test run in (withoutUserSettings): every
 /// freshness answer given without a look at the disk is checked against
-/// one, a contradiction being an anomaly the gates catch, the test hooks
-/// are on (the clice/internal requests the tests wait through), and the
-/// PCHs and PCMs of a test go with its cache directory, not in the user's.
+/// one, a contradiction being an anomaly the gates catch, and the test
+/// hooks are on (the clice/internal requests the tests wait through).
 export function serverEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-    return withoutUserSettings({
-        ...base,
-        CLICE_SHADOW_FRESHNESS: "1",
-        CLICE_TEST_HOOKS: "1",
-        CLICE_TEST_PRECOMPILED_DIR: "precompiled",
-    });
+    return withoutUserSettings({ ...base, CLICE_SHADOW_FRESHNESS: "1", CLICE_TEST_HOOKS: "1" });
 }
 
 /// A session directory's name: when its process started and its pid,
