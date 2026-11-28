@@ -76,13 +76,19 @@ struct Precompiled {
     /// no product.
     void retire(CacheStore& store, llvm::StringRef ns) {
         if(!blob.empty()) {
-            if(!previous.empty()) {
-                store.invalidate(ns, previous);
-            }
+            release_previous(store, ns);
             previous = std::exchange(blob, {});
         }
         path.clear();
         inputs.clear();
+    }
+
+    /// `previous` leaves the store's namespace `ns`: no compile is about to
+    /// read it any more, and no record names it.
+    void release_previous(CacheStore& store, llvm::StringRef ns) {
+        if(!previous.empty()) {
+            store.invalidate(ns, std::exchange(previous, {}));
+        }
     }
 
     /// A new build committed at `path` under `blob`, built from `inputs`.

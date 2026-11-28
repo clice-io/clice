@@ -24,10 +24,6 @@ struct CacheNamespace {
 
     /// Size budget; 0 means unlimited.
     std::uint64_t max_bytes = 0;
-
-    /// The longest an entry stays unused (neither looked up nor committed)
-    /// before it is removed; 0 keeps it until the size budget evicts it.
-    chrono::milliseconds max_unused{0};
 };
 
 /// Content-addressed blob store with atomic writes, crash recovery and
@@ -67,6 +63,10 @@ struct CacheNamespace {
 /// mid-operation state.
 class CacheStore {
 public:
+    /// The longest an entry stays unused — neither looked up nor committed —
+    /// before it is removed, and a whole store (remove_unused).
+    constexpr static chrono::days max_unused{15};
+
     /// A two-phase write in progress.  The caller (or a worker process on
     /// its behalf) writes the blob to tmp_path, then commits — except a
     /// transfer (begin_transfer), which is only read.  Self-cleaning:
@@ -135,9 +135,9 @@ public:
 
     /// Remove the store in `dir` — every layout and the lock file — when no
     /// live process uses it and none opened it or saved its list of entries
-    /// for `max_unused`; whether it did. A directory no store was opened in
+    /// for max_unused; whether it did. A directory no store was opened in
     /// (no lock file), or one a store is opening right now, stays.
-    static bool remove_unused(llvm::StringRef dir, chrono::milliseconds max_unused);
+    static bool remove_unused(llvm::StringRef dir);
 
     /// Drop self-ignore markers into `root` (created if missing): a
     /// `.gitignore` and a CACHEDIR.TAG. Sessions call this right after
@@ -154,11 +154,6 @@ public:
     CacheStore(CacheStore&&) noexcept;
     CacheStore& operator=(CacheStore&&) noexcept;
     ~CacheStore();
-
-    /// Remove `name` from the layout, which an earlier clice kept there and
-    /// no clice of this layout reads; left while another process works in
-    /// the layout, which may be that clice.
-    void remove_stale(llvm::StringRef name);
 
     /// Register a namespace and scan its directory to rebuild in-memory
     /// state.  Blobs already on disk are adopted; their last-accessed time
@@ -234,10 +229,6 @@ public:
     /// their own metadata files directly under it (the store only manages
     /// namespace subdirectories); they die with the version.
     llvm::StringRef base_dir() const;
-
-    /// The directory the store was opened in, which outlives any layout
-    /// version.
-    llvm::StringRef root_dir() const;
 
     /// Whether the store was opened in read-only inspection mode.
     bool read_only() const;

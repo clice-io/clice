@@ -319,10 +319,7 @@ void Project::reconcile_index(index::IndexReport& report) {
 }
 
 async::task<> Project::checkpoint() {
-    co_await async::queue([this] {
-        store->checkpoint();
-        precompiled_store->checkpoint();
-    });
+    co_await async::queue([this] { precompiled_store->checkpoint(); });
     // A full search build or a fold here could still be running on the
     // thread pool when a shutdown cancels the checkpoint, holding up the
     // final save behind seconds of derived work: the pass end does them,
@@ -399,17 +396,11 @@ async::task<> Project::shutdown() {
         store->shutdown();
     }
     if(precompiled_store) {
-        // What the last builds replaced was kept for a compile about to read
-        // it; none will now, and nothing names it for the next session.
         for(auto& entry: pchs) {
-            if(!entry.second.previous.empty()) {
-                precompiled_store->invalidate("pch", entry.second.previous);
-            }
+            entry.second.release_previous(*precompiled_store, "pch");
         }
         for(auto& entry: pcms) {
-            if(!entry.second.previous.empty()) {
-                precompiled_store->invalidate("pcm", entry.second.previous);
-            }
+            entry.second.release_previous(*precompiled_store, "pcm");
         }
         precompiled_store->shutdown();
     }
@@ -571,7 +562,7 @@ async::task<index::IndexReport> Project::write_database(index::SearchRebuild sea
             LOG_GUIDANCE(
                 "The index cannot be saved under {}: {}. It is kept in memory, and every "
                 "checkpoint tries again.",
-                store->root_dir(),
+                std::string_view(settings.cache_dir),
                 committed.error());
         }
     }
@@ -832,7 +823,7 @@ void Project::load_precompiled_records(llvm::StringRef bytes) {
     // A run reading the index alone opens no store of PCHs and PCMs. A
     // record dropped takes its blob along: nothing else names it. Finding
     // a blob is no use of it: one no session uses goes once unused for
-    // precompiled_unused.
+    // CacheStore::max_unused.
     if(precompiled_store) {
         auto& precompiled = *precompiled_store;
         bool pch_format_ok = data.pch_index_format == index::index_format_version;

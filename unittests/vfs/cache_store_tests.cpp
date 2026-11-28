@@ -706,7 +706,7 @@ ZEST_CASE(UnusedEntriesGo) {
     tmp.touch("root/cache/v1/manifest.json", R"({"entries":[{"ns":"pch","key":"old","atime":1}]})");
 
     auto store = open_store(tmp);
-    store.register_namespace({.name = "pch", .extension = ".pch", .max_unused = chrono::days(15)});
+    register_lru(store);
     ZEXPECT(!store.lookup("pch", "old"));
     ZEXPECT(!fs::exists(tmp.path("root/cache/v1/pch/old.pch")));
     ZEXPECT(store.lookup("pch", "new"));
@@ -720,40 +720,30 @@ ZEST_CASE(FindIsNoUse) {
     {
         auto store = open_store(tmp);
         register_lru(store);
-        put(store, "pch", "old", "used long ago");
+        put(store, "pch", "k1", "blob");
         store.shutdown();
     }
-    tmp.touch("root/cache/v1/manifest.json", R"({"entries":[{"ns":"pch","key":"old","atime":1}]})");
+    auto manifest = read_file(tmp.path("root/cache/v1/manifest.json"));
+    ZASSERT(manifest);
     {
         auto store = open_store(tmp);
         register_lru(store);
-        ZEXPECT(store.find("pch", "old"));
+        ZEXPECT(store.find("pch", "k1"));
         store.shutdown();
     }
-    auto store = open_store(tmp);
-    store.register_namespace({.name = "pch", .extension = ".pch", .max_unused = chrono::days(15)});
-    ZEXPECT(!store.find("pch", "old"));
+    // The use a lookup would have counted is no change to save.
+    ZEXPECT(read_file(tmp.path("root/cache/v1/manifest.json")).value_or("") == *manifest);
 }
 
-ZEST_CASE(StaleRemoved) {
-    TempDir tmp;
-    tmp.touch("root/cache/v1/pcm/M-k.pcm", "an earlier clice's");
-    auto store = open_store(tmp);
-    store.remove_stale("pcm");
-    ZEXPECT(!fs::exists(tmp.path("root/cache/v1/pcm")));
+/// Make the store in `root/cache` look last used 16 days ago: its list of
+/// entries written then, its last instance's `tmp/{pid}` gone then.
+void age_store(const TempDir& tmp) {
+    constexpr std::int64_t days_ns = 16ll * 24 * 3600 * 1'000'000'000;
+    for(auto used: {"root/cache/v1/manifest.json", "root/cache/v1/tmp"}) {
+        auto path = tmp.path(used);
+        ZASSERT(set_file_mtime(path, file_mtime_ns(path) - days_ns));
+    }
 }
-
-#ifndef _WIN32
-ZEST_CASE(StaleKeptWhileAnotherWorks) {
-    TempDir tmp;
-    // The parent process stands for an earlier clice serving from v1.
-    tmp.touch("root/cache/v1/tmp/" + std::to_string(::getppid()) + "/0.pcm");
-    tmp.touch("root/cache/v1/pcm/M-k.pcm", "an earlier clice's");
-    auto store = open_store(tmp);
-    store.remove_stale("pcm");
-    ZEXPECT(fs::exists(tmp.path("root/cache/v1/pcm/M-k.pcm")));
-}
-#endif
 
 ZEST_CASE(UnusedStoreRemoved) {
     TempDir tmp;
@@ -763,10 +753,11 @@ ZEST_CASE(UnusedStoreRemoved) {
         put(store, "pch", "k1", "blob");
         store.shutdown();
     }
-    // Used just now, then unused for longer than none at all.
-    ZEXPECT(!CacheStore::remove_unused(tmp.path("root/cache"), chrono::days(15)));
+    // Used just now, then 16 days ago.
+    ZEXPECT(!CacheStore::remove_unused(tmp.path("root/cache")));
     ZEXPECT(fs::exists(tmp.path("root/cache/v1/pch/k1.pch")));
-    ZEXPECT(CacheStore::remove_unused(tmp.path("root/cache"), chrono::milliseconds(0)));
+    age_store(tmp);
+    ZEXPECT(CacheStore::remove_unused(tmp.path("root/cache")));
     ZEXPECT(!fs::exists(tmp.path("root/cache")));
 }
 
@@ -775,7 +766,9 @@ ZEST_CASE(StoreInUseKept) {
     auto store = open_store(tmp);
     register_lru(store);
     put(store, "pch", "k1", "blob");
-    ZEXPECT(!CacheStore::remove_unused(tmp.path("root/cache"), chrono::milliseconds(0)));
+    store.checkpoint();
+    age_store(tmp);
+    ZEXPECT(!CacheStore::remove_unused(tmp.path("root/cache")));
     ZEXPECT(store.lookup("pch", "k1"));
     ZEXPECT(fs::exists(tmp.path("root/cache/v1/pch/k1.pch")));
 }
@@ -783,7 +776,7 @@ ZEST_CASE(StoreInUseKept) {
 ZEST_CASE(NoStoreNotRemoved) {
     TempDir tmp;
     tmp.touch("other/v1/data", "another program's");
-    ZEXPECT(!CacheStore::remove_unused(tmp.path("other"), chrono::milliseconds(0)));
+    ZEXPECT(!CacheStore::remove_unused(tmp.path("other")));
     ZEXPECT(fs::exists(tmp.path("other/v1/data")));
 }
 

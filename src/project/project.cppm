@@ -46,10 +46,6 @@ namespace clice {
 /// Bump to discard the whole cache after incompatible format changes.
 constexpr inline std::uint32_t cache_format_version = 15;
 
-/// How long a PCH or PCM, or a project's whole directory of them, stays
-/// unused before it is removed.
-constexpr inline chrono::days precompiled_unused{15};
-
 /// The editor's context choices of the project, as its index database
 /// carries them beside the index. A save moves bytes only: the server keeps
 /// its choices in them whenever they change and reads them after a load

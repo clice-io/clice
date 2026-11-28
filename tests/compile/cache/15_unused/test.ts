@@ -83,10 +83,9 @@ test("what an earlier clice left beside the index goes", async (t) => {
     for (const file of left) {
         t.disk.write(`${layout ?? ""}/${file}`, "an earlier clice's\n");
     }
-    t.disk.write(`${layout ?? ""}/manifest.json`, '{"entries":[]}');
     const s = await t.start();
     expect(await s.errors("main.cpp")).toEqual([]);
-    for (const file of [...left, "manifest.json"]) {
+    for (const file of left) {
         expect(t.disk.list(`${layout ?? ""}/${file}`)).toEqual([]);
     }
 });

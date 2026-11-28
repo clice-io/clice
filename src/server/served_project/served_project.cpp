@@ -613,7 +613,7 @@ async::task<> ServedProject::checkpoint_task() {
             LOG_GUIDANCE(
                 "Background indexing waits until the index can be saved under {}: {} of "
                 "it are unsaved",
-                project.store->root_dir(),
+                std::string_view(project.settings.cache_dir),
                 format_bytes(project.unsaved_bytes));
             waiting.emplace(project.background_index);
         }

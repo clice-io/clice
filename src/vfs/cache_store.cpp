@@ -55,15 +55,14 @@ bool same_content(llvm::StringRef tmp_path, llvm::StringRef final_path) {
     return tmp_bytes->bytes() == final_bytes->bytes();
 }
 
-/// Whether a live process other than `except` is working inside this cache
-/// layout: every writable open creates `tmp/{pid}` and keeps it until
-/// shutdown.
-bool has_live_instance(llvm::StringRef base, int except = 0) {
+/// Whether a live process is working inside this cache layout: every
+/// writable open creates `tmp/{pid}` and keeps it until shutdown.
+bool has_live_instance(llvm::StringRef base) {
     auto entries = fs::Directory::open(path::join(base, "tmp"));
-    return entries && ranges::any_of(*entries, [&](const auto& entry) {
+    return entries && ranges::any_of(*entries, [](const auto& entry) {
                int pid = 0;
                return entry && !llvm::StringRef(entry->name).getAsInteger(10, pid) &&
-                      pid != except && sys::process_alive(pid);
+                      sys::process_alive(pid);
            });
 }
 
@@ -102,9 +101,7 @@ std::optional<fs::File> lock_store(llvm::StringRef dir) {
 
 /// remove_unused's work under the directory's lock: the layouts and the
 /// lock file removed, or nothing.
-bool remove_layouts_unused(llvm::StringRef dir,
-                           llvm::StringRef lock_path,
-                           chrono::milliseconds max_unused) {
+bool remove_layouts_unused(llvm::StringRef dir, llvm::StringRef lock_path) {
     auto lock = fs::File::open(lock_path, {.read = true, .write = true});
     if(!lock) {
         return false;
@@ -147,7 +144,7 @@ bool remove_layouts_unused(llvm::StringRef dir,
         }
         removed.push_back(std::move(layout));
     }
-    if(now_ms() - used_ms < max_unused.count()) {
+    if(now_ms() - used_ms < chrono::milliseconds(CacheStore::max_unused).count()) {
         return false;
     }
     // What a removal leaves behind (a file another program holds open on
@@ -188,9 +185,8 @@ struct CacheStore::State {
 
     std::mutex mutex;
 
-    /// The directory the store was opened in, and its layout
-    /// `{root}/v{version}`, where everything the store manages lives.
-    std::string root;
+    /// The layout `{dir}/v{version}`, where everything the store manages
+    /// lives.
     std::string base;
 
     /// `{base}/tmp/{pid}` — this instance's in-flight writes.
@@ -274,7 +270,6 @@ std::expected<CacheStore, std::error_code> CacheStore::open(llvm::StringRef dir,
 
     auto parent = dir.str();
     auto version_dir = std::format("v{}", version);
-    state->root = parent;
     state->base = path::join(parent, version_dir);
 
     if(read_only) {
@@ -417,24 +412,15 @@ void CacheStore::write_ignore_markers(llvm::StringRef root) {
                  "# For information see https://bford.info/cachedir/\n");
 }
 
-bool CacheStore::remove_unused(llvm::StringRef dir, chrono::milliseconds max_unused) {
+bool CacheStore::remove_unused(llvm::StringRef dir) {
     auto lock_path = path::join(dir, store_lock_name);
-    if(!remove_layouts_unused(dir, lock_path, max_unused)) {
+    if(!remove_layouts_unused(dir, lock_path)) {
         return false;
     }
     // Empty once the lock file is closed, unless a store started opening
     // in it meanwhile.
     fs::remove(dir);
     return true;
-}
-
-void CacheStore::remove_stale(llvm::StringRef name) {
-    std::lock_guard guard(state->mutex);
-    assert(!state->read_only && "write on a read-only store");
-    if(has_live_instance(state->base, sys::pid())) {
-        return;
-    }
-    fs::remove_all(path::join(state->base, name));
 }
 
 void CacheStore::register_namespace(CacheNamespace ns) {
@@ -818,10 +804,6 @@ llvm::StringRef CacheStore::base_dir() const {
     return state->base;
 }
 
-llvm::StringRef CacheStore::root_dir() const {
-    return state->root;
-}
-
 bool CacheStore::read_only() const {
     return state->read_only;
 }
@@ -831,8 +813,7 @@ void CacheStore::State::evict_locked(Namespace& ns, llvm::StringRef keep_key) {
         return;
     }
     // Entries last used before this go whatever the budget.
-    auto unused_since = ns.config.max_unused.count() == 0 ? std::numeric_limits<std::int64_t>::min()
-                                                          : now_ms() - ns.config.max_unused.count();
+    auto unused_since = now_ms() - chrono::milliseconds(max_unused).count();
     auto over_budget = [&] {
         return ns.config.max_bytes != 0 && ns.total_size > ns.config.max_bytes;
     };

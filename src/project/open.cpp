@@ -199,7 +199,7 @@ bool names_project(llvm::StringRef name) {
 
 /// Open the store of the project's PCHs and PCMs, its directory in
 /// `precompiled_dir`, first removing the directories of the projects there
-/// no clice used for precompiled_unused; false, why in `opened`, when a run
+/// no clice used for CacheStore::max_unused; false, why in `opened`, when a run
 /// building into it cannot. A run reading the index finds none when
 /// nothing was ever built.
 bool open_precompiled_store(Project& project, bool read_only, Project::Opened& opened) {
@@ -222,11 +222,10 @@ bool open_precompiled_store(Project& project, bool read_only, Project::Opened& o
                 }
                 auto other = path::join(settings.precompiled_dir, entry->name);
                 if(entry->type == fs::FileType::Directory && other != dir &&
-                   names_project(entry->name) &&
-                   CacheStore::remove_unused(other, precompiled_unused)) {
+                   names_project(entry->name) && CacheStore::remove_unused(other)) {
                     LOG_INFO("Removed {}: no clice used its PCHs and PCMs for {} days",
                              other,
-                             precompiled_unused.count());
+                             CacheStore::max_unused.count());
                 }
             }
         }
@@ -246,12 +245,9 @@ bool open_precompiled_store(Project& project, bool read_only, Project::Opened& o
     store->register_namespace({.name = "pch",
                                .extension = ".pch",
                                .aux_extension = ".pch.idx",
-                               .max_bytes = settings.cache.pch_bytes,
-                               .max_unused = precompiled_unused});
-    store->register_namespace({.name = "pcm",
-                               .extension = ".pcm",
-                               .max_bytes = settings.cache.pcm_bytes,
-                               .max_unused = precompiled_unused});
+                               .max_bytes = settings.cache.pch_bytes});
+    store->register_namespace(
+        {.name = "pcm", .extension = ".pcm", .max_bytes = settings.cache.pcm_bytes});
     project.precompiled_store.emplace(std::move(*store));
     if(!read_only) {
         LOG_INFO("PCHs and PCMs: {}", project.precompiled_store->base_dir());
@@ -301,10 +297,10 @@ void open_store(Project& project, const Project::OpenOptions& options, Project::
         return;
     }
     if(!read_only) {
-        // An earlier clice kept the PCHs and PCMs beside the index; no clice reads
-        // them there any more.
-        for(auto name: {"pch", "pcm", "manifest.json"}) {
-            store->remove_stale(name);
+        // An earlier clice kept the PCHs and PCMs beside the index; no clice
+        // reads them there any more.
+        for(auto name: {"pch", "pcm"}) {
+            fs::remove_all(path::join(store->base_dir(), name));
         }
     }
     project.store.emplace(std::move(*store));
