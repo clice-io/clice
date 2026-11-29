@@ -2,6 +2,7 @@ module clice;
 
 import :feature.code_completion.cursor;
 import :feature.code_completion;
+import :feature.imports;
 import :index.query.locate;
 import :index.query;
 import :index.symbol;
@@ -15,11 +16,12 @@ import :vfs.file_table;
 
 namespace clice::feature {
 
-/// The project's names the index offers for the name `typed`
+/// The project's names the index offers `file` for the name `typed`
 /// (ScopeCandidate), of the scope a qualifier names when one is written,
 /// with whether it holds more.
 static auto offer_names(const index::IndexQuery& query,
                         const DependencyGraph& graph,
+                        Fid file,
                         llvm::StringRef typed,
                         const std::optional<WrittenScope>& written) -> CompileCompletion {
     CompileCompletion compile;
@@ -42,7 +44,6 @@ static auto offer_names(const index::IndexQuery& query,
         }
     };
     namespace stdlib = clang::tooling::stdlib;
-    bool builds_std = !graph.lookup_module("std").empty();
     auto found = written ? index::completables(query,
                                                typed,
                                                scope_candidate_limit,
@@ -77,17 +78,18 @@ static auto offer_names(const index::IndexQuery& query,
         for(auto& container: chain) {
             candidate.scope.push_back(container.name);
         }
-        if(declared.valid() && index::has_flag(symbol.flags, index::SymbolFlags::Exported)) {
-            candidate.module = graph.module_of(declared).str();
+        if(!macro) {
+            candidate.reach = module_reach(query, graph, file, symbol, declared);
         }
-        if(builds_std && candidate.module.empty() && !candidate.scope.empty() &&
+        if(candidate.reach.module.empty() && !candidate.scope.empty() &&
            candidate.scope.front() == "std") {
             std::string qualifier;
             for(const auto& segment: candidate.scope) {
                 qualifier += segment + "::";
             }
-            candidate.std_module =
-                stdlib::Symbol::named(qualifier, candidate.name, stdlib::Lang::CXX).has_value();
+            if(stdlib::Symbol::named(qualifier, candidate.name, stdlib::Lang::CXX)) {
+                candidate.reach = standard_reach(graph);
+            }
         }
         compile.candidates.push_back(std::move(candidate));
     }
@@ -160,6 +162,7 @@ auto code_complete(const CompletionInputs& inputs)
        !prefix->spelling.empty() && !clang::isDigit(prefix->spelling.front())) {
         return offer_names(inputs.query,
                            inputs.graph,
+                           inputs.file,
                            prefix->spelling,
                            written_scope(text, prefix->typed.begin, dialect));
     }

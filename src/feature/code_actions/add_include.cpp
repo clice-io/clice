@@ -2,6 +2,7 @@ module clice;
 
 import :compile.compilation;
 import :feature.code_actions.action;
+import :feature.imports;
 import :syntax.lexer;
 import :syntax.lexical_scan;
 
@@ -220,6 +221,16 @@ std::uint32_t code_begin(llvm::StringRef content, const LexicalInfo& lexical) {
     return static_cast<std::uint32_t>(content.size());
 }
 
+/// Whether the focus file is a unit of a named module: a line starting with
+/// `module` declares one only in a module unit, and a header compiled in its
+/// includer's context is none, whatever the includer is.
+bool is_module_unit(CompilationUnit& unit) {
+    return unit.is_named_module() &&
+           ranges::any_of(unit.focus_file().lexical().modules, [](const auto& module) {
+               return module.kind == LexicalInfo::ModuleDeclaration::Kind::Declaration;
+           });
+}
+
 }  // namespace
 
 /// After the last `#include` of the file's leading directives — those
@@ -268,13 +279,7 @@ IncludeInsertion include_insertion(CompilationUnit& unit) {
             levels[directive.depth].prologue = anchor;
         }
     }
-    // A line starting with `module` declares one only in a module unit; a
-    // header compiled in its includer's context is none, whatever the
-    // includer is.
-    bool declares_module = ranges::any_of(lexical.modules, [](const auto& module) {
-        return module.kind == LexicalInfo::ModuleDeclaration::Kind::Declaration;
-    });
-    if(declares_module && !fragment && unit.is_named_module()) {
+    if(!fragment && is_module_unit(unit)) {
         return {.offset = after_leading_comments(content, lexical), .opens_fragment = true};
     }
     const auto& level = levels[guard ? 1 : 0];
@@ -363,9 +368,27 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
     if(!unresolved) {
         return;
     }
-    auto insertion = include_insertion(unit);
+    auto& dialect = unit.lang_options();
+    IncludeRequest reaching{
+        .name = name->name,
+        .insertion = include_insertion(unit),
+        .import_offset = import_insertion(focus.content(), dialect),
+    };
+    if(dialect.CPlusPlusModules) {
+        bool named = is_module_unit(unit);
+        reaching.importer = Importer{
+            .uses_modules = uses_modules(unit.context(), named),
+            .module = named ? unit.module_name().str() : "",
+        };
+    }
+    auto request = [&](llvm::StringRef scope, std::optional<std::string> standard_header) {
+        auto request = reaching;
+        request.scope = scope.str();
+        request.standard_header = std::move(standard_header);
+        return request;
+    };
 
-    auto language = unit.lang_options().CPlusPlus ? stdlib::Lang::CXX : stdlib::Lang::C;
+    auto language = dialect.CPlusPlus ? stdlib::Lang::CXX : stdlib::Lang::C;
     llvm::SmallVector<llvm::StringRef, 2> scopes;
     if(!name->scope.empty()) {
         scopes.push_back(name->scope);
@@ -387,7 +410,7 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
             out.push_back(CodeAction{
                 .title = std::format("Add #include {}", header->name()),
                 .kind = protocol::CodeActionKind::QuickFix,
-                .edits = {{{insertion.offset, insertion.offset}, insertion.text(header->name())}},
+                .index = request(scope, header->name().str()),
             });
         }
         // A standard library name spelled with its namespace: the index
@@ -400,7 +423,7 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
     out.push_back(CodeAction{
         .title = std::format("Add #include for '{}{}'", name->scope, name->name),
         .kind = protocol::CodeActionKind::QuickFix,
-        .index = IncludeRequest{.scope = name->scope, .name = name->name, .insertion = insertion},
+        .index = request(name->scope, std::nullopt),
     });
 }
 

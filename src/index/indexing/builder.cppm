@@ -103,6 +103,12 @@ private:
     /// (a macro's invocation that writes none), with the directive's extent.
     void add_instantiation(const clang::ExplicitInstantiationDecl& directive);
 
+    /// The Export relations of an exported declaration of the unit's module,
+    /// in the focus file's index: of what a using-declaration in its target's
+    /// namespace brings, of a declaration a header the purview includes
+    /// writes.
+    void add_exports(const clang::Decl& decl);
+
     /// A symbol-to-symbol relation (type-of, inheritance, overrides, ctor/dtor
     /// ownership); `anchor` decides which file's index receives it.
     void add_pair_relation(const clang::NamedDecl* decl,

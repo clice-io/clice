@@ -171,6 +171,20 @@ tests/code_completion/scopes/22_include_delimiters
 
 <!-- END CAPABILITY -->
 
+<!-- BEGIN CAPABILITY: supported -->
+
+**模块再导出的名称**
+
+模块导出的头文件名称，在使用模块的文件中补全时会同时导入该模块，在其他文件中则插入该头文件的 `#include`
+
+模块导出这类名称的方式有两种：在名称所属的命名空间中用 using 声明导出，或在接口中包含该头文件。导入了模块的文件或模块单元会导入距它最近的模块，距离相同时取路径排在最前的一个；若导出名称的是当前模块自身的分区，则导入该分区。若 using 声明把名称引入另一个命名空间（如 `export using lib::global_function;` 将其引入全局作用域），导出的便是所写限定符访问不到的名称，此时改为插入头文件的 `#include`。
+
+```case
+tests/code_completion/scopes/23_reexported_names
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## 成员访问

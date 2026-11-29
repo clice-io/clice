@@ -374,6 +374,7 @@ void LSPClient::register_editing() {
                 only,
                 {
                     .query = &query,
+                    .graph = &project.project.dep_graph,
                     .file = path_id,
                     .path = shown,
                     .content = session->text(),

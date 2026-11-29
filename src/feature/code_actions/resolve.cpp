@@ -3,6 +3,7 @@ module clice;
 import :command.file_kind;
 import :feature.code_actions;
 import :feature.formatting;
+import :feature.imports;
 import :feature.protocol;
 import :index.query;
 import :index.query.locate;
@@ -68,13 +69,47 @@ std::optional<index::LineColumn> after_members(const index::IndexQuery& query,
     return after;
 }
 
-/// The headers declaring the name an IncludeRequest names, as the index
-/// knows them: the files of the declarations and definitions of the
-/// symbols spelling it exactly in its scope, each once; the focus file
-/// `file`, sources and context headers left out.
-std::vector<CanonicalRef> declaring_headers(const index::IndexQuery& query,
-                                            const IncludeRequest& request,
-                                            Fid file) {
+/// The actions an IncludeRequest resolves to, each once: for each symbol
+/// spelling the name exactly in its scope, the import of the module reaching
+/// it where the file takes one, else the include of each header declaring it
+/// — the focus file, sources and context headers left out.
+void reach_name(const IncludeRequest& request,
+                const protocol::CodeActionKind& kind,
+                const ResolveInputs& inputs,
+                std::vector<ResolvedAction>& resolved) {
+    llvm::StringSet<> seen;
+    auto imported = [&](const ModuleReach& reach) {
+        auto line = request.importer ? import_line(reach, *request.importer) : std::nullopt;
+        if(line && seen.insert(*line).second) {
+            auto offset = request.import_offset;
+            resolved.push_back({
+                .title = std::format("Add {}", llvm::StringRef(*line).rtrim('\n')),
+                .kind = kind,
+                .edits = {{{offset, offset}, *line}},
+            });
+        }
+        return line.has_value();
+    };
+    auto include = [&](llvm::StringRef argument) {
+        if(seen.insert(argument).second) {
+            auto offset = request.insertion.offset;
+            resolved.push_back({
+                .title = std::format("Add #include {}", argument),
+                .kind = kind,
+                .edits = {{{offset, offset}, request.insertion.text(argument)}},
+            });
+        }
+    };
+    if(request.standard_header) {
+        if(!imported(inputs.graph ? standard_reach(*inputs.graph) : ModuleReach{})) {
+            include(*request.standard_header);
+        }
+        return;
+    }
+    if(!inputs.query) {
+        return;
+    }
+    auto& query = *inputs.query;
     auto& files = query.file_table();
     index::Locator symbol_query;
     symbol_query.mode = index::Locator::Mode::Exact;
@@ -84,23 +119,29 @@ std::vector<CanonicalRef> declaring_headers(const index::IndexQuery& query,
             symbol_query.scope.push_back({.name = segment.str()});
         }
     }
-    llvm::StringSet<> seen;
-    std::vector<CanonicalRef> headers;
     for(const auto& located: index::locate(query, symbol_query)) {
         if(located.symbol.name != request.name) {
             continue;
         }
-        for(auto kind: {RelationKind::Declaration, RelationKind::Definition}) {
-            for(const auto& site: query.sites(located.symbol.hash, located.site.file, kind)) {
-                if(site.file.valid() && site.file != file && is_header_path(site.path) &&
-                   !is_context_header_path(site.path) &&
-                   seen.insert(files.resolve(site.file)).second) {
-                    headers.push_back(files.resolve(site.file));
+        auto reach =
+            inputs.graph
+                ? module_reach(query, *inputs.graph, inputs.file, located.symbol, located.site.file)
+                : ModuleReach{};
+        if(imported(reach) || !reach.in_header) {
+            continue;
+        }
+        for(auto relation: {RelationKind::Declaration, RelationKind::Definition}) {
+            for(const auto& site: query.sites(located.symbol.hash, located.site.file, relation)) {
+                if(!site.file.valid() || site.file == inputs.file || !is_header_path(site.path) ||
+                   is_context_header_path(site.path)) {
+                    continue;
+                }
+                if(auto argument = inputs.include_argument(files.resolve(site.file))) {
+                    include(*argument);
                 }
             }
         }
     }
-    return headers;
 }
 
 /// One file's edits as an LSP code action.
@@ -203,20 +244,8 @@ auto resolve_actions(std::vector<CodeAction> actions,
                 .kind = std::move(action.kind),
                 .host = std::move(insertion),
             });
-        } else if(inputs.query) {
-            auto& request = std::get<IncludeRequest>(*action.index);
-            for(auto header: declaring_headers(*inputs.query, request, inputs.file)) {
-                auto argument = inputs.include_argument(header);
-                if(!argument) {
-                    continue;
-                }
-                auto offset = request.insertion.offset;
-                resolved.push_back({
-                    .title = std::format("Add #include {}", *argument),
-                    .kind = action.kind,
-                    .edits = {{{offset, offset}, request.insertion.text(*argument)}},
-                });
-            }
+        } else {
+            reach_name(std::get<IncludeRequest>(*action.index), action.kind, inputs, resolved);
         }
     }
     return resolved;

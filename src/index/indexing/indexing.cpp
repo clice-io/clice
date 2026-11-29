@@ -699,6 +699,8 @@ std::vector<std::byte> Builder::build() {
                     symbol.declaration_files.add(path_id);
                 } else if(relation.kind == RelationKind::Declaration) {
                     symbol.declaration_files.add(path_id);
+                } else if(relation.kind == RelationKind::Export) {
+                    symbol.export_files.add(path_id);
                 } else if(RelationKind(relation.kind).between_symbols()) {
                     // A query anchors a relation's target at the file
                     // holding the relation; an internal one reaches its

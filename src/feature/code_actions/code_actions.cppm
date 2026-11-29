@@ -1,9 +1,11 @@
 module clice:feature.code_actions;
 
 import :compile.compilation;
+import :feature.imports;
 import :index.query;
 import :index.query.site;
 import :support.prelude;
+import :syntax.dependency_graph;
 import :syntax.source_text;
 import :syntax.token;
 import :vfs.ids;
@@ -89,13 +91,24 @@ struct IncludeInsertion {
     }
 };
 
-/// One action per header declaring `name` under `scope` ("std::" style,
-/// empty for an unqualified name), each inserting its include directive
-/// at `insertion` of the focus file.
+/// The actions reaching `name` under `scope` ("std::" style, empty for an
+/// unqualified name), which the focus file does not see: the import of each
+/// module reaching it (ModuleReach), at `import_offset`, where the file takes
+/// one; else the include of each header declaring it, at `insertion`.
 struct IncludeRequest {
     std::string scope;
     std::string name;
+
+    /// The header the standard library declares the name in, for one of its
+    /// names: the index is not asked.
+    std::optional<std::string> standard_header;
+
     IncludeInsertion insertion;
+
+    /// The focus file, none where its dialect has no named modules.
+    std::optional<Importer> importer;
+
+    std::uint32_t import_offset = 0;
 };
 
 /// What only the project index can decide: resolve_actions resolves it.
@@ -129,6 +142,9 @@ struct ResolveInputs {
     /// Null resolves as an empty index would: every definition is kept and
     /// no header declares a name.
     const index::IndexQuery* query = nullptr;
+
+    /// The project's modules; null resolves as a project building none.
+    const DependencyGraph* graph = nullptr;
 
     /// The focus file, the path whose clang-format style formats the
     /// definitions placed in it, and its text.
@@ -181,7 +197,8 @@ struct ResolvedAction {
 /// definition another source defines already is dropped, an action whose
 /// definitions all are goes; definitions for the host go after the
 /// definitions of their container's members there, else at its end; an
-/// IncludeRequest becomes one action per header declaring the name.
+/// IncludeRequest becomes one action per module or header reaching the
+/// name.
 auto resolve_actions(std::vector<CodeAction> actions,
                      llvm::ArrayRef<protocol::CodeActionKind> only,
                      const ResolveInputs& inputs) -> std::vector<ResolvedAction>;

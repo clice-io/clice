@@ -4,6 +4,7 @@ import :command.search_config;
 import :compile.compilation;
 import :feature.code_completion.cursor;
 import :feature.documentation;
+import :feature.imports;
 import :index.query;
 import :support.json;
 import :support.prelude;
@@ -117,10 +118,14 @@ struct CodeCompletionOptions {
     KANNOTATE(&insert_imports,
               description =
                   "With `all_scopes`, also offer names exported by modules "
-                  "the file does not import yet, adding the `import`. Where "
-                  "the project builds the `std` module, a file that imports "
-                  "modules or is a module unit takes the standard library's "
-                  "names with `import std;` rather than their headers.")
+                  "the file does not import yet, adding the `import`. A file "
+                  "that imports modules or is a module unit takes a header's "
+                  "name a module exports — re-declared by an exported "
+                  "using-declaration, or declared by a header its interface "
+                  "includes — with the `import` of the module nearest it "
+                  "rather than the header, and, where the project builds the "
+                  "`std` module, the standard library's names with "
+                  "`import std;`.")
     bool insert_imports = true;
 
     KANNOTATE(&limit,
@@ -166,13 +171,10 @@ struct ScopeCandidate {
     bool is_template = false;
     bool deprecated = false;
 
-    /// The module exporting it, `name` or `name:partition`, when a module
-    /// unit declares it.
-    std::string module;
-
-    /// A standard library name the project's `std` module exports: a file
-    /// using modules imports it rather than including its header.
-    bool std_module = false;
+    /// The module an import of which reaches it: the one declaring it, one
+    /// exporting what a header declares, the project's `std` for a name of
+    /// the standard library.
+    ModuleReach reach;
 
     /// The symbol, by which the server picks the header declaring it.
     std::uint64_t symbol = 0;

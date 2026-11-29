@@ -1,0 +1,129 @@
+[answers.importer.completion]
+items = [
+    {
+        label = "lib::lib_function",
+        kind = "Function",
+        insert = "lib::lib_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧ @-2", text = "import w;" },
+        ],
+    },
+]
+
+[answers.without_imports.completion]
+items = [
+    {
+        label = "lib::lib_function",
+        kind = "Function",
+        insert = "lib::lib_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧void use() {", text = '#include "lib.h"' },
+        ],
+    },
+]
+
+[answers.header_without_imports.completion]
+items = [
+    {
+        label = "api::api_call",
+        kind = "Function",
+        insert = "api::api_call($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧void use() {", text = '#include "api.h"' },
+        ],
+    },
+]
+
+[answers.module_unit.completion]
+items = [
+    {
+        label = "lib::lib_function",
+        kind = "Function",
+        insert = "lib::lib_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧ @-2", text = "import w;" },
+        ],
+    },
+]
+
+[answers.header_export.completion]
+items = [
+    {
+        label = "api::api_call",
+        kind = "Function",
+        insert = "api::api_call($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧ @-3", text = "import api;" },
+        ],
+    },
+]
+
+[[answers.global_scope.completion.items]]
+label = "lib::global_function"
+kind = "Function"
+insert = "lib::global_function($0)"
+snippet = true
+
+[[answers.global_scope.completion.items.edits]]
+at = "⟦⟧export module user;"
+text = '''
+module;
+#include "lib.h"
+'''
+
+[answers.partition.completion]
+items = [
+    {
+        label = "part::part_function",
+        kind = "Function",
+        insert = "part::part_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧ @-5", text = "import wrap;" },
+        ],
+    },
+]
+
+[answers.tie.completion]
+items = [
+    {
+        label = "shared::shared_function",
+        kind = "Function",
+        insert = "shared::shared_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧ @-6", text = "import wa;" },
+        ],
+    },
+]
+
+[answers.sibling_partition.completion]
+items = [
+    {
+        label = "part::part_function",
+        kind = "Function",
+        insert = "part::part_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧ @-2", text = "import :lib;" },
+        ],
+    },
+]
+
+[answers.nearest.completion]
+items = [
+    {
+        label = "shared::shared_function",
+        kind = "Function",
+        insert = "shared::shared_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧ @-2", text = "import wz;" },
+        ],
+    },
+]

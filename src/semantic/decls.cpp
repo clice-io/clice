@@ -267,10 +267,12 @@ bool is_exported(const clang::Decl* decl) {
         return false;
     }
     // Clang marks what a named module exports visible to importers — a
-    // namespace too once it holds an exported declaration.
+    // namespace too once it holds an exported declaration. What its purview
+    // declares in `extern "C++"` belongs to the global module, which
+    // `{fmt}`'s module exports its headers' declarations from.
     return ranges::any_of(decl->redecls(), [](const clang::Decl* redecl) {
         auto* module = redecl->getOwningModule();
-        return module && module->isNamedModule() &&
+        return module && (module->isNamedModule() || module->isImplicitGlobalModule()) &&
                redecl->getModuleOwnershipKind() ==
                    clang::Decl::ModuleOwnershipKind::VisibleWhenImported;
     });

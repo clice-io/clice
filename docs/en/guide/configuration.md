@@ -642,7 +642,7 @@ Glob patterns of the headers whose `#include`, added by completion or a code act
 | ---------------- | ------ | ------- |
 | `insert_imports` | `bool` | `true`  |
 
-With `all_scopes`, also offer names exported by modules the file does not import yet, adding the `import`. Where the project builds the `std` module, a file that imports modules or is a module unit takes the standard library's names with `import std;` rather than their headers.
+With `all_scopes`, also offer names exported by modules the file does not import yet, adding the `import`. A file that imports modules or is a module unit takes a header's name a module exports — re-declared by an exported using-declaration, or declared by a header its interface includes — with the `import` of the module nearest it rather than the header, and, where the project builds the `std` module, the standard library's names with `import std;`.
 
 </div>
 

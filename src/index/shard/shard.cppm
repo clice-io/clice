@@ -13,7 +13,8 @@ struct MaskColumnsOf;
 struct LiveFilter;
 
 /// What a file's stored entries say of a symbol: they name it — hold a
-/// relation of it or to it — and maybe declare or define it.
+/// relation of it or to it — and maybe declare or define it, or export it
+/// from the module the file is the interface of (RelationKind::Export).
 struct Mention {
     SymbolHash symbol = 0;
 
@@ -23,6 +24,8 @@ struct Mention {
     bool declares = false;
 
     bool defines = false;
+
+    bool exports = false;
 
     friend bool operator==(const Mention&, const Mention&) = default;
 };
