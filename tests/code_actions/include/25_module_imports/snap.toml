@@ -11,6 +11,19 @@ compiles = true
  int use() {
 '''
 
+[[answers.importer.code_actions]]
+kind = "quickfix"
+title = "Add import w;"
+compiles = true
+
+[answers.importer.code_actions.edits]
+"importer.cpp" = '''
+ import m;
++import w;
+
+ int use() {
+'''
+
 [[answers.plain_module.code_actions]]
 kind = "quickfix"
 title = "Add import m;"
@@ -70,4 +83,16 @@ compiles = true
 +import std;
 
  std::deque<int> numbers;
+'''
+
+[[answers.unqualified_standard.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdio>"
+compiles = true
+
+[answers.unqualified_standard.code_actions.edits]
+"unqualified_standard.cppm" = '''
++module;
++#include <cstdio>
+ export module unqualified_standard;
 '''

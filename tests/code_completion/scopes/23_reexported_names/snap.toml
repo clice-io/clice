@@ -1,4 +1,4 @@
-[answers.importer.completion]
+[default.importer.completion]
 items = [
     {
         label = "lib::lib_function",
@@ -11,7 +11,7 @@ items = [
     },
 ]
 
-[answers.without_imports.completion]
+[default.without_imports.completion]
 items = [
     {
         label = "lib::lib_function",
@@ -24,7 +24,7 @@ items = [
     },
 ]
 
-[answers.header_without_imports.completion]
+[default.header_without_imports.completion]
 items = [
     {
         label = "api::api_call",
@@ -37,7 +37,20 @@ items = [
     },
 ]
 
-[answers.module_unit.completion]
+[default.defined_in_module.completion]
+items = [
+    {
+        label = "c_function",
+        kind = "Function",
+        insert = "c_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧void use() {", text = '#include "capi.h"' },
+        ],
+    },
+]
+
+[default.module_unit.completion]
 items = [
     {
         label = "lib::lib_function",
@@ -50,7 +63,7 @@ items = [
     },
 ]
 
-[answers.header_export.completion]
+[default.header_export.completion]
 items = [
     {
         label = "api::api_call",
@@ -63,20 +76,20 @@ items = [
     },
 ]
 
-[[answers.global_scope.completion.items]]
+[[default.global_scope.completion.items]]
 label = "lib::global_function"
 kind = "Function"
 insert = "lib::global_function($0)"
 snippet = true
 
-[[answers.global_scope.completion.items.edits]]
+[[default.global_scope.completion.items.edits]]
 at = "⟦⟧export module user;"
 text = '''
 module;
 #include "lib.h"
 '''
 
-[answers.partition.completion]
+[default.partition.completion]
 items = [
     {
         label = "part::part_function",
@@ -89,7 +102,7 @@ items = [
     },
 ]
 
-[answers.tie.completion]
+[default.tie.completion]
 items = [
     {
         label = "shared::shared_function",
@@ -102,7 +115,20 @@ items = [
     },
 ]
 
-[answers.sibling_partition.completion]
+[[default.own_module.completion.items]]
+label = "lib::lib_function"
+kind = "Function"
+insert = "lib::lib_function($0)"
+snippet = true
+
+[[default.own_module.completion.items.edits]]
+at = "⟦⟧module w:impl;"
+text = '''
+module;
+#include "lib.h"
+'''
+
+[default.sibling_partition.completion]
 items = [
     {
         label = "part::part_function",
@@ -115,7 +141,7 @@ items = [
     },
 ]
 
-[answers.nearest.completion]
+[default.nearest.completion]
 items = [
     {
         label = "shared::shared_function",
@@ -127,3 +153,159 @@ items = [
         ],
     },
 ]
+
+[configured.importer.completion]
+items = [
+    {
+        label = "lib::lib_function",
+        kind = "Function",
+        insert = "lib::lib_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧import wrap;", text = '#include "lib.h"' },
+        ],
+    },
+]
+
+[configured.without_imports.completion]
+items = [
+    {
+        label = "lib::lib_function",
+        kind = "Function",
+        insert = "lib::lib_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧void use() {", text = '#include "lib.h"' },
+        ],
+    },
+]
+
+[configured.header_without_imports.completion]
+items = [
+    {
+        label = "api::api_call",
+        kind = "Function",
+        insert = "api::api_call($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧void use() {", text = '#include "api.h"' },
+        ],
+    },
+]
+
+[configured.defined_in_module.completion]
+items = [
+    {
+        label = "c_function",
+        kind = "Function",
+        insert = "c_function($0)",
+        snippet = true,
+        edits = [
+            { at = "⟦⟧void use() {", text = '#include "capi.h"' },
+        ],
+    },
+]
+
+[[configured.module_unit.completion.items]]
+label = "lib::lib_function"
+kind = "Function"
+insert = "lib::lib_function($0)"
+snippet = true
+
+[[configured.module_unit.completion.items.edits]]
+at = "⟦⟧export module user;"
+text = '''
+module;
+#include "lib.h"
+'''
+
+[[configured.header_export.completion.items]]
+label = "api::api_call"
+kind = "Function"
+insert = "api::api_call($0)"
+snippet = true
+
+[[configured.header_export.completion.items.edits]]
+at = "⟦⟧export module user;"
+text = '''
+module;
+#include "api.h"
+'''
+
+[[configured.global_scope.completion.items]]
+label = "lib::global_function"
+kind = "Function"
+insert = "lib::global_function($0)"
+snippet = true
+
+[[configured.global_scope.completion.items.edits]]
+at = "⟦⟧export module user;"
+text = '''
+module;
+#include "lib.h"
+'''
+
+[[configured.partition.completion.items]]
+label = "part::part_function"
+kind = "Function"
+insert = "part::part_function($0)"
+snippet = true
+
+[[configured.partition.completion.items.edits]]
+at = "⟦⟧export module user;"
+text = '''
+module;
+#include "part.h"
+'''
+
+[[configured.tie.completion.items]]
+label = "shared::shared_function"
+kind = "Function"
+insert = "shared::shared_function($0)"
+snippet = true
+
+[[configured.tie.completion.items.edits]]
+at = "⟦⟧export module user;"
+text = '''
+module;
+#include "shared.h"
+'''
+
+[[configured.own_module.completion.items]]
+label = "lib::lib_function"
+kind = "Function"
+insert = "lib::lib_function($0)"
+snippet = true
+
+[[configured.own_module.completion.items.edits]]
+at = "⟦⟧module w:impl;"
+text = '''
+module;
+#include "lib.h"
+'''
+
+[[configured.sibling_partition.completion.items]]
+label = "part::part_function"
+kind = "Function"
+insert = "part::part_function($0)"
+snippet = true
+
+[[configured.sibling_partition.completion.items.edits]]
+at = "⟦⟧module wrap:other;"
+text = '''
+module;
+#include "part.h"
+'''
+
+[[configured.nearest.completion.items]]
+label = "shared::shared_function"
+kind = "Function"
+insert = "shared::shared_function($0)"
+snippet = true
+
+[[configured.nearest.completion.items.edits]]
+at = "⟦⟧export module zone_main;"
+text = '''
+module;
+#include "shared.h"
+'''

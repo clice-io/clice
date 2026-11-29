@@ -173,7 +173,7 @@ void Builder::add_exports(const clang::Decl& decl) {
         const auto* scope = UD->getDeclContext()->getRedeclContext();
         for(const auto* shadow: UD->shadows()) {
             const auto* target = shadow->getTargetDecl();
-            if(target->getDeclContext()->getRedeclContext()->InEnclosingNamespaceSetOf(scope)) {
+            if(scope->InEnclosingNamespaceSetOf(target->getDeclContext()->getRedeclContext())) {
                 relate(focus, target, {.kind = RelationKind::Export});
             }
         }

@@ -272,16 +272,10 @@ void Reply::add_other_namespaces(bool nested) {
     }
 
     auto import_at = action::import_insertion(completing.text, sema.getLangOpts());
-    auto* module = sema.getCurrentModule();
-    bool named_module = module && module->isNamedModule();
     auto& language = sema.getLangOpts();
-    Importer importer{
-        .uses_modules = uses_modules(ast, named_module),
-        .module = named_module ? module->getTopLevelModuleName().str() : "",
-    };
-    // A file compiled without named modules imports nothing, nor does a
-    // global module fragment.
-    bool may_import = language.CPlusPlusModules && (named_module || imports);
+    auto importer = importer_of(completing.unit);
+    // A global module fragment imports nothing.
+    bool may_import = importer && (!importer->module.empty() || imports);
     for(const auto& candidate: completing.names.candidates) {
         // C names no namespace, an enumerator without its
         // enumeration, and a struct, union or enumeration only after
@@ -351,9 +345,9 @@ void Reply::add_other_namespaces(bool nested) {
         }
         // The compile adds an item's `import` itself, while its
         // `#include` waits for the server (finish_completion).
-        auto import = may_import ? import_line(candidate.reach, importer) : std::nullopt;
-        if((import ? !options.insert_imports : !options.insert_includes) ||
-           (!import && !candidate.reach.in_header)) {
+        auto import = may_import && options.insert_imports ? import_line(candidate.reach, *importer)
+                                                           : std::nullopt;
+        if(!import && (candidate.reach.module_only || !options.insert_includes)) {
             continue;
         }
         // The written qualifier names its scope already.

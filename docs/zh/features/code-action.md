@@ -608,7 +608,7 @@ tests/code_actions/macro/02_nested_expansion
 
 <!-- END GENERATED ITEMS -->
 
-## 缺失的头文件包含
+## 缺失的头文件包含与导入
 
 当前文件访问不到的名称会给出引入它的方式：标准库或项目中声明它的头文件，或导出它的模块的导入声明。
 

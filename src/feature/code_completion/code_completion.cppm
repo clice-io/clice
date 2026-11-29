@@ -120,12 +120,13 @@ struct CodeCompletionOptions {
                   "With `all_scopes`, also offer names exported by modules "
                   "the file does not import yet, adding the `import`. A file "
                   "that imports modules or is a module unit takes a header's "
-                  "name a module exports — re-declared by an exported "
-                  "using-declaration, or declared by a header its interface "
-                  "includes — with the `import` of the module nearest it "
-                  "rather than the header, and, where the project builds the "
-                  "`std` module, the standard library's names with "
-                  "`import std;`.")
+                  "name a module exports — by an exported using-declaration "
+                  "in the name's own namespace, or as an exported "
+                  "declaration of a header its interface includes — with the "
+                  "`import` of the module nearest it rather than the header, "
+                  "and, where the project builds the `std` module, the "
+                  "standard library's names with `import std;`. Without it, "
+                  "those names take their header's `#include`.")
     bool insert_imports = true;
 
     KANNOTATE(&limit,

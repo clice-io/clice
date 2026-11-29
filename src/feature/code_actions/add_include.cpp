@@ -221,16 +221,6 @@ std::uint32_t code_begin(llvm::StringRef content, const LexicalInfo& lexical) {
     return static_cast<std::uint32_t>(content.size());
 }
 
-/// Whether the focus file is a unit of a named module: a line starting with
-/// `module` declares one only in a module unit, and a header compiled in its
-/// includer's context is none, whatever the includer is.
-bool is_module_unit(CompilationUnit& unit) {
-    return unit.is_named_module() &&
-           ranges::any_of(unit.focus_file().lexical().modules, [](const auto& module) {
-               return module.kind == LexicalInfo::ModuleDeclaration::Kind::Declaration;
-           });
-}
-
 }  // namespace
 
 /// After the last `#include` of the file's leading directives — those
@@ -369,18 +359,12 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
         return;
     }
     auto& dialect = unit.lang_options();
-    IncludeRequest reaching{
+    UnresolvedNameRequest reaching{
         .name = name->name,
         .insertion = include_insertion(unit),
+        .importer = importer_of(unit),
         .import_offset = import_insertion(focus.content(), dialect),
     };
-    if(dialect.CPlusPlusModules) {
-        bool named = is_module_unit(unit);
-        reaching.importer = Importer{
-            .uses_modules = uses_modules(unit.context(), named),
-            .module = named ? unit.module_name().str() : "",
-        };
-    }
     auto request = [&](llvm::StringRef scope, std::optional<std::string> standard_header) {
         auto request = reaching;
         request.scope = scope.str();
@@ -407,10 +391,15 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
             continue;
         }
         if(header) {
+            auto standard = request(scope, header->name().str());
+            // `std` exports nothing of the global namespace, where an
+            // unqualified C name (`printf`) is looked up.
+            if(name->scope.empty()) {
+                standard.importer.reset();
+            }
             out.push_back(CodeAction{
-                .title = std::format("Add #include {}", header->name()),
                 .kind = protocol::CodeActionKind::QuickFix,
-                .index = request(scope, header->name().str()),
+                .index = std::move(standard),
             });
         }
         // A standard library name spelled with its namespace: the index
@@ -421,7 +410,6 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
         break;
     }
     out.push_back(CodeAction{
-        .title = std::format("Add #include for '{}{}'", name->scope, name->name),
         .kind = protocol::CodeActionKind::QuickFix,
         .index = request(name->scope, std::nullopt),
     });

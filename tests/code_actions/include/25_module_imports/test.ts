@@ -1,5 +1,8 @@
 import { answers } from "@clice/tools/testing";
 
+// The project builds the standard library's module, as libc++'s std.cppm
+// does: its headers' names, exported.
+
 answers(
     {
         paths: {

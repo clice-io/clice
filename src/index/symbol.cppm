@@ -315,7 +315,8 @@ struct Symbol {
     Bitmap instantiation_files;
 
     /// The module interface units exporting the symbol without declaring it
-    /// (RelationKind::Export).
+    /// (RelationKind::Export): the project index's alone, from the shards'
+    /// mentions.
     Bitmap export_files;
 
     /// Whether no file holds an entry of the symbol any more.

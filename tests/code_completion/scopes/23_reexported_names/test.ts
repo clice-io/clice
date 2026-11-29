@@ -6,10 +6,10 @@ async function items(a: AnswersContext): Promise<void> {
     }
 }
 
+const paths = { server: "what the file does not import yet comes from the server's index" };
+answers("default", { paths, indexing: true }, items);
 answers(
-    {
-        paths: { server: "what the file does not import yet comes from the server's index" },
-        indexing: true,
-    },
+    "configured",
+    { paths, indexing: true, config: { code_completion: { insert_imports: false } } },
     items,
 );

@@ -608,7 +608,7 @@ tests/code_actions/macro/02_nested_expansion
 
 <!-- END GENERATED ITEMS -->
 
-## Missing Includes
+## Missing Includes and Imports
 
 A name the file does not reach offers what brings it: the header declaring it, from the standard library or from the project, or the import of the module exporting it.
 

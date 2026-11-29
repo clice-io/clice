@@ -91,11 +91,11 @@ struct IncludeInsertion {
     }
 };
 
-/// The actions reaching `name` under `scope` ("std::" style, empty for an
+/// The actions bringing `name` under `scope` ("std::" style, empty for an
 /// unqualified name), which the focus file does not see: the import of each
 /// module reaching it (ModuleReach), at `import_offset`, where the file takes
 /// one; else the include of each header declaring it, at `insertion`.
-struct IncludeRequest {
+struct UnresolvedNameRequest {
     std::string scope;
     std::string name;
 
@@ -105,14 +105,15 @@ struct IncludeRequest {
 
     IncludeInsertion insertion;
 
-    /// The focus file, none where its dialect has no named modules.
+    /// The focus file as an importer (importer_of).
     std::optional<Importer> importer;
 
     std::uint32_t import_offset = 0;
 };
 
-/// What only the project index can decide: resolve_actions resolves it.
-using IndexRequest = std::variant<DefineRequest, DefineInHostRequest, IncludeRequest>;
+/// What the project decides, by its index and its modules: resolve_actions
+/// resolves it.
+using IndexRequest = std::variant<DefineRequest, DefineInHostRequest, UnresolvedNameRequest>;
 
 struct CodeAction {
     std::string title;
@@ -123,7 +124,7 @@ struct CodeAction {
 
 /// The code actions available on a selection of the focus file. Every
 /// action is computed to completion against this AST: single-TU actions
-/// carry their edits, the ones needing the index carry their request.
+/// carry their edits, the ones needing the project carry their request.
 auto code_actions(CompilationUnit& unit, LocalSourceRange selection) -> std::vector<CodeAction>;
 
 /// Whether a request's kind filter (LSP CodeActionContext.only) admits
@@ -136,8 +137,8 @@ bool admits(llvm::ArrayRef<protocol::CodeActionKind> only, llvm::StringRef kind)
 bool admits_any(llvm::ArrayRef<protocol::CodeActionKind> only);
 
 /// What the index requests of code actions are resolved against: the
-/// project's index, the focus file, and the host source a header's
-/// definitions go to.
+/// project's index and modules, the focus file, and the host source a
+/// header's definitions go to.
 struct ResolveInputs {
     /// Null resolves as an empty index would: every definition is kept and
     /// no header declares a name.
@@ -197,8 +198,8 @@ struct ResolvedAction {
 /// definition another source defines already is dropped, an action whose
 /// definitions all are goes; definitions for the host go after the
 /// definitions of their container's members there, else at its end; an
-/// IncludeRequest becomes one action per module or header reaching the
-/// name.
+/// UnresolvedNameRequest becomes one action per module or header reaching
+/// the name.
 auto resolve_actions(std::vector<CodeAction> actions,
                      llvm::ArrayRef<protocol::CodeActionKind> only,
                      const ResolveInputs& inputs) -> std::vector<ResolvedAction>;

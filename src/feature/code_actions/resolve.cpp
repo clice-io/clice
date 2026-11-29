@@ -69,11 +69,11 @@ std::optional<index::LineColumn> after_members(const index::IndexQuery& query,
     return after;
 }
 
-/// The actions an IncludeRequest resolves to, each once: for each symbol
+/// The actions an UnresolvedNameRequest resolves to, each once: for each symbol
 /// spelling the name exactly in its scope, the import of the module reaching
 /// it where the file takes one, else the include of each header declaring it
 /// — the focus file, sources and context headers left out.
-void reach_name(const IncludeRequest& request,
+void reach_name(const UnresolvedNameRequest& request,
                 const protocol::CodeActionKind& kind,
                 const ResolveInputs& inputs,
                 std::vector<ResolvedAction>& resolved) {
@@ -127,7 +127,7 @@ void reach_name(const IncludeRequest& request,
             inputs.graph
                 ? module_reach(query, *inputs.graph, inputs.file, located.symbol, located.site.file)
                 : ModuleReach{};
-        if(imported(reach) || !reach.in_header) {
+        if(imported(reach) || reach.module_only) {
             continue;
         }
         for(auto relation: {RelationKind::Declaration, RelationKind::Definition}) {
@@ -245,7 +245,10 @@ auto resolve_actions(std::vector<CodeAction> actions,
                 .host = std::move(insertion),
             });
         } else {
-            reach_name(std::get<IncludeRequest>(*action.index), action.kind, inputs, resolved);
+            reach_name(std::get<UnresolvedNameRequest>(*action.index),
+                       action.kind,
+                       inputs,
+                       resolved);
         }
     }
     return resolved;

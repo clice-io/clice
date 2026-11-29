@@ -1002,6 +1002,9 @@ namespace lib {
 int wrapped(int);
 int kept(int);
 int global(int);
+inline namespace v1 {
+int versioned(int);
+}
 }
 
 #[api.h]
@@ -1015,6 +1018,7 @@ module;
 export module w;
 export namespace lib {
 using lib::wrapped;
+using lib::versioned;
 }
 export using lib::global;
 extern "C++" {
@@ -1036,6 +1040,7 @@ export int own(int);
                });
     };
     ZEXPECT(exported("wrapped"));
+    ZEXPECT(exported("versioned"));
     ZEXPECT(exported("api_call"));
     ZEXPECT(!exported("kept"));
     ZEXPECT(!exported("global"));

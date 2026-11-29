@@ -4,6 +4,7 @@
 
 module clice:feature.imports;
 
+import :compile.compilation;
 import :index.query;
 import :index.symbol;
 import :support.prelude;
@@ -17,9 +18,8 @@ struct ModuleReach {
     /// `name` or `name:partition`; empty when no import does.
     std::string module;
 
-    /// No module unit declares it: a file not using modules includes the
-    /// header declaring it.
-    bool in_header = true;
+    /// Only the import reaches it: a module unit declares it, no header.
+    bool module_only = false;
 };
 
 /// How `file` reaches `symbol`, declared in `declared`, by an import: the
@@ -38,7 +38,7 @@ ModuleReach standard_reach(const DependencyGraph& graph);
 
 /// The file a name is reached from, as its compile sees it.
 struct Importer {
-    /// It is a unit of a named module or imports one (uses_modules).
+    /// It is a unit of a named module or imports one.
     bool uses_modules = false;
 
     /// The module it is a unit of, `name` or `name:partition`; empty
@@ -46,13 +46,19 @@ struct Importer {
     std::string module;
 };
 
-/// Whether the file `context` compiles uses modules: it is a unit of a named
-/// module (`named_module`) or imports one.
-bool uses_modules(clang::ASTContext& context, bool named_module);
+/// Whether the focus file of `unit` is a unit of a named module: a line
+/// starting with `module` declares one only in a module unit, and a header
+/// compiled in its includer's context is none, whatever the includer is.
+bool is_module_unit(CompilationUnit& unit);
 
-/// The `import` line reaching what `reach` names from `importer`: for what a
-/// module unit alone declares, or in a file using modules. None where the
-/// file includes the header instead, or is a unit of that module itself.
+/// The focus file of `unit` as an importer, as far as the compile has
+/// parsed it; none where its dialect has no named modules, or in a header a
+/// module unit's compile includes, which takes no import.
+std::optional<Importer> importer_of(CompilationUnit& unit);
+
+/// The `import` line reaching what `reach` names from `importer`: for what
+/// only the import reaches, or in a file using modules. None where the file
+/// includes the header instead, or is a unit of that module itself.
 std::optional<std::string> import_line(const ModuleReach& reach, const Importer& importer);
 
 }  // namespace clice::feature
