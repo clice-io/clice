@@ -416,9 +416,9 @@ struct ServedProject::CompileAttempt {
 
     /// The command the send compiles under, the include trees the header's
     /// host search needs taken first: a header compiles under the host every
-    /// process finds for it. `first`: the send that may be the
-    /// self-containment check.
-    async::task<std::optional<Result>> command(bool first);
+    /// process finds for it. A send no self-containment result steers is
+    /// the check.
+    async::task<std::optional<Result>> command();
 
     /// The modules the buffer imports, built: an import whose build failed is
     /// left to the parse, which reports it on the import next to the file's
@@ -586,9 +586,8 @@ async::task<Result> ServedProject::CompileAttempt::run() {
             project.forget_self_containment(comparison->key);
         }
     });
-    bool first = true;
     while(true) {
-        if(auto stop = co_await command(first)) {
+        if(auto stop = co_await command()) {
             co_return *stop;
         }
         if(auto stop = co_await modules()) {
@@ -605,7 +604,6 @@ async::task<Result> ServedProject::CompileAttempt::run() {
         if(resend) {
             continue;
         }
-        first = false;
 
         auto& diagnostics = reply.diagnostics;
         assemble(diagnostics);
@@ -633,7 +631,8 @@ async::task<Result> ServedProject::CompileAttempt::run() {
             auto text = project.file_table.intern_version(path_id, source->hash());
             // LIMITATION: a process killed between the two compiles can have
             // saved this steering `false`; the header then compiles in its
-            // host's context until what the check read changes.
+            // host's context until what the check read changes, and stays
+            // there when the comparison that change runs ties.
             project.commit_self_containment(*self_containment, errors == 0, text, inputs);
             if(errors > 0) {
                 LOG_INFO("{} has errors compiled on its own; compiling it in its host's context",
@@ -669,7 +668,7 @@ async::task<Result> ServedProject::CompileAttempt::run() {
     }
 }
 
-async::task<std::optional<Result>> ServedProject::CompileAttempt::command(bool first) {
+async::task<std::optional<Result>> ServedProject::CompileAttempt::command() {
     params = {};
     params.indexing.known_instantiations = known_instantiations;
     params.indexing.function_bodies = project.rules.function_body_rules();
@@ -705,8 +704,7 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::command(bool f
         params.synthesized = resolution.synthesized->files;
     }
     params.hidden = resolution.hidden;
-    self_containment =
-        first && !resolution.self_contained ? resolution.self_containment : std::nullopt;
+    self_containment = resolution.self_contained ? std::nullopt : resolution.self_containment;
     co_return std::nullopt;
 }
 

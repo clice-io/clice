@@ -18,6 +18,21 @@ test("declared later", async (t) => {
     expect((await s.stats()).synthesizedContexts).toBe(1);
 });
 
+// Typed into, a.cpp compiles under the result the check stored.
+test("declared after typing", async (t) => {
+    t.disk.write("b.cpp", "int other_limit = 4;\n");
+    const s = await t.start();
+    await t.show("tied", s.diagnostics("a.cpp"));
+    s.edit("a.cpp", { after: "* 2; }\n", insert: "\n" });
+    await t.show("typed", s.diagnostics("a.cpp"));
+    expect((await s.stats()).synthesizedContexts).toBe(0);
+    s.open("b.cpp", { pull: false });
+    s.edit("b.cpp", { replace: "int other_limit = 4;", with: "int limit = 4;" });
+    s.save("b.cpp");
+    await t.show("declared", s.diagnostics("a.cpp"));
+    expect((await s.stats()).synthesizedContexts).toBe(1);
+});
+
 test("tie keeps context", async (t) => {
     const s = await t.start();
     expect(await s.errors("a.cpp")).toEqual([]);

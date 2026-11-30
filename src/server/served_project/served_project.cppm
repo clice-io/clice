@@ -488,11 +488,12 @@ public:
     void retry_after_save(Session& session);
 
     /// What the document's compile read, one snapshot at a time: its own
-    /// inputs, its header context's chain, its PCH's and those of the modules
-    /// it imports — of a module that failed to build, what the failure
-    /// rests on (Project::module_inputs). Both the staleness check and the
-    /// change handling's readers go through it: what a request finds
-    /// changed and what a disk change reaches are the same files.
+    /// inputs with what its command rests on (SelectedCommand::inputs: the
+    /// self-containment check's reads, its header context's chain), its
+    /// PCH's and those of the modules it imports — of a module that failed
+    /// to build, what the failure rests on (Project::module_inputs). Both the staleness check and
+    /// the change handling's readers go through it: what a request finds changed and what a disk
+    /// change reaches are the same files.
     void each_input(Fid path_id, llvm::function_ref<void(const Inputs&)> visit) const;
 
     /// The compile, or the preamble it consumes, crashed a worker and may
