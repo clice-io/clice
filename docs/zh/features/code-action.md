@@ -672,7 +672,7 @@ tests/code_actions/include/04_conditional_includes
 
 只由模块声明的名称会给出该模块的导入声明；在使用模块的文件中，模块导出的头文件名称同样给出导入声明
 
-若项目构建了 `std` 模块，标准库名称会给出 `import std;`，其他模块再导出的头文件名称则给出该模块的导入声明；不使用模块的文件仍改为包含头文件。
+若项目构建了 `std` 模块，标准库名称会给出 `import std;`，其他模块再导出的头文件名称则给出该模块的导入声明；不使用模块的文件仍改为包含头文件。未限定的 C 名称（`printf`）在任何文件中都包含其头文件：`std` 不导出全局命名空间中的任何名称。
 
 ```case
 tests/code_actions/include/25_module_imports

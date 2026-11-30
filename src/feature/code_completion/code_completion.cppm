@@ -126,7 +126,8 @@ struct CodeCompletionOptions {
                   "`import` of the module nearest it rather than the header, "
                   "and, where the project builds the `std` module, the "
                   "standard library's names with `import std;`. Without it, "
-                  "those names take their header's `#include`.")
+                  "those names take their header's `#include`, with "
+                  "`insert_includes`.")
     bool insert_imports = true;
 
     KANNOTATE(&limit,
