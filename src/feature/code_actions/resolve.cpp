@@ -100,38 +100,48 @@ void reach_name(const UnresolvedNameRequest& request,
             });
         }
     };
+    // The symbols spelling the name exactly in its scope, with the module
+    // reaching each.
+    std::vector<std::pair<index::IndexQuery::Located, index::ModuleReach>> named;
+    if(inputs.query) {
+        index::Locator symbol_query;
+        symbol_query.mode = index::Locator::Mode::Exact;
+        symbol_query.pattern = request.name;
+        for(auto segment: llvm::split(llvm::StringRef(request.scope), "::")) {
+            if(!segment.empty()) {
+                symbol_query.scope.push_back({.name = segment.str()});
+            }
+        }
+        for(auto& located: index::locate(*inputs.query, symbol_query)) {
+            if(located.symbol.name != request.name) {
+                continue;
+            }
+            auto reach = inputs.graph ? index::module_reach(*inputs.query,
+                                                            *inputs.graph,
+                                                            inputs.file,
+                                                            located.symbol,
+                                                            located.site.file)
+                                      : index::ModuleReach{};
+            named.emplace_back(std::move(located), std::move(reach));
+        }
+    }
+    // A name of the standard library takes the header its table names, a
+    // module re-exporting it as any other name, else the project's `std`.
     if(request.standard_header) {
-        if(!imported(inputs.graph ? index::standard_reach(*inputs.graph) : index::ModuleReach{})) {
+        auto reach = inputs.graph ? index::standard_reach(*inputs.graph) : index::ModuleReach{};
+        auto exported =
+            ranges::find_if(named, [](const auto& each) { return !each.second.module.empty(); });
+        if(!imported(exported != named.end() ? exported->second : reach)) {
             include(*request.standard_header);
         }
         return;
     }
-    if(!inputs.query) {
-        return;
-    }
-    auto& query = *inputs.query;
-    index::Locator symbol_query;
-    symbol_query.mode = index::Locator::Mode::Exact;
-    symbol_query.pattern = request.name;
-    for(auto segment: llvm::split(llvm::StringRef(request.scope), "::")) {
-        if(!segment.empty()) {
-            symbol_query.scope.push_back({.name = segment.str()});
-        }
-    }
-    for(const auto& located: index::locate(query, symbol_query)) {
-        if(located.symbol.name != request.name) {
-            continue;
-        }
-        auto reach = inputs.graph ? index::module_reach(query,
-                                                        *inputs.graph,
-                                                        inputs.file,
-                                                        located.symbol,
-                                                        located.site.file)
-                                  : index::ModuleReach{};
+    for(const auto& [located, reach]: named) {
         if(imported(reach) || reach.module_only) {
             continue;
         }
-        for(auto header: index::declaring_headers(query, located.symbol.hash, inputs.file)) {
+        for(auto header:
+            index::declaring_headers(*inputs.query, located.symbol.hash, inputs.file)) {
             if(auto argument = inputs.include_argument(header)) {
                 include(*argument);
             }

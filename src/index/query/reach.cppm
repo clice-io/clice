@@ -28,8 +28,8 @@ struct ModuleReach {
 
 /// The headers an `#include` in `file` may bring `symbol` with: the one of
 /// its canonical declaration, a definition when there is one, first, then
-/// the others declaring it; `file` itself, sources and context headers left
-/// out.
+/// the others declaring or defining it; `file` itself, sources and context
+/// headers left out.
 llvm::SmallVector<Fid, 2> declaring_headers(const IndexQuery& query, SymbolHash symbol, Fid file);
 
 /// How `file` reaches `symbol`, declared in `declared`, by an import: the

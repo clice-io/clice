@@ -110,3 +110,16 @@ compiles = true
 
  using namespace std;
 '''
+
+[[answers.nearer_reexport.code_actions]]
+kind = "quickfix"
+title = "Add import vendor;"
+compiles = true
+
+[answers.nearer_reexport.code_actions.edits]
+"wrapped/nearer.cppm" = '''
+ export module nearer;
++import vendor;
+
+ std::deque<int> numbers;
+'''

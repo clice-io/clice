@@ -109,7 +109,7 @@ struct UnresolvedNameRequest {
     std::string name;
 
     /// The header the standard library declares the name in, for one of its
-    /// names: the index is not asked.
+    /// names: what an include brings, not a header the index finds.
     std::optional<std::string> standard_header;
 
     IncludeInsertion insertion;

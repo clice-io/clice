@@ -22,8 +22,10 @@ llvm::SmallVector<Fid, 2> declaring_headers(const IndexQuery& query, SymbolHash 
     if(auto located = query.resolve(symbol, file)) {
         add(located->site.file, located->site.path);
     }
-    for(const auto& site: query.sites(symbol, file, RelationKind::Declaration)) {
-        add(site.file, site.path);
+    for(auto kind: {RelationKind::Declaration, RelationKind::Definition}) {
+        for(const auto& site: query.sites(symbol, file, kind)) {
+            add(site.file, site.path);
+        }
     }
     return headers;
 }
