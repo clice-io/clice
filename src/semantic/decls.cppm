@@ -49,6 +49,11 @@ bool applied_by_pragma(const clang::ASTContext& context, clang::SourceLocation l
 /// Members of an exported class are not exported entities of their own.
 bool is_exported(const clang::Decl* decl);
 
+/// Whether this declaration itself is an `export` of the named module whose
+/// purview holds it, `extern "C++"` included — not only another declaration
+/// of its entity, which an imported module may export.
+bool declares_export(const clang::Decl* decl);
+
 /// The outermost namespace the decl is declared in, the library it belongs
 /// to (`std`, `fmt`); null for one at the global scope.
 const clang::NamespaceDecl* outermost_namespace(const clang::Decl* decl);

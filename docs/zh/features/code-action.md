@@ -5,7 +5,7 @@
      GENERATED markers by hand — edit the cases' README.md and run
      `pixi run docs-update`. -->
 
-clice 针对选区提供代码操作：依据编译器掌握的信息生成或改写代码的重构、为头文件尚未声明的名称提供的快速修复，以及编译器和 clang-tidy 附在诊断上的修复。每项操作在给出时就已计算完毕，应用时无需再等待第二次请求；编辑内容附带计算时所依据的文档版本，一旦缓冲区已继续修改，编辑器就会拒绝应用。同一批操作也可通过 `clice inspect code-action` 以无头方式运行。
+clice 针对选区提供代码操作：依据编译器掌握的信息生成或改写代码的重构、为文件尚未触及的名称提供的快速修复，以及编译器和 clang-tidy 附在诊断上的修复。每项操作在给出时就已计算完毕，应用时无需再等待第二次请求；编辑内容附带计算时所依据的文档版本，一旦缓冲区已继续修改，编辑器就会拒绝应用。同一批操作也可通过 `clice inspect code-action` 以无头方式运行。
 
 每项操作都锚定在选区覆盖的最内层结构上——方法声明、类名、`switch`、`auto`——从而保持列表简短：点击方法名给出适用于该方法的操作，点击类名给出适用于该类的操作。
 
@@ -15,19 +15,19 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 
 每种重构都有各自的代码操作种类（kind），编辑器可以只请求其中一种：
 
-| 操作                                 | 种类                                             |
-| ------------------------------------ | ------------------------------------------------ |
-| 就地定义方法                         | `refactor.rewrite.define.inline`                 |
-| 在类外定义函数，或定义到宿主源文件中 | `refactor.rewrite.define.outOfLine`              |
-| 定义类中缺失的成员                   | `refactor.rewrite.define.missing`                |
-| 实现纯虚方法                         | `refactor.rewrite.implementPureVirtuals`         |
-| 生成逐成员构造函数                   | `refactor.rewrite.generateMemberwiseConstructor` |
-| 声明隐式的特殊成员                   | `refactor.rewrite.declareSpecialMembers`         |
-| 为 switch 补全缺失的枚举分支         | `refactor.rewrite.populateSwitch`                |
-| 展开推导类型                         | `refactor.rewrite.expandDeducedType`             |
-| 按声明顺序重排定义                   | `refactor.rewrite.reorderDefinitions`            |
-| 展开宏                               | `refactor.inline.macro`                          |
-| 添加头文件包含、应用诊断修复         | `quickfix`                                       |
+| 操作                                   | 种类                                             |
+| -------------------------------------- | ------------------------------------------------ |
+| 就地定义方法                           | `refactor.rewrite.define.inline`                 |
+| 在类外定义函数，或定义到宿主源文件中   | `refactor.rewrite.define.outOfLine`              |
+| 定义类中缺失的成员                     | `refactor.rewrite.define.missing`                |
+| 实现纯虚方法                           | `refactor.rewrite.implementPureVirtuals`         |
+| 生成逐成员构造函数                     | `refactor.rewrite.generateMemberwiseConstructor` |
+| 声明隐式的特殊成员                     | `refactor.rewrite.declareSpecialMembers`         |
+| 为 switch 补全缺失的枚举分支           | `refactor.rewrite.populateSwitch`                |
+| 展开推导类型                           | `refactor.rewrite.expandDeducedType`             |
+| 按声明顺序重排定义                     | `refactor.rewrite.reorderDefinitions`            |
+| 展开宏                                 | `refactor.inline.macro`                          |
+| 添加头文件包含或模块导入、应用诊断修复 | `quickfix`                                       |
 
 VS Code 扩展为每种重构提供了一条命令，命令名为 `clice.` 加上对应种类，在命令面板中的标题取自该操作（“clice: Add Missing Enum Cases to Switch”）。若只给出一个候选操作则立即应用，否则让你选择。可在 `keybindings.json` 中为其绑定快捷键：
 
@@ -608,9 +608,9 @@ tests/code_actions/macro/02_nested_expansion
 
 <!-- END GENERATED ITEMS -->
 
-## 缺失的头文件包含
+## 缺失的头文件包含与导入
 
-若已包含的头文件均未声明某个名称，则会给出标准库或项目中声明该名称的头文件。
+当前文件访问不到的名称会给出引入它的方式：标准库或项目中声明它的头文件，或导出它的模块的导入声明。
 
 <!-- BEGIN GENERATED ITEMS: code_actions/include -->
 
@@ -662,6 +662,20 @@ tests/code_actions/include/03_no_include_yet
 
 ```case
 tests/code_actions/include/04_conditional_includes
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**模块导出名称的导入**
+
+只由模块声明的名称会给出该模块的导入声明；在使用模块的文件中，模块导出的头文件名称同样给出导入声明
+
+若项目构建了 `std` 模块，标准库名称会给出 `import std;`，其他模块再导出的头文件名称则给出该模块的导入声明；不使用模块的文件仍改为包含头文件。未限定的 C 名称（`printf`）在任何文件中都包含其头文件：`std` 不导出全局命名空间中的任何名称。
+
+```case
+tests/code_actions/include/25_module_imports
 ```
 
 <!-- END CAPABILITY -->

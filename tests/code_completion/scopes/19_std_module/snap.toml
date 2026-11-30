@@ -1,4 +1,4 @@
-[answers.module_unit.completion]
+[indexed.module_unit.completion]
 items = [
     {
         label = "std::deque",
@@ -11,7 +11,7 @@ items = [
     },
 ]
 
-[answers.importer.completion]
+[indexed.importer.completion]
 items = [
     {
         label = "std::deque",
@@ -24,7 +24,7 @@ items = [
     },
 ]
 
-[answers.without_imports.completion]
+[indexed.without_imports.completion]
 items = [
     {
         label = "std::deque",
@@ -33,6 +33,18 @@ items = [
         snippet = true,
         edits = [
             { at = "⟦⟧void draw() {", text = "#include <deque>" },
+        ],
+    },
+]
+
+["std module not indexed".module_unit.completion]
+items = [
+    {
+        label = "std::deque",
+        kind = "Class",
+        insert = "std::deque",
+        edits = [
+            { at = "⟦⟧ @-2", text = "import std;" },
         ],
     },
 ]

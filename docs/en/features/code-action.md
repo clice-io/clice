@@ -5,7 +5,7 @@
      GENERATED markers by hand — edit the cases' README.md and run
      `pixi run docs-update`. -->
 
-clice offers code actions on a selection: refactorings that generate or reshape code from what the compiler knows about it, quick fixes for names no header declares, and the fixes the compiler and clang-tidy attach to their diagnostics. Every action is computed to completion when it is offered, so applying one never waits on a second request; edits carry the document version they were computed for, and an editor refuses them once the buffer moved on. The same actions run headless through `clice inspect code-action`.
+clice offers code actions on a selection: refactorings that generate or reshape code from what the compiler knows about it, quick fixes for names the file does not reach, and the fixes the compiler and clang-tidy attach to their diagnostics. Every action is computed to completion when it is offered, so applying one never waits on a second request; edits carry the document version they were computed for, and an editor refuses them once the buffer moved on. The same actions run headless through `clice inspect code-action`.
 
 An action anchors on the innermost construct the selection covers — a method declaration, a class name, a `switch`, an `auto` — so the list stays short: a click on a method name offers what applies to that method, a click on the class name what applies to the class.
 
@@ -15,19 +15,19 @@ In VS Code, the actions at the cursor are behind the lightbulb and `Ctrl+.`, and
 
 Each refactoring has its own code action kind, so an editor can ask for one alone:
 
-| Action                                               | Kind                                             |
-| ---------------------------------------------------- | ------------------------------------------------ |
-| Define a method inline                               | `refactor.rewrite.define.inline`                 |
-| Define a function out of line, or in the host source | `refactor.rewrite.define.outOfLine`              |
-| Define the missing members of a class                | `refactor.rewrite.define.missing`                |
-| Implement pure virtual methods                       | `refactor.rewrite.implementPureVirtuals`         |
-| Generate a memberwise constructor                    | `refactor.rewrite.generateMemberwiseConstructor` |
-| Declare the implicit special members                 | `refactor.rewrite.declareSpecialMembers`         |
-| Add the missing enum cases to a switch               | `refactor.rewrite.populateSwitch`                |
-| Expand a deduced type                                | `refactor.rewrite.expandDeducedType`             |
-| Reorder definitions by declaration order             | `refactor.rewrite.reorderDefinitions`            |
-| Expand a macro                                       | `refactor.inline.macro`                          |
-| Add an include, apply a diagnostic's fix             | `quickfix`                                       |
+| Action                                                | Kind                                             |
+| ----------------------------------------------------- | ------------------------------------------------ |
+| Define a method inline                                | `refactor.rewrite.define.inline`                 |
+| Define a function out of line, or in the host source  | `refactor.rewrite.define.outOfLine`              |
+| Define the missing members of a class                 | `refactor.rewrite.define.missing`                |
+| Implement pure virtual methods                        | `refactor.rewrite.implementPureVirtuals`         |
+| Generate a memberwise constructor                     | `refactor.rewrite.generateMemberwiseConstructor` |
+| Declare the implicit special members                  | `refactor.rewrite.declareSpecialMembers`         |
+| Add the missing enum cases to a switch                | `refactor.rewrite.populateSwitch`                |
+| Expand a deduced type                                 | `refactor.rewrite.expandDeducedType`             |
+| Reorder definitions by declaration order              | `refactor.rewrite.reorderDefinitions`            |
+| Expand a macro                                        | `refactor.inline.macro`                          |
+| Add an include or an import, apply a diagnostic's fix | `quickfix`                                       |
 
 The VS Code extension has a command for each refactoring, named `clice.` followed by its kind and titled after the action in the Command Palette ("clice: Add Missing Enum Cases to Switch"). It applies the action at once when it is the only one offered, and lets you pick otherwise. Bind a key to it in `keybindings.json`:
 
@@ -608,9 +608,9 @@ tests/code_actions/macro/02_nested_expansion
 
 <!-- END GENERATED ITEMS -->
 
-## Missing Includes
+## Missing Includes and Imports
 
-A name no included header declares offers the header that does, from the standard library or from the project.
+A name the file does not reach offers what brings it: the header declaring it, from the standard library or from the project, or the import of the module exporting it.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/include -->
 
@@ -662,6 +662,23 @@ An include nested in a feature condition is not where a directive that must alwa
 
 ```case
 tests/code_actions/include/04_conditional_includes
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Imports for module names**
+
+A name only a module declares offers the module's import, and a file using modules imports a header's name that a module exports
+
+The standard library's names come with `import std;` where the project builds the `std` module, and
+a header's name another module re-exports with that module's import; a file using no modules
+includes the header instead. An unqualified C name (`printf`) takes its header everywhere: `std`
+exports nothing of the global namespace.
+
+```case
+tests/code_actions/include/25_module_imports
 ```
 
 <!-- END CAPABILITY -->

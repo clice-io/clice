@@ -347,7 +347,10 @@ std::vector<std::byte> encode_record(const Symbol& symbol) {
     write_varint(bytes, static_cast<std::uint16_t>(symbol.flags));
     bytes.push_back(symbol.kind.value());
     bytes.push_back(static_cast<std::uint8_t>(symbol.token_class.kind));
-    for(auto* ids: {&symbol.reference_files, &symbol.declaration_files, &symbol.definition_files}) {
+    for(auto* ids: {&symbol.reference_files,
+                    &symbol.declaration_files,
+                    &symbol.definition_files,
+                    &symbol.export_files}) {
         auto set = file_set(*ids);
         write_varint(bytes, set.size());
         bytes.insert(bytes.end(), set.begin(), set.end());
@@ -407,7 +410,8 @@ std::optional<Symbol> decode_symbol(llvm::StringRef data) {
     auto references = sized_set();
     auto declarations = references ? sized_set() : std::nullopt;
     auto definitions = declarations ? sized_set() : std::nullopt;
-    auto instantiations = definitions ? read_file_set(bytes.drop_front(at)) : std::nullopt;
+    auto exports = definitions ? sized_set() : std::nullopt;
+    auto instantiations = exports ? read_file_set(bytes.drop_front(at)) : std::nullopt;
     if(!instantiations || !definitions->isSubset(*declarations)) {
         return std::nullopt;
     }
@@ -424,6 +428,7 @@ std::optional<Symbol> decode_symbol(llvm::StringRef data) {
         .declaration_files = std::move(*declarations),
         .definition_files = std::move(*definitions),
         .instantiation_files = std::move(*instantiations),
+        .export_files = std::move(*exports),
     };
 }
 
@@ -453,6 +458,7 @@ void measure_symbol(llvm::StringRef data, FieldBytes& bytes) {
     sized("reference files", symbol->reference_files);
     sized("declaration files", symbol->declaration_files);
     sized("definition files", symbol->definition_files);
+    sized("export files", symbol->export_files);
     bytes.add("instantiation files", file_set(symbol->instantiation_files).size());
 }
 

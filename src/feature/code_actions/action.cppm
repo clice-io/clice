@@ -2,11 +2,12 @@
 /// table anchors it, and the floor every action stands on. An action is a
 /// function from a selection to CodeAction values, computed to completion
 /// against one AST; the table in table.cpp decides which actions a
-/// selection is offered. Nothing here knows the index or the protocol.
+/// selection is offered. Nothing here asks the index or knows the protocol.
 
 module clice:feature.code_actions.action;
 
 import :feature.code_actions;
+import :index.query.reach;
 import :semantic.selection;
 import :support.prelude;
 import :support.text;
@@ -64,6 +65,16 @@ IncludeInsertion include_insertion(CompilationUnit& unit);
 /// ahead of every other declaration, else after the module declaration;
 /// in a file with neither, after its leading directives.
 std::uint32_t import_insertion(llvm::StringRef content, const clang::LangOptions& options);
+
+/// The focus file of `unit` as an importer, as far as the compile has
+/// parsed it; none where its dialect has no named modules, or in a header a
+/// module unit's compile includes, which takes no import.
+std::optional<Importer> importer_of(CompilationUnit& unit);
+
+/// The `import` line reaching what `reach` names from `importer`: for what
+/// only the import reaches, or in a file using modules. None where the file
+/// includes the header instead, or is a unit of that module itself.
+std::optional<std::string> import_line(const index::ModuleReach& reach, const Importer& importer);
 
 /// The focus-file text a range spells when neither end is in a macro.
 /// Code actions edit only such text: a macro argument may be expanded
