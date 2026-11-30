@@ -1048,6 +1048,36 @@ export int own(int);
     ZEXPECT(has(symbol_named("api_call").second, index::SymbolFlags::Exported));
 }
 
+ZEST_CASE(ImportedExportNotReexported) {
+    kind = CompilationKind::Whole;
+    add_files("b.cppm", R"(
+#[h.h]
+int f();
+
+#[a.cppm]
+export module a;
+export extern "C++" {
+#include "h.h"
+}
+
+#[b.cppm]
+module;
+#include "h.h"
+export module b;
+import a;
+export int g();
+)");
+    ZASSERT(compile_with_modules());
+    decode_index(index::build_tu_index(*unit));
+
+    // `a` exports the header's declaration; `b` only includes the header.
+    auto& relations = tu_index.focus_file_index.relations;
+    auto it = relations.find(symbol_named("f").first);
+    ZEXPECT((it == relations.end() || ranges::none_of(it->second, [](const index::Relation& r) {
+                 return r.kind == RelationKind::Export;
+             })));
+}
+
 ZEST_CASE(ImportedDeclarationsSkipped) {
     kind = CompilationKind::Whole;
     add_files("main.cpp", R"(

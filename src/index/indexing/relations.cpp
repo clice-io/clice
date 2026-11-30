@@ -163,7 +163,7 @@ void Builder::add_instantiation(const clang::ExplicitInstantiationDecl& directiv
 }
 
 void Builder::add_exports(const clang::Decl& decl) {
-    if(!unit.defines_module() || !decls::is_exported(&decl)) {
+    if(!unit.defines_module() || !decls::is_exported(&decl) || !decls::declares_export(&decl)) {
         return;
     }
     auto focus = unit.focus_file().file();

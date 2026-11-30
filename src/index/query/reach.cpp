@@ -4,6 +4,7 @@ import :command.file_kind;
 import :index.project_index;
 import :index.query;
 import :index.query.reach;
+import :index.shard;
 import :index.symbol;
 import :semantic.symbol;
 import :syntax.dependency_graph;
@@ -41,8 +42,13 @@ ModuleReach module_reach(const IndexQuery& query,
         reach.module = declaring.str();
     } else {
         llvm::SmallVector<Fid, 2> exporting;
-        query.project().for_each_file(symbol.hash, SymbolFiles::Exporting, [&](Fid unit) {
-            if(!graph.module_of(unit).empty()) {
+        auto& project = query.project();
+        project.for_each_file(symbol.hash, SymbolFiles::Exporting, [&](Fid unit) {
+            // The files keep a variant no command compiles any more until
+            // its shard is compacted: the live entries say what it exports.
+            auto* shard = project.shard(unit);
+            if(!graph.module_of(unit).empty() && shard &&
+               shard->has_relation(symbol.hash, RelationKind::Export)) {
                 exporting.push_back(unit);
             }
         });

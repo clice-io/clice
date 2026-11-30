@@ -259,6 +259,16 @@ const clang::NamespaceDecl* outermost_namespace(const clang::Decl* decl) {
     return outermost;
 }
 
+bool declares_export(const clang::Decl* decl) {
+    // Clang marks what a named module exports visible to importers — a
+    // namespace too once it holds an exported declaration. What its purview
+    // declares in `extern "C++"` belongs to the global module, which
+    // `{fmt}`'s module exports its headers' declarations from.
+    auto* module = decl->getOwningModule();
+    return module && (module->isNamedModule() || module->isImplicitGlobalModule()) &&
+           decl->getModuleOwnershipKind() == clang::Decl::ModuleOwnershipKind::VisibleWhenImported;
+}
+
 bool is_exported(const clang::Decl* decl) {
     // A concept's or alias template's parameters sit in the enclosing
     // context, the `export` block included.
@@ -266,16 +276,7 @@ bool is_exported(const clang::Decl* decl) {
        !decl->getDeclContext()->getRedeclContext()->isFileContext()) {
         return false;
     }
-    // Clang marks what a named module exports visible to importers — a
-    // namespace too once it holds an exported declaration. What its purview
-    // declares in `extern "C++"` belongs to the global module, which
-    // `{fmt}`'s module exports its headers' declarations from.
-    return ranges::any_of(decl->redecls(), [](const clang::Decl* redecl) {
-        auto* module = redecl->getOwningModule();
-        return module && (module->isNamedModule() || module->isImplicitGlobalModule()) &&
-               redecl->getModuleOwnershipKind() ==
-                   clang::Decl::ModuleOwnershipKind::VisibleWhenImported;
-    });
+    return ranges::any_of(decl->redecls(), declares_export);
 }
 
 namespace {
