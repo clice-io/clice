@@ -117,7 +117,8 @@ constexpr inline std::uint32_t self_containment_rule = 2;
 
 /// What a self-containment check found of a header under the command it
 /// borrows: whether it compiles alone, or with fewer errors in its
-/// includer's context, which it then compiles in.
+/// includer's context — as many, when it compiled there already —, which it
+/// then compiles in.
 struct SelfContainment {
     bool self_contained = false;
 
@@ -331,6 +332,14 @@ struct SelectedCommand {
     /// What the check found; nullopt while no result stands: a compile
     /// under the arguments, without the includer's context, is the check.
     std::optional<bool> self_contained;
+
+    /// The files the selection rests on beyond what a compile under it
+    /// reads, at the versions read: those the self-containment check's
+    /// compiles read, when it takes the check's result; once resolved
+    /// (Project::resolve_command), the chain the host enters the header by,
+    /// whose text a synthesized context embeds and clang never reads from
+    /// disk.
+    Inputs inputs;
 };
 
 /// A command as a compile runs it (Project::render).
@@ -355,12 +364,6 @@ struct Resolution : SelectedCommand, Rendered {
     /// which exists only in memory: every compile under them must be
     /// served its files. Null when nothing was synthesized.
     std::shared_ptr<const SynthesizedContext> synthesized;
-
-    /// The files the header's context rests on, at the versions read: the
-    /// chain the host enters it by, whose text a synthesized context
-    /// embeds. Inputs of every compile under the arguments that clang never
-    /// reads from disk.
-    Inputs inputs;
 
     /// The host whose includer context the header needed but whose include
     /// chain the synthesis could not follow: the header compiles under its

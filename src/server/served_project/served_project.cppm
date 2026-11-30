@@ -180,6 +180,10 @@ struct DocumentCompile {
     /// host — recompiles it.
     CommandID command = invalid_command;
 
+    /// The compile ran in its host's context, synthesized: a
+    /// self-containment comparison that ties keeps the document there.
+    bool in_context = false;
+
     /// The key of the PCH the parse loaded.
     const std::optional<std::string>& loaded_pch() const {
         return pch_failed ? base_pch_key : pch_key;
