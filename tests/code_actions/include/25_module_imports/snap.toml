@@ -1,0 +1,125 @@
+[[answers.module_name.code_actions]]
+kind = "quickfix"
+title = "Add import m;"
+compiles = true
+
+[answers.module_name.code_actions.edits]
+"declared_in_module.cppm" = '''
+ export module declared_in_module;
++import m;
+
+ int use() {
+'''
+
+[[answers.importer.code_actions]]
+kind = "quickfix"
+title = "Add import w;"
+compiles = true
+
+[answers.importer.code_actions.edits]
+"importer.cpp" = '''
+ import m;
++import w;
+
+ int use() {
+'''
+
+[[answers.plain_module.code_actions]]
+kind = "quickfix"
+title = "Add import m;"
+compiles = true
+
+[answers.plain_module.code_actions.edits]
+"plain_module.cpp" = '''
++import m;
+ int use() {
+     return mod::mod_function(1);
+'''
+
+[[answers.plain_reexported.code_actions]]
+kind = "quickfix"
+title = 'Add #include "lib.h"'
+compiles = true
+
+[answers.plain_reexported.code_actions.edits]
+"plain_reexported.cpp" = '''
++#include "lib.h"
+ int use() {
+     return lib::lib_function(2);
+'''
+
+[[answers.plain_standard.code_actions]]
+kind = "quickfix"
+title = "Add #include <deque>"
+compiles = true
+
+[answers.plain_standard.code_actions.edits]
+"plain_standard.cpp" = '''
++#include <deque>
+ std::deque<int> numbers;
+'''
+
+[[answers.reexported.code_actions]]
+kind = "quickfix"
+title = "Add import w;"
+compiles = true
+
+[answers.reexported.code_actions.edits]
+"reexported.cppm" = '''
+ export module reexported;
++import w;
+
+ int use() {
+'''
+
+[[answers.standard.code_actions]]
+kind = "quickfix"
+title = "Add import std;"
+compiles = true
+
+[answers.standard.code_actions.edits]
+"standard.cppm" = '''
+ export module standard;
++import std;
+
+ std::deque<int> numbers;
+'''
+
+[[answers.unqualified_standard.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdio>"
+compiles = true
+
+[answers.unqualified_standard.code_actions.edits]
+"unqualified_standard.cppm" = '''
++module;
++#include <cstdio>
+ export module unqualified_standard;
+'''
+
+[[answers.unqualified_deque.code_actions]]
+kind = "quickfix"
+title = "Add import std;"
+compiles = true
+
+[answers.unqualified_deque.code_actions.edits]
+"using_std.cppm" = '''
+ #include <cstdio>
+ export module using_std;
++import std;
+
+ using namespace std;
+'''
+
+[[answers.nearer_reexport.code_actions]]
+kind = "quickfix"
+title = "Add import vendor;"
+compiles = true
+
+[answers.nearer_reexport.code_actions.edits]
+"wrapped/nearer.cppm" = '''
+ export module nearer;
++import vendor;
+
+ std::deque<int> numbers;
+'''

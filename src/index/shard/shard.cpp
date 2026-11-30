@@ -260,9 +260,7 @@ CheckResult relations_ok(const Root& root) {
         LocalSourceRange range;
         switch(at->code) {
             case range_none: {
-                // Pair relations carry no range of their own; every other
-                // kind is written with a real range.
-                if(!table.kind_of(entry).between_symbols()) {
+                if(table.kind_of(entry).ranged()) {
                     return std::unexpected("no range on a relation that carries one");
                 }
                 break;
@@ -749,6 +747,7 @@ std::optional<Mention> mention_of(const Root& root,
         .local = local,
         .declares = begin != end && relations.kind_of(begin).declares(),
         .defines = relations.defines(id),
+        .exports = begin != end && relations.kind_of(end - 1).is_one_of(RelationKind::Export),
     };
 }
 

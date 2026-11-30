@@ -4,15 +4,18 @@ import :command.search_config;
 import :compile.compilation;
 import :feature.code_completion.cursor;
 import :feature.documentation;
+import :index.query.reach;
 import :index.query;
 import :support.json;
 import :support.prelude;
 import :syntax.dependency_graph;
 import :syntax.position;
+import :syntax.include_pragmas;
 import :syntax.include_resolver;
 import :syntax.scan;
 import :syntax.source_text;
 import :vfs.dir_cache;
+import :vfs.file_table;
 import :vfs.ids;
 import :vfs.path;
 
@@ -117,10 +120,17 @@ struct CodeCompletionOptions {
     KANNOTATE(&insert_imports,
               description =
                   "With `all_scopes`, also offer names exported by modules "
-                  "the file does not import yet, adding the `import`. Where "
-                  "the project builds the `std` module, a file that imports "
-                  "modules or is a module unit takes the standard library's "
-                  "names with `import std;` rather than their headers.")
+                  "the file does not import yet, adding the `import`. A file "
+                  "that imports modules or is a module unit takes a header's "
+                  "name a module exports — by an exported using-declaration "
+                  "in the name's own namespace, or as an exported "
+                  "declaration of a header its interface includes — with the "
+                  "`import` of the module nearest it rather than the header, "
+                  "but in that module's own units, and, where the project "
+                  "builds the `std` module, the "
+                  "standard library's names with `import std;`. Without it, "
+                  "those names take their header's `#include`, with "
+                  "`insert_includes`.")
     bool insert_imports = true;
 
     KANNOTATE(&limit,
@@ -166,13 +176,10 @@ struct ScopeCandidate {
     bool is_template = false;
     bool deprecated = false;
 
-    /// The module exporting it, `name` or `name:partition`, when a module
-    /// unit declares it.
-    std::string module;
-
-    /// A standard library name the project's `std` module exports: a file
-    /// using modules imports it rather than including its header.
-    bool std_module = false;
+    /// The module an import of which reaches it: the one declaring it, one
+    /// exporting what a header declares, the project's `std` for a name of
+    /// the standard library.
+    index::ModuleReach reach;
 
     /// The symbol, by which the server picks the header declaring it.
     std::uint64_t symbol = 0;
@@ -241,6 +248,43 @@ struct IncludeDelimiters {
 std::optional<std::string> include_argument(IncludeNames& names,
                                             const IncludeDelimiters& delimiters,
                                             CanonicalRef header);
+
+/// The arguments of the `#include`s bringing headers into `file`, IWYU
+/// pragmas followed: the header a private one's pragma names to include
+/// instead, or a header including it that exports it, brought the same way
+/// in turn; the header's own (include_argument) else. Each header's pragmas
+/// are read from the disk once.
+class IncludeArguments {
+public:
+    IncludeArguments(const FileTable& files,
+                     const DependencyGraph& graph,
+                     Fid file,
+                     const SearchConfig& search,
+                     vfs::Scope& scope,
+                     const IncludeDelimiters& delimiters);
+
+    /// None where no include brings it: in the file itself, a context
+    /// header, a private header nothing exports.
+    std::optional<std::string> of(Fid header);
+
+private:
+    std::optional<std::string> follow(Fid header, llvm::SmallVectorImpl<Fid>& visited);
+
+    const IncludePragmas& pragmas_of(Fid header);
+
+private:
+    const FileTable& files;
+
+    const DependencyGraph& graph;
+
+    Fid file;
+
+    IncludeNames names;
+
+    const IncludeDelimiters& delimiters;
+
+    llvm::DenseMap<Fid, IncludePragmas> pragmas;
+};
 
 /// A completion's reply finished (Completion): an item naming what the
 /// file does not include yet takes the `#include` of the header declaring

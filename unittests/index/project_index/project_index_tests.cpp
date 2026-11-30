@@ -782,6 +782,72 @@ ZEST_CASE(SymbolMovesBetweenFiles) {
     }
 }
 
+ZEST_CASE(ExportFilesFromShards) {
+    // The module re-exporting a header's function says so in its own shard:
+    // a reindex without the using-declaration takes the file out again.
+    auto wrapper = [](bool exports) {
+        Tester tester;
+        tester.add_file("lib.h", "namespace lib {\nint wrapped(int);\n}\n");
+        tester.add_focus(
+            "w.cppm",
+            std::format("module;\n#include \"lib.h\"\nexport module w;\n{}",
+                        exports ? "export namespace lib {\nusing lib::wrapped;\n}\n" : ""));
+        tester.kind = CompilationKind::Whole;
+        ZASSERT(tester.compile());
+        return index::build_tu_index(*tester.unit);
+    };
+
+    clice::FileTable pool;
+    index::ProjectIndex project{pool};
+    for(bool exports: {true, false, true}) {
+        ZASSERT(project.merge(as_chars(wrapper(exports)), {}).has_value());
+        auto wrapped = find_symbol(project, "wrapped");
+        ZASSERT(wrapped != 0);
+        std::vector<std::string> files;
+        project.for_each_file(wrapped, index::SymbolFiles::Exporting, [&](Fid file) {
+            files.push_back(std::string(path::filename(pool.resolve(file))));
+        });
+        ZEXPECT(files ==
+                (exports ? std::vector<std::string>{"w.cppm"} : std::vector<std::string>{}));
+    }
+}
+
+ZEST_CASE(ExportFilesOfVariants) {
+    // A command that stops the unit exporting the function keeps its text:
+    // the files keep the variant exporting it until the shard is compacted,
+    // whose live entries export nothing.
+    auto wrapper = [](bool expose) {
+        Tester tester;
+        tester.add_file("lib.h", "namespace lib {\nint wrapped(int);\n}\n");
+        tester.add_focus("w.cppm",
+                         "module;\n#include \"lib.h\"\nexport module w;\n#ifdef EXPOSE\n"
+                         "export namespace lib {\nusing lib::wrapped;\n}\n#endif\n");
+        tester.kind = CompilationKind::Whole;
+        tester.prepare("-std=c++20");
+        if(expose) {
+            auto& arguments = tester.params.input.arguments;
+            arguments.insert(arguments.end() - 1, "-DEXPOSE");
+        }
+        ZASSERT(tester.try_compile());
+        return index::build_tu_index(*tester.unit);
+    };
+
+    clice::FileTable pool;
+    index::ProjectIndex project{pool};
+    ZASSERT(project.merge(as_chars(wrapper(true)), {}).has_value());
+    ZASSERT(project.merge(as_chars(wrapper(false)), {}).has_value());
+    auto wrapped = find_symbol(project, "wrapped");
+    ZASSERT(wrapped != 0);
+    bool listed = false;
+    project.for_each_file(wrapped, index::SymbolFiles::Exporting, [&](Fid file) {
+        listed = true;
+        auto* shard = project.shard(file);
+        ZASSERT(shard);
+        ZEXPECT(!shard->has_relation(wrapped, RelationKind::Export));
+    });
+    ZEXPECT(listed);
+}
+
 };  // ZEST_SUITE(ProjectIndex)
 
 }  // namespace

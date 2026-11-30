@@ -314,6 +314,11 @@ struct Symbol {
     /// and type hierarchy read, not rename or the name search.
     Bitmap instantiation_files;
 
+    /// The module interface units exporting the symbol without declaring it
+    /// (RelationKind::Export): the project index's alone, from the shards'
+    /// mentions.
+    Bitmap export_files;
+
     /// Whether no file holds an entry of the symbol any more.
     bool in_no_file() const {
         return reference_files.isEmpty() && declaration_files.isEmpty() &&

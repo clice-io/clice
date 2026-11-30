@@ -1,0 +1,25 @@
+[answers.alone]
+code_actions = []
+
+[[answers.exported.code_actions]]
+kind = "quickfix"
+title = 'Add #include "lib/umbrella.h"'
+compiles = true
+
+[answers.exported.code_actions.edits]
+"exported.cpp" = '''
++#include "lib/umbrella.h"
+ int exported = lib::exported_value();
+'''
+
+[[answers.mapped.code_actions]]
+kind = "quickfix"
+title = 'Add #include "lib/api.h"'
+compiles = true
+
+[answers.mapped.code_actions.edits]
+"mapped.cpp" = '''
++#include "lib/api.h"
+ // The quick fix includes a private header as completion does: the header
+ // its pragma names, or one exporting it; without either, it offers nothing.
+'''

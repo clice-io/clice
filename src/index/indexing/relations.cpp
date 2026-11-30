@@ -162,6 +162,31 @@ void Builder::add_instantiation(const clang::ExplicitInstantiationDecl& directiv
     relate(fid, directive.getSpecialization(), relation);
 }
 
+void Builder::add_exports(const clang::Decl& decl) {
+    if(!unit.defines_module() || !decls::is_exported(&decl) || !decls::declares_export(&decl)) {
+        return;
+    }
+    auto focus = unit.focus_file().file();
+    // `export using lib::f;` at global scope exports `::f`, which the index
+    // keeps no name of: an import does not reach `lib::f`.
+    if(const auto* UD = llvm::dyn_cast<clang::UsingDecl>(&decl)) {
+        const auto* scope = UD->getDeclContext()->getRedeclContext();
+        for(const auto* shadow: UD->shadows()) {
+            const auto* target = shadow->getTargetDecl();
+            if(scope->InEnclosingNamespaceSetOf(target->getDeclContext()->getRedeclContext())) {
+                relate(focus, target, {.kind = RelationKind::Export});
+            }
+        }
+        return;
+    }
+    // A namespace brings no name an import adds.
+    const auto* named = llvm::dyn_cast<clang::NamedDecl>(&decl);
+    if(named && !llvm::isa<clang::NamespaceDecl>(named) &&
+       unit.file_id(decl.getLocation()) != focus) {
+        relate(focus, named, {.kind = RelationKind::Export});
+    }
+}
+
 void Builder::add_pair_relation(const clang::NamedDecl* decl,
                                 RelationKind kind,
                                 const clang::NamedDecl* target,
@@ -544,6 +569,7 @@ void Builder::project_relations(const Semantics& semantics, std::uint32_t index)
         add_instantiation(*EID);
         return;
     }
+    add_exports(*D);
 
     // Recorded where the specialization is written, as base edges
     // are: the template's own entries never change with the units that

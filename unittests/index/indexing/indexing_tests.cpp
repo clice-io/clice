@@ -994,6 +994,90 @@ ZEST_CASE(InternalPartitionName) {
     ZEXPECT(ranges::any_of(it->second, [](auto& r) { return r.kind == RelationKind::Definition; }));
 }
 
+ZEST_CASE(ExportedFromHeaders) {
+    kind = CompilationKind::Whole;
+    add_files("w.cppm", R"(
+#[lib.h]
+namespace lib {
+int wrapped(int);
+int kept(int);
+int global(int);
+inline namespace v1 {
+int versioned(int);
+}
+}
+
+#[api.h]
+namespace api {
+export int api_call(int);
+}
+
+#[w.cppm]
+module;
+#include "lib.h"
+export module w;
+export namespace lib {
+using lib::wrapped;
+using lib::versioned;
+}
+export using lib::global;
+extern "C++" {
+#include "api.h"
+}
+export int own(int);
+)");
+    ZASSERT(compile());
+    decode_index(index::build_tu_index(*unit));
+
+    // The interface's own entries hold what it exports that a header
+    // declares: not `::global`, a name the index keeps none of, nor what the
+    // interface declares itself.
+    auto exported = [&](llvm::StringRef name) {
+        auto& relations = tu_index.focus_file_index.relations;
+        auto it = relations.find(symbol_named(name).first);
+        return it != relations.end() && ranges::any_of(it->second, [](const index::Relation& r) {
+                   return r.kind == RelationKind::Export;
+               });
+    };
+    ZEXPECT(exported("wrapped"));
+    ZEXPECT(exported("versioned"));
+    ZEXPECT(exported("api_call"));
+    ZEXPECT(!exported("kept"));
+    ZEXPECT(!exported("global"));
+    ZEXPECT(!exported("own"));
+    ZEXPECT(has(symbol_named("api_call").second, index::SymbolFlags::Exported));
+}
+
+ZEST_CASE(ImportedExportNotReexported) {
+    kind = CompilationKind::Whole;
+    add_files("b.cppm", R"(
+#[h.h]
+int f();
+
+#[a.cppm]
+export module a;
+export extern "C++" {
+#include "h.h"
+}
+
+#[b.cppm]
+module;
+#include "h.h"
+export module b;
+import a;
+export int g();
+)");
+    ZASSERT(compile_with_modules());
+    decode_index(index::build_tu_index(*unit));
+
+    // `a` exports the header's declaration; `b` only includes the header.
+    auto& relations = tu_index.focus_file_index.relations;
+    auto it = relations.find(symbol_named("f").first);
+    ZEXPECT((it == relations.end() || ranges::none_of(it->second, [](const index::Relation& r) {
+                 return r.kind == RelationKind::Export;
+             })));
+}
+
 ZEST_CASE(ImportedDeclarationsSkipped) {
     kind = CompilationKind::Whole;
     add_files("main.cpp", R"(

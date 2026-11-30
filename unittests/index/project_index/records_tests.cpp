@@ -222,6 +222,7 @@ ZEST_CASE(SymbolRoundTrip) {
     symbol.declaration_files = ids({2, 9, 400});
     symbol.definition_files = ids({9, 400});
     symbol.instantiation_files = ids({5});
+    symbol.export_files = ids({2});
     auto buffer = aligned(index::encode_record(symbol));
     auto read = index::decode_symbol(buffer->getBuffer());
     ZASSERT(read);
@@ -268,8 +269,8 @@ ZEST_CASE(SymbolBytesChecked) {
 
     // The record: the three texts (5 + 1 + 1 bytes), the parent (8), the
     // modifiers and the flags (a byte each), the kind, the token kind and
-    // the sizes of the reference, declaration and definition files.
-    ZASSERT(bytes.size() == std::size_t(22));
+    // the sizes of the reference, declaration, definition and export files.
+    ZASSERT(bytes.size() == std::size_t(23));
     bytes[18] = std::byte(0xff);
     ZEXPECT(!decode());
     bytes[18] = std::byte(0);
@@ -295,7 +296,7 @@ ZEST_CASE(SymbolBytesChecked) {
 
     // Cut inside the parent, before the token kind, or before the size of
     // a set of files.
-    for(std::size_t size: {10, 18, 19, 21}) {
+    for(std::size_t size: {10, 18, 19, 21, 22}) {
         auto cut = bytes;
         cut.resize(size);
         ZEXPECT(!index::decode_symbol(as_chars(cut)));

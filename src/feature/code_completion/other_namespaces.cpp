@@ -9,22 +9,6 @@ namespace clice::feature {
 
 namespace {
 
-/// The `import` declaration a unit of the module `unit` (`name` or
-/// `name:partition`, empty outside a named module) needs to reach what the
-/// module `module` exports; none when the unit is that module. The compile
-/// adds an item's `import` itself, while its `#include` waits for the
-/// server (finish_completion).
-auto import_for(llvm::StringRef module, llvm::StringRef unit) -> std::optional<std::string> {
-    auto [primary, partition] = module.split(':');
-    if(primary != unit.split(':').first) {
-        return std::format("import {};\n", primary);
-    }
-    if(!partition.empty() && module != unit) {
-        return std::format("import :{};\n", partition);
-    }
-    return std::nullopt;
-}
-
 /// The namespace a qualifier names, outermost first, inline and anonymous
 /// ones left out.
 struct Qualifying {
@@ -287,21 +271,14 @@ void Reply::add_other_namespaces(bool nested) {
     }
 
     auto import_at = action::import_insertion(completing.text, sema.getLangOpts());
-    auto* module = sema.getCurrentModule();
-    bool named_module = module && module->isNamedModule();
-    llvm::StringRef own = module ? module->getTopLevelModuleName() : "";
     auto& language = sema.getLangOpts();
-    bool uses_modules =
-        language.CPlusPlusModules &&
-        (named_module ||
-         ranges::any_of(ast.getTranslationUnitDecl()->noload_decls(), [](const clang::Decl* decl) {
-             return llvm::isa<clang::ImportDecl>(decl) && !decl->isImplicit();
-         }));
+    auto importer = action::importer_of(completing.unit);
+    // A global module fragment imports nothing.
+    bool may_import = importer && (!importer->module.empty() || imports);
     for(const auto& candidate: completing.names.candidates) {
         // C names no namespace, an enumerator without its
         // enumeration, and a struct, union or enumeration only after
-        // its keyword; a file compiled without named modules imports
-        // nothing.
+        // its keyword.
         using Kind = protocol::CompletionItemKind;
         llvm::ArrayRef<std::string> segments = candidate.scope;
         if(!language.CPlusPlus && candidate.kind == Kind::EnumMember) {
@@ -309,7 +286,6 @@ void Reply::add_other_namespaces(bool nested) {
         }
         if((!language.CPlusPlus &&
             (!segments.empty() || candidate.kind == Kind::Class || candidate.kind == Kind::Enum)) ||
-           (!language.CPlusPlusModules && !candidate.module.empty()) ||
            ranges::any_of(segments,
                           [](llvm::StringRef segment) { return segment.starts_with("_"); })) {
             continue;
@@ -366,21 +342,13 @@ void Reply::add_other_namespaces(bool nested) {
             candidate.kind != Kind::TypeParameter)) {
             continue;
         }
-        // A file using modules takes the standard library from `std`;
-        // a global module fragment imports nothing.
-        bool imported = !candidate.module.empty() || (candidate.std_module && uses_modules);
-        if((imported ? !options.insert_imports : !options.insert_includes) ||
-           (imported && !named_module && !imports)) {
+        // The compile adds an item's `import` itself, while its
+        // `#include` waits for the server (finish_completion).
+        auto import = may_import && options.insert_imports
+                          ? action::import_line(candidate.reach, *importer)
+                          : std::nullopt;
+        if(!import && (candidate.reach.module_only || !options.insert_includes)) {
             continue;
-        }
-        std::optional<std::string> import;
-        if(imported) {
-            import = import_for(candidate.module.empty() ? llvm::StringRef("std")
-                                                         : llvm::StringRef(candidate.module),
-                                own);
-            if(!import) {
-                continue;
-            }
         }
         // The written qualifier names its scope already.
         std::string qualifier;
@@ -431,7 +399,7 @@ void Reply::add_other_namespaces(bool nested) {
                 item.snippet = true;
             }
         }
-        if(imported) {
+        if(import) {
             item.edits.push_back({
                 .range = {import_at, import_at},
                 .text = std::move(*import)

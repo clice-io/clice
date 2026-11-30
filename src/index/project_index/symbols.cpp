@@ -69,6 +69,7 @@ bool ProjectIndex::for_each_file(SymbolHash hash,
             case SymbolFiles::Declaring: return found->declaration_files;
             case SymbolFiles::Defining: return found->definition_files;
             case SymbolFiles::Instantiating: return found->instantiation_files;
+            case SymbolFiles::Exporting: return found->export_files;
         }
         std::unreachable();
     };
@@ -306,6 +307,7 @@ void ProjectIndex::update_symbols(Fid file, const Shard* before, const Shard* af
         bool moved = set_file(record->reference_files, path, fresh != nullptr);
         bool declared = set_file(record->declaration_files, path, fresh && fresh->declares);
         declared = set_file(record->definition_files, path, fresh && fresh->defines) || declared;
+        set_file(record->export_files, path, fresh && fresh->exports);
         // The search files a symbol under the files declaring it, ranks it
         // lower without a definition and by how many files reference it.
         if(record->in_no_file() || declared || (moved && searched_count(*record) != count)) {
