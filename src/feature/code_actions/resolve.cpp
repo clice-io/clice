@@ -69,15 +69,15 @@ std::optional<index::LineColumn> after_members(const index::IndexQuery& query,
     return after;
 }
 
-/// The actions an UnresolvedNameRequest resolves to, each once: for each symbol
-/// spelling the name exactly in its scope, the import of the module reaching
-/// it where the file takes one, else the include of each header declaring it
-/// (index::declaring_headers).
+/// The actions an UnresolvedNameRequest resolves to, but the lines `seen`
+/// holds already: for each symbol spelling the name exactly in its scope,
+/// the import of the module reaching it where the file takes one, else the
+/// include of each header declaring it (index::declaring_headers).
 void reach_name(const UnresolvedNameRequest& request,
                 const protocol::CodeActionKind& kind,
                 const ResolveInputs& inputs,
+                llvm::StringSet<>& seen,
                 std::vector<ResolvedAction>& resolved) {
-    llvm::StringSet<> seen;
     auto imported = [&](const index::ModuleReach& reach) {
         auto line = request.importer ? action::import_line(reach, *request.importer) : std::nullopt;
         if(line && seen.insert(*line).second) {
@@ -177,6 +177,8 @@ auto resolve_actions(std::vector<CodeAction> actions,
                      llvm::ArrayRef<protocol::CodeActionKind> only,
                      const ResolveInputs& inputs) -> std::vector<ResolvedAction> {
     std::vector<ResolvedAction> resolved;
+    // The standard library's table and the index may name one header.
+    llvm::StringSet<> reached;
     for(auto& action: actions) {
         if(!admits(only, action.kind)) {
             continue;
@@ -243,6 +245,7 @@ auto resolve_actions(std::vector<CodeAction> actions,
             reach_name(std::get<UnresolvedNameRequest>(*action.index),
                        action.kind,
                        inputs,
+                       reached,
                        resolved);
         }
     }

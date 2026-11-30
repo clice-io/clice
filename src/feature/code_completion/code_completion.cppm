@@ -126,7 +126,8 @@ struct CodeCompletionOptions {
                   "in the name's own namespace, or as an exported "
                   "declaration of a header its interface includes — with the "
                   "`import` of the module nearest it rather than the header, "
-                  "and, where the project builds the `std` module, the "
+                  "but in that module's own units, and, where the project "
+                  "builds the `std` module, the "
                   "standard library's names with `import std;`. Without it, "
                   "those names take their header's `#include`, with "
                   "`insert_includes`.")

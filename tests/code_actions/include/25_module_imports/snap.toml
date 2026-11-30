@@ -96,3 +96,17 @@ compiles = true
 +#include <cstdio>
  export module unqualified_standard;
 '''
+
+[[answers.unqualified_deque.code_actions]]
+kind = "quickfix"
+title = "Add import std;"
+compiles = true
+
+[answers.unqualified_deque.code_actions.edits]
+"using_std.cppm" = '''
+ #include <cstdio>
+ export module using_std;
++import std;
+
+ using namespace std;
+'''

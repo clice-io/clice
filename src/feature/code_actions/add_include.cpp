@@ -429,9 +429,9 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
         }
         if(header) {
             auto standard = request(scope, header->name().str());
-            // `std` exports nothing of the global namespace, where an
-            // unqualified C name (`printf`) is looked up.
-            if(name->scope.empty()) {
+            // `std` exports nothing of the global namespace, which declares
+            // an unqualified C name (`printf`) too.
+            if(name->scope.empty() && stdlib::Symbol::named("", name->name, language)) {
                 standard.importer.reset();
             }
             out.push_back(CodeAction{
