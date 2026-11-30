@@ -2,6 +2,16 @@
 
 Breaking changes encountered during each LLVM upgrade, with upstream commit references.
 
+## LLVM 23.1.5 → 23.1.6
+
+A point release (xclang 23.1.6.1): no API clice uses changed, nothing needed adapting, and `StmtProfile.cpp` did not change. Of clang's headers only `Options.td` changed, `-m[no-]incremental-linker-compatible` becoming one `BoolMOption` ([#222099](https://github.com/llvm/llvm-project/pull/222099), `fd53b625b99f`; xclang carried it as patch 0014 before); libc++'s `_LIBCPP_VERSION` is the one line the regenerated `modules/` changed.
+
+### Behavior changes (no API break)
+
+| Change                                                                                                                                                                                                                                                                                                           | Commit         | PR                                                          | Impact on clice                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| C++20 modules: once a module deduced through the alias template it exports (`Err(0)` for `using Err = Box<T>`), an importer that includes `Box`'s header too was told deducing through it was ambiguous, between the same guide twice (llvm/llvm-project#245967). From LLVM's main (24), as xclang's patch 0020. | `5ca68f203568` | [#246565](https://github.com/llvm/llvm-project/pull/246565) | The importer compiles cleanly, as with GCC (`tests/modules/units/16_fragment_alias_deduction`). |
+
 ## LLVM 23.1.3 → 23.1.5
 
 A point release: no clang header changed (`llvm/include` only `Allocator.h`, `Caching.h`, `GOFFObjectFile.h` and `StreamedHTTPResponseHandler.h`), nothing needed adapting, and `StmtProfile.cpp` did not change. libc++'s headers include fewer C headers: the regenerated `modules/` no longer carries `<string.h>` and `<strings.h>` in the fragments (`strcasecmp`, `strncasecmp` left the libc partition), `<arm_neon.h>`'s vector types (arm64 macOS and Linux) or MinGW's `_wfopen`, none of which clice uses; the old `modules/` fails to build against the new libc++ (its ABI tag changed with `_LIBCPP_VERSION`), so it is regenerated before anything builds.

@@ -24,7 +24,7 @@ bazel_dep(name = "simdjson", version = "5.1.1.clice.1")
 # links, both from one xclang release: libclang's ThinLTO bitcode needs the
 # lld of the same LLVM. pixi.toml pins the same release for the tools the
 # tests and the package checks run.
-bazel_dep(name = "xclang", version = "23.1.5.3")
+bazel_dep(name = "xclang", version = "23.1.6.1")
 
 xclang = use_extension("@xclang//bazel:extensions.bzl", "xclang")
 use_repo(xclang, "libclang")
