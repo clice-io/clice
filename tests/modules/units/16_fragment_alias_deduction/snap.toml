@@ -1,0 +1,10 @@
+[answers.result.hover]
+markdown = '''
+**variable** `result`
+
+```cpp
+auto result = Err(42)
+```
+**Type:** `Box<int>`
+'''
+range = "auto ⟦result⟧ = Err(42);"

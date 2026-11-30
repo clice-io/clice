@@ -43,6 +43,17 @@ files.
   flag for every target. Check: on Linux, `npx bazel aquery --platforms=@xclang//platforms:aarch64-apple-darwin 'mnemonic("CppCompile", @mimalloc//:mimalloc)'`
   lists `-DMI_MALLOC_OVERRIDE`; `tools/release/system_libraries.ts` fails a
   Linux or macOS package whose malloc is the system's.
+- **A native build on a Mac or Windows stops in analysis: `//bazel:version_cpp`
+  matches none of its conditions.** Without `--platforms` the target is the
+  host platform, which has only an os and a cpu, and xclang's C library
+  constraint takes its default there, glibc off a musl machine: a triple's
+  `config_setting` that names `macosx` or `mingw` never matches it. CI
+  builds every target on Linux with `--platforms`, whose platforms name
+  their C library, so only a build on the Mac or Windows machine itself
+  meets it (the ecosystem's clice macOS job runs `@compdb//:refresh` there).
+  Fix: `bazel/BUILD.bazel`'s triples name the C library on Linux alone,
+  where glibc and musl share the os and cpu. Check:
+  `npx bazel cquery //bazel:version_cpp` on a macOS box.
 - **Every link of clice takes minutes.** The libclang archives hold ThinLTO
   bitcode; lld redoes its code generation on every link unless its cache has
   it. The cache directory is one path per OS (`.bazelrc`: the path is in the
