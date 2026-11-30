@@ -2,7 +2,7 @@ module clice;
 
 import :compile.compilation;
 import :feature.code_actions.action;
-import :feature.imports;
+import :index.query.reach;
 import :syntax.lexer;
 import :syntax.lexical_scan;
 
@@ -342,6 +342,43 @@ std::uint32_t import_insertion(llvm::StringRef content, const clang::LangOptions
         }
     }
     return anchor;
+}
+
+bool is_module_unit(CompilationUnit& unit) {
+    return unit.is_named_module() &&
+           ranges::any_of(unit.focus_file().lexical().modules, [](const auto& module) {
+               return module.kind == LexicalInfo::ModuleDeclaration::Kind::Declaration;
+           });
+}
+
+std::optional<Importer> importer_of(CompilationUnit& unit) {
+    bool named = is_module_unit(unit);
+    if(!unit.lang_options().CPlusPlusModules || (unit.is_named_module() && !named)) {
+        return std::nullopt;
+    }
+    auto imports = [](const clang::Decl* decl) {
+        return llvm::isa<clang::ImportDecl>(decl) && !decl->isImplicit();
+    };
+    return Importer{
+        .uses_modules =
+            named ||
+            ranges::any_of(unit.context().getTranslationUnitDecl()->noload_decls(), imports),
+        .module = named ? unit.module_name().str() : "",
+    };
+}
+
+std::optional<std::string> import_line(const index::ModuleReach& reach, const Importer& importer) {
+    if(!reach.imported(importer.uses_modules)) {
+        return std::nullopt;
+    }
+    auto [primary, partition] = llvm::StringRef(reach.module).split(':');
+    if(primary != llvm::StringRef(importer.module).split(':').first) {
+        return std::format("import {};\n", primary);
+    }
+    if(!partition.empty() && reach.module != importer.module) {
+        return std::format("import :{};\n", partition);
+    }
+    return std::nullopt;
 }
 
 void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out) {

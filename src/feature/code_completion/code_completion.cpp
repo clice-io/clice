@@ -2,7 +2,7 @@ module clice;
 
 import :feature.code_completion.cursor;
 import :feature.code_completion;
-import :feature.imports;
+import :index.query.reach;
 import :index.query.locate;
 import :index.query;
 import :index.symbol;
@@ -79,7 +79,7 @@ static auto offer_names(const index::IndexQuery& query,
             candidate.scope.push_back(container.name);
         }
         if(!macro) {
-            candidate.reach = module_reach(query, graph, file, symbol, declared);
+            candidate.reach = index::module_reach(query, graph, file, symbol, declared);
         }
         if(candidate.reach.module.empty() && !candidate.scope.empty() &&
            candidate.scope.front() == "std") {
@@ -88,7 +88,7 @@ static auto offer_names(const index::IndexQuery& query,
                 qualifier += segment + "::";
             }
             if(stdlib::Symbol::named(qualifier, candidate.name, stdlib::Lang::CXX)) {
-                candidate.reach = standard_reach(graph);
+                candidate.reach = index::standard_reach(graph);
             }
         }
         compile.candidates.push_back(std::move(candidate));

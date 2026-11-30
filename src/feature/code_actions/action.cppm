@@ -2,11 +2,12 @@
 /// table anchors it, and the floor every action stands on. An action is a
 /// function from a selection to CodeAction values, computed to completion
 /// against one AST; the table in table.cpp decides which actions a
-/// selection is offered. Nothing here knows the index or the protocol.
+/// selection is offered. Nothing here asks the index or knows the protocol.
 
 module clice:feature.code_actions.action;
 
 import :feature.code_actions;
+import :index.query.reach;
 import :semantic.selection;
 import :support.prelude;
 import :support.text;
@@ -64,6 +65,21 @@ IncludeInsertion include_insertion(CompilationUnit& unit);
 /// ahead of every other declaration, else after the module declaration;
 /// in a file with neither, after its leading directives.
 std::uint32_t import_insertion(llvm::StringRef content, const clang::LangOptions& options);
+
+/// Whether the focus file of `unit` is a unit of a named module: a line
+/// starting with `module` declares one only in a module unit, and a header
+/// compiled in its includer's context is none, whatever the includer is.
+bool is_module_unit(CompilationUnit& unit);
+
+/// The focus file of `unit` as an importer, as far as the compile has
+/// parsed it; none where its dialect has no named modules, or in a header a
+/// module unit's compile includes, which takes no import.
+std::optional<Importer> importer_of(CompilationUnit& unit);
+
+/// The `import` line reaching what `reach` names from `importer`
+/// (index::ModuleReach::imported); none where the file includes the header
+/// instead, or is a unit of that module itself.
+std::optional<std::string> import_line(const index::ModuleReach& reach, const Importer& importer);
 
 /// The focus-file text a range spells when neither end is in a macro.
 /// Code actions edit only such text: a macro argument may be expanded

@@ -1,12 +1,12 @@
 module clice;
 
-import :command.file_kind;
 import :feature.code_actions;
+import :feature.code_actions.action;
 import :feature.formatting;
-import :feature.imports;
 import :feature.protocol;
 import :index.query;
 import :index.query.locate;
+import :index.query.reach;
 import :index.shard;
 import :index.query.site;
 import :index.symbol;
@@ -72,14 +72,14 @@ std::optional<index::LineColumn> after_members(const index::IndexQuery& query,
 /// The actions an UnresolvedNameRequest resolves to, each once: for each symbol
 /// spelling the name exactly in its scope, the import of the module reaching
 /// it where the file takes one, else the include of each header declaring it
-/// — the focus file, sources and context headers left out.
+/// (index::declaring_headers).
 void reach_name(const UnresolvedNameRequest& request,
                 const protocol::CodeActionKind& kind,
                 const ResolveInputs& inputs,
                 std::vector<ResolvedAction>& resolved) {
     llvm::StringSet<> seen;
-    auto imported = [&](const ModuleReach& reach) {
-        auto line = request.importer ? import_line(reach, *request.importer) : std::nullopt;
+    auto imported = [&](const index::ModuleReach& reach) {
+        auto line = request.importer ? action::import_line(reach, *request.importer) : std::nullopt;
         if(line && seen.insert(*line).second) {
             auto offset = request.import_offset;
             resolved.push_back({
@@ -101,7 +101,7 @@ void reach_name(const UnresolvedNameRequest& request,
         }
     };
     if(request.standard_header) {
-        if(!imported(inputs.graph ? standard_reach(*inputs.graph) : ModuleReach{})) {
+        if(!imported(inputs.graph ? index::standard_reach(*inputs.graph) : index::ModuleReach{})) {
             include(*request.standard_header);
         }
         return;
@@ -110,7 +110,6 @@ void reach_name(const UnresolvedNameRequest& request,
         return;
     }
     auto& query = *inputs.query;
-    auto& files = query.file_table();
     index::Locator symbol_query;
     symbol_query.mode = index::Locator::Mode::Exact;
     symbol_query.pattern = request.name;
@@ -123,22 +122,18 @@ void reach_name(const UnresolvedNameRequest& request,
         if(located.symbol.name != request.name) {
             continue;
         }
-        auto reach =
-            inputs.graph
-                ? module_reach(query, *inputs.graph, inputs.file, located.symbol, located.site.file)
-                : ModuleReach{};
+        auto reach = inputs.graph ? index::module_reach(query,
+                                                        *inputs.graph,
+                                                        inputs.file,
+                                                        located.symbol,
+                                                        located.site.file)
+                                  : index::ModuleReach{};
         if(imported(reach) || reach.module_only) {
             continue;
         }
-        for(auto relation: {RelationKind::Declaration, RelationKind::Definition}) {
-            for(const auto& site: query.sites(located.symbol.hash, located.site.file, relation)) {
-                if(!site.file.valid() || site.file == inputs.file || !is_header_path(site.path) ||
-                   is_context_header_path(site.path)) {
-                    continue;
-                }
-                if(auto argument = inputs.include_argument(files.resolve(site.file))) {
-                    include(*argument);
-                }
+        for(auto header: index::declaring_headers(query, located.symbol.hash, inputs.file)) {
+            if(auto argument = inputs.include_argument(header)) {
+                include(*argument);
             }
         }
     }

@@ -1,7 +1,6 @@
 module clice:feature.code_actions;
 
 import :compile.compilation;
-import :feature.imports;
 import :index.query;
 import :index.query.site;
 import :support.prelude;
@@ -91,9 +90,19 @@ struct IncludeInsertion {
     }
 };
 
+/// The file a name is reached from, as its compile sees it.
+struct Importer {
+    /// It is a unit of a named module or imports one.
+    bool uses_modules = false;
+
+    /// The module it is a unit of, `name` or `name:partition`; empty
+    /// outside a named module.
+    std::string module;
+};
+
 /// The actions bringing `name` under `scope` ("std::" style, empty for an
 /// unqualified name), which the focus file does not see: the import of each
-/// module reaching it (ModuleReach), at `import_offset`, where the file takes
+/// module reaching it (index::ModuleReach), at `import_offset`, where the file takes
 /// one; else the include of each header declaring it, at `insertion`.
 struct UnresolvedNameRequest {
     std::string scope;
@@ -105,7 +114,7 @@ struct UnresolvedNameRequest {
 
     IncludeInsertion insertion;
 
-    /// The focus file as an importer (importer_of).
+    /// The focus file as an importer (action::importer_of).
     std::optional<Importer> importer;
 
     std::uint32_t import_offset = 0;
@@ -167,9 +176,9 @@ struct ResolveInputs {
     /// The host's text, read only when the index places nothing there.
     llvm::function_ref<SourceText*()> host_text;
 
-    /// The argument an `#include` of `header` takes in the focus file;
-    /// nullopt when no search path reaches it.
-    llvm::function_ref<std::optional<std::string>(CanonicalRef header)> include_argument;
+    /// The argument an `#include` bringing `header` takes in the focus file
+    /// (IncludeArguments); nullopt when none does.
+    llvm::function_ref<std::optional<std::string>(Fid header)> include_argument;
 };
 
 /// Definitions inserted into the host source at `at`, a point of its text.

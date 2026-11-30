@@ -367,6 +367,7 @@ void LSPClient::register_editing() {
             std::optional<SourceText> host_disk;
             std::optional<SearchConfig> search;
             std::optional<IncludeNames> names;
+            std::optional<feature::IncludeArguments> arguments;
             auto query = project.editing_query();
             vfs::Scope scope(files.dirs);
             auto resolved = feature::resolve_actions(
@@ -389,15 +390,17 @@ void LSPClient::register_editing() {
                         return read ? &host_disk.emplace(std::move(*read)) : nullptr;
                     },
                     .include_argument =
-                        [&](CanonicalRef header) {
-                            if(!names) {
+                        [&](Fid header) {
+                            if(!arguments) {
                                 search = project.search_of(path_id);
                                 names.emplace(*search, files.spelling(path_id), scope);
+                                arguments.emplace(files,
+                                                  project.project.dep_graph,
+                                                  path_id,
+                                                  *names,
+                                                  project.project.settings.include_delimiters);
                             }
-                            return feature::include_argument(
-                                *names,
-                                project.project.settings.include_delimiters,
-                                header);
+                            return arguments->of(header);
                         },
                 });
             result = feature::to_protocol(

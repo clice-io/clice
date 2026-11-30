@@ -4,7 +4,6 @@ import :feature.code_actions.action;
 import :feature.code_completion.cursor;
 import :feature.code_completion.reply;
 import :feature.code_completion;
-import :feature.imports;
 
 namespace clice::feature {
 
@@ -273,7 +272,7 @@ void Reply::add_other_namespaces(bool nested) {
 
     auto import_at = action::import_insertion(completing.text, sema.getLangOpts());
     auto& language = sema.getLangOpts();
-    auto importer = importer_of(completing.unit);
+    auto importer = action::importer_of(completing.unit);
     // A global module fragment imports nothing.
     bool may_import = importer && (!importer->module.empty() || imports);
     for(const auto& candidate: completing.names.candidates) {
@@ -345,8 +344,9 @@ void Reply::add_other_namespaces(bool nested) {
         }
         // The compile adds an item's `import` itself, while its
         // `#include` waits for the server (finish_completion).
-        auto import = may_import && options.insert_imports ? import_line(candidate.reach, *importer)
-                                                           : std::nullopt;
+        auto import = may_import && options.insert_imports
+                          ? action::import_line(candidate.reach, *importer)
+                          : std::nullopt;
         if(!import && (candidate.reach.module_only || !options.insert_includes)) {
             continue;
         }
