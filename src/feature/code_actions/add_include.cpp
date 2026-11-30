@@ -221,6 +221,16 @@ std::uint32_t code_begin(llvm::StringRef content, const LexicalInfo& lexical) {
     return static_cast<std::uint32_t>(content.size());
 }
 
+/// Whether the focus file of `unit` is a unit of a named module: a line
+/// starting with `module` declares one only in a module unit, and a header
+/// compiled in its includer's context is none, whatever the includer is.
+bool is_module_unit(CompilationUnit& unit) {
+    return unit.is_named_module() &&
+           ranges::any_of(unit.focus_file().lexical().modules, [](const auto& module) {
+               return module.kind == LexicalInfo::ModuleDeclaration::Kind::Declaration;
+           });
+}
+
 }  // namespace
 
 /// After the last `#include` of the file's leading directives — those
@@ -344,13 +354,6 @@ std::uint32_t import_insertion(llvm::StringRef content, const clang::LangOptions
     return anchor;
 }
 
-bool is_module_unit(CompilationUnit& unit) {
-    return unit.is_named_module() &&
-           ranges::any_of(unit.focus_file().lexical().modules, [](const auto& module) {
-               return module.kind == LexicalInfo::ModuleDeclaration::Kind::Declaration;
-           });
-}
-
 std::optional<Importer> importer_of(CompilationUnit& unit) {
     bool named = is_module_unit(unit);
     if(!unit.lang_options().CPlusPlusModules || (unit.is_named_module() && !named)) {
@@ -368,7 +371,7 @@ std::optional<Importer> importer_of(CompilationUnit& unit) {
 }
 
 std::optional<std::string> import_line(const index::ModuleReach& reach, const Importer& importer) {
-    if(!reach.imported(importer.uses_modules)) {
+    if(reach.module.empty() || !(reach.module_only || importer.uses_modules)) {
         return std::nullopt;
     }
     auto [primary, partition] = llvm::StringRef(reach.module).split(':');
@@ -397,16 +400,11 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
     }
     auto& dialect = unit.lang_options();
     UnresolvedNameRequest reaching{
+        .scope = name->scope,
         .name = name->name,
         .insertion = include_insertion(unit),
         .importer = importer_of(unit),
         .import_offset = import_insertion(focus.content(), dialect),
-    };
-    auto request = [&](llvm::StringRef scope, std::optional<std::string> standard_header) {
-        auto request = reaching;
-        request.scope = scope.str();
-        request.standard_header = std::move(standard_header);
-        return request;
     };
 
     auto language = dialect.CPlusPlus ? stdlib::Lang::CXX : stdlib::Lang::C;
@@ -428,7 +426,9 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
             continue;
         }
         if(header) {
-            auto standard = request(scope, header->name().str());
+            auto standard = reaching;
+            standard.scope = scope.str();
+            standard.standard_header = header->name().str();
             // `std` exports nothing of the global namespace, which declares
             // an unqualified C name (`printf`) too.
             if(name->scope.empty() && stdlib::Symbol::named("", name->name, language)) {
@@ -448,7 +448,7 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
     }
     out.push_back(CodeAction{
         .kind = protocol::CodeActionKind::QuickFix,
-        .index = request(name->scope, std::nullopt),
+        .index = std::move(reaching),
     });
 }
 

@@ -259,7 +259,8 @@ public:
     IncludeArguments(const FileTable& files,
                      const DependencyGraph& graph,
                      Fid file,
-                     IncludeNames& names,
+                     const SearchConfig& search,
+                     vfs::Scope& scope,
                      const IncludeDelimiters& delimiters);
 
     /// None where no include brings it: in the file itself, a context
@@ -278,7 +279,7 @@ private:
 
     Fid file;
 
-    IncludeNames& names;
+    IncludeNames names;
 
     const IncludeDelimiters& delimiters;
 

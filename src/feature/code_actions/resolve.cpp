@@ -102,7 +102,7 @@ void reach_name(const UnresolvedNameRequest& request,
     };
     // The symbols spelling the name exactly in its scope, with the module
     // reaching each.
-    std::vector<std::pair<index::IndexQuery::Located, index::ModuleReach>> named;
+    std::vector<std::pair<index::SymbolHash, index::ModuleReach>> named;
     if(inputs.query) {
         index::Locator symbol_query;
         symbol_query.mode = index::Locator::Mode::Exact;
@@ -112,7 +112,7 @@ void reach_name(const UnresolvedNameRequest& request,
                 symbol_query.scope.push_back({.name = segment.str()});
             }
         }
-        for(auto& located: index::locate(*inputs.query, symbol_query)) {
+        for(const auto& located: index::locate(*inputs.query, symbol_query)) {
             if(located.symbol.name != request.name) {
                 continue;
             }
@@ -122,7 +122,7 @@ void reach_name(const UnresolvedNameRequest& request,
                                                             located.symbol,
                                                             located.site.file)
                                       : index::ModuleReach{};
-            named.emplace_back(std::move(located), std::move(reach));
+            named.emplace_back(located.symbol.hash, std::move(reach));
         }
     }
     // A name of the standard library takes the header its table names, a
@@ -136,12 +136,11 @@ void reach_name(const UnresolvedNameRequest& request,
         }
         return;
     }
-    for(const auto& [located, reach]: named) {
+    for(const auto& [symbol, reach]: named) {
         if(imported(reach) || reach.module_only) {
             continue;
         }
-        for(auto header:
-            index::declaring_headers(*inputs.query, located.symbol.hash, inputs.file)) {
+        for(auto header: index::declaring_headers(*inputs.query, symbol, inputs.file)) {
             if(auto argument = inputs.include_argument(header)) {
                 include(*argument);
             }

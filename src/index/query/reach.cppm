@@ -18,12 +18,6 @@ struct ModuleReach {
 
     /// Only the import reaches it: no header declares it (declaring_headers).
     bool module_only = false;
-
-    /// Whether a file reaches it by the import rather than an include: only
-    /// the import does, or the file uses modules.
-    bool imported(bool uses_modules) const {
-        return !module.empty() && (module_only || uses_modules);
-    }
 };
 
 /// The headers an `#include` in `file` may bring `symbol` with: the one of

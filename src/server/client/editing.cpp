@@ -366,7 +366,6 @@ void LSPClient::register_editing() {
                 host_session || !host.valid() ? host_path : files.spelling(host).str();
             std::optional<SourceText> host_disk;
             std::optional<SearchConfig> search;
-            std::optional<IncludeNames> names;
             std::optional<feature::IncludeArguments> arguments;
             auto query = project.editing_query();
             vfs::Scope scope(files.dirs);
@@ -393,11 +392,11 @@ void LSPClient::register_editing() {
                         [&](Fid header) {
                             if(!arguments) {
                                 search = project.search_of(path_id);
-                                names.emplace(*search, files.spelling(path_id), scope);
                                 arguments.emplace(files,
                                                   project.project.dep_graph,
                                                   path_id,
-                                                  *names,
+                                                  *search,
+                                                  scope,
                                                   project.project.settings.include_delimiters);
                             }
                             return arguments->of(header);

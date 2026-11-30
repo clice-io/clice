@@ -66,19 +66,14 @@ IncludeInsertion include_insertion(CompilationUnit& unit);
 /// in a file with neither, after its leading directives.
 std::uint32_t import_insertion(llvm::StringRef content, const clang::LangOptions& options);
 
-/// Whether the focus file of `unit` is a unit of a named module: a line
-/// starting with `module` declares one only in a module unit, and a header
-/// compiled in its includer's context is none, whatever the includer is.
-bool is_module_unit(CompilationUnit& unit);
-
 /// The focus file of `unit` as an importer, as far as the compile has
 /// parsed it; none where its dialect has no named modules, or in a header a
 /// module unit's compile includes, which takes no import.
 std::optional<Importer> importer_of(CompilationUnit& unit);
 
-/// The `import` line reaching what `reach` names from `importer`
-/// (index::ModuleReach::imported); none where the file includes the header
-/// instead, or is a unit of that module itself.
+/// The `import` line reaching what `reach` names from `importer`: for what
+/// only the import reaches, or in a file using modules. None where the file
+/// includes the header instead, or is a unit of that module itself.
 std::optional<std::string> import_line(const index::ModuleReach& reach, const Importer& importer);
 
 /// The focus-file text a range spells when neither end is in a macro.

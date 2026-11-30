@@ -104,9 +104,11 @@ std::optional<std::string> include_argument(IncludeNames& names,
 IncludeArguments::IncludeArguments(const FileTable& files,
                                    const DependencyGraph& graph,
                                    Fid file,
-                                   IncludeNames& names,
+                                   const SearchConfig& search,
+                                   vfs::Scope& scope,
                                    const IncludeDelimiters& delimiters) :
-    files(files), graph(graph), file(file), names(names), delimiters(delimiters) {}
+    files(files), graph(graph), file(file), names(search, files.spelling(file), scope),
+    delimiters(delimiters) {}
 
 std::optional<std::string> IncludeArguments::of(Fid header) {
     llvm::SmallVector<Fid, 4> visited;
@@ -172,8 +174,7 @@ auto finish_completion(protocol::CompletionList list,
                        std::uint32_t limit) -> protocol::CompletionList {
     IncludeInsertion insertion{.opens_fragment = include.opens_fragment};
     vfs::Scope scope(query.file_table().dirs);
-    IncludeNames names(search, query.file_table().spelling(file), scope);
-    IncludeArguments arguments(query.file_table(), graph, file, names, delimiters);
+    IncludeArguments arguments(query.file_table(), graph, file, search, scope, delimiters);
     std::erase_if(list.items, [&](protocol::CompletionItem& item) {
         auto symbol = data_symbol(item.data);
         if(!symbol) {
