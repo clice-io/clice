@@ -1116,6 +1116,7 @@ using ::clang::CodeCompletionAllocator;
 using ::clang::CodeCompletionBuilder;
 using ::clang::CodeCompletionContext;
 using ::clang::CodeCompletionHandler;
+using ::clang::CodeCompletionHook;
 using ::clang::CodeCompletionResult;
 using ::clang::CodeCompletionString;
 using ::clang::CodeCompletionTUInfo;
