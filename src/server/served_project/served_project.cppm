@@ -206,9 +206,9 @@ struct DocumentCompile {
     /// begin/end offset pairs): what the file's other contexts may compile.
     std::vector<std::uint32_t> inactive_regions;
 
-    /// clang-tidy's warnings about the configuration the compile resolved
-    /// (tidy::config_warnings), which the configuration files show
-    /// (LSPClient::publish_settings_diagnostics).
+    /// The warnings clang-tidy's checks gave about the configuration the
+    /// compile ran under, in its .clang-tidy files (tidy::locate_warnings),
+    /// which those files show (LSPClient::publish_tidy_warnings).
     std::vector<tidy::ConfigIssue> tidy_warnings;
 
     /// Publishable products of the latest compilation (see CompileOutput).

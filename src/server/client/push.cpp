@@ -241,7 +241,7 @@ void LSPClient::retract(Fid path_id) {
                                 .uri = feature::to_uri(server.files.display(path_id)),
                             });
     }
-    publish_settings_diagnostics();
+    publish_tidy_warnings();
 }
 
 void LSPClient::moved(Fid path_id) {
@@ -285,7 +285,7 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
     if(!client_ready) {
         return;
     }
-    publish_settings_diagnostics();
+    publish_tidy_warnings();
     auto latest = project.latest(session.path_id);
     if(!latest || !latest->output.has_value()) {
         return;
@@ -342,14 +342,50 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
     }
 }
 
-/// Publish the configuration files' problems as diagnostics, each on its
-/// own file's URI: the load problems of the user's file, a project's and
-/// its local one, and clang-tidy's warnings about the .clang-tidy files the
-/// open documents' latest compiles read. The files are usually not open in
-/// the editor — publishing to a closed file is fine, the client shows it in
-/// the problems panel. A file gets a publish when what it shows changed: a
-/// clean load clears diagnostics from a previous (broken) state, and a file
-/// no longer read loses its own.
+namespace {
+
+/// The text of each file a push of diagnostics places them in, read once;
+/// one that cannot be read is empty.
+struct DiskTexts {
+    llvm::StringMap<SourceText> texts;
+
+    SourceText& operator()(llvm::StringRef file) {
+        auto it = texts.find(file);
+        if(it == texts.end()) {
+            auto read = vfs::read_text(file);
+            it = texts.try_emplace(file, read ? std::move(*read) : std::string()).first;
+        }
+        return it->second;
+    }
+};
+
+}  // namespace
+
+void LSPClient::publish_files(llvm::StringMap<std::vector<feature::FileDiagnostic>> by_file,
+                              llvm::StringMap<std::uint64_t>& published,
+                              llvm::function_ref<PositionMap(llvm::StringRef)> positions) {
+    for(auto& file: published) {
+        by_file.try_emplace(file.getKey());
+    }
+    for(auto& [file, diagnostics]: by_file) {
+        protocol::PublishDiagnosticsParams params;
+        params.uri = feature::to_uri(server.files.display_identity(file));
+        if(!diagnostics.empty()) {
+            params.diagnostics = to_client(diagnostics, file, positions(file));
+        }
+        auto shown = llvm::xxh3_64bits(full_report(params.diagnostics).data);
+        auto [last, first] = published.try_emplace(file, shown);
+        if(first || std::exchange(last->second, shown) != shown) {
+            publish_diagnostics(peer, params);
+        }
+    }
+}
+
+/// Publish the configuration files' load problems as diagnostics, each on
+/// its own file's URI: the user's file, a project's and its local one. The
+/// files are usually not open in the editor — publishing to a closed file
+/// is fine, the client shows it in the problems panel. A clean load clears
+/// the diagnostics of a previous (broken) state.
 void LSPClient::publish_settings_diagnostics() {
     if(!client_ready) {
         return;
@@ -357,18 +393,7 @@ void LSPClient::publish_settings_diagnostics() {
     llvm::StringMap<std::vector<feature::FileDiagnostic>> by_file;
     // An issue is at the file as loaded; one that changed since is about to
     // load again. One that is gone places its issues at the top.
-    llvm::StringMap<SourceText> texts;
-    auto text_of = [&](llvm::StringRef file) -> SourceText& {
-        auto it = texts.find(file);
-        if(it == texts.end()) {
-            auto read = vfs::read_text(file);
-            it = texts.try_emplace(file, read ? std::move(*read) : std::string()).first;
-        }
-        return it->second;
-    };
-    for(auto& file: published_settings_files) {
-        by_file.try_emplace(file.getKey());
-    }
+    DiskTexts texts;
     // The user's file is every project's: a problem several projects find
     // in it is listed once.
     std::set<std::tuple<llvm::StringRef, std::uint32_t, std::uint32_t, llvm::StringRef>> listed;
@@ -383,7 +408,7 @@ void LSPClient::publish_settings_diagnostics() {
             }
             // Issue positions are 1-based, their columns counted in code
             // points. An unknown position (0) maps to the file top.
-            auto positions = text_of(issue.file).positions();
+            auto positions = texts(issue.file).positions();
             auto offset = [&](std::uint32_t line, std::uint32_t column) {
                 return positions.offset_clamped(
                     {.line = line > 0 ? line - 1 : 0, .character = column > 0 ? column - 1 : 0},
@@ -409,8 +434,17 @@ void LSPClient::publish_settings_diagnostics() {
             .message = std::format("{}; it applies once clice restarts", reason.message),
         });
     }
-    // A .clang-tidy many documents read lists each warning once.
-    std::set<std::tuple<llvm::StringRef, std::uint32_t, std::uint32_t, llvm::StringRef>> warned;
+    publish_files(std::move(by_file), published_settings_files, [&](llvm::StringRef file) {
+        return texts(file).positions();
+    });
+}
+
+void LSPClient::publish_tidy_warnings() {
+    if(!client_ready) {
+        return;
+    }
+    llvm::StringMap<std::vector<feature::FileDiagnostic>> by_file;
+    DiskTexts texts;
     for(auto& [path_id, document]: server.documents) {
         auto compiled = document.owner ? document.owner->latest(path_id) : nullptr;
         if(!compiled) {
@@ -418,27 +452,26 @@ void LSPClient::publish_settings_diagnostics() {
         }
         auto& suppress = document.owner->project.settings.diagnostics.suppress;
         for(auto& warning: compiled->tidy_warnings) {
+            // The path the user knows the file by: a build spelling a source
+            // with `..` reaches its .clang-tidy so too.
+            auto shown = server.files.display_identity(warning.path);
             auto diagnostic = feature::tidy_config_warning(warning);
-            if(!ranges::contains(suppress, diagnostic.code) &&
-               warned.emplace(warning.path, warning.range.begin, warning.range.end, warning.message)
-                   .second) {
-                by_file[warning.path].push_back(std::move(diagnostic));
+            // A file changed since the compile read it compiles the
+            // document again, which places its warnings anew.
+            if(ranges::contains(suppress, diagnostic.code) || texts(shown).hash() != warning.hash) {
+                continue;
+            }
+            auto& listed = by_file[shown];
+            if(ranges::none_of(listed, [&](const feature::FileDiagnostic& other) {
+                   return feature::same_diagnostic(other, diagnostic);
+               })) {
+                listed.push_back(std::move(diagnostic));
             }
         }
     }
-
-    for(auto& [file, diagnostics]: by_file) {
-        protocol::PublishDiagnosticsParams params;
-        params.uri = feature::to_uri(server.files.display_identity(file));
-        if(!diagnostics.empty()) {
-            params.diagnostics = to_client(diagnostics, file, text_of(file).positions());
-        }
-        auto shown = llvm::xxh3_64bits(full_report(params.diagnostics).data);
-        auto [last, first] = published_settings_files.try_emplace(file, shown);
-        if(first || std::exchange(last->second, shown) != shown) {
-            publish_diagnostics(peer, params);
-        }
-    }
+    publish_files(std::move(by_file), published_tidy_configs, [&](llvm::StringRef file) {
+        return texts(file).positions();
+    });
 }
 
 }  // namespace clice

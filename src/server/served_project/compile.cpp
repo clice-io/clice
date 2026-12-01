@@ -1005,7 +1005,7 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     next->command = resolution.ref.command;
     next->inactive_regions = std::move(reply.inactive_regions);
     if(tidy_config) {
-        next->tidy_warnings = tidy::config_warnings(*tidy_config);
+        next->tidy_warnings = tidy::locate_warnings(*tidy_config, reply.tidy_warnings);
     }
     // The AST and the file index commit together — that pairing is what lets
     // navigation trust the index after ensure_compiled. A compile that

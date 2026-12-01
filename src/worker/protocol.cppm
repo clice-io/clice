@@ -215,6 +215,10 @@ struct CompileResult {
 
     int version;
     std::vector<feature::FileDiagnostic> diagnostics;
+    /// The warnings clang-tidy's checks gave about the configuration
+    /// (CompilationUnit::tidy_config_warnings), which the master shows on
+    /// its files.
+    std::vector<tidy::ConfigWarning> tidy_warnings;
     /// The errors of the parse (feature::count_errors), which the
     /// self-containment check compares.
     std::uint32_t errors = 0;

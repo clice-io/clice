@@ -84,12 +84,9 @@ public:
     void publish_second_name(MasterServer::Document& document, MasterServer::SecondName& second);
 
     /// Push every served project's clice.toml problems as diagnostics on the
-    /// configuration file's URI, and clang-tidy's warnings about the
-    /// .clang-tidy files the open documents' latest compiles read on theirs,
-    /// and clear the ones of a file no project or document reads any more:
-    /// the projects served changed, a document compiled or closed, or the
-    /// client just became ready. Only a file whose diagnostics changed gets
-    /// a push.
+    /// configuration file's URI, and clear the ones of a configuration file
+    /// no project reads any more: the projects served changed, or the client
+    /// just became ready.
     void publish_settings_diagnostics();
 
     /// publish_second_name for every second name of `document`.
@@ -322,6 +319,21 @@ private:
     /// first name's.
     std::string divergence_message(const MasterServer::SecondName& second);
 
+    /// Push the diagnostics of each file in `by_file` on its URI where they
+    /// changed since the push `published` holds the xxh3 of, and take down
+    /// those of a file `published` holds that `by_file` no longer does;
+    /// `positions` maps each file's text.
+    void publish_files(llvm::StringMap<std::vector<feature::FileDiagnostic>> by_file,
+                       llvm::StringMap<std::uint64_t>& published,
+                       llvm::function_ref<PositionMap(llvm::StringRef)> positions);
+
+    /// Push clang-tidy's warnings about the .clang-tidy files the open
+    /// documents' latest compiles read (DocumentCompile::tidy_warnings) on
+    /// those files, those a document's project suppresses left out, and take
+    /// down the ones no document gives any more: a document compiled or
+    /// closed.
+    void publish_tidy_warnings();
+
     MasterServer& server;
     ipc::JSONPeer& peer;
 
@@ -431,9 +443,13 @@ private:
     /// (push_output) and as it closes.
     llvm::DenseSet<Fid> index_served;
 
-    /// The files publish_settings_diagnostics published, each with the
-    /// xxh3 of the diagnostics it published last.
+    /// The configuration files publish_settings_diagnostics published, each
+    /// with the xxh3 of what it published last.
     llvm::StringMap<std::uint64_t> published_settings_files;
+
+    /// The .clang-tidy files publish_tidy_warnings published, as
+    /// published_settings_files.
+    llvm::StringMap<std::uint64_t> published_tidy_configs;
 
     /// Subscription to the test hook's parked replies (clice/internal/held);
     /// disconnects on destruction.

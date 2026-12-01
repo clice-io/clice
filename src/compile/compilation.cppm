@@ -69,6 +69,13 @@ struct TidyParams {
     std::optional<std::string> user;
 };
 
+/// A warning a check gave about the configuration as the editor shape
+/// made it: a deprecated check enabled, an option value it cannot read.
+struct ConfigWarning {
+    std::string check;
+    std::string message;
+};
+
 class ClangTidyChecker;
 
 }  // namespace tidy
@@ -653,6 +660,10 @@ public:
     /// gives them, each message's FileOffset one in its file's text
     /// (file_content); taken once.
     auto take_tidy_findings() -> std::vector<clang::tidy::ClangTidyError>;
+
+    /// The warnings the editor shape's checks gave about the configuration,
+    /// which diagnostics() leaves out; none without clang-tidy.
+    auto tidy_config_warnings() -> llvm::ArrayRef<tidy::ConfigWarning>;
 
     /// The top-level declarations the focus file writes or that enclose it
     /// (encloses_focus_file), in the order the parser finished them; a

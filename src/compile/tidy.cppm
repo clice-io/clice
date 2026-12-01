@@ -11,8 +11,24 @@ namespace clice::tidy {
 /// wrong there.
 struct ConfigIssue {
     std::string path;
+
+    /// The hash of the file's bytes (vfs::content_hash) the range is in.
+    std::uint64_t hash = 0;
+
     LocalSourceRange range;
+
     std::string message;
+};
+
+/// A configuration file a resolution parsed.
+struct ConfigText {
+    std::string path;
+
+    /// The hash of its bytes (vfs::content_hash).
+    std::uint64_t hash = 0;
+
+    /// Its text (vfs::without_bom).
+    std::string text;
 };
 
 /// The effective clang-tidy configuration for a file, and the places the
@@ -31,9 +47,8 @@ struct TidyResolution {
     /// The places in the configuration files `error` points at.
     std::vector<ConfigIssue> locations;
 
-    /// Each configuration file parsed, by its path, and its text, nearest
-    /// first.
-    std::vector<std::pair<std::string, std::string>> texts;
+    /// Each configuration file parsed, nearest first.
+    std::vector<ConfigText> texts;
 };
 
 /// Resolve the effective clang-tidy configuration for `file` from its
@@ -42,14 +57,13 @@ struct TidyResolution {
 /// the consumer's default set applies.
 TidyResolution resolve_tidy_params(llvm::StringRef file);
 
-/// clang-tidy's warnings about the configuration `resolution` resolved,
-/// which its checks give as they are made — a deprecated check enabled, an
-/// option value they cannot read — over every check the editor enables,
-/// slow ones too. Each is where the nearest configuration file holding one
-/// first names the check's option the warning quotes, else the check, else
-/// at the nearest file's top. None when no configuration file was read or
-/// one does not parse.
-std::vector<ConfigIssue> config_warnings(const TidyResolution& resolution);
+/// The warnings the checks of a compile under `resolution`'s
+/// configuration gave about it (CompilationUnit::tidy_config_warnings),
+/// each where the nearest configuration file holding one first names the
+/// check's option the warning quotes, else the check, else at the nearest
+/// file's top.
+std::vector<ConfigIssue> locate_warnings(const TidyResolution& resolution,
+                                         llvm::ArrayRef<ConfigWarning> warnings);
 
 /// The checks `params` enables that the editor shape runs only under
 /// TidyParams::slow_checks: those not known to be fast enough to run on
@@ -92,6 +106,9 @@ public:
     /// The instances of checks that are enabled for the current Language.
     std::vector<std::unique_ptr<clang::tidy::ClangTidyCheck>> checks;
 
+    /// See CompilationUnit::tidy_config_warnings.
+    std::vector<ConfigWarning> config_warnings;
+
     /// The match finder to run clang-tidy on ASTs.
     clang::ast_matchers::MatchFinder finder;
 
@@ -107,8 +124,8 @@ public:
 
     /// The editor shape's level for a diagnostic: Ignored when a suppression
     /// comment in the focus file or a system macro hides it, or for a
-    /// warning about the configuration, Error for a warning
-    /// WarningsAsErrors names.
+    /// warning about the configuration (config_warnings has it), Error for
+    /// a warning WarningsAsErrors names.
     clang::DiagnosticsEngine::Level adjust_level(clang::DiagnosticsEngine::Level level,
                                                  const clang::Diagnostic& diag);
 
@@ -123,11 +140,12 @@ public:
 /// warning needs to be a finding. Otherwise the editor shape, clangd's:
 /// checks classified fast only unless TidyParams::slow_checks, minus those
 /// unusable on code mid-edit, over the focus file's top-level
-/// declarations, suppression comments read there only.
-/// `preamble_bound` is how much of the focus file's text the consumed
-/// PCH's preamble holds, 0 for none, and `preamble_inactive` its inactive
-/// regions (flat begin/end offset pairs), whose `#include`s the preamble
-/// replay skips.
+/// declarations, suppression comments read there only, and the warnings
+/// the checks give about the configuration kept apart from the compile's
+/// (config_warnings). `preamble_bound` is how much of the focus file's
+/// text the consumed PCH's preamble holds, 0 for none, and
+/// `preamble_inactive` its inactive regions (flat begin/end offset pairs),
+/// whose `#include`s the preamble replay skips.
 std::unique_ptr<ClangTidyChecker> configure(CompilationUnit& unit,
                                             clang::CompilerInstance& instance,
                                             const TidyParams& params,
