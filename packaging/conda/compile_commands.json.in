@@ -1,0 +1,7 @@
+[
+  {
+    "directory": ".",
+    "file": "smoke.c",
+    "arguments": ["clang", "-ffreestanding", "-nostdlibinc", "-c", "smoke.c"]
+  }
+]

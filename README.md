@@ -75,6 +75,12 @@ The versioning rule is the VS Code Marketplace convention: **even minor = stable
 
 For the freshest bits, every green [`main` CI run](https://github.com/clice-io/clice/actions/workflows/main.yml?query=branch%3Amain+is%3Asuccess) attaches installable artifacts (binaries and platform vsix) to its run page, so a fix can be tried the moment it merges (GitHub login required for artifact downloads).
 
+The [clice Conda channel](https://conda.clice.io) provides the stable language server and CLI for Linux, macOS and Windows.
+
+```shell
+conda install -c https://conda.clice.io clice
+```
+
 Each release also ships `*.symbols` packages: if clice crashes, attach the newest server log to an issue and the matching symbols let us reconstruct the exact stack. The log location is printed at startup in your editor's clice output panel (`Session log directory:` — by default under `<workspace>/.clice/logs/`).
 
 ### Editor Setup
