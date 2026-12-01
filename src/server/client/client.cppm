@@ -85,10 +85,11 @@ public:
 
     /// Push the diagnostics of the configuration files, each on its URI:
     /// every served project's clice.toml problems, and clang-tidy's warnings
-    /// about the .clang-tidy files the open documents' latest compiles read,
-    /// but those a document's project suppresses; and clear the ones a file
-    /// no longer has. The projects served changed, a document compiled or
-    /// closed, or the client just became ready.
+    /// about its configuration from the open documents' latest compiles, at
+    /// the top of the nearest .clang-tidy each read, but those a document's
+    /// project suppresses; and clear the ones a file no longer has. The
+    /// projects served changed, a document compiled or closed, or the client
+    /// just became ready.
     void publish_configuration_files();
 
     /// publish_second_name for every second name of `document`.

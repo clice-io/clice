@@ -269,7 +269,7 @@ tests/diagnostics/clang_tidy/20_slow_checks
 
 clang-tidy 针对 `.clang-tidy` 的警告显示在该文件上
 
-以已弃用的名称启用的检查项，或检查项无法读取的选项值，会报告在 `.clang-tidy` 中提到它的那一行上；无论有多少个已打开文件读取该配置，都只报告一次，已打开的文件则只显示各自的检查结果。这些警告随该文件的保存而更新，`suppress = ["clang-tidy-config"]` 可将其隐藏。
+以已弃用的名称启用的检查项，或检查项无法读取的选项值，会报告在 `.clang-tidy` 的顶部；无论有多少个已打开文件读取该配置，都只报告一次，已打开的文件则只显示各自的检查结果。这些警告随该文件的保存而更新，`suppress = ["clang-tidy-config"]` 可将其隐藏。
 
 ```case
 tests/diagnostics/clang_tidy/26_configuration_warnings

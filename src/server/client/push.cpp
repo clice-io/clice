@@ -1,6 +1,5 @@
 module clice;
 
-import :compile.tidy;
 import :feature.diagnostics;
 import :feature.protocol;
 import :server.client;
@@ -10,7 +9,6 @@ import :server.session;
 import :support.json;
 import :support.logging;
 import :syntax.source_text;
-import :syntax.token;
 import :vfs.file_system;
 
 namespace clice {
@@ -344,81 +342,42 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
     }
 }
 
-/// Where clang-tidy's warning `message` about its configuration shows in
-/// `texts`, the .clang-tidy files the configuration was read from, nearest
-/// first: the file and the range of the first check, or option of a check,
-/// the message quotes that one of them names — not the option's value it
-/// quotes too, a word that may stand anywhere —; else the top of the
-/// nearest.
-static std::pair<std::size_t, LocalSourceRange>
-    place_tidy_warning(llvm::StringRef message, llvm::ArrayRef<llvm::StringRef> texts) {
-    assert(!texts.empty() &&
-           "clang-tidy's defaults give no such warning: one comes of a .clang-tidy");
-    llvm::SmallVector<llvm::StringRef> pieces;
-    message.split(pieces, '\'');
-    for(std::size_t i = 1; i < pieces.size(); i += 2) {
-        auto name = pieces[i];
-        if(!tidy::is_check(name.split('.').first)) {
-            continue;
-        }
-        for(std::size_t file = 0; file < texts.size(); file += 1) {
-            if(auto at = texts[file].find(name); at != llvm::StringRef::npos) {
-                auto begin = static_cast<std::uint32_t>(at);
-                return {
-                    file,
-                    {begin, begin + static_cast<std::uint32_t>(name.size())}
-                };
-            }
-        }
-    }
-    return {
-        0,
-        {0, 0}
-    };
-}
-
-/// Each file's diagnostics go on its own URI: the user's clice.toml, a
-/// project's and its local one, a .clang-tidy. The files are usually not
-/// open in the editor — publishing to a closed file is fine, the client
-/// shows it in the problems panel. A clice.toml gets a first publish as it
-/// loads, so a clean load clears diagnostics from a previous (broken) state.
+/// Publish the configuration files' problems as diagnostics, each on its
+/// own file's URI: the load problems of the user's clice.toml, a project's
+/// and its local one, and clang-tidy's warnings about a .clang-tidy at its
+/// top. The files are usually not open in the editor — publishing to a
+/// closed file is fine, the client shows it in the problems panel. Every
+/// loaded file gets a publish, and another when what it shows changed, so
+/// a clean load clears diagnostics from a previous (broken) state.
 void LSPClient::publish_configuration_files() {
     if(!client_ready) {
         return;
     }
-    // A file published before is published again: one that has nothing to
-    // show any more clears what it showed.
     llvm::StringMap<std::vector<feature::FileDiagnostic>> by_file;
-    for(auto& file: published_configuration_files) {
-        by_file.try_emplace(file.getKey());
-    }
-    // The user's file is every project's, and a .clang-tidy every open
-    // document's under it: a problem several of them find is listed once.
-    auto add = [&](llvm::StringRef file, feature::FileDiagnostic diagnostic) {
-        auto& listed = by_file[file];
-        if(ranges::none_of(listed, [&](const feature::FileDiagnostic& other) {
-               return feature::same_diagnostic(other, diagnostic);
-           })) {
-            listed.push_back(std::move(diagnostic));
-        }
-    };
     // An issue is at the file as loaded; one that changed since is about to
     // load again. One that is gone places its issues at the top.
     llvm::StringMap<SourceText> texts;
     auto text_of = [&](llvm::StringRef file) -> SourceText& {
         auto it = texts.find(file);
         if(it == texts.end()) {
-            auto read = vfs::read_bytes(file);
+            auto read = vfs::read_text(file);
             it = texts.try_emplace(file, read ? std::move(*read) : std::string()).first;
         }
         return it->second;
     };
+    for(auto& file: published_configuration_files) {
+        by_file.try_emplace(file.getKey());
+    }
+    // The user's file is every project's: a problem several projects find
+    // in it is listed once.
+    std::set<std::tuple<llvm::StringRef, std::uint32_t, std::uint32_t, llvm::StringRef>> listed;
     for(auto& project: server.projects) {
         for(auto& file: project->settings_files) {
             by_file.try_emplace(file.path);
         }
         for(auto& issue: project->settings_issues) {
-            if(issue.file.empty()) {
+            if(issue.file.empty() ||
+               !listed.emplace(issue.file, issue.line, issue.column, issue.message).second) {
                 continue;
             }
             // Issue positions are 1-based, their columns counted in code
@@ -429,14 +388,13 @@ void LSPClient::publish_configuration_files() {
                     {.line = line > 0 ? line - 1 : 0, .character = column > 0 ? column - 1 : 0},
                     PositionEncoding::UTF32);
             };
-            add(issue.file,
-                {
-                    .range = {offset(issue.line, issue.column),
-                              offset(issue.end_line, issue.end_column)},
-                    .level = issue.severity == SettingsIssue::Severity::Error
-                                 ? DiagnosticLevel::Error
-                                 : DiagnosticLevel::Warning,
-                    .message = issue.message,
+            by_file[issue.file].push_back({
+                .range = {offset(issue.line, issue.column),
+                          offset(issue.end_line, issue.end_column)},
+                .level = issue.severity == SettingsIssue::Severity::Error
+                             ? DiagnosticLevel::Error
+                             : DiagnosticLevel::Warning,
+                .message = issue.message,
             });
         }
     }
@@ -445,41 +403,29 @@ void LSPClient::publish_configuration_files() {
         if(restart_server || reason.file.empty()) {
             continue;
         }
-        add(reason.file,
-            {
-                .level = DiagnosticLevel::Warning,
-                .message = std::format("{}; it applies once clice restarts", reason.message),
-            });
+        by_file[reason.file].push_back({
+            .level = DiagnosticLevel::Warning,
+            .message = std::format("{}; it applies once clice restarts", reason.message),
+        });
     }
     for(auto& [path_id, document]: server.documents) {
         auto compiled = document.owner ? document.owner->latest(path_id) : nullptr;
-        if(!compiled || !compiled->output || compiled->output->tidy_warnings.empty()) {
+        if(!compiled || !compiled->output) {
             continue;
         }
         auto& output = *compiled->output;
-        // By the name the user knows them: a build spelling a source with
-        // `..` reaches its .clang-tidy so too.
-        std::vector<std::string> files;
-        std::vector<llvm::StringRef> contents;
-        bool changed = false;
-        for(auto& file: output.tidy_files) {
-            auto& text = text_of(files.emplace_back(server.files.display_identity(file.path)));
-            changed = changed || text.hash() != file.hash;
-            contents.push_back(text.text());
-        }
-        // A compile that read a file since changed runs again, and its
-        // warnings wait for it.
-        if(changed) {
-            continue;
-        }
         auto& suppress = document.owner->project.settings.diagnostics.suppress;
-        for(auto warning: output.tidy_warnings) {
+        for(auto& warning: output.tidy_warnings) {
             if(ranges::contains(suppress, warning.code)) {
                 continue;
             }
-            auto [file, range] = place_tidy_warning(warning.message, contents);
-            warning.range = range;
-            add(files[file], std::move(warning));
+            // By the name the user knows it, as a build spelling a source
+            // with `..` reaches its .clang-tidy so too; a .clang-tidy many
+            // open documents read lists each warning once.
+            auto& warnings = by_file[server.files.display_identity(output.tidy_file)];
+            if(!ranges::contains(warnings, warning.message, &feature::FileDiagnostic::message)) {
+                warnings.push_back(warning);
+            }
         }
     }
 

@@ -1049,10 +1049,12 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
                     about_configuration);
     std::erase_if(diagnostics, about_configuration);
     if(tidy_config) {
-        next->output->tidy_files =
-            tidy_config->files |
-            views::filter([](const ReportedInput& file) { return !file.absent; }) |
-            ranges::to<std::vector>();
+        auto& files = tidy_config->files;
+        if(auto read =
+               ranges::find_if(files, [](const ReportedInput& file) { return !file.absent; });
+           read != files.end()) {
+            next->output->tidy_file = read->path;
+        }
     }
     next->output->diagnostics.own = std::move(diagnostics);
     next->output->diagnostics.unconfirmed = std::move(unconfirmed);
