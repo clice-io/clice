@@ -289,10 +289,10 @@ clangd 只有在 `--query-driver` 允许时才会向编译器查询系统头文�
 
 `.clangd` 中常常需要从 GCC、cl 或 nvcc 的命令里移除 clang 无法识别的选项。clice 直接按原编译器的语义读取这些命令：
 
-- GCC 支持而 clang 不认识的警告选项（`-Wlogical-op`、`-Wuseless-cast`）会被略去；GCC、cl 或 nvcc 升级为错误的警告（`-Werror`、`-Werror=shadow`、`/WX`）在编译时仍保留为警告，因为 clang 会报出那些编译器不报的警告。
+- GCC、cl 或 nvcc 升级为错误的警告（`-Werror`、`-Werror=shadow`、`/WX`）在编译时仍保留为警告，因为 clang 会报出那些编译器不报的警告。
 - 只影响代码生成或在目标文件旁额外写出文件的选项——LTO 并行数、GCC 的模块映射器（module mapper）及依赖扫描输出、cl 的模块接口输出——均会被略去。
 - GCC 的 `-fmodules` 按 C++20 模块解读，交叉编译 GCC 的 `-march` 和 `-mabi` 转换为 clang 接受的形式，nvcc 的选项（包括传给宿主编译器的选项）也按 nvcc 的方式读取。
-- clang 完全不认识的选项会在编译时略去。
+- clang 完全不认识的选项会在编译时略去；clang 不认识的警告选项同样略去，否则它会在每个文件上报告，在 `-Werror` 下还会成为错误：GCC 的（`-Wlogical-op`、`-Wuseless-cast`）、更新版 clang 的、编译器驱动自行加上的（Apple clang 的）都是如此。
 
 ### `compile_commands.json` 符号链接
 

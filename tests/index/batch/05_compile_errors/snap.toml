@@ -5,7 +5,7 @@ Indexed 6 translation units in #s: 7 file shards (# KB), 8 symbols.
   ${WS}/broken.cpp
     ${WS}/broken.cpp:2:12: use of undeclared identifier 'missing'
   ${WS}/flagged.cpp
-    unknown warning option '-Wlogical-op'; did you mean '-Wlong-long'?
+    unknown remark option '-Rclice-unknown'; did you mean '-Rsloc-usage'?
   ${WS}/forced_include.cpp
     'missing.h' file not found
   ${WS}/many_errors.cpp
@@ -50,7 +50,7 @@ stdout = '''
           "line": 0,
           "column": 0,
           "offset": 0,
-          "message": "unknown warning option '-Wlogical-op'; did you mean '-Wlong-long'?"
+          "message": "unknown remark option '-Rclice-unknown'; did you mean '-Rsloc-usage'?"
         }
       ]
     },
