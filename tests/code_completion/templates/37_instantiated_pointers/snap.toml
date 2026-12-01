@@ -1,0 +1,125 @@
+[default.two_pointers.completion]
+items = [
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        edits = [
+            { at = "value⟦.⟧; @+0", text = "->" },
+        ],
+    },
+]
+
+[default.pointer_and_owner.completion]
+items = [
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        edits = [
+            { at = "value⟦.⟧; @+0", text = "->" },
+        ],
+    },
+]
+
+[default.pointer_and_object.completion]
+items = []
+
+[default.pointer.completion]
+items = [
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        edits = [
+            { at = "auto offset = [](auto p) { return p⟦.⟧; };", text = "->" },
+        ],
+    },
+    {
+        label = "y",
+        kind = "Field",
+        detail = "int",
+        insert = "y",
+        edits = [
+            { at = "auto offset = [](auto p) { return p⟦.⟧; };", text = "->" },
+        ],
+    },
+]
+
+[default.owner.completion]
+items = [
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()" },
+    { label = "get() const", kind = "Method", detail = "Pixel *", insert = "get()" },
+    { label = "template", kind = "Keyword", insert = "template" },
+    {
+        label = "color",
+        kind = "Field",
+        detail = "int",
+        insert = "color",
+        edits = [
+            { at = "auto shade = [](auto p) { return p⟦.⟧; };", text = "->" },
+        ],
+    },
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        edits = [
+            { at = "auto shade = [](auto p) { return p⟦.⟧; };", text = "->" },
+        ],
+    },
+]
+
+[default.pipeline.completion]
+items = [
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        edits = [
+            {
+                at = "auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p⟦.⟧; });",
+                text = "->",
+            },
+        ],
+    },
+    {
+        label = "y",
+        kind = "Field",
+        detail = "int",
+        insert = "y",
+        edits = [
+            {
+                at = "auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p⟦.⟧; });",
+                text = "->",
+            },
+        ],
+    },
+]
+
+[configured.two_pointers.completion]
+items = []
+
+[configured.pointer_and_owner.completion]
+items = []
+
+[configured.pointer_and_object.completion]
+items = []
+
+[configured.pointer.completion]
+items = []
+
+[configured.owner.completion]
+items = [
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()" },
+    { label = "get() const", kind = "Method", detail = "Pixel *", insert = "get()" },
+    { label = "template", kind = "Keyword", insert = "template" },
+]
+
+[configured.pipeline.completion]
+items = []

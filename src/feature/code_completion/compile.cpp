@@ -48,6 +48,16 @@ const clang::FunctionDecl* enclosing_template(const clang::DeclContext* context)
     return nullptr;
 }
 
+/// What `->` reaches on the object after a `.` (Builder::complete_members).
+struct Arrow {
+    clang::CXXRecordDecl* record = nullptr;
+
+    clang::QualType object;
+
+    /// The `.` the fix writes `->` over.
+    clang::SourceLocation dot;
+};
+
 class Builder final : public clang::CodeCompleteConsumer {
 public:
     /// Sema reports macro candidates and statement keywords only on
@@ -256,21 +266,35 @@ private:
         return true;
     }
 
-    /// The members of an object of `record`, qualified as `object` is.
+    /// The members of an object of `record`, qualified as `object` is, none
+    /// for a pointer, and those of an object of `arrow.record`, which come as
+    /// Sema offers what `->` reaches after a `.`: carrying the fix that
+    /// writes the `->`.
     bool complete_members(clang::Sema& sema,
                           clang::Scope* scope,
                           clang::SourceLocation loc,
                           clang::CXXRecordDecl* record,
                           clang::QualType object,
-                          clang::QualType preferred) {
+                          clang::QualType preferred,
+                          const Arrow& arrow = {}) {
         auto& ast = sema.getASTContext();
-        auto type = ast.getQualifiedType(ast.getCanonicalTagType(record), object.getQualifiers());
-        auto* stand_in = new (ast) clang::OpaqueValueExpr(loc, type, clang::VK_LValue);
+        auto qualified = [&](clang::CXXRecordDecl* of, clang::QualType as) {
+            return ast.getQualifiedType(ast.getCanonicalTagType(of), as.getQualifiers());
+        };
+        auto stand_in = [&](clang::QualType type, clang::ExprValueKind kind) {
+            return new (ast) clang::OpaqueValueExpr(loc, type, kind);
+        };
+        clang::Expr* pointer = nullptr;
+        if(arrow.record) {
+            pointer = stand_in(ast.getPointerType(qualified(arrow.record, arrow.object)),
+                               clang::VK_PRValue);
+        }
+        auto* base = record ? stand_in(qualified(record, object), clang::VK_LValue) : pointer;
         return replace([&] {
             sema.CodeCompletion().CodeCompleteMemberReferenceExpr(scope,
-                                                                  stand_in,
-                                                                  /*OtherOpBase=*/nullptr,
-                                                                  loc,
+                                                                  base,
+                                                                  pointer,
+                                                                  arrow.dot,
                                                                   /*IsArrow=*/false,
                                                                   /*IsBaseExprStatement=*/false,
                                                                   preferred);
@@ -372,8 +396,12 @@ private:
         auto every = options;
         every.limit = NoLimit::Unlimited;
         every.bundle_overloads = false;
-        auto name_of = [](const protocol::CompletionItem& item) -> llvm::StringRef {
-            return item.filter_text ? *item.filter_text : item.label;
+        // A member `->` reaches carries the edit writing the `->` over the
+        // `.`: one instantiation's pointer and another's class share none of
+        // their names.
+        auto name_of = [](const protocol::CompletionItem& item) {
+            return (item.additional_text_edits ? "->" : ".") +
+                   (item.filter_text ? *item.filter_text : item.label);
         };
         std::vector<Item> items;
         std::set<std::pair<std::string, std::string>> listed;
@@ -475,14 +503,23 @@ private:
         bool answered = false;
         if(auto* access = found.member) {
             auto loc = access->getMemberLoc();
+            auto record_of = [&](clang::QualType object) -> clang::CXXRecordDecl* {
+                auto* tag = object.isNull() ? nullptr : resolver.resolve_tag(object);
+                return tag ? llvm::dyn_cast_or_null<clang::CXXRecordDecl>(
+                                 definition(other, loc, tag))
+                           : nullptr;
+            };
             auto object = resolver.member_object(access->getBase(), access->isArrow());
-            auto* tag = object.isNull() ? nullptr : resolver.resolve_tag(object);
             nested.completing.display_options.specialization =
                 object.isNull() ? nullptr : object->getAs<clang::TemplateSpecializationType>();
-            if(auto* record =
-                   tag ? llvm::dyn_cast_or_null<clang::CXXRecordDecl>(definition(other, loc, tag))
-                       : nullptr) {
-                answered = nested.complete_members(other, &scope, loc, record, object, {});
+            auto* record = record_of(object);
+            Arrow arrow{.dot = access->getOperatorLoc()};
+            if(!access->isArrow() && !object.isNull()) {
+                arrow.object = resolver.arrow_pointee(object);
+                arrow.record = record_of(arrow.object);
+            }
+            if(record || arrow.record) {
+                answered = nested.complete_members(other, &scope, loc, record, object, {}, arrow);
             }
         } else if(auto qualifier = found.qualifier.getNestedNameSpecifier();
                   qualifier.getKind() == clang::NestedNameSpecifier::Kind::Type) {

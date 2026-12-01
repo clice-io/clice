@@ -1,0 +1,65 @@
+// A template instantiated with a pointer, or a class with an `operator->`,
+// completes after `.` what `->` reaches, each item writing the `->`: through
+// a generic lambda's call, a stage of a pipeline and several instantiations,
+// which share a name only when each reaches it through the same operator.
+struct Point {
+    int x;
+    int y;
+};
+
+struct Pixel {
+    int x;
+    int color;
+};
+
+template <class T>
+struct Owner {
+    T* operator->() const;
+    T* get() const;
+    void reset();
+};
+
+template <class T>
+struct Range {
+    T& front();
+};
+
+template <class F>
+struct Map {
+    F f;
+};
+
+template <class F>
+Map<F> map(F f);
+
+template <class T, class F>
+auto operator|(Range<T> range, Map<F> stage) -> Range<decltype(stage.f(range.front()))>;
+
+template <class T>
+void touch(T& value) {
+    value.§(two_pointers);
+}
+
+template <class T>
+void inspect(T& value) {
+    value.§(pointer_and_owner);
+}
+
+template <class T>
+void show(T& value) {
+    value.§(pointer_and_object);
+}
+
+void use(Point* point, Pixel* pixel, Owner<Pixel> owner, Range<Point> points) {
+    auto offset = [](auto p) { return p.§(pointer); };
+    offset(point);
+    auto shade = [](auto p) { return p.§(owner); };
+    shade(owner);
+    auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p.§(pipeline); });
+    touch(point);
+    touch(pixel);
+    inspect(point);
+    inspect(owner);
+    show(point);
+    show(*point);
+}
