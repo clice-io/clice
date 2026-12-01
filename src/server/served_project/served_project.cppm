@@ -2,6 +2,7 @@ module clice:server.served_project;
 
 import :command.database;
 import :command.search_config;
+import :compile.tidy;
 import :feature.diagnostics;
 import :feature.document_links;
 import :index.query;
@@ -204,6 +205,11 @@ struct DocumentCompile {
     /// The focus file's code the compile's preprocessor skipped (flat
     /// begin/end offset pairs): what the file's other contexts may compile.
     std::vector<std::uint32_t> inactive_regions;
+
+    /// clang-tidy's warnings about the configuration the compile resolved
+    /// (tidy::config_warnings), which the configuration files show
+    /// (LSPClient::publish_settings_diagnostics).
+    std::vector<tidy::ConfigIssue> tidy_warnings;
 
     /// Publishable products of the latest compilation (see CompileOutput).
     std::optional<CompileOutput> output;

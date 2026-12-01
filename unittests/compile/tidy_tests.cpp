@@ -413,7 +413,68 @@ ZEST_CASE(InvalidConfigLocated) {
     ZASSERT(!resolution.locations.empty());
     ZEXPECT(resolution.locations[0].path == tmp.path(".clang-tidy"));
     // On the second line, where the list starts and never ends.
-    ZEXPECT(resolution.locations[0].offset >= 13U);
+    ZEXPECT(resolution.locations[0].range.begin >= 13U);
+}
+
+ZEST_CASE(ConfigWarningsPlaced) {
+    TempDir tmp;
+    std::string parent =
+        "CheckOptions:\n"
+        "  performance-faster-string-find.StringLikeClasses: '::std::basic_string'\n"
+        "Checks: '-*,performance-faster-string-find'\n";
+    std::string nearest =
+        "InheritParentConfig: true\n"
+        "Checks: 'readability-braces-around-statements'\n"
+        "CheckOptions:\n"
+        "  readability-braces-around-statements.ShortStatementLines: two\n";
+    tmp.touch(".clang-tidy", parent);
+    tmp.touch("sub/.clang-tidy", nearest);
+    tmp.touch("sub/a.cpp");
+    auto warnings = tidy::config_warnings(tidy::resolve_tidy_params(tmp.path("sub/a.cpp")));
+    ZASSERT(warnings.size() == 2);
+
+    // The deprecated check where the file that enables it names it, not
+    // where its option's key holds the name.
+    auto deprecated = static_cast<std::uint32_t>(parent.find("performance-faster-string-find'"));
+    ZEXPECT(warnings[0].path == tmp.path(".clang-tidy"));
+    ZEXPECT(warnings[0].range.begin == deprecated);
+    ZEXPECT(warnings[0].range.end == deprecated + 30);
+    ZEXPECT(llvm::StringRef(warnings[0].message)
+                .starts_with("'performance-faster-string-find' check is deprecated"));
+
+    // The value the check cannot read at the option's key.
+    auto option = static_cast<std::uint32_t>(nearest.find("readability-braces-around-statements."));
+    ZEXPECT(warnings[1].path == tmp.path("sub/.clang-tidy"));
+    ZEXPECT(warnings[1].range.begin == option);
+    ZEXPECT(warnings[1].message ==
+            "invalid configuration value 'two' for option "
+            "'readability-braces-around-statements.ShortStatementLines'; expected an integer");
+
+    // A glob enabling the check names it nowhere: at the top.
+    TempDir glob;
+    glob.touch(".clang-tidy", "Checks: '-*,performance-faster-*'\n");
+    glob.touch("a.cpp");
+    auto unnamed = tidy::config_warnings(tidy::resolve_tidy_params(glob.path("a.cpp")));
+    ZASSERT(unnamed.size() == 1);
+    ZEXPECT(unnamed[0].path == glob.path(".clang-tidy"));
+    ZEXPECT(unnamed[0].range == LocalSourceRange{0, 0});
+}
+
+ZEST_CASE(EditorLeavesConfigWarnings) {
+    // The check reports the value it cannot read as it is made, and again
+    // as it looks up the configuration for the header's directory.
+    Sources sources = {
+        {"main.cpp",    "#include \"sub/names.h\"\nint value = NAMED;\n"},
+        {"sub/names.h", "#define NAMED 1\n"                             },
+    };
+    auto unit = compile_main(
+        sources,
+        {
+            .checks = "-*,readability-identifier-naming",
+            .options = {{"readability-identifier-naming.MacroDefinitionCase", "bogus"}},
+        });
+    ZASSERT(unit->completed());
+    ZEXPECT(unit->diagnostics().empty());
 }
 
 ZEST_CASE(DottedExtensionRefused) {

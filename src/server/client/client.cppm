@@ -84,9 +84,12 @@ public:
     void publish_second_name(MasterServer::Document& document, MasterServer::SecondName& second);
 
     /// Push every served project's clice.toml problems as diagnostics on the
-    /// configuration file's URI, and clear the ones of a configuration file
-    /// no project reads any more: the projects served changed, or the client
-    /// just became ready.
+    /// configuration file's URI, and clang-tidy's warnings about the
+    /// .clang-tidy files the open documents' latest compiles read on theirs,
+    /// and clear the ones of a file no project or document reads any more:
+    /// the projects served changed, a document compiled or closed, or the
+    /// client just became ready. Only a file whose diagnostics changed gets
+    /// a push.
     void publish_settings_diagnostics();
 
     /// publish_second_name for every second name of `document`.
@@ -428,8 +431,9 @@ private:
     /// (push_output) and as it closes.
     llvm::DenseSet<Fid> index_served;
 
-    /// The configuration files publish_settings_diagnostics published last.
-    llvm::StringSet<> published_settings_files;
+    /// The files publish_settings_diagnostics published, each with the
+    /// xxh3 of the diagnostics it published last.
+    llvm::StringMap<std::uint64_t> published_settings_files;
 
     /// Subscription to the test hook's parked replies (clice/internal/held);
     /// disconnects on destruction.

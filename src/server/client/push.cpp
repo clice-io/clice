@@ -241,6 +241,7 @@ void LSPClient::retract(Fid path_id) {
                                 .uri = feature::to_uri(server.files.display(path_id)),
                             });
     }
+    publish_settings_diagnostics();
 }
 
 void LSPClient::moved(Fid path_id) {
@@ -284,6 +285,7 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
     if(!client_ready) {
         return;
     }
+    publish_settings_diagnostics();
     auto latest = project.latest(session.path_id);
     if(!latest || !latest->output.has_value()) {
         return;
@@ -340,12 +342,14 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
     }
 }
 
-/// Publish the configuration files' load problems as diagnostics, each on
-/// its own file's URI: the user's file, a project's and its local one. The
-/// files are usually not open in the editor — publishing to a closed file
-/// is fine, the client shows it in the problems panel. Every loaded file
-/// gets a publish, so a clean load clears diagnostics from a previous
-/// (broken) state.
+/// Publish the configuration files' problems as diagnostics, each on its
+/// own file's URI: the load problems of the user's file, a project's and
+/// its local one, and clang-tidy's warnings about the .clang-tidy files the
+/// open documents' latest compiles read. The files are usually not open in
+/// the editor — publishing to a closed file is fine, the client shows it in
+/// the problems panel. A file gets a publish when what it shows changed: a
+/// clean load clears diagnostics from a previous (broken) state, and a file
+/// no longer read loses its own.
 void LSPClient::publish_settings_diagnostics() {
     if(!client_ready) {
         return;
@@ -365,14 +369,12 @@ void LSPClient::publish_settings_diagnostics() {
     for(auto& file: published_settings_files) {
         by_file.try_emplace(file.getKey());
     }
-    published_settings_files.clear();
     // The user's file is every project's: a problem several projects find
     // in it is listed once.
     std::set<std::tuple<llvm::StringRef, std::uint32_t, std::uint32_t, llvm::StringRef>> listed;
     for(auto& project: server.projects) {
         for(auto& file: project->settings_files) {
             by_file.try_emplace(file.path);
-            published_settings_files.insert(file.path);
         }
         for(auto& issue: project->settings_issues) {
             if(issue.file.empty() ||
@@ -406,7 +408,23 @@ void LSPClient::publish_settings_diagnostics() {
             .level = DiagnosticLevel::Warning,
             .message = std::format("{}; it applies once clice restarts", reason.message),
         });
-        published_settings_files.insert(reason.file);
+    }
+    // A .clang-tidy many documents read lists each warning once.
+    std::set<std::tuple<llvm::StringRef, std::uint32_t, std::uint32_t, llvm::StringRef>> warned;
+    for(auto& [path_id, document]: server.documents) {
+        auto compiled = document.owner ? document.owner->latest(path_id) : nullptr;
+        if(!compiled) {
+            continue;
+        }
+        auto& suppress = document.owner->project.settings.diagnostics.suppress;
+        for(auto& warning: compiled->tidy_warnings) {
+            auto diagnostic = feature::tidy_config_warning(warning);
+            if(!ranges::contains(suppress, diagnostic.code) &&
+               warned.emplace(warning.path, warning.range.begin, warning.range.end, warning.message)
+                   .second) {
+                by_file[warning.path].push_back(std::move(diagnostic));
+            }
+        }
     }
 
     for(auto& [file, diagnostics]: by_file) {
@@ -415,7 +433,11 @@ void LSPClient::publish_settings_diagnostics() {
         if(!diagnostics.empty()) {
             params.diagnostics = to_client(diagnostics, file, text_of(file).positions());
         }
-        publish_diagnostics(peer, params);
+        auto shown = llvm::xxh3_64bits(full_report(params.diagnostics).data);
+        auto [last, first] = published_settings_files.try_emplace(file, shown);
+        if(first || std::exchange(last->second, shown) != shown) {
+            publish_diagnostics(peer, params);
+        }
     }
 }
 

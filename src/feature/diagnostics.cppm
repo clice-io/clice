@@ -43,7 +43,9 @@ struct DiagnosticsOptions {
                   "clang's name for any other diagnostic "
                   "(`err_undeclared_var_use`), a clang-tidy check, or "
                   "one of clice's own warnings "
-                  "(`toolchain-query-failed`). "
+                  "(`toolchain-query-failed`); `clang-tidy-config` "
+                  "hides clang-tidy's warnings about the `.clang-tidy` "
+                  "they read, shown on that file. "
                   "For code clang gets wrong: everything else works on "
                   "the file as before, and `clice lint` still reports "
                   "them.")
@@ -265,6 +267,10 @@ FileDiagnostic ambiguous_module(const ModuleChoice& choice, llvm::StringRef text
 /// The warning at a file's top that clang-tidy does not run on it while
 /// its configuration fails to parse, each place the error names a note.
 FileDiagnostic invalid_tidy_config(const tidy::TidyResolution& resolution);
+
+/// clang-tidy's warning about a configuration (tidy::config_warnings), on
+/// the configuration file.
+FileDiagnostic tidy_config_warning(const tidy::ConfigIssue& warning);
 
 /// What a compile reports in place of an index that could not be handed
 /// over.

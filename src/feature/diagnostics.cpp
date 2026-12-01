@@ -640,11 +640,20 @@ FileDiagnostic invalid_tidy_config(const tidy::TidyResolution& resolution) {
     for(const auto& location: resolution.locations) {
         warning.notes.push_back({
             .path = location.path,
-            .range = {location.offset, location.offset},
+            .range = location.range,
             .message = location.message,
         });
     }
     return warning;
+}
+
+FileDiagnostic tidy_config_warning(const tidy::ConfigIssue& warning) {
+    return {
+        .range = warning.range,
+        .source = DiagnosticSource::ClangTidy,
+        .code = "clang-tidy-config",
+        .message = warning.message,
+    };
 }
 
 FileDiagnostic index_unavailable(llvm::StringRef cause) {

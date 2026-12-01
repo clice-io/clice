@@ -3,14 +3,15 @@ module clice:compile.tidy;
 import :compile.compilation;
 import :compile.diagnostic;
 import :support.prelude;
+import :syntax.token;
 
 namespace clice::tidy {
 
-/// A place in a configuration file, a byte offset into it, and what is
+/// A place in a configuration file, a byte range of its text, and what is
 /// wrong there.
-struct ErrorLocation {
+struct ConfigIssue {
     std::string path;
-    std::uint32_t offset = 0;
+    LocalSourceRange range;
     std::string message;
 };
 
@@ -28,7 +29,11 @@ struct TidyResolution {
     std::string error;
 
     /// The places in the configuration files `error` points at.
-    std::vector<ErrorLocation> locations;
+    std::vector<ConfigIssue> locations;
+
+    /// Each configuration file parsed, by its path, and its text, nearest
+    /// first.
+    std::vector<std::pair<std::string, std::string>> texts;
 };
 
 /// Resolve the effective clang-tidy configuration for `file` from its
@@ -36,6 +41,15 @@ struct TidyResolution {
 /// semantics). Files without any configuration resolve to empty checks —
 /// the consumer's default set applies.
 TidyResolution resolve_tidy_params(llvm::StringRef file);
+
+/// clang-tidy's warnings about the configuration `resolution` resolved,
+/// which its checks give as they are made — a deprecated check enabled, an
+/// option value they cannot read — over every check the editor enables,
+/// slow ones too. Each is where the nearest configuration file holding one
+/// first names the check's option the warning quotes, else the check, else
+/// at the nearest file's top. None when no configuration file was read or
+/// one does not parse.
+std::vector<ConfigIssue> config_warnings(const TidyResolution& resolution);
 
 /// The checks `params` enables that the editor shape runs only under
 /// TidyParams::slow_checks: those not known to be fast enough to run on
@@ -92,8 +106,9 @@ public:
                      clang::ast_matchers::MatchFinder::MatchFinderOptions options);
 
     /// The editor shape's level for a diagnostic: Ignored when a suppression
-    /// comment in the focus file or a system macro hides it, Error for a
-    /// warning WarningsAsErrors names.
+    /// comment in the focus file or a system macro hides it, or for a
+    /// warning about the configuration, Error for a warning
+    /// WarningsAsErrors names.
     clang::DiagnosticsEngine::Level adjust_level(clang::DiagnosticsEngine::Level level,
                                                  const clang::Diagnostic& diag);
 
