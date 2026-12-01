@@ -14,6 +14,15 @@ test("on the configuration", async (t) => {
     await t.show("none open", s.pushes(".clang-tidy"));
 });
 
+// Saved with a byte order mark, the .clang-tidy shows its warnings as
+// well, at the same places in the text the editor shows.
+test("byte order mark", async (t) => {
+    t.disk.write(".clang-tidy", `\uFEFF${t.disk.read(".clang-tidy")}`);
+    const s = await t.start();
+    await t.show("main.cpp", s.diagnostics("main.cpp"));
+    await t.show(".clang-tidy", s.pushes(".clang-tidy"));
+});
+
 test("suppressed", async (t) => {
     const s = await t.start({ config: { diagnostics: { suppress: ["clang-tidy-config"] } } });
     await t.show("main.cpp", s.diagnostics("main.cpp"));
@@ -21,26 +30,26 @@ test("suppressed", async (t) => {
 });
 
 // Saved without the option, the .clang-tidy keeps the warning about the
-// check alone: the other document's warnings, compiled under the longer
-// text, wait for it to compile again. Saved with the option at a value
-// the check reads, it shows the same.
+// check alone: the other document's warnings, placed in the longer text,
+// wait for it to compile again. Saved as it was, it shows both again; every
+// push shows on that text.
 test("edited", async (t) => {
     const s = await t.start();
     await t.show("main.cpp", s.diagnostics("main.cpp"));
     await t.show("other.cpp", s.diagnostics("other.cpp"));
+    const original = t.disk.read(".clang-tidy");
     const written = t.disk.mtime(".clang-tidy").getTime();
-    const option = "CheckOptions:\n  readability-braces-around-statements.ShortStatementLines: ";
-    t.disk.edit(".clang-tidy", { replace: `${option}two\n`, with: "" });
+    t.disk.edit(".clang-tidy", {
+        replace: "CheckOptions:\n  readability-braces-around-statements.ShortStatementLines: two\n",
+        with: "",
+    });
     t.disk.touch(".clang-tidy", new Date(written + 10_000));
     await s.poll("workspace");
     await t.show("main.cpp without the option", s.diagnostics("main.cpp"));
     await t.show("other.cpp without the option", s.diagnostics("other.cpp"));
-    t.disk.edit(".clang-tidy", {
-        replace: 'braces-around-statements"\n',
-        with: `braces-around-statements"\n${option}2\n`,
-    });
+    t.disk.write(".clang-tidy", original);
     t.disk.touch(".clang-tidy", new Date(written + 20_000));
     await s.poll("workspace");
-    await t.show("main.cpp with the option", s.diagnostics("main.cpp"));
+    await t.show("main.cpp as it was", s.diagnostics("main.cpp"));
     await t.show(".clang-tidy", s.pushes(".clang-tidy"));
 });

@@ -346,20 +346,16 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
 /// Where clang-tidy's warning `message` about its configuration shows in
 /// `texts`, the .clang-tidy files the configuration was read from, nearest
 /// first: the file and the range of the first name the message quotes that
-/// one of them holds, longest first, as the option a warning is about is
-/// longer than the value it quotes beside; else the top of the nearest.
+/// one of them holds — the deprecated check, the value an option cannot
+/// take —; else the top of the nearest.
 static std::pair<std::size_t, LocalSourceRange>
     place_tidy_warning(llvm::StringRef message, llvm::ArrayRef<llvm::StringRef> texts) {
     assert(!texts.empty() &&
            "clang-tidy's defaults give no such warning: one comes of a .clang-tidy");
     llvm::SmallVector<llvm::StringRef> pieces;
     message.split(pieces, '\'');
-    llvm::SmallVector<llvm::StringRef> quoted;
     for(std::size_t i = 1; i < pieces.size(); i += 2) {
-        quoted.push_back(pieces[i]);
-    }
-    ranges::stable_sort(quoted, std::greater(), &llvm::StringRef::size);
-    for(auto name: quoted) {
+        auto name = pieces[i];
         for(std::size_t file = 0; file < texts.size(); file += 1) {
             if(auto at = texts[file].find(name); at != llvm::StringRef::npos) {
                 auto begin = static_cast<std::uint32_t>(at);
@@ -407,7 +403,7 @@ void LSPClient::publish_configuration_files() {
     auto text_of = [&](llvm::StringRef file) -> SourceText& {
         auto it = texts.find(file);
         if(it == texts.end()) {
-            auto read = vfs::read_text(file);
+            auto read = vfs::read_bytes(file);
             it = texts.try_emplace(file, read ? std::move(*read) : std::string()).first;
         }
         return it->second;
