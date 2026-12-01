@@ -2,7 +2,6 @@ module clice:server.served_project;
 
 import :command.database;
 import :command.search_config;
-import :compile.tidy;
 import :feature.diagnostics;
 import :feature.document_links;
 import :index.query;
@@ -69,6 +68,14 @@ struct CompileOutput {
 
     /// What the compile raised and what clice knows of how it compiled.
     feature::CompileDiagnostics diagnostics;
+
+    /// clang-tidy's warnings about its configuration, which show on the
+    /// files it was read from (LSPClient::publish_configuration_files), not
+    /// on the document.
+    std::vector<feature::FileDiagnostic> tidy_warnings;
+
+    /// Those .clang-tidy files, nearest first, as the compile read them.
+    std::vector<ReportedInput> tidy_files;
 
     /// The compile failed before parsing: its diagnostics say why, and
     /// nothing else came of it.
@@ -205,11 +212,6 @@ struct DocumentCompile {
     /// The focus file's code the compile's preprocessor skipped (flat
     /// begin/end offset pairs): what the file's other contexts may compile.
     std::vector<std::uint32_t> inactive_regions;
-
-    /// The warnings clang-tidy's checks gave about the configuration the
-    /// compile ran under, in its .clang-tidy files (tidy::locate_warnings),
-    /// which those files show (LSPClient::publish_tidy_warnings).
-    std::vector<tidy::ConfigIssue> tidy_warnings;
 
     /// Publishable products of the latest compilation (see CompileOutput).
     std::optional<CompileOutput> output;

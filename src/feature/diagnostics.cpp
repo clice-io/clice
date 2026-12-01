@@ -54,7 +54,9 @@ bool instantiation_note(std::uint32_t id) {
 /// a page listing many warning flags, but it says too little to be worth
 /// linking.
 std::string document_uri(const DiagnosticID& id) {
-    if(id.source != DiagnosticSource::ClangTidy) {
+    // clang-tidy's warnings about its configuration name no check: no page
+    // documents them.
+    if(id.source != DiagnosticSource::ClangTidy || id.name == "clang-tidy-config") {
         return {};
     }
     // This won't correctly get the module for clang-analyzer checks, but as we
@@ -640,20 +642,11 @@ FileDiagnostic invalid_tidy_config(const tidy::TidyResolution& resolution) {
     for(const auto& location: resolution.locations) {
         warning.notes.push_back({
             .path = location.path,
-            .range = location.range,
+            .range = {location.offset, location.offset},
             .message = location.message,
         });
     }
     return warning;
-}
-
-FileDiagnostic tidy_config_warning(const tidy::ConfigIssue& warning) {
-    return {
-        .range = warning.range,
-        .source = DiagnosticSource::ClangTidy,
-        .code = "clang-tidy-config",
-        .message = warning.message,
-    };
 }
 
 FileDiagnostic index_unavailable(llvm::StringRef cause) {

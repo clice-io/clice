@@ -288,22 +288,13 @@ struct ConfigFiles : clang::tidy::FileOptionsProvider {
     std::string error;
 
     /// The places in them the parser's messages point at.
-    std::vector<ConfigIssue> locations;
-
-    /// See TidyResolution::texts.
-    std::vector<ConfigText> texts;
+    std::vector<ErrorLocation> locations;
 
     llvm::ErrorOr<clang::tidy::ClangTidyOptions> parse(llvm::MemoryBufferRef bytes) {
         // Parsed as its text, so the parser's lines, columns and places are
         // where the editor shows them.
         llvm::MemoryBufferRef config(vfs::without_bom(bytes.getBuffer()),
                                      bytes.getBufferIdentifier());
-        auto hash = vfs::content_hash(bytes.getBuffer());
-        texts.push_back({
-            .path = config.getBufferIdentifier().str(),
-            .hash = hash,
-            .text = config.getBuffer().str(),
-        });
         std::string messages;
         llvm::raw_string_ostream os(messages);
         auto parsed = clang::tidy::parseConfigurationWithDiags(
@@ -311,12 +302,10 @@ struct ConfigFiles : clang::tidy::FileOptionsProvider {
             [&](const llvm::SMDiagnostic& diagnostic) {
                 diagnostic.print(nullptr, os, /*ShowColors=*/false);
                 if(auto at = diagnostic.getLoc(); at.isValid()) {
-                    auto offset =
-                        static_cast<std::uint32_t>(at.getPointer() - config.getBufferStart());
                     locations.push_back({
                         .path = config.getBufferIdentifier().str(),
-                        .hash = hash,
-                        .range = {offset, offset},
+                        .offset =
+                            static_cast<std::uint32_t>(at.getPointer() - config.getBufferStart()),
                         .message = diagnostic.getMessage().str(),
                     });
                 }
@@ -628,103 +617,6 @@ void apply_warning_options(llvm::ArrayRef<std::string> extra_args,
     }
 }
 
-/// The messages of the diagnostics a context reports.
-struct MessageRecorder : clang::DiagnosticConsumer {
-    std::vector<std::string> messages;
-
-    void HandleDiagnostic(clang::DiagnosticsEngine::Level,
-                          const clang::Diagnostic& diagnostic) override {
-        llvm::SmallString<256> text;
-        diagnostic.FormatDiagnostic(text);
-        llvm::StringRef message(text);
-        message.consume_back(" [clang-tidy-config]");
-        messages.push_back(message.str());
-    }
-};
-
-/// The editor shape's checks, made as createChecksForLanguage makes them
-/// but each reporting through an engine of its own as it is made: the
-/// warnings it gives about the configuration go to the checker's
-/// config_warnings with its name, not to the compile's diagnostics.
-std::vector<std::unique_ptr<ClangTidyCheck>> make_checks(const ClangTidyCheckFactories& factories,
-                                                         ClangTidyChecker& checker,
-                                                         clang::CompilerInstance& instance) {
-    auto& context = checker.context;
-    MessageRecorder recorder;
-    clang::DiagnosticOptions options;
-    clang::DiagnosticsEngine engine(instance.getDiagnostics().getDiagnosticIDs(),
-                                    options,
-                                    &recorder,
-                                    /*ShouldOwnClient=*/false);
-    context.setDiagnosticsEngine(nullptr, &engine);
-    std::vector<std::unique_ptr<ClangTidyCheck>> checks;
-    for(const auto& factory: factories) {
-        auto name = factory.getKey();
-        if(!context.isCheckEnabled(name)) {
-            continue;
-        }
-        auto check = factory.getValue()(name, &context);
-        for(auto& message: recorder.messages) {
-            checker.config_warnings.push_back({.check = name.str(), .message = std::move(message)});
-        }
-        recorder.messages.clear();
-        if(check->isLanguageVersionSupported(context.getLangOpts())) {
-            checks.push_back(std::move(check));
-        }
-    }
-    context.setDiagnosticsEngine(
-        std::make_unique<clang::DiagnosticOptions>(instance.getDiagnosticOpts()),
-        &instance.getDiagnostics());
-    return checks;
-}
-
-/// The first offset in `text` spelling `name` whole: an option's key holds
-/// its check's name (`readability-braces-around-statements.ShortStatementLines`),
-/// and so can a longer check's (`google-readability-braces-around-statements`).
-std::optional<std::uint32_t> find_name(llvm::StringRef text, llvm::StringRef name) {
-    auto in_name = [](char c) {
-        return clang::isAsciiIdentifierContinue(c) || c == '-' || c == '.';
-    };
-    for(auto at = text.find(name); at != llvm::StringRef::npos; at = text.find(name, at + 1)) {
-        auto end = at + name.size();
-        if((at == 0 || !in_name(text[at - 1])) && (end == text.size() || !in_name(text[end]))) {
-            return static_cast<std::uint32_t>(at);
-        }
-    }
-    return std::nullopt;
-}
-
-/// Where a warning `check` gave about the configuration goes among the
-/// configuration files `texts`: the file, and the range in it
-/// (locate_warnings).
-std::pair<const ConfigText*, LocalSourceRange> place(llvm::ArrayRef<ConfigText> texts,
-                                                     llvm::StringRef check,
-                                                     llvm::StringRef message) {
-    llvm::SmallVector<llvm::StringRef> names;
-    llvm::SmallVector<llvm::StringRef> pieces;
-    message.split(pieces, '\'');
-    for(std::size_t i = 1; i < pieces.size(); i += 2) {
-        if(auto option = pieces[i]; option.consume_front(check) && option.starts_with(".")) {
-            names.push_back(pieces[i]);
-        }
-    }
-    names.push_back(check);
-    for(auto name: names) {
-        for(auto& file: texts) {
-            if(auto at = find_name(file.text, name)) {
-                return {
-                    &file,
-                    {*at, *at + static_cast<std::uint32_t>(name.size())}
-                };
-            }
-        }
-    }
-    return {
-        &texts.front(),
-        {0, 0}
-    };
-}
-
 }  // namespace
 
 ClangTidyChecker::ClangTidyChecker(std::unique_ptr<ClangTidyOptionsProvider> provider,
@@ -740,12 +632,6 @@ clang::DiagnosticsEngine::Level
     std::string tidy_diag = context.getCheckName(diag.getID());
     if(tidy_diag.empty()) {
         return level;
-    }
-    // The configuration's warnings show on its file (config_warnings); a
-    // check reading it again for another file's directory
-    // (readability-identifier-naming) gives them again.
-    if(tidy_diag == "clang-tidy-config") {
-        return clang::DiagnosticsEngine::Ignored;
     }
     // Check for suppression comment. Skip checking diagnostics outside the
     // focus file and forbid I/O: that function would otherwise read the
@@ -793,12 +679,13 @@ void ClangTidyChecker::adjust_diag(Diagnostic& diag) {
     }
 }
 
-std::unique_ptr<ClangTidyChecker> configure(CompilationUnit& unit,
-                                            clang::CompilerInstance& instance,
-                                            const TidyParams& params,
-                                            bool batch,
-                                            std::uint32_t preamble_bound,
-                                            llvm::ArrayRef<std::uint32_t> preamble_inactive) {
+void configure(CompilationUnit& unit,
+               std::unique_ptr<ClangTidyChecker>& checker,
+               clang::CompilerInstance& instance,
+               const TidyParams& params,
+               bool batch,
+               std::uint32_t preamble_bound,
+               llvm::ArrayRef<std::uint32_t> preamble_inactive) {
     auto file_name = instance.getFrontendOpts().Inputs[0].getFile();
     tidy::ClangTidyOptions opts = create_options(params, batch);
 
@@ -837,7 +724,7 @@ std::unique_ptr<ClangTidyChecker> configure(CompilationUnit& unit,
     // the configuration asks for their findings.
     clang::ast_matchers::MatchFinder::MatchFinderOptions finder_options;
     finder_options.IgnoreSystemHeaders = !opts.SystemHeaders.value_or(false);
-    std::unique_ptr<ClangTidyChecker> checker = std::make_unique<ClangTidyChecker>(
+    checker = std::make_unique<ClangTidyChecker>(
         std::make_unique<tidy::DefaultOptionsProvider>(tidy::ClangTidyGlobalOptions(), opts),
         finder_options);
     checker->batch = batch;
@@ -865,8 +752,7 @@ std::unique_ptr<ClangTidyChecker> configure(CompilationUnit& unit,
     checker->context.setASTContext(&instance.getASTContext());
     checker->context.setCurrentFile(file_name);
     checker->context.setSelfContainedDiags(true);
-    checker->checks = batch ? factories.createChecksForLanguage(&checker->context)
-                            : make_checks(factories, *checker, instance);
+    checker->checks = factories.createChecksForLanguage(&checker->context);
     LOG_DEBUG("Tidy configured for {}: {} checks of {}",
               file_name,
               checker->checks.size(),
@@ -885,7 +771,6 @@ std::unique_ptr<ClangTidyChecker> configure(CompilationUnit& unit,
                                                             preamble_bound,
                                                             preamble_inactive));
     }
-    return checker;
 }
 
 std::vector<std::string> slow_checks(const TidyParams& params) {
@@ -904,24 +789,6 @@ std::vector<std::string> slow_checks(const TidyParams& params) {
     return slow;
 }
 
-std::vector<ConfigIssue> locate_warnings(const TidyResolution& resolution,
-                                         llvm::ArrayRef<ConfigWarning> warnings) {
-    // Checks under their default options give none: a warning comes of a
-    // configuration file's.
-    assert(warnings.empty() || !resolution.texts.empty());
-    std::vector<ConfigIssue> located;
-    for(auto& warning: warnings) {
-        auto [file, range] = place(resolution.texts, warning.check, warning.message);
-        located.push_back({
-            .path = file->path,
-            .hash = file->hash,
-            .range = range,
-            .message = warning.message,
-        });
-    }
-    return located;
-}
-
 TidyResolution resolve_tidy_params(llvm::StringRef file) {
     // clang-tidy's own provider: walks the file's ancestor directories
     // reading .clang-tidy, honoring InheritParentConfig. The defaults
@@ -934,7 +801,6 @@ TidyResolution resolve_tidy_params(llvm::StringRef file) {
     TidyResolution resolution;
     resolution.error = llvm::StringRef(provider.error).rtrim().str();
     resolution.locations = std::move(provider.locations);
-    resolution.texts = std::move(provider.texts);
     // clang-tidy reads an extension without its dot, in letters and digits;
     // the context a run builds reports any other through a diagnostics
     // engine it cannot have yet, and crashes.
@@ -1010,13 +876,6 @@ auto CompilationUnit::take_tidy_findings() -> std::vector<clang::tidy::ClangTidy
         }
     }
     return findings;
-}
-
-auto CompilationUnit::tidy_config_warnings() -> llvm::ArrayRef<tidy::ConfigWarning> {
-    if(!checker) {
-        return {};
-    }
-    return checker->config_warnings;
 }
 
 }  // namespace clice

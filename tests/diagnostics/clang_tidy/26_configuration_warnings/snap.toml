@@ -87,7 +87,7 @@ diagnostics = [
 [suppressed.".clang-tidy"]
 pushes = []
 
-[edited.before]
+[edited."main.cpp"]
 diagnostics = [
     {
         at = "return ⟦total⟧ / count;",
@@ -98,7 +98,24 @@ diagnostics = [
     },
 ]
 
-[edited.after]
+[edited."other.cpp"]
+diagnostics = []
+
+[edited."main.cpp without the option"]
+diagnostics = [
+    {
+        at = "return ⟦total⟧ / count;",
+        severity = "warning",
+        message = "result of integer division used in a floating point context; possible loss of precision",
+        source = "clang-tidy",
+        code = "bugprone-integer-division",
+    },
+]
+
+[edited."other.cpp without the option"]
+diagnostics = []
+
+[edited."main.cpp with the option"]
 diagnostics = [
     {
         at = "return ⟦total⟧ / count;",

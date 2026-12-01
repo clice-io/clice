@@ -20,21 +20,27 @@ test("suppressed", async (t) => {
     await t.show(".clang-tidy", s.pushes(".clang-tidy"));
 });
 
-// Saved without the option, the .clang-tidy loses the warning about its
-// value and keeps the other, which no open file shows at the place it had
-// in the text before.
+// Saved without the option, the .clang-tidy keeps the warning about the
+// check alone: the other document's warnings, compiled under the longer
+// text, wait for it to compile again. Saved with the option at a value
+// the check reads, it shows the same.
 test("edited", async (t) => {
     const s = await t.start();
     await t.show("main.cpp", s.diagnostics("main.cpp"));
     await t.show("other.cpp", s.diagnostics("other.cpp"));
-    const written = t.disk.mtime(".clang-tidy");
-    t.disk.edit(".clang-tidy", {
-        replace: "CheckOptions:\n  readability-braces-around-statements.ShortStatementLines: two\n",
-        with: "",
-    });
-    t.disk.touch(".clang-tidy", new Date(written.getTime() + 10_000));
+    const written = t.disk.mtime(".clang-tidy").getTime();
+    const option = "CheckOptions:\n  readability-braces-around-statements.ShortStatementLines: ";
+    t.disk.edit(".clang-tidy", { replace: `${option}two\n`, with: "" });
+    t.disk.touch(".clang-tidy", new Date(written + 10_000));
     await s.poll("workspace");
-    await t.show("main.cpp after", s.diagnostics("main.cpp"));
-    await t.show("other.cpp after", s.diagnostics("other.cpp"));
+    await t.show("main.cpp without the option", s.diagnostics("main.cpp"));
+    await t.show("other.cpp without the option", s.diagnostics("other.cpp"));
+    t.disk.edit(".clang-tidy", {
+        replace: 'braces-around-statements"\n',
+        with: `braces-around-statements"\n${option}2\n`,
+    });
+    t.disk.touch(".clang-tidy", new Date(written + 20_000));
+    await s.poll("workspace");
+    await t.show("main.cpp with the option", s.diagnostics("main.cpp"));
     await t.show(".clang-tidy", s.pushes(".clang-tidy"));
 });

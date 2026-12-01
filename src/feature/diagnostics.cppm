@@ -268,10 +268,6 @@ FileDiagnostic ambiguous_module(const ModuleChoice& choice, llvm::StringRef text
 /// its configuration fails to parse, each place the error names a note.
 FileDiagnostic invalid_tidy_config(const tidy::TidyResolution& resolution);
 
-/// clang-tidy's warning about a configuration (tidy::locate_warnings), on
-/// the configuration file.
-FileDiagnostic tidy_config_warning(const tidy::ConfigIssue& warning);
-
 /// What a compile reports in place of an index that could not be handed
 /// over.
 FileDiagnostic index_unavailable(llvm::StringRef cause);

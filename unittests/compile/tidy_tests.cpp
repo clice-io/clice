@@ -5,7 +5,6 @@ import :compile.diagnostic;
 import :compile.tidy;
 import :unittests.utils.temp_dir;
 import :unittests.utils;
-import :vfs.file_system;
 
 namespace clice::testing {
 namespace {
@@ -414,85 +413,75 @@ ZEST_CASE(InvalidConfigLocated) {
     ZASSERT(!resolution.locations.empty());
     ZEXPECT(resolution.locations[0].path == tmp.path(".clang-tidy"));
     // On the second line, where the list starts and never ends.
-    ZEXPECT(resolution.locations[0].range.begin >= 13U);
+    ZEXPECT(resolution.locations[0].offset >= 13U);
 }
 
-ZEST_CASE(ConfigWarningsLocated) {
-    tidy::ConfigWarning deprecated{
-        .check = "performance-faster-string-find",
-        .message =
-            "'performance-faster-string-find' check is deprecated and will be removed in a "
-            "future release; consider using 'performance-prefer-single-char-overloads' "
-            "instead",
-    };
-    tidy::ConfigWarning value{
-        .check = "readability-braces-around-statements",
-        .message =
-            "invalid configuration value 'two' for option "
-            "'readability-braces-around-statements.ShortStatementLines'; expected an "
-            "integer",
-    };
-
-    // The check where a file enables it, past its option's key; the option
-    // in the file setting it, past the nearer file enabling its check.
-    TempDir chain;
-    std::string parent =
-        "CheckOptions:\n"
-        "  performance-faster-string-find.StringLikeClasses: '::std::basic_string'\n"
-        "  readability-braces-around-statements.ShortStatementLines: two\n"
-        "Checks: '-*,performance-faster-string-find'\n";
-    chain.touch(".clang-tidy", parent);
-    chain.touch("sub/.clang-tidy",
-                "InheritParentConfig: true\n"
-                "Checks: 'readability-braces-around-statements'\n");
-    chain.touch("sub/a.cpp");
-    auto located = tidy::locate_warnings(tidy::resolve_tidy_params(chain.path("sub/a.cpp")),
-                                         {deprecated, value});
-    ZASSERT(located.size() == 2);
-    auto check = static_cast<std::uint32_t>(parent.find("performance-faster-string-find'"));
-    ZEXPECT(located[0].path == chain.path(".clang-tidy"));
-    ZEXPECT(located[0].hash == vfs::content_hash(parent));
-    ZEXPECT(located[0].range == LocalSourceRange{check, check + 30});
-    ZEXPECT(located[0].message == deprecated.message);
-    auto option = static_cast<std::uint32_t>(parent.find("readability-braces-around-statements."));
-    ZEXPECT(located[1].path == chain.path(".clang-tidy"));
-    ZEXPECT(located[1].range.begin == option);
-
-    // The nearest file setting the option, at its own key, not at a longer
-    // check's holding it.
-    TempDir nearest;
-    nearest.touch(".clang-tidy",
-                  "Checks: '-*,readability-braces-around-statements'\n"
-                  "CheckOptions:\n"
-                  "  readability-braces-around-statements.ShortStatementLines: 1\n");
-    std::string child =
-        "InheritParentConfig: true\n"
-        "CheckOptions:\n"
-        "  google-readability-braces-around-statements.ShortStatementLines: 1\n"
-        "  readability-braces-around-statements.ShortStatementLines: two\n";
-    nearest.touch("sub/.clang-tidy", child);
-    nearest.touch("sub/a.cpp");
-    auto overridden =
-        tidy::locate_warnings(tidy::resolve_tidy_params(nearest.path("sub/a.cpp")), {value});
-    ZASSERT(overridden.size() == 1);
-    ZEXPECT(overridden[0].path == nearest.path("sub/.clang-tidy"));
-    ZEXPECT(overridden[0].range.begin == child.find("  readability-braces-around-statements.") + 2);
-
-    // A glob enabling the check names it nowhere: at the nearest file's top.
-    TempDir glob;
-    glob.touch(".clang-tidy", "Checks: '-*,performance-faster-*'\n");
-    glob.touch("a.cpp");
-    auto unnamed =
-        tidy::locate_warnings(tidy::resolve_tidy_params(glob.path("a.cpp")), {deprecated});
-    ZASSERT(unnamed.size() == 1);
-    ZEXPECT(unnamed[0].path == glob.path(".clang-tidy"));
-    ZEXPECT(unnamed[0].range == LocalSourceRange{0, 0});
+ZEST_CASE(DottedExtensionRefused) {
+    TempDir tmp;
+    tmp.touch(".clang-tidy", "HeaderFileExtensions: ['.h', 'hpp']\n");
+    tmp.touch("a.cpp");
+    auto resolution = tidy::resolve_tidy_params(tmp.path("a.cpp"));
+    ZEXPECT(llvm::StringRef(resolution.error).contains("HeaderFileExtensions lists `.h`"));
+    // The defaults stand in, which a context built from them reads safely.
+    ZEXPECT(!resolution.params.header_file_extensions);
 }
 
-ZEST_CASE(EditorKeepsConfigWarnings) {
+ZEST_CASE(RemovedArgsAndUser) {
+    TempDir tmp;
+    tmp.touch(".clang-tidy", "RemovedArgs: ['-Werror']\nUser: 'alice'\n");
+    tmp.touch("a.cpp");
+    auto params = tidy::resolve_tidy_params(tmp.path("a.cpp")).params;
+    std::vector<std::string> removed = {"-Werror"};
+    ZEXPECT(params.removed_args == removed);
+    ZASSERT(params.user.has_value());
+    ZEXPECT(*params.user == "alice");
+}
+
+ZEST_CASE(CustomChecksUnsupported) {
+    TempDir tmp;
+    tmp.touch(".clang-tidy", R"(Checks: '-*,bugprone-*'
+CustomChecks:
+  - Name: no-goto
+    Query: 'match gotoStmt().bind("goto")'
+    Diagnostic:
+      - BindName: goto
+        Message: avoid goto
+)");
+    tmp.touch("a.cpp");
+    auto resolution = tidy::resolve_tidy_params(tmp.path("a.cpp"));
+    ZEXPECT(resolution.params.checks.contains("bugprone-*"));
+    ZEXPECT(llvm::StringRef(resolution.error).starts_with("CustomChecks are not supported"));
+}
+
+ZEST_CASE(ExtraArgsCommandSplit) {
+    // -W warning flags stay on the warning-options path where the Checks
+    // gate applies; driver pass-throughs and everything else reach the
+    // command halves in order. The removed args reach the command whole.
+    auto split = tidy::command_extra_args({
+        .extra_args = {"-DFOO=1", "-Wunused", "-Wp,-DY=2"},
+        .extra_args_before = {"-std=c++17", "-Wall", "-fno-exceptions"},
+        .removed_args = {"-Werror", "-DBAR"},
+    });
+    std::vector<std::string> prepend = {"-std=c++17", "-fno-exceptions"};
+    std::vector<std::string> append = {"-DFOO=1", "-Wp,-DY=2"};
+    std::vector<std::string> remove = {"-Werror", "-DBAR"};
+    ZASSERT(split.prepend == prepend);
+    ZASSERT(split.append == append);
+    ZASSERT(split.remove == remove);
+
+    // A -X<tool> pair filters on its operand's decision — dropping just
+    // the operand would leave the forwarder to eat the next argument.
+    auto pairs = tidy::command_extra_args({
+        .extra_args = {"-Xclang", "-Wno-unused", "-Xclang", "-fno-exceptions", "-Xclang"}
+    });
+    std::vector<std::string> kept = {"-Xclang", "-fno-exceptions", "-Xclang"};
+    ZASSERT(pairs.append == kept);
+}
+
+ZEST_CASE(ConfigWarningNamedOnce) {
     // The check gives the value it cannot read as it is made, and again as
-    // it looks up the configuration for the header's directory: the
-    // warning is the checker's, once, and no diagnostic of the compile.
+    // it looks up the configuration for the header's directory: one
+    // warning, clang-tidy's, under the code `suppress` takes.
     Sources sources = {
         {"main.cpp",    "#include \"sub/names.h\"\nint value = NAMED;\n"},
         {"sub/names.h", "#define NAMED 1\n"                             },
@@ -504,13 +493,13 @@ ZEST_CASE(EditorKeepsConfigWarnings) {
             .options = {{"readability-identifier-naming.MacroDefinitionCase", "bogus"}},
         });
     ZASSERT(unit->completed());
-    ZEXPECT(unit->diagnostics().empty());
-    auto warnings = unit->tidy_config_warnings();
-    ZASSERT(warnings.size() == 1);
-    ZEXPECT(warnings[0].check == "readability-identifier-naming");
-    ZEXPECT(llvm::StringRef(warnings[0].message)
-                .starts_with("invalid configuration value 'bogus' for option "
-                             "'readability-identifier-naming.MacroDefinitionCase'"));
+    auto diagnostics = unit->diagnostics();
+    ZASSERT(diagnostics.size() == 1);
+    ZEXPECT(diagnostics[0].id.source == DiagnosticSource::ClangTidy);
+    ZEXPECT(diagnostics[0].id.diagnostic_code() == "clang-tidy-config");
+    ZEXPECT(diagnostics[0].message ==
+            "invalid configuration value 'bogus' for option "
+            "'readability-identifier-naming.MacroDefinitionCase'");
 }
 
 };  // ZEST_SUITE(ClangTidy)

@@ -1004,9 +1004,6 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     next->host = resolution.host;
     next->command = resolution.ref.command;
     next->inactive_regions = std::move(reply.inactive_regions);
-    if(tidy_config) {
-        next->tidy_warnings = tidy::locate_warnings(*tidy_config, reply.tidy_warnings);
-    }
     // The AST and the file index commit together — that pairing is what lets
     // navigation trust the index after ensure_compiled. A compile that
     // produced no index data (no AST, or an index it could not send) must
@@ -1044,6 +1041,19 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
         .source = source,
         .diagnostics = facts(),
     };
+    auto about_configuration = [](const feature::FileDiagnostic& diagnostic) {
+        return diagnostic.code == "clang-tidy-config";
+    };
+    ranges::copy_if(diagnostics,
+                    std::back_inserter(next->output->tidy_warnings),
+                    about_configuration);
+    std::erase_if(diagnostics, about_configuration);
+    if(tidy_config) {
+        next->output->tidy_files =
+            tidy_config->files |
+            views::filter([](const ReportedInput& file) { return !file.absent; }) |
+            ranges::to<std::vector>();
+    }
     next->output->diagnostics.own = std::move(diagnostics);
     next->output->diagnostics.unconfirmed = std::move(unconfirmed);
     next->output->diagnostics.skipped = served.shown_skipped_diagnostics(*session, *next->output);
