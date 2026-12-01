@@ -23,6 +23,20 @@ test("byte order mark", async (t) => {
     await t.show(".clang-tidy", s.pushes(".clang-tidy"));
 });
 
+// A file under a .clang-tidy inheriting the root's sees the warnings on the
+// root's, where it names the option: not at the word the option cannot
+// take, which the nearer file holds too.
+test("inherited", async (t) => {
+    t.disk.edit(".clang-tidy", {
+        replace: "ShortStatementLines: two",
+        with: "ShortStatementLines: true",
+    });
+    const s = await t.start();
+    await t.show("sub/nested.cpp", s.diagnostics("sub/nested.cpp"));
+    await t.show(".clang-tidy", s.pushes(".clang-tidy"));
+    await t.show("sub/.clang-tidy", s.pushes("sub/.clang-tidy"));
+});
+
 test("suppressed", async (t) => {
     const s = await t.start({ config: { diagnostics: { suppress: ["clang-tidy-config"] } } });
     await t.show("main.cpp", s.diagnostics("main.cpp"));

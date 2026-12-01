@@ -23,7 +23,7 @@ pushes = [
             code = "clang-tidy-config",
         },
         {
-            at = "readability-braces-around-statements.ShortStatementLines: ⟦two⟧",
+            at = "⟦readability-braces-around-statements.ShortStatementLines⟧: two",
             severity = "warning",
             message = "invalid configuration value 'two' for option 'readability-braces-around-statements.ShortStatementLines'; expected an integer",
             source = "clang-tidy",
@@ -43,7 +43,7 @@ pushes = [
             code = "clang-tidy-config",
         },
         {
-            at = "readability-braces-around-statements.ShortStatementLines: ⟦two⟧",
+            at = "⟦readability-braces-around-statements.ShortStatementLines⟧: two",
             severity = "warning",
             message = "invalid configuration value 'two' for option 'readability-braces-around-statements.ShortStatementLines'; expected an integer",
             source = "clang-tidy",
@@ -63,7 +63,7 @@ pushes = [
             code = "clang-tidy-config",
         },
         {
-            at = "readability-braces-around-statements.ShortStatementLines: ⟦two⟧",
+            at = "⟦readability-braces-around-statements.ShortStatementLines⟧: two",
             severity = "warning",
             message = "invalid configuration value 'two' for option 'readability-braces-around-statements.ShortStatementLines'; expected an integer",
             source = "clang-tidy",
@@ -95,7 +95,7 @@ pushes = [
             code = "clang-tidy-config",
         },
         {
-            at = "readability-braces-around-statements.ShortStatementLines: ⟦two⟧",
+            at = "⟦readability-braces-around-statements.ShortStatementLines⟧: two",
             severity = "warning",
             message = "invalid configuration value 'two' for option 'readability-braces-around-statements.ShortStatementLines'; expected an integer",
             source = "clang-tidy",
@@ -103,6 +103,32 @@ pushes = [
         },
     ],
 ]
+
+[inherited."sub/nested.cpp"]
+diagnostics = []
+
+[inherited.".clang-tidy"]
+pushes = [
+    [
+        {
+            at = 'Checks: "-*,bugprone-integer-division,⟦performance-faster-string-find⟧,readability-braces-around-statements"',
+            severity = "warning",
+            message = "'performance-faster-string-find' check is deprecated and will be removed in a future release; consider using 'performance-prefer-single-char-overloads' instead",
+            source = "clang-tidy",
+            code = "clang-tidy-config",
+        },
+        {
+            at = "⟦readability-braces-around-statements.ShortStatementLines⟧: true",
+            severity = "warning",
+            message = "invalid configuration value 'true' for option 'readability-braces-around-statements.ShortStatementLines'; expected an integer",
+            source = "clang-tidy",
+            code = "clang-tidy-config",
+        },
+    ],
+]
+
+[inherited."sub/.clang-tidy"]
+pushes = []
 
 [suppressed."main.cpp"]
 diagnostics = [
@@ -168,7 +194,7 @@ pushes = [
             code = "clang-tidy-config",
         },
         {
-            at = "readability-braces-around-statements.ShortStatementLines: ⟦two⟧",
+            at = "⟦readability-braces-around-statements.ShortStatementLines⟧: two",
             severity = "warning",
             message = "invalid configuration value 'two' for option 'readability-braces-around-statements.ShortStatementLines'; expected an integer",
             source = "clang-tidy",
@@ -193,7 +219,7 @@ pushes = [
             code = "clang-tidy-config",
         },
         {
-            at = "readability-braces-around-statements.ShortStatementLines: ⟦two⟧",
+            at = "⟦readability-braces-around-statements.ShortStatementLines⟧: two",
             severity = "warning",
             message = "invalid configuration value 'two' for option 'readability-braces-around-statements.ShortStatementLines'; expected an integer",
             source = "clang-tidy",

@@ -37,6 +37,9 @@ struct TidyResolution {
 /// the consumer's default set applies.
 TidyResolution resolve_tidy_params(llvm::StringRef file);
 
+/// Whether clang-tidy has a check of this name.
+bool is_check(llvm::StringRef name);
+
 /// The checks `params` enables that the editor shape runs only under
 /// TidyParams::slow_checks: those not known to be fast enough to run on
 /// every edit, the slow and the never measured.

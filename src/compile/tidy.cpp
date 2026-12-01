@@ -773,6 +773,11 @@ void configure(CompilationUnit& unit,
     }
 }
 
+bool is_check(llvm::StringRef name) {
+    return ranges::any_of(all_checks(),
+                          [&](const auto& factory) { return factory.getKey() == name; });
+}
+
 std::vector<std::string> slow_checks(const TidyParams& params) {
     auto options = default_options();
     options.Checks = enabled_checks(params, /*batch=*/false);

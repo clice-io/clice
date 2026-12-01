@@ -1,5 +1,6 @@
 module clice;
 
+import :compile.tidy;
 import :feature.diagnostics;
 import :feature.protocol;
 import :server.client;
@@ -345,9 +346,10 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
 
 /// Where clang-tidy's warning `message` about its configuration shows in
 /// `texts`, the .clang-tidy files the configuration was read from, nearest
-/// first: the file and the range of the first name the message quotes that
-/// one of them holds — the deprecated check, the value an option cannot
-/// take —; else the top of the nearest.
+/// first: the file and the range of the first check, or option of a check,
+/// the message quotes that one of them names — not the option's value it
+/// quotes too, a word that may stand anywhere —; else the top of the
+/// nearest.
 static std::pair<std::size_t, LocalSourceRange>
     place_tidy_warning(llvm::StringRef message, llvm::ArrayRef<llvm::StringRef> texts) {
     assert(!texts.empty() &&
@@ -356,6 +358,9 @@ static std::pair<std::size_t, LocalSourceRange>
     message.split(pieces, '\'');
     for(std::size_t i = 1; i < pieces.size(); i += 2) {
         auto name = pieces[i];
+        if(!tidy::is_check(name.split('.').first)) {
+            continue;
+        }
         for(std::size_t file = 0; file < texts.size(); file += 1) {
             if(auto at = texts[file].find(name); at != llvm::StringRef::npos) {
                 auto begin = static_cast<std::uint32_t>(at);
