@@ -7,7 +7,16 @@ import * as path from "node:path";
 import yaml from "js-yaml";
 import { parseAnnotations, type AnnotatedSource } from "./annotation.ts";
 import type { MarkerAnchor } from "./anchors.ts";
-import { MARKED, inputFiles, mergeProjects, posix, readProject, type Project } from "./project.ts";
+import { withoutBom } from "../render/position.ts";
+import {
+    CASES_DIR,
+    MARKED,
+    inputFiles,
+    mergeProjects,
+    posix,
+    readProject,
+    type Project,
+} from "./project.ts";
 import { SUITES, TOPICS } from "./topics.ts";
 
 /// A documented case's page: README.md.
@@ -111,7 +120,9 @@ function markersOf(id: string, marked: ReadonlyMap<string, AnnotatedSource>): Ma
     const owners = new Map<string, string>();
     let nameless = 0;
     for (const [file, source] of [...marked].sort(([a], [b]) => (a < b ? -1 : 1))) {
-        const text = source.content;
+        // Both clients read a file's text without its byte order mark.
+        const text = withoutBom(source.content);
+        const bomLength = source.content.length - text.length;
         const found: { name: string; begin: number; end: number; range: boolean }[] = [
             ...[...source.offsets].map(([name, at]) => ({
                 name,
@@ -143,8 +154,8 @@ function markersOf(id: string, marked: ReadonlyMap<string, AnnotatedSource>): Ma
             out.push({
                 path: file,
                 name,
-                begin: utf16(text, marker.begin),
-                end: utf16(text, marker.end),
+                begin: utf16(source.content, marker.begin) - bomLength,
+                end: utf16(source.content, marker.end) - bomLength,
                 range: marker.range,
                 text,
             });
@@ -281,4 +292,13 @@ export function shard(cases: readonly Case[], spec: string): Case[] {
         }
     }
     return mine.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/// The cases a run runs: those under CLICE_CASES=<path prefix>, of the
+/// shard CLICE_CASES_SHARD=i/n names.
+export function selectedCases(): Case[] {
+    const prefix = process.env["CLICE_CASES"] ?? "";
+    const under = loadCases(CASES_DIR).filter((c) => c.id.startsWith(prefix));
+    const spec = process.env["CLICE_CASES_SHARD"];
+    return spec === undefined ? under : shard(under, spec);
 }

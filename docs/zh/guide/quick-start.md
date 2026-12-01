@@ -14,6 +14,8 @@ clice 实现了[语言服务器协议](https://microsoft.github.io/language-serv
 
 从 [Releases](https://github.com/clice-io/clice/releases) 页面下载最新二进制文件。
 
+在 Linux 上，`linux-gnu` 包需要 glibc 2.17 或更新的版本。`linux-musl` 包是静态程序，在任何 Linux 上都能运行：Alpine 等 musl 系统上可以直接用，NixOS 和 Guix 上也不用修补。
+
 ### 从源码构建
 
 详细步骤参见[从源码构建](./build.md)。
@@ -22,7 +24,7 @@ clice 实现了[语言服务器协议](https://microsoft.github.io/language-serv
 
 要让 clice 正确理解代码（例如定位头文件），需要提供 `compile_commands.json` 文件，即[编译数据库](https://clang.llvm.org/docs/JSONCompilationDatabase.html)。编译数据库记录每个源文件的编译选项。
 
-默认情况下，clice 会加载项目根目录及其直接子目录（如 `build/`）中的每一份 `compile_commands.json`，并在打开某个文件时加载该文件到项目根目录之间各级目录中的编译数据库，因此目录树深处的数据库，会在其所在目录或更深层目录中的文件首次打开时加载。带有独立 `clice.toml` 或 `.clice/config.toml` 的子目录视为独立项目，外层项目绝不会加载它的数据库。只要任意规则设置了 `compile_commands` 或 `default_command`，这项自动发现就会关闭。如何在 `clice.toml` 中指定编译数据库、如何编译没有数据库条目的文件，参见[配置指南](./config-guide.md#compile-commands)。
+默认情况下，clice 会加载项目根目录及其直接子目录（如 `build/`）中的每一份 `compile_commands.json`，并在打开某个文件时加载该文件到项目根目录之间各级目录中的编译数据库，因此目录树深处的数据库，会在其所在目录或更深层目录中的文件首次打开时加载。带有独立 `clice.toml`、`.clice/clice.toml` 或 `.clice/clice.local.toml` 的子目录视为独立项目，外层项目绝不会加载它的数据库。只要任意规则设置了 `compile_commands` 或 `default_command`，这项自动发现就会关闭。如何在 `clice.toml` 中指定编译数据库、如何编译没有数据库条目的文件，参见[配置指南](./config-guide.md#compile-commands)。
 
 ### CMake
 
@@ -44,8 +46,8 @@ cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 ```
 # .bazelrc
-common --registry=https://bazel.clice.io/
 common --registry=https://bcr.bazel.build/
+common --registry=https://bazel.clice.io/
 ```
 
 ```python

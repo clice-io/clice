@@ -9,7 +9,12 @@
         },
         "cache_dir": {
             "type": "string",
-            "description": "Directory for the unified on-disk cache (PCHs, PCMs and the index), relative to the project root. Empty defaults to `${workspace}/.clice`, which keeps itself out of version control and backups via generated .gitignore and CACHEDIR.TAG markers (a `.clice/config.toml` stays visible to Git; backup tools honoring CACHEDIR.TAG skip the whole directory); an explicitly configured directory is never marked. It must be a directory clice can write on a local disk: a project whose cache directory cannot be written or is on a network file system (NFS, SMB, a Windows drive under WSL) serves nothing, and clice says why. Files outside every workspace folder keep theirs in clice's temporary directory, removed when the server exits. The resolved path is printed at startup.",
+            "description": "Directory for the index, relative to the project root. Empty defaults to `${workspace}/.clice`, which keeps itself out of version control and backups via generated .gitignore and CACHEDIR.TAG markers (a `.clice/clice.toml` stays visible to Git, a `.clice/clice.local.toml` does not; backup tools honoring CACHEDIR.TAG skip the whole directory); an explicitly configured directory is never marked. A cache directory serves one project: one set for every project, in the user's file or the editor's settings, takes `${workspace_id}` to give each its own. It must be a directory clice can write on a local disk: a project whose cache directory cannot be written or is on a network file system (NFS, SMB, a Windows drive under WSL) serves nothing, and clice says why. A file served apart from every project keeps its cache in clice's temporary directory, removed when the server exits. The resolved path is printed at startup.",
+            "default": ""
+        },
+        "precompiled_dir": {
+            "type": "string",
+            "description": "Directory for the PCHs and PCMs clice builds, relative to the project root; empty derives `${cache_dir}/precompiled`. Each project keeps them in a subdirectory of its own, so several projects can name one directory. A PCH or PCM no clice used for 15 days is removed, and so is the subdirectory of a project no clice opened for 15 days. A directory the system empties at boot makes a restart of the machine remove them, each built again when next needed; on many Linux systems `/tmp` is one, held in memory. A file served apart from every project keeps them in clice's temporary directory, removed when the server exits.",
             "default": ""
         },
         "logging_dir": {
@@ -23,6 +28,14 @@
             "maximum": 4294967295,
             "description": "Longest interval in seconds between two background looks at a project file: the interval doubles at every look that finds the file unchanged, up to this. 0 disables background polling, compilation databases included.",
             "default": 30
+        },
+        "cache": {
+            "$ref": "#/$defs/CacheSettings",
+            "description": "The [cache] section: the most disk PCHs and PCMs take.",
+            "default": {
+                "pch_size": "4G",
+                "pcm_size": "8G"
+            }
         },
         "workers": {
             "$ref": "#/$defs/WorkersSettings",
@@ -114,6 +127,8 @@
                 "dot_to_arrow": true,
                 "all_scopes": true,
                 "insert_includes": true,
+                "angled_includes": [],
+                "quoted_includes": [],
                 "insert_imports": true,
                 "limit": 100
             }
@@ -137,12 +152,28 @@
             "items": {
                 "$ref": "#/$defs/Rule"
             },
-            "description": "File-pattern rules: where files take their commands from and how they are compiled, served, indexed, linted and formatted ([[rules]] in clice.toml). Rules given through initializationOptions replace the file's.",
+            "description": "File-pattern rules: where files take their commands from and how they are compiled, served, indexed, linted and formatted ([[rules]] in clice.toml). The rules of the configuration files add up, the local file's first, then the project's, then the user's; rules given through initializationOptions replace them all.",
             "default": []
         }
     },
     "additionalProperties": false,
     "$defs": {
+        "CacheSettings": {
+            "type": "object",
+            "properties": {
+                "pch_size": {
+                    "type": "string",
+                    "description": "The most disk the PCHs of a project take: a whole number above 0 followed by K, M, G or T, in binary multiples (`4G` is 4 GiB). Past it the least recently used go, each built again when a file needing it opens.",
+                    "default": "4G"
+                },
+                "pcm_size": {
+                    "type": "string",
+                    "description": "The most disk the PCMs (C++20 module interfaces) of a project take, written as `pch_size`. Past it the least recently used go; a size below what the modules a file imports take together makes clice build them over and over.",
+                    "default": "8G"
+                }
+            },
+            "additionalProperties": false
+        },
         "WorkersSettings": {
             "type": "object",
             "properties": {
@@ -512,9 +543,25 @@
                     "description": "With `all_scopes`, also offer names declared, and macros defined, in headers the file does not include yet, adding the `#include` of the header that holds them.",
                     "default": true
                 },
+                "angled_includes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Glob patterns of the headers whose `#include`, added by completion or a code action, takes angle brackets, matched against the path written between them (`fmt/core.h`) with the syntax of a rule's `patterns`: `fmt/**` matches every header below `fmt/`. A header neither this nor `quoted_includes` matches takes quotes when found next to the file or through `-iquote` or `-I`, and angle brackets when found through `-isystem`, `-idirafter` or a framework directory; one an IWYU pragma names to include instead keeps the pragma's. A header found through the toolchain's own directories, the standard library's, always takes angle brackets. A pattern is followed even where its delimiters do not find the header: angle brackets do not search the file's own directory or `-iquote`.",
+                    "default": []
+                },
+                "quoted_includes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Glob patterns of the headers whose `#include`, added by completion or a code action, takes quotes, as `angled_includes` describes. A header both match takes quotes: `angled_includes = [\"**\"]` with `quoted_includes = [\"myproj/**\"]` gives every header angle brackets but the project's own.",
+                    "default": []
+                },
                 "insert_imports": {
                     "type": "boolean",
-                    "description": "With `all_scopes`, also offer names exported by modules the file does not import yet, adding the `import`. Where the project builds the `std` module, a file that imports modules or is a module unit takes the standard library's names with `import std;` rather than their headers.",
+                    "description": "With `all_scopes`, also offer names exported by modules the file does not import yet, adding the `import`. A file that imports modules or is a module unit takes a header's name a module exports — by an exported using-declaration in the name's own namespace, or as an exported declaration of a header its interface includes — with the `import` of the module nearest it rather than the header, but in that module's own units, and, where the project builds the `std` module, the standard library's names with `import std;`. Without it, those names take their header's `#include`, with `insert_includes`.",
                     "default": true
                 },
                 "limit": {
@@ -577,7 +624,7 @@
                     "items": {
                         "type": "string"
                     },
-                    "description": "Glob patterns selecting the files this rule applies to. A relative pattern is anchored at the project root (`..` segments allowed); an absolute pattern or one starting with `**` matches the file's absolute path. `*` matches within a path segment, `?` a single character, `**` any number of segments, `{a,b}` alternatives, `[0-9]` a character range, `[!...]` a negated range, `[*]` a literal `*`. Separators are `/` on every platform. Omitted means every file: such a rule belongs last, where it decides what no rule above it does.",
+                    "description": "Glob patterns selecting the files this rule applies to. A relative pattern is anchored at the project root (`..` segments allowed); an absolute pattern or one starting with `**` matches the file's absolute path: its real path, symlinks resolved, or the path the build reaches it by, either one (Bazel's `external/...`, linked from elsewhere). `*` matches within a path segment, `?` a single character, `**` any number of segments, `{a,b}` alternatives, `[0-9]` a character range, `[!...]` a negated range, `[*]` a literal `*`. Separators are `/` on every platform. Omitted means every file: such a rule belongs last, where it decides what no rule above it does.",
                     "default": []
                 },
                 "configuration": {
@@ -590,7 +637,7 @@
                     "items": {
                         "type": "string"
                     },
-                    "description": "Compilation databases, in priority order: a compile_commands.json or a directory containing one, relative to the project root. All of them load, and every entry applies to its own file whatever the patterns say; the patterns and the order decide which entry a file present in several databases gets by default. A rule without patterns names the project's databases. When no rule declares a source, every compile_commands.json in the project root and its immediate subdirectories loads, and so do the ones in the directories above a file when it is opened; a directory below the root with a clice.toml or .clice/config.toml of its own is another project, and none in it loads.",
+                    "description": "Compilation databases, in priority order: a compile_commands.json or a directory containing one, relative to the project root. All of them load, and every entry applies to its own file whatever the patterns say; the patterns and the order decide which entry a file present in several databases gets by default. A rule without patterns names the project's databases. When no rule declares a source, every compile_commands.json in the project root and its immediate subdirectories loads, and so do the ones in the directories above a file when it is opened; a directory below the root with a clice.toml, .clice/clice.toml or .clice/clice.local.toml of its own is another project, and none in it loads.",
                     "default": []
                 },
                 "resolve_symlinks": {
@@ -618,7 +665,7 @@
                     "items": {
                         "type": "string"
                     },
-                    "description": "Compilation flags appended for matching files, e.g. `[\"-std=c++20\", \"-DNDEBUG\"]`. The flags of every matching rule apply, in declaration order.",
+                    "description": "Compilation flags appended for matching files, e.g. `[\"-std=c++20\", \"-DNDEBUG\"]`. The flags of every matching rule apply: those of the user's file first, then the project's, then its local file's, each file's in declaration order, so that a more specific file's flags come last.",
                     "default": []
                 },
                 "remove": {

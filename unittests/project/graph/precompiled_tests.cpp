@@ -30,12 +30,12 @@ ZEST_CASE(StaleFormatDropsPch) {
     {
         IndexerFixture f;
         open_store(tmp, f.project);
-        auto pending = f.project.store->begin_store("pch", "k");
+        auto pending = f.project.precompiled_store->begin_store("pch", "k");
         ZASSERT(!fs::write_file(pending.tmp_path, "pch-bytes"));
-        ZASSERT(f.project.store->commit(std::move(pending)));
-        auto aux = f.project.store->begin_store_aux("pch", "k");
+        ZASSERT(f.project.precompiled_store->commit(std::move(pending)));
+        auto aux = f.project.precompiled_store->begin_store_aux("pch", "k");
         ZASSERT(!fs::write_file(aux.tmp_path, "idx-bytes"));
-        ZASSERT(f.project.store->commit(std::move(aux)));
+        ZASSERT(f.project.precompiled_store->commit(std::move(aux)));
 
         auto dep_id = f.project.file_table.intern(Spelling::absolute(dep_path));
         auto& st = f.project.pchs["k"];
@@ -86,9 +86,9 @@ ZEST_CASE(WholeFileLoadsUnindexed) {
         IndexerFixture f;
         open_store(tmp, f.project);
         for(auto key: {"whole", "preamble"}) {
-            auto pending = f.project.store->begin_store("pch", key);
+            auto pending = f.project.precompiled_store->begin_store("pch", key);
             ZASSERT(!fs::write_file(pending.tmp_path, "pch-bytes"));
-            ZASSERT(f.project.store->commit(std::move(pending)));
+            ZASSERT(f.project.precompiled_store->commit(std::move(pending)));
             auto& st = f.project.pchs[key];
             st.blob = key;
             st.path = std::string(key) + ".pch";
@@ -109,6 +109,34 @@ ZEST_CASE(WholeFileLoadsUnindexed) {
     ZEXPECT(whole->second.index_path.empty());
 }
 
+ZEST_CASE(LookedAgainNotRecorded) {
+    // A PCH a save asked to look again for the files it did not find goes
+    // unrecorded: a restart before its rebuild builds it again too.
+    TempDir tmp;
+
+    {
+        IndexerFixture f;
+        open_store(tmp, f.project);
+        for(auto key: {"kept", "asked"}) {
+            auto pending = f.project.precompiled_store->begin_store("pch", key);
+            ZASSERT(!fs::write_file(pending.tmp_path, "pch-bytes"));
+            ZASSERT(f.project.precompiled_store->commit(std::move(pending)));
+            auto& st = f.project.pchs[key];
+            st.blob = key;
+            st.path = std::string(key) + ".pch";
+            st.whole_file = true;
+        }
+        f.project.look_again("asked");
+        f.save();
+    }
+
+    IndexerFixture f;
+    open_store(tmp, f.project);
+    f.load();
+    ZEXPECT(f.project.pchs.size() == std::size_t(1));
+    ZEXPECT(f.project.pchs.contains("kept"));
+}
+
 ZEST_CASE(OlderRecordsLoad) {
     // Records an older binary wrote have no `trials`, but its header modes:
     // the PCH and PCM entries beside them still load.
@@ -119,12 +147,12 @@ ZEST_CASE(OlderRecordsLoad) {
     {
         IndexerFixture f;
         open_store(tmp, f.project);
-        auto pending = f.project.store->begin_store("pch", "k");
+        auto pending = f.project.precompiled_store->begin_store("pch", "k");
         ZASSERT(!fs::write_file(pending.tmp_path, "pch-bytes"));
-        ZASSERT(f.project.store->commit(std::move(pending)));
-        auto aux = f.project.store->begin_store_aux("pch", "k");
+        ZASSERT(f.project.precompiled_store->commit(std::move(pending)));
+        auto aux = f.project.precompiled_store->begin_store_aux("pch", "k");
         ZASSERT(!fs::write_file(aux.tmp_path, "idx-bytes"));
-        ZASSERT(f.project.store->commit(std::move(aux)));
+        ZASSERT(f.project.precompiled_store->commit(std::move(aux)));
         auto dep_id = f.project.file_table.intern(Spelling::absolute(dep_path));
         auto& st = f.project.pchs["k"];
         st.blob = "k";
@@ -164,9 +192,9 @@ ZEST_CASE(DeplessPcmDropped) {
     {
         IndexerFixture f;
         open_store(tmp, f.project);
-        auto pending = f.project.store->begin_store("pcm", "k");
+        auto pending = f.project.precompiled_store->begin_store("pcm", "k");
         ZASSERT(!fs::write_file(pending.tmp_path, "pcm-bytes"));
-        ZASSERT(f.project.store->commit(std::move(pending)));
+        ZASSERT(f.project.precompiled_store->commit(std::move(pending)));
 
         auto& st =
             f.project.pcms[module_node(f.project.file_table.intern(Spelling::absolute(src)))];
@@ -187,6 +215,7 @@ ZEST_CASE(DeplessPcmDropped) {
     open_store(tmp, f.project);
     f.load();
     ZASSERT(f.project.pcms.empty());
+    ZEXPECT(!f.project.precompiled_store->find("pcm", "k"));
 }
 
 ZEST_CASE(SelfContainmentPersisted) {

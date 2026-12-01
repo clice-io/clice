@@ -203,6 +203,11 @@ struct Reference {
     /// in `[shape setX:1 y:2]`): it spells the name, but the use is the
     /// first piece's.
     bool later_piece = false;
+
+    /// The class a construction is written with, where the name calls the
+    /// constructor another reference there names (`Widget` of `Widget(1)`):
+    /// the name still refers to the class, but stands for the constructor.
+    bool outranked = false;
 };
 
 /// A name occurrence a node gives rise to: the decl the written name refers
@@ -220,6 +225,9 @@ struct NameOccurrence {
 
     /// As Reference::later_piece.
     bool later_piece = false;
+
+    /// As Reference::outranked.
+    bool outranked = false;
 
     /// Whether the decl owns every token of the name, a name nested in it
     /// (`Foo` of `~Foo`) included. A conversion function owns its
@@ -270,9 +278,11 @@ struct SemanticsOptions {
     /// which holds that path alone — a whole unit's millions of nodes are
     /// never held at once, and the Semantics built holds the directives
     /// alone. It reads no tokens, so it builds on a compile that collected
-    /// none. Without it only the focus file's top-level decls are traversed
-    /// — the shape features consume, cached on the unit, owning the focus
-    /// file's spelled tokens.
+    /// none. Once its compile is asked to stop (CompilationUnit::stopped), it
+    /// enters no more declarations and no more instantiations: what it built
+    /// is to be dropped. Without it only the focus file's top-level decls are
+    /// traversed — the shape features consume, cached on the unit, owning the
+    /// focus file's spelled tokens, built whole whatever stops.
     bool all_files = false;
 
     /// With all_files, each AST node as the traversal reaches it.
@@ -304,8 +314,8 @@ struct SemanticsOptions {
 };
 
 /// The semantic map of the focus file, built once after a successful
-/// parse and serving every consumer that used to run its own traversal:
-/// selection, semantic tokens, hover and the TU index build.
+/// parse: selection, the features answering from the AST and the TU index
+/// build read it rather than traverse the AST themselves.
 ///
 /// It stores only structure — the recorded nodes and which spelled token
 /// belongs to which node. Everything semantic (referenced decls, relations,
@@ -429,10 +439,32 @@ private:
 
 /// resolve_references with tree context: a dependent name that is the
 /// callee of a call (found through the node's parent chain) has its
-/// candidate set filtered by the call's arity.
+/// candidate set filtered by the call's arity; the class a construction is
+/// written with is outranked by the constructor its name calls
+/// (Reference::outranked), and the parenthesis or brace of such a
+/// construction leads to the constructor without referring to it
+/// (RelationKind::Implied).
 llvm::SmallVector<Reference, 2> resolve_references(const Semantics& semantics,
                                                    std::uint32_t index,
                                                    types::TemplateResolver* resolver = nullptr);
+
+/// The constructors the type node `index` writes calls by its name, when
+/// it is the type a construction is written with — `Widget` of `Widget(1)`,
+/// `new Widget(1)` and `: Widget(1)`, inside a template the constructors
+/// the construction may call — each referenced at the name, which the
+/// construction's parenthesis leads to; none for any other node.
+llvm::SmallVector<Reference, 2> named_calls(const Semantics& semantics, std::uint32_t index);
+
+/// Where the construction node `index` holds is written when the name of the
+/// type it constructs calls its constructor — `Widget` of `Widget(1)`,
+/// `new Widget(1)` and `: Widget(1)` — rather than at its parenthesis or
+/// brace; invalid when no name calls it.
+clang::SourceLocation calling_name(const Semantics& semantics, std::uint32_t index);
+
+/// The Objective-C method the `@selector` of node `index` names: the one of
+/// its selector the class answers whose method it is written in
+/// (decls::objc_selector_method); null outside a method.
+const clang::ObjCMethodDecl* objc_selector_target(const Semantics& semantics, std::uint32_t index);
 
 /// The references of node `index` that a token spells, as name occurrences.
 llvm::SmallVector<NameOccurrence, 2>

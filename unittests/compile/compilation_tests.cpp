@@ -297,7 +297,7 @@ ZEST_CASE(SuffixFollowsText) {
     ZEXPECT(unit->diagnostics().empty());
     auto file = unit->focus_file();
     ZEXPECT(file.content() == text);
-    auto buffer = unit->loaded_file_content(file.file());
+    auto buffer = unit->loaded_file_bytes(file.file());
     ZASSERT(buffer);
     ZEXPECT(buffer->starts_with(text));
     ZEXPECT(buffer->drop_front(text.size()).starts_with("\n#include "));
@@ -321,7 +321,7 @@ ZEST_CASE(CompletionOffsetsInText) {
     ZASSERT(try_compile());
     auto file = unit->focus_file();
     ZEXPECT(file.content() == text);
-    auto buffer = unit->loaded_file_content(file.file());
+    auto buffer = unit->loaded_file_bytes(file.file());
     ZASSERT(buffer);
     ZEXPECT((*buffer)[point] == '\0');
     ZEXPECT(buffer->drop_front(text.size() + 1).starts_with("\n#include "));
@@ -399,7 +399,7 @@ ZEST_CASE(SuffixNeedsFocus) {
     ZASSERT(try_compile());
     auto file = unit->focus_file();
     ZEXPECT(file.content() == text);
-    ZEXPECT(unit->loaded_file_content(file.file()) == text);
+    ZEXPECT(unit->loaded_file_bytes(file.file()) == text);
 }
 
 ZEST_CASE(NoErrorLimit) {
@@ -516,7 +516,7 @@ int main() { return preamble_func(); }
                           : blob.substr(0, blob.size() / 2);  // truncation
     };
 
-    for(std::size_t shape = 0; shape < 2; ++shape) {
+    for(std::size_t shape = 0; shape < 2; shape += 1) {
         CompilationParams preamble{
             .kind = CompilationKind::Preamble,
             .input = params.input,
@@ -536,7 +536,7 @@ int main() { return preamble_func(); }
         reuse.input.pch = {pch_path, bound};
         auto content_unit = clice::compile(std::move(reuse));
         ZASSERT((content_unit->setup_fail() || content_unit->fatal_error()));
-        // The signal the master's retraction keys on (pch_suspect):
+        // The signal the master's retraction keys on (pch_consume_failure):
         // a diagnostic naming the blob, or an AST-deserialization error —
         // that family's messages do not reliably carry the path ("Blob
         // ends too soon").

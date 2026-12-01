@@ -14,6 +14,7 @@ import :settings.settings;
 import :support.logging;
 import :support.text;
 import :syntax.preamble;
+import :syntax.source_text;
 import :vfs.cache_store;
 import :vfs.file_table;
 import :vfs.path;
@@ -34,7 +35,7 @@ void forget_pairs(Project& project, llvm::StringRef pch_key) {
         return;
     }
     auto& entry = it->second;
-    entry.discard(*project.store, "pch");
+    entry.discard(*project.precompiled_store, "pch");
     entry.index_path.clear();
     entry.index_verified = false;
     entry.index.reset();
@@ -62,8 +63,8 @@ std::pair<Check, llvm::StringRef> pair_state(Project& project, llvm::StringRef p
         return {Check::ProductGone, "none is built yet for its command and preamble"};
     }
     auto& entry = it->second;
-    if(!project.store->lookup("pch", entry.blob) ||
-       (!entry.whole_file && !project.store->lookup_aux("pch", entry.blob)) ||
+    if(!project.precompiled_store->lookup("pch", entry.blob) ||
+       (!entry.whole_file && !project.precompiled_store->lookup_aux("pch", entry.blob)) ||
        !fs::exists(entry.path)) {
         return {Check::ProductGone, evicted};
     }
@@ -80,6 +81,10 @@ std::pair<Check, llvm::StringRef> pair_state(Project& project, llvm::StringRef p
     }
     if(!inputs_hold(project.file_table, entry.inputs)) {
         return {Check::InputsChanged, "a file it read changed"};
+    }
+    if(entry.saves_built != entry.saves) {
+        return {Check::InputsChanged,
+                "a save asked to look again for the files it did not find or open"};
     }
     return {Check::Holds, {}};
 }
@@ -142,7 +147,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     // (fsync + rename) both on success, primary first. A whole file's build
     // that is its writing unit's compile sends the unit's index instead.
     auto blob = new_blob(pch_key);
-    auto pending = project.store->begin_store("pch", blob);
+    auto pending = project.precompiled_store->begin_store("pch", blob);
     auto& bp = request.params;
     bp.project_root = project.root.str();
     bp.output_path = pending.tmp_path;
@@ -150,7 +155,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     std::optional<CacheStore::PendingEntry> pending_idx;
     IndexTransfer transfer;
     if(!bp.whole_file) {
-        pending_idx = project.store->begin_store_aux("pch", blob);
+        pending_idx = project.precompiled_store->begin_store_aux("pch", blob);
         bp.indexing.output_path = pending_idx->tmp_path;
     } else if(request.writer) {
         bp.index = true;
@@ -183,6 +188,12 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     }
 
     LOG_DEBUG("Building PCH for {}, bound={}, key={}", bp.file, bp.preamble_bound, pch_key);
+
+    // The saves that asked to look again before the build looks.
+    std::uint32_t saves = 0;
+    if(auto it = project.pchs.find(pch_key); it != project.pchs.end()) {
+        saves = it->second.saves;
+    }
 
     // A crash is recorded on the key; its consumers book it on their
     // documents when they find it there. A background index unit waiting on
@@ -219,7 +230,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     std::optional<std::string> index_path;
     std::shared_ptr<worker::PreambleIndex> loaded;
     co_await async::queue([&] {
-        auto committed = project.store->commit(std::move(pending));
+        auto committed = project.precompiled_store->commit(std::move(pending));
         if(!committed) {
             // pending_idx cleans its own tmp blob when the frame unwinds.
             return;
@@ -230,7 +241,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
         }
         // The pair is only usable complete: when the index blob cannot be
         // published, discard the PCH too — the next attempt rebuilds both.
-        if(auto index = project.store->commit(std::move(*pending_idx))) {
+        if(auto index = project.precompiled_store->commit(std::move(*pending_idx))) {
             index_path = std::move(*index);
             loaded = worker::open_preamble_index(*index_path);
         }
@@ -238,7 +249,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
         // an uncommitted one: discard the pair rather than publish a PCH
         // whose preamble index every consumer would fail to load.
         if(!loaded) {
-            project.store->invalidate("pch", blob);
+            project.precompiled_store->invalidate("pch", blob);
         }
     });
     if(!pch_path) {
@@ -259,11 +270,12 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     }
 
     auto& entry = project.pchs[pch_key];
-    entry.publish(*project.store,
+    entry.publish(*project.precompiled_store,
                   "pch",
                   std::move(blob),
                   std::move(*pch_path),
                   project.read_inputs(*built, before));
+    entry.saves_built = saves;
     entry.bound = request.params.preamble_bound;
     entry.whole_file = bp.whole_file;
     entry.base = request.base;
@@ -356,13 +368,14 @@ const PCHEntry* Project::built_pch(llvm::StringRef key) const {
 }
 
 PreamblePCH Project::preamble_pch(Fid path_id,
-                                  llvm::StringRef text,
+                                  SourceText& source,
                                   std::optional<std::uint32_t> point,
                                   const Resolution& resolution,
                                   const Imports& imports,
                                   llvm::StringRef base,
                                   bool forced) {
     auto path = file_table.resolve(path_id);
+    auto text = source.text();
     auto* synthesized = resolution.synthesized.get();
     // The part of the prefix inside braces comes after the preamble, which
     // the header's own directives would otherwise precede. A preamble still
@@ -433,10 +446,12 @@ PreamblePCH Project::preamble_pch(Fid path_id,
         return {.partial = partial};
     }
 
-    // Key the PCH by preamble text plus the frontend-relevant compile flags,
-    // so files with the same preamble text but different flags (-D, -I, -std)
-    // produce separate PCHs.  The source file path stays out of the key so
-    // files with identical preambles share one PCH — but its DIRECTORY (and
+    // Key the PCH by the preamble's bytes — its text, and the byte order
+    // mark before it, which moves every offset the PCH records — plus the
+    // frontend-relevant compile flags, so files with the same preamble text
+    // but different flags (-D, -I, -std) produce separate PCHs.  The source
+    // file path stays out of the key so files with identical preambles share
+    // one PCH — but its DIRECTORY (and
     // the working directory) must stay in: quote includes and relative paths
     // resolve against them, so equal preamble text in different directories
     // can mean different content.  A preamble defining or testing a macro,
@@ -450,7 +465,7 @@ PreamblePCH Project::preamble_pch(Fid path_id,
     // records still confirmed the old content. A PCH built over the
     // build's precompiled header names the very build it chains onto:
     // rebuilt, that one has another name.
-    auto preamble_text = text.substr(0, bound);
+    auto preamble = source.bytes().drop_back(text.size() - bound);
     llvm::StringRef base_blob;
     if(auto it = pchs.find(base); it != pchs.end()) {
         base_blob = it->second.blob;
@@ -467,7 +482,7 @@ PreamblePCH Project::preamble_pch(Fid path_id,
                               resolution.directory,
                               path::parent(path),
                               own_path,
-                              preamble_text,
+                              preamble,
                               canonicalize(resolution.arguments),
                               pcm_keys,
                               base_blob});
@@ -482,7 +497,7 @@ PreamblePCH Project::preamble_pch(Fid path_id,
                         .arguments = resolution.arguments,
                         .hidden = resolution.hidden,
                         .synthesized = synthesized ? synthesized->files : SynthesizedFiles{},
-                        .content = std::string(text),
+                        .bytes = source.bytes().str(),
                         .preamble_bound = bound,
                         .skip_bodies = skip_bodies,
                         .modular = modular,
@@ -512,13 +527,13 @@ Work Project::pch_work(PCHRequest request) {
 }
 
 async::task<std::optional<BuiltPCH>> Project::build_pch(Fid file,
-                                                        llvm::StringRef text,
+                                                        SourceText& source,
                                                         std::optional<std::uint32_t> point,
                                                         const Resolution& resolution,
                                                         const Imports& imports,
                                                         BuildOptions options) {
     BuiltPCH built;
-    if(rules.readonly(file_table.resolve(file)) == ReadonlyMode::On) {
+    if(rules.readonly(rule_path(file_table, file)) == ReadonlyMode::On) {
         co_return built;
     }
     // Through depend, the attempt's edge to the PCH makes a staleness
@@ -561,7 +576,7 @@ async::task<std::optional<BuiltPCH>> Project::build_pch(Fid file,
     }
 
     auto plan = preamble_pch(file,
-                             text,
+                             source,
                              point,
                              resolution,
                              imports,
@@ -612,24 +627,6 @@ async::task<std::optional<BuiltPCH>> Project::build_pch(Fid file,
     co_return built;
 }
 
-void Project::discard_pch(llvm::StringRef pch_key) {
-    auto it = pchs.find(pch_key);
-    if(it == pchs.end()) {
-        return;
-    }
-    // An in-flight rebuild owns the entry; its commit publishes a fresh
-    // pair in place of the discarded one, so only an idle entry is
-    // dropped.
-    // FIXME: the rebuild in flight is not restarted: a save that retries a PCH
-    // which kept its preamble's errors gets that rebuild's result, still missing
-    // a header created after the build looked for it.
-    if(!graph.is_compiling(pch_node(pch_key))) {
-        forget_pairs(*this, pch_key);
-    } else {
-        store->invalidate("pch", it->second.blob);
-    }
-}
-
 const FailureRecord* Project::pch_build_crash(llvm::StringRef pch_key) {
     auto it = pchs.find(pch_key);
     auto* failed = it != pchs.end() ? it->second.standing_failure(file_table) : nullptr;
@@ -641,16 +638,43 @@ bool Project::forget_pch_failure(llvm::StringRef pch_key) {
     return it != pchs.end() && std::exchange(it->second.failure, std::nullopt).has_value();
 }
 
-void Project::pch_consume_failed(llvm::StringRef pch_key) {
-    if(auto it = pchs.find(pch_key);
-       it != pchs.end() && !it->second.blob.empty() && store->lookup("pch", it->second.blob)) {
-        auto& consumes = it->second.consumes;
-        if(!consumes) {
-            consumes.emplace();
-        }
-        consumes->fail(pch_consume_policy, {}, {}, FailureRecord::Clock::now());
+void Project::look_again(llvm::StringRef pch_key) {
+    // A build in flight makes anew the entry an eviction erased.
+    if(!pchs.contains(pch_key) && !graph.is_compiling(pch_node(pch_key))) {
+        return;
     }
-    discard_pch(pch_key);
+    auto& entry = pchs[pch_key];
+    bool asked = entry.saves != entry.saves_built;
+    entry.saves += 1;
+    mark_precompiled_dirty();
+    // While a save waits for a build, the next ones leave that build alone:
+    // restarting it at each would keep a file saved every second, its
+    // header still missing, from ever getting its PCH.
+    if(!asked) {
+        graph.invalidate(pch_node(pch_key));
+    }
+}
+
+void Project::pch_consume_failed(llvm::StringRef pch_key) {
+    auto it = pchs.find(pch_key);
+    if(it == pchs.end()) {
+        return;
+    }
+    auto& entry = it->second;
+    if(!entry.blob.empty() && precompiled_store->lookup("pch", entry.blob)) {
+        if(!entry.consumes) {
+            entry.consumes.emplace();
+        }
+        entry.consumes->fail(pch_consume_policy, {}, {}, FailureRecord::Clock::now());
+    }
+    // An in-flight rebuild owns the entry; its commit publishes a fresh
+    // pair in place of the discarded one, so only an idle entry is
+    // dropped.
+    if(!graph.is_compiling(pch_node(pch_key))) {
+        forget_pairs(*this, pch_key);
+    } else {
+        precompiled_store->invalidate("pch", entry.blob);
+    }
 }
 
 void Project::pch_consume_succeeded(llvm::StringRef pch_key) {
@@ -675,7 +699,7 @@ std::shared_ptr<worker::PreambleIndex> Project::preamble_index(llvm::StringRef p
         // life. Discard it now; the entry itself stays until the next acquisition
         // re-checks the store and rebuilds the pair.
         LOG_WARN("Dropping the PCH {}, whose index does not read", pch_key);
-        store->invalidate("pch", entry.blob);
+        precompiled_store->invalidate("pch", entry.blob);
     }
     return loaded;
 }
@@ -684,7 +708,7 @@ void Project::forget_evicted_pchs() {
     // An entry mid-rebuild keeps its slot — its commit publishes a fresh
     // pair. A key rebuilt after the eviction was recorded names another
     // blob by now.
-    for(auto& evicted: store->take_evictions()) {
+    for(auto& evicted: precompiled_store->take_evictions()) {
         if(evicted.ns != "pch") {
             continue;
         }

@@ -8,6 +8,7 @@ import :index.shard.tables;
 import :semantic.token_class;
 import :support.logging;
 import :syntax.position;
+import :syntax.source_text;
 
 namespace clice::index {
 
@@ -139,8 +140,7 @@ CheckResult symbol_table_ok(const Root& root) {
         return std::unexpected("relation offsets are not a partition of the relations");
     }
     // FIXME: a reserved hash (~0, ~0-1) is not rejected here as the other hash
-    // columns reject it: corrupt bytes ending in one assert as a DenseMap key in
-    // collect_locals.
+    // columns reject it.
     if(!strictly_ascending(symbol_hashes)) {
         return std::unexpected("symbol hashes are not strictly ascending");
     }
@@ -260,9 +260,7 @@ CheckResult relations_ok(const Root& root) {
         LocalSourceRange range;
         switch(at->code) {
             case range_none: {
-                // Pair relations carry no range of their own; every other
-                // kind is written with a real range.
-                if(!table.kind_of(entry).between_symbols()) {
+                if(table.kind_of(entry).ranged()) {
                     return std::unexpected("no range on a relation that carries one");
                 }
                 break;
@@ -522,8 +520,8 @@ std::uint32_t Shard::content_size() const {
     return view_of(buffer->getBuffer()).content_size;
 }
 
-bool Shard::matches_content(llvm::StringRef text) const {
-    return matches_content(text.size(), llvm::xxh3_64bits(text));
+bool Shard::matches_content(SourceText& source) const {
+    return matches_content(source.text().size(), source.hash());
 }
 
 bool Shard::matches_content(std::uint64_t size, std::uint64_t hash) const {
@@ -749,6 +747,7 @@ std::optional<Mention> mention_of(const Root& root,
         .local = local,
         .declares = begin != end && relations.kind_of(begin).declares(),
         .defines = relations.defines(id),
+        .exports = begin != end && relations.kind_of(end - 1).is_one_of(RelationKind::Export),
     };
 }
 

@@ -755,8 +755,15 @@ constexpr std::array features = {
 /// The inspected file, with the markers --markers places in it.
 struct SourceFile {
     std::string path;
-    std::string content;
+
+    /// The file's bytes, as an open document of it holds them.
+    std::string bytes;
+
     FileMarkers markers;
+
+    llvm::StringRef text() const {
+        return vfs::without_bom(bytes);
+    }
 };
 
 /// The C-family source at `path`, with the markers the file `markers`
@@ -774,11 +781,11 @@ auto read_source(const Spelling& path, const std::optional<std::string>& markers
     if(is_other_language_path(file.path)) {
         return std::unexpected(std::format("{}: not a C-family source file", name));
     }
-    auto content = vfs::read_text(file.path);
-    if(!content) {
-        return std::unexpected(std::format("{}", content.error()));
+    auto bytes = vfs::read_bytes(file.path);
+    if(!bytes) {
+        return std::unexpected(std::format("{}", bytes.error()));
     }
-    file.content = std::move(*content);
+    file.bytes = std::move(*bytes);
     if(!markers) {
         return file;
     }
@@ -803,7 +810,7 @@ auto read_source(const Spelling& path, const std::optional<std::string>& markers
         }
     }
     auto inside = [&](std::uint32_t offset) {
-        return offset <= file.content.size();
+        return offset <= file.text().size();
     };
     if(!ranges::all_of(points | views::values, inside) ||
        !ranges::all_of(ranges | views::values, [&](const LocalSourceRange& range) {
@@ -921,7 +928,7 @@ std::expected<CompilationInput, std::string> project_input(const SourceFile& fil
     auto check = [&] {
         auto checked = input;
         checked.vfs = llvm::makeIntrusiveRefCnt<vfs::View>(resolution.hidden);
-        checked.add_focus(file.path, file.content);
+        checked.add_focus(file.path, file.bytes);
         if(resolution.synthesized) {
             checked.add_synthesized(resolution.synthesized->files);
         }
@@ -939,7 +946,7 @@ std::expected<CompilationInput, std::string> project_input(const SourceFile& fil
         if(alone->completed()) {
             auto& files = project.file_table;
             auto errors = feature::count_errors(*alone);
-            auto text = files.intern_version(path_id, llvm::xxh3_64bits(file.content));
+            auto text = files.intern_version(path_id, vfs::content_hash(file.bytes));
             auto inputs = intern_inputs(files, alone->deps(), alone->started_at().count());
             project.commit_self_containment(*key, errors == 0, text, inputs);
             resolution = resolve();
@@ -950,7 +957,7 @@ std::expected<CompilationInput, std::string> project_input(const SourceFile& fil
             if(errors > 0 && resolution.synthesized) {
                 auto in_host = check();
                 if(in_host->completed()) {
-                    // The verdict rests on both compiles, the includer chain
+                    // The decision rests on both compiles, the includer chain
                     // the context embeds among what the host's read.
                     auto read =
                         intern_inputs(files, in_host->deps(), in_host->started_at().count());
@@ -977,7 +984,7 @@ std::expected<CompilationInput, std::string> project_input(const SourceFile& fil
                                      times));
     }
     input.vfs = llvm::makeIntrusiveRefCnt<vfs::View>(std::move(resolution.hidden));
-    input.add_focus(file.path, file.content);
+    input.add_focus(file.path, file.bytes);
     if(resolution.synthesized) {
         input.add_synthesized(resolution.synthesized->files);
     }
@@ -1063,7 +1070,7 @@ void run_feature(FileEntry& entry,
         }
     }
     if(spec.shape == Shape::File || (spec.shape == Shape::Ranges && places.empty())) {
-        entry.result = run(LocalSourceRange(0, static_cast<std::uint32_t>(file.content.size())));
+        entry.result = run(LocalSourceRange(0, static_cast<std::uint32_t>(file.text().size())));
         if(!entry.result) {
             entry.error = "serialize_error";
         }
@@ -1203,7 +1210,82 @@ int run(ConfigSchema&) {
     return 0;
 }
 
-/// The operations of `clice inspect`: each feature, and the schema.
+/// A configuration file a project's settings are read from where it is.
+struct SettingsPlace {
+    SettingsLayer layer;
+    std::string path;
+
+    /// Whether it was read: the project's is the first of its names there.
+    bool read = false;
+};
+
+/// A setting the files change from its default.
+struct InspectedSetting {
+    std::string key;
+    codec::raw_value value;
+
+    /// Where it is set, `<file>:<line>`; empty for a value that follows
+    /// from others.
+    std::string origin;
+};
+
+/// What `clice inspect config` prints.
+struct InspectedSettings {
+    std::vector<SettingsPlace> files;
+    std::vector<InspectedSetting> settings;
+
+    /// Where each rule is written, in the order they are matched.
+    std::vector<std::string> rules;
+};
+
+KANNOTATE_TYPE(struct SettingsView,
+               description =
+                   "The configuration files the project reads, lowest first, and the settings "
+                   "they change from the defaults, each with where it is set");
+struct SettingsView {
+    ProjectOptions where;
+};
+
+int run(SettingsView& view) {
+    auto read = read_project(view.where);
+    if(!read) {
+        return print_error(read.error());
+    }
+    auto& [root, loaded] = *read;
+    CanonicalPath canonical(root);
+    InspectedSettings output;
+    auto place = [&](SettingsLayer layer, std::string path) {
+        bool found = ranges::contains(loaded.files, path, &SettingsFile::path);
+        output.files.push_back({.layer = layer, .path = std::move(path), .read = found});
+    };
+    if(auto user = user_settings_file(); !user.empty()) {
+        place(SettingsLayer::User, std::move(user));
+    }
+    for(auto name: settings_file_names) {
+        place(SettingsLayer::Project, path::join(canonical, name));
+    }
+    place(SettingsLayer::Local, path::join(canonical, local_settings_file_name));
+    for(auto& setting: loaded.changed) {
+        output.settings.push_back({
+            .key = std::move(setting.key),
+            .value = codec::raw_value{std::move(setting.value)},
+            .origin = std::move(setting.origin),
+        });
+    }
+    for(auto& rule: loaded.settings.compiled_rules) {
+        output.rules.push_back(rule.origin);
+    }
+    auto json = json::to_string<JsonFormat>(output, json_options);
+    if(!json) {
+        LOG_ERROR("serialization failed: {}", json.error().message);
+        return 1;
+    }
+    driver::println("{}", *json);
+    return 0;
+}
+
+/// The operations of `clice inspect`: each feature, the configuration and
+/// its schema.
 struct Operations {
     using signature = int();
 };
@@ -1225,6 +1307,7 @@ struct Inspect {
              {.name = features[I].name}),
          ...);
     }(std::make_index_sequence<features.size()>{});
+    cli::add_command<Operations>(dispatch<SettingsView>, {.name = "config"});
     cli::add_command<Operations>(dispatch<ConfigSchema>);
     return cli::add_command<Subcommands>(dispatch<Inspect>);
 }();

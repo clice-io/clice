@@ -70,10 +70,11 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
                 // inputs that changed.
                 if(auto pending = reindexes.peek(path_id);
                    wants_skipped && pending && pending->seq == taken.seq) {
-                    skipped[path_id] = {.text_hash = result->text_hash,
+                    skipped[path_id] = {.hash = result->hash,
                                         .diagnostics = std::move(result->skipped_diagnostics)};
                 }
                 indexed_units += 1;
+                current.indexed += 1;
                 LOG_INFO("[{}/{}] Indexed {} in {} ms", index, total, file_path, timer.ms());
                 LOG_PERF("index",
                          "progress={}/{} file={} bytes={} index_ms={} merge_ms={}",
@@ -284,6 +285,9 @@ async::task<> BackgroundIndex::feed(async::task_group<>& workers,
 }
 
 void BackgroundIndex::record(Fid file, LastAttempt attempt) {
+    if(attempt.failed) {
+        current.failed += 1;
+    }
     if(!attempt.failed && attempt.errors.empty()) {
         attempts.erase(file);
     } else {
@@ -362,7 +366,6 @@ async::task<> BackgroundIndex::run_pass() {
         [&](async::task_group<>& workers) { return feed(workers, pass, total, dispatched); });
 
     current.stage = Progress::Stage::End;
-    current.dispatched = dispatched;
     on_progress_changed.emit();
 
     // No dispatch loop takes from the queue any more.
@@ -376,8 +379,9 @@ async::task<> BackgroundIndex::run_pass() {
              timer.ms());
     co_await project.save(reindexes.queued() == 0 ? index::SearchRebuild::Idle
                                                   : index::SearchRebuild::Behind);
-    // The pass's merge buffers are freed by now; glibc would keep their
-    // pages, and the master its pass's peak, for the rest of the session.
+    // The pass's merge buffers are freed by now; without a collect the
+    // allocator would keep their pages, and the master its pass's peak, for
+    // the rest of the session.
     co_await release_free_memory_everywhere();
 
     // The pass owns the "active" gate through its save: releasing it
@@ -421,7 +425,7 @@ bool BackgroundIndex::enqueue(Fid file, ReindexReason reason, bool diagnostics) 
     // does not compile as a unit, or a rule's `index = false` keeps out,
     // stays out here, whichever path asked — a cascade reaching a unit the
     // same change took out of the build included.
-    if(!project.is_unit(file) || !project.rules.indexable(project.file_table.resolve(file))) {
+    if(!project.is_unit(file) || !project.rules.indexable(rule_path(project.file_table, file))) {
         return false;
     }
     // A new pending reindex voids the running pass's freshness memos: one

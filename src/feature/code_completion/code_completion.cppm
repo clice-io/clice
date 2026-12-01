@@ -4,15 +4,20 @@ import :command.search_config;
 import :compile.compilation;
 import :feature.code_completion.cursor;
 import :feature.documentation;
+import :index.query.reach;
 import :index.query;
 import :support.json;
 import :support.prelude;
 import :syntax.dependency_graph;
 import :syntax.position;
+import :syntax.include_pragmas;
+import :syntax.include_resolver;
 import :syntax.scan;
 import :syntax.source_text;
 import :vfs.dir_cache;
+import :vfs.file_table;
 import :vfs.ids;
+import :vfs.path;
 
 namespace clice::feature {
 
@@ -83,13 +88,49 @@ struct CodeCompletionOptions {
                   "the `#include` of the header that holds them.")
     bool insert_includes = true;
 
+    KANNOTATE(&angled_includes,
+              description =
+                  "Glob patterns of the headers whose `#include`, added by "
+                  "completion or a code action, takes angle brackets, "
+                  "matched against the path written between them "
+                  "(`fmt/core.h`) with the syntax of a rule's `patterns`: "
+                  "`fmt/**` matches every header below `fmt/`. A header "
+                  "neither this nor `quoted_includes` matches takes quotes "
+                  "when found next to the file or through `-iquote` or "
+                  "`-I`, and angle brackets when found through `-isystem`, "
+                  "`-idirafter` or a framework directory; one an IWYU "
+                  "pragma names to include instead keeps the pragma's. A "
+                  "header found through the toolchain's own directories, "
+                  "the standard library's, always takes angle brackets. A "
+                  "pattern is followed even where its delimiters do not "
+                  "find the header: angle brackets do not search the "
+                  "file's own directory or `-iquote`.")
+    std::vector<std::string> angled_includes;
+
+    KANNOTATE(&quoted_includes,
+              description =
+                  "Glob patterns of the headers whose `#include`, added by "
+                  "completion or a code action, takes quotes, as "
+                  "`angled_includes` describes. A header both match takes "
+                  R"(quotes: `angled_includes = ["**"]` with )"
+                  R"(`quoted_includes = ["myproj/**"]` gives every header )"
+                  "angle brackets but the project's own.")
+    std::vector<std::string> quoted_includes;
+
     KANNOTATE(&insert_imports,
               description =
                   "With `all_scopes`, also offer names exported by modules "
-                  "the file does not import yet, adding the `import`. Where "
-                  "the project builds the `std` module, a file that imports "
-                  "modules or is a module unit takes the standard library's "
-                  "names with `import std;` rather than their headers.")
+                  "the file does not import yet, adding the `import`. A file "
+                  "that imports modules or is a module unit takes a header's "
+                  "name a module exports — by an exported using-declaration "
+                  "in the name's own namespace, or as an exported "
+                  "declaration of a header its interface includes — with the "
+                  "`import` of the module nearest it rather than the header, "
+                  "but in that module's own units, and, where the project "
+                  "builds the `std` module, the "
+                  "standard library's names with `import std;`. Without it, "
+                  "those names take their header's `#include`, with "
+                  "`insert_includes`.")
     bool insert_imports = true;
 
     KANNOTATE(&limit,
@@ -135,13 +176,10 @@ struct ScopeCandidate {
     bool is_template = false;
     bool deprecated = false;
 
-    /// The module exporting it, `name` or `name:partition`, when a module
-    /// unit declares it.
-    std::string module;
-
-    /// A standard library name the project's `std` module exports: a file
-    /// using modules imports it rather than including its header.
-    bool std_module = false;
+    /// The module an import of which reaches it: the one declaring it, one
+    /// exporting what a header declares, the project's `std` for a name of
+    /// the standard library.
+    index::ModuleReach reach;
 
     /// The symbol, by which the server picks the header declaring it.
     std::uint64_t symbol = 0;
@@ -190,10 +228,68 @@ auto code_complete(CompilationParams params,
 /// reads of the files its compile loads where a name is typed (TypedNames).
 constexpr inline std::size_t scope_candidate_limit = 100;
 
+/// The delimiters the user includes some headers with
+/// (`code_completion.quoted_includes` and `angled_includes`), compiled:
+/// glob patterns matching the path written between them.
+struct IncludeDelimiters {
+    std::vector<kotatsu::GlobPattern> quoted;
+    std::vector<kotatsu::GlobPattern> angled;
+
+    /// Whether an include of `path` (`fmt/core.h`) takes angle brackets:
+    /// none when no pattern matches it, quotes when both lists do.
+    std::optional<bool> angled_for(llvm::StringRef path) const;
+};
+
+/// The argument, quotes or brackets included, of an `#include` of `header`
+/// in the file `names` names headers for: angle brackets for one of the
+/// toolchain's own headers, else the delimiters `delimiters` asks for, else
+/// those of the directories finding it (IncludeName::Found). None where no
+/// include names it.
+std::optional<std::string> include_argument(IncludeNames& names,
+                                            const IncludeDelimiters& delimiters,
+                                            CanonicalRef header);
+
+/// The arguments of the `#include`s bringing headers into `file`, IWYU
+/// pragmas followed: the header a private one's pragma names to include
+/// instead, or a header including it that exports it, brought the same way
+/// in turn; the header's own (include_argument) else. Each header's pragmas
+/// are read from the disk once.
+class IncludeArguments {
+public:
+    IncludeArguments(const FileTable& files,
+                     const DependencyGraph& graph,
+                     Fid file,
+                     const SearchConfig& search,
+                     vfs::Scope& scope,
+                     const IncludeDelimiters& delimiters);
+
+    /// None where no include brings it: in the file itself, a context
+    /// header, a private header nothing exports.
+    std::optional<std::string> of(Fid header);
+
+private:
+    std::optional<std::string> follow(Fid header, llvm::SmallVectorImpl<Fid>& visited);
+
+    const IncludePragmas& pragmas_of(Fid header);
+
+private:
+    const FileTable& files;
+
+    const DependencyGraph& graph;
+
+    Fid file;
+
+    IncludeNames names;
+
+    const IncludeDelimiters& delimiters;
+
+    llvm::DenseMap<Fid, IncludePragmas> pragmas;
+};
+
 /// A completion's reply finished (Completion): an item naming what the
 /// file does not include yet takes the `#include` of the header declaring
-/// it, at `include`; one whose header is unknown goes. The list is then cut
-/// to `limit`.
+/// it, at `include`, with the delimiters `delimiters` asks for; one whose
+/// header is unknown goes. The list is then cut to `limit`.
 auto finish_completion(protocol::CompletionList list,
                        const IncludePlace& include,
                        llvm::ArrayRef<ScopeCandidate> candidates,
@@ -201,6 +297,7 @@ auto finish_completion(protocol::CompletionList list,
                        const DependencyGraph& graph,
                        Fid file,
                        const SearchConfig& search,
+                       const IncludeDelimiters& delimiters,
                        std::uint32_t limit) -> protocol::CompletionList;
 
 /// The buffer of an open translation unit, which may declare another module

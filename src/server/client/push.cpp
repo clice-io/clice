@@ -18,7 +18,7 @@ void LSPClient::forward_notify_messages() {
         return;
     }
     auto first_seq = server.notify_seq - server.notify_log.size();
-    for(auto seq = std::max(notify_cursor, first_seq); seq < server.notify_seq; ++seq) {
+    for(auto seq = std::max(notify_cursor, first_seq); seq < server.notify_seq; seq += 1) {
         auto& message = server.notify_log[static_cast<std::size_t>(seq - first_seq)];
         if(message.kind == logging::NotifyKind::Guidance) {
             // A problem found again, a database reloaded with it still
@@ -195,18 +195,18 @@ void LSPClient::publish_second_name(MasterServer::Document& document,
         return;
     }
     protocol::PublishDiagnosticsParams params;
-    params.uri = feature::to_uri(second.spelling);
+    params.uri = feature::to_uri(second.name);
     params.version = second.buffer.version;
     auto* owner = document.owner;
-    auto compiled = !diverged && owner ? owner->latest_at(first.path_id, first.version) : nullptr;
+    auto compiled = !diverged && owner ? owner->latest_at(first) : nullptr;
     if(diverged) {
         params.diagnostics = to_client({feature::file_warning(divergence_message(second))},
-                                       second.spelling,
+                                       second.name,
                                        second.buffer.positions());
     } else if(compiled) {
         params.diagnostics = to_client(owner->shown_diagnostics(first, *compiled->output),
-                                       second.spelling,
-                                       compiled->output->text->positions());
+                                       second.name,
+                                       compiled->output->source->positions());
     } else if(!flipped) {
         // Shared once the owner's compile caught up with the text; until
         // then only a divergence warning is taken down.
@@ -218,10 +218,9 @@ void LSPClient::publish_second_name(MasterServer::Document& document,
     publish_diagnostics(peer, params);
 }
 
-void LSPClient::retract_second_name(llvm::StringRef spelling) {
+void LSPClient::retract_second_name(llvm::StringRef name) {
     if(client_ready && !pull_diagnostics) {
-        peer.send_notification(
-            protocol::PublishDiagnosticsParams{.uri = feature::to_uri(spelling)});
+        peer.send_notification(protocol::PublishDiagnosticsParams{.uri = feature::to_uri(name)});
     }
 }
 
@@ -306,7 +305,7 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
         params.version = output.version;
         params.diagnostics = to_client(project.shown_diagnostics(session, output),
                                        server.files.display(session.path_id),
-                                       output.text->positions());
+                                       output.source->positions());
         // A compile of the same text from the same inputs, as after an
         // eviction, shows what the client holds.
         auto published = std::tuple(output.version,
@@ -341,12 +340,12 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
     }
 }
 
-/// Publish clice.toml load problems as diagnostics, each on its own file's
-/// URI (multiple files can contribute issues when the first configuration file candidate
-/// is malformed and the next one loads). The files are usually not open in
-/// the editor — publishing to a closed file is fine, the client shows it in
-/// the problems panel. The loaded file always gets a publish, so a clean
-/// load clears diagnostics from a previous (broken) state.
+/// Publish the configuration files' load problems as diagnostics, each on
+/// its own file's URI: the user's file, a project's and its local one. The
+/// files are usually not open in the editor — publishing to a closed file
+/// is fine, the client shows it in the problems panel. Every loaded file
+/// gets a publish, so a clean load clears diagnostics from a previous
+/// (broken) state.
 void LSPClient::publish_settings_diagnostics() {
     if(!client_ready) {
         return;
@@ -367,15 +366,17 @@ void LSPClient::publish_settings_diagnostics() {
         by_file.try_emplace(file.getKey());
     }
     published_settings_files.clear();
+    // The user's file is every project's: a problem several projects find
+    // in it is listed once.
+    std::set<std::tuple<llvm::StringRef, std::uint32_t, std::uint32_t, llvm::StringRef>> listed;
     for(auto& project: server.projects) {
-        if(project->settings_file.empty()) {
-            continue;
+        for(auto& file: project->settings_files) {
+            by_file.try_emplace(file.path);
+            published_settings_files.insert(file.path);
         }
-        // The loaded file always gets a publish (even with zero issues), so
-        // a clean load clears diagnostics from a previous broken state.
-        by_file.try_emplace(project->settings_file);
         for(auto& issue: project->settings_issues) {
-            if(issue.file.empty()) {
+            if(issue.file.empty() ||
+               !listed.emplace(issue.file, issue.line, issue.column, issue.message).second) {
                 continue;
             }
             // Issue positions are 1-based, their columns counted in code
@@ -394,9 +395,7 @@ void LSPClient::publish_settings_diagnostics() {
                              : DiagnosticLevel::Warning,
                 .message = issue.message,
             });
-            published_settings_files.insert(issue.file);
         }
-        published_settings_files.insert(project->settings_file);
     }
     // A client that restarts the server when asked is restarting it.
     for(auto& reason: server.restart_reasons) {

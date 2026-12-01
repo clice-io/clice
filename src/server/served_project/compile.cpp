@@ -22,6 +22,7 @@ import :support.json;
 import :support.logging;
 import :support.text;
 import :syntax.dependency_graph;
+import :syntax.source_text;
 import :vfs.file_table;
 import :vfs.path;
 import :worker.preamble_index;
@@ -36,6 +37,22 @@ static std::vector<feature::FileDiagnostic>
     [[maybe_unused]] auto status =
         json::from_string<ipc::lsp_format>(preamble.diagnostics, diagnostics);
     return diagnostics;
+}
+
+/// Whether the diagnostic says the compile did not find a file, took
+/// another in its place, or could not open one it found: a file appearing
+/// later may be the one it meant, and another program that held a file
+/// without letting others read it (Windows) may have let it go.
+static bool misses_file(const feature::FileDiagnostic& diagnostic) {
+    namespace diag = clang::diag;
+    return ranges::contains(
+        std::array<std::uint32_t, 6>{diag::err_pp_file_not_found,
+                                     diag::err_pp_file_not_found_angled_include_not_fatal,
+                                     diag::err_pp_file_not_found_typo_not_fatal,
+                                     diag::err_pp_error_opening_file,
+                                     diag::err_cannot_open_file,
+                                     diag::err_module_not_found},
+        diagnostic.id);
 }
 
 /// The imports of a module several units provide, each resolved to the
@@ -96,7 +113,7 @@ bool ServedProject::attribute_crash(const std::shared_ptr<Session>& session,
     suspects.tidy.reset();
     // A death while reading a prebuilt pair may be the pair's fault: deep
     // corruption aborts the AST reader (report_fatal_error in the bitstream
-    // reader) before any diagnostic can anchor, so the pch_suspect gate
+    // reader) before any diagnostic can anchor, so the pch_consume_failure gate
     // never gets a say. The first such death retracts the pair and the
     // attempt runs again on a rebuilt one; a death on the rebuilt pair is the
     // document's own.
@@ -133,7 +150,7 @@ void ServedProject::retry_after_save(Session& session) {
     // that stands holds for the text saved.
     auto selection = project.select_command(path_id, command_request(path_id));
     if(selection.self_containment) {
-        auto compiled = latest_at(path_id, session.version);
+        auto compiled = latest_at(session);
         bool errs = !compiled || feature::count_errors(compiled->output->diagnostics.own) > 0;
         if(project.header_saved(*selection.self_containment,
                                 project.file_table.intern_version(path_id, session.source->hash()),
@@ -162,18 +179,25 @@ void ServedProject::retry_after_save(Session& session) {
         retry |= project.forget_module_failure(modules[i]);
         add_imports(modules[i]);
     }
-    // A PCH that kept its preamble's errors misses the same lookups as a
-    // failed build: a save rebuilds it.
+    // A PCH that did not find a file its preamble names, or could not open
+    // it, stands while nothing its lookups looked at changes, yet some look
+    // at no place a file appears in, and a file another program lets go of
+    // changes nothing: a save looks again. What the key's PCH found decides, as
+    // another document's save may have rebuilt it since; one evicted leaves
+    // what the document compiled with.
     if(auto compiled = latest(path_id); compiled && compiled->pch_key) {
+        auto& key = *compiled->pch_key;
         if(compiled->pch_failed) {
-            retry |= project.forget_pch_failure(*compiled->pch_key);
-        } else if(auto& preamble = compiled->preamble_index;
-                  preamble && ranges::any_of(preamble_diagnostics(*preamble),
-                                             [](const feature::FileDiagnostic& diagnostic) {
-                                                 return diagnostic.level >= DiagnosticLevel::Error;
-                                             })) {
-            project.discard_pch(*compiled->pch_key);
-            retry = true;
+            retry |= project.forget_pch_failure(key);
+        } else {
+            auto preamble = project.preamble_index(key);
+            if(!preamble) {
+                preamble = compiled->preamble_index;
+            }
+            if(preamble && ranges::any_of(preamble_diagnostics(*preamble), misses_file)) {
+                project.look_again(key);
+                retry = true;
+            }
         }
     }
     if(retry) {
@@ -249,7 +273,7 @@ void ServedProject::inputs_changed(Session& session) {
 }
 
 ReadonlyMode ServedProject::readonly(Fid path_id) const {
-    return project.rules.readonly(project.file_table.resolve(path_id));
+    return project.rules.readonly(rule_path(project.file_table, path_id));
 }
 
 void ServedProject::start_compiling(Fid path_id) {
@@ -393,9 +417,9 @@ struct ServedProject::CompileAttempt {
     /// The command the send compiles under, the include trees the header's
     /// host search needs taken first: a header compiles under the host every
     /// process finds for it. `first`: the send that may be the
-    /// self-containment check; `verdict`: the check's, for the send in the
-    /// host's context it steers.
-    async::task<std::optional<Result>> command(bool first, std::optional<bool> verdict);
+    /// self-containment check; `self_contained`: the check's result, for the
+    /// send in the host's context it steers.
+    async::task<std::optional<Result>> command(bool first, std::optional<bool> self_contained);
 
     /// The modules the buffer imports, built: an import whose build failed is
     /// left to the parse, which reports it on the import next to the file's
@@ -477,6 +501,9 @@ struct ServedProject::CompileAttempt {
     /// What the current send compiles.
     worker::CompileParams params;
 
+    /// The buffer whose bytes `params` holds.
+    std::shared_ptr<SourceText> source;
+
     Resolution resolution;
 
     /// The self-containment check this send is.
@@ -503,7 +530,7 @@ async::task<Result> ServedProject::CompileAttempt::run() {
               ticket.generation);
     served.enter_phase(path_id, CompilePhase::Command);
     if(project.settings.diagnostics.clang_tidy &&
-       project.rules.lintable(project.file_table.resolve(path_id))) {
+       project.rules.lintable(rule_path(project.file_table, path_id))) {
         tidy_config = tidy::resolve_tidy_params(project.file_table.spelling(path_id));
         auto slow_checks = project.settings.diagnostics.slow_clang_tidy_checks;
         tidy_config->params.slow_checks = slow_checks.value_or(false);
@@ -541,7 +568,7 @@ async::task<Result> ServedProject::CompileAttempt::run() {
         Inputs inputs;
     };
     std::optional<Comparison> comparison;
-    // The alone compile's verdict only steers the host's: an attempt ending
+    // The alone compile's result only steers the host's: an attempt ending
     // before the host's compile answers leaves the result unknown, for the
     // next attempt to check again.
     auto unfinished = llvm::make_scope_exit([&] {
@@ -577,7 +604,7 @@ async::task<Result> ServedProject::CompileAttempt::run() {
         // holds; typing never runs it again (self_contained), a save may.
         // The parse counts nothing the preamble's build raised.
         auto errors = reply.errors;
-        if(preamble_index && preamble_index->matches(params.text)) {
+        if(preamble_index && preamble_index->matches(source->text())) {
             errors += static_cast<std::uint32_t>(
                 feature::count_errors(preamble_diagnostics(*preamble_index)));
         }
@@ -593,7 +620,7 @@ async::task<Result> ServedProject::CompileAttempt::run() {
         };
         if(self_containment) {
             auto inputs = read();
-            auto text = project.file_table.intern_version(path_id, session->source->hash());
+            auto text = project.file_table.intern_version(path_id, source->hash());
             // LIMITATION: a process killed between the two compiles can have
             // saved this steering `false`; the header then compiles in its
             // host's context until what the check read changes.
@@ -605,7 +632,7 @@ async::task<Result> ServedProject::CompileAttempt::run() {
                 continue;
             }
         } else if(comparison) {
-            // The verdict rests on both compiles: a change to what either
+            // The decision rests on both compiles: a change to what either
             // read compares again.
             auto alone = std::exchange(comparison, std::nullopt);
             auto inputs = std::move(alone->inputs);
@@ -632,13 +659,14 @@ async::task<Result> ServedProject::CompileAttempt::run() {
 }
 
 async::task<std::optional<Result>>
-    ServedProject::CompileAttempt::command(bool first, std::optional<bool> verdict) {
+    ServedProject::CompileAttempt::command(bool first, std::optional<bool> self_contained) {
     params = {};
     params.indexing.known_instantiations = known_instantiations;
     params.indexing.function_bodies = project.rules.function_body_rules();
     params.path = file_path;
     params.version = session->version;
-    params.text = session->text().str();
+    source = session->source;
+    params.bytes = source->bytes().str();
     params.project_root = project.root.str();
     if(tidy_dispatch) {
         params.tidy = tidy_config->params;
@@ -647,7 +675,7 @@ async::task<std::optional<Result>>
         path_id,
         [&] {
             auto request = served.command_request(path_id);
-            request.self_contained = verdict;
+            request.self_contained = self_contained;
             return request;
         },
         [&] { return ticket.fresh(); });
@@ -674,7 +702,7 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::modules() {
     bool retry = session->crash_record(kind) && !session->crash_stops(kind, Session::Clock::now());
     Session::Dispatch pcm_dispatch(*session, kind);
     auto waited = co_await project.build_imports(path_id,
-                                                 params.text,
+                                                 *source,
                                                  resolution,
                                                  {.attempt = &attempt, .retry_crashed = retry});
     if(!waited) {
@@ -711,7 +739,7 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::pch() {
         served.enter_phase(path_id, CompilePhase::Preamble);
     }
     auto waited = co_await project.build_pch(path_id,
-                                             params.text,
+                                             *source,
                                              std::nullopt,
                                              resolution,
                                              imports.imports,
@@ -846,7 +874,7 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::send(worker::C
     reply = std::move(*result);
 
     // The PCH quality gate: a failed parse whose diagnostics name the
-    // consumed PCH (worker-side pch_suspect — setup failure and fatal error
+    // consumed PCH (worker-side pch_consume_failure — setup failure and fatal error
     // alike). The PCH attempt validated the pair fresh via its deps, yet the
     // frontend could not read it — the bytes on disk are the suspect.
     // Retract the pair (store + cache) and send once more; the PCH's next
@@ -857,10 +885,11 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::send(worker::C
     // through to the non-Done path below: retracting a healthy shared PCH
     // over someone else's failure would rebuild it on every request for as
     // long as that failure persists.
-    if(reply.pch_suspect && built.loaded) {
-        LOG_WARN("Compile could not read PCH pair {} for {}; retracting the pair",
+    if(!reply.pch_consume_failure.empty() && built.loaded) {
+        LOG_WARN("Compile could not read PCH pair {} for {}, retracting it: {}",
                  *built.loaded,
-                 file_path);
+                 file_path,
+                 reply.pch_consume_failure);
         // Retract unconditionally — an unreadable pair never survives, even
         // when its consumption is stopped — but resend only once. The
         // consumption's record bounds the cross-attempt shape: this attempt
@@ -898,7 +927,7 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::send(worker::C
             compiled.generation.reset();
             compiled.output = CompileOutput{
                 .version = setup_fail ? std::optional(session->version) : std::nullopt,
-                .text = session->source,
+                .source = source,
                 .diagnostics = facts(),
                 .failed = setup_fail,
             };
@@ -936,7 +965,7 @@ feature::CompileDiagnostics ServedProject::CompileAttempt::facts() const {
 }
 
 void ServedProject::CompileAttempt::assemble(std::vector<feature::FileDiagnostic>& diagnostics) {
-    if(preamble_index && preamble_index->matches(params.text)) {
+    if(preamble_index && preamble_index->matches(source->text())) {
         diagnostics =
             feature::with_preamble(std::move(diagnostics), preamble_diagnostics(*preamble_index));
     }
@@ -960,7 +989,7 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     // nothing: what overtook it may BE another consumer's fresh failure to
     // read the shared key, and clearing here would reset the count it just
     // paid for.
-    if(still_current && built.loaded && !reply.pch_suspect) {
+    if(still_current && built.loaded && reply.pch_consume_failure.empty()) {
         project.pch_consume_succeeded(*built.loaded);
     }
 
@@ -1009,7 +1038,7 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
                                           : std::vector<feature::FileDiagnostic>();
     next->output = CompileOutput{
         .version = session->version,
-        .text = session->source,
+        .source = source,
         .diagnostics = facts(),
     };
     next->output->diagnostics.own = std::move(diagnostics);

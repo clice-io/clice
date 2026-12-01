@@ -644,6 +644,60 @@ echo '#define __STDC_VERSION__ 201710L'
     ZEXPECT(fs::equivalent(next->path.str(), tmp.path("libc/include/limits.h")).value_or(false));
 }
 
+ZEST_CASE(GCCPrivateHeadersRespelled) {
+    /// The command's own -isystem naming GCC's private include directory by
+    /// a symlink or through `..` comes first in the search, by that
+    /// spelling: GCC's versions of clang's builtin headers stay hidden.
+    tmp.touch("gcc/13/include/stdatomic.h", "#error GCC's stdatomic.h\n");
+    auto alias = tmp.path("alias");
+    ZASSERT(!fs::create_directory_symlink(tmp.path("gcc/13/include"), alias));
+    auto driver = fake_driver("riscv32-elf-gcc",
+                              std::format(R"(cat >&2 <<'OUTPUT'
+Target: riscv32-elf
+ {2} -E -quiet -v query.c -march=rv32imac -mabi=ilp32 -dM
+#include <...> search starts here:
+ {0}
+End of search list.
+LIBRARY_PATH={1}/
+OUTPUT
+echo '#define __STDC_VERSION__ 201710L'
+)",
+                                          tmp.path("gcc/13/include"),
+                                          tmp.path("gcc/13"),
+                                          host_path("/opt/libexec/gcc/riscv32-elf/13/cc1")));
+    std::string spellings[] = {alias, tmp.path("gcc/13/include/../include")};
+    for(auto [i, spelled]: views::enumerate(spellings)) {
+        auto file = std::format("{}.c", i);
+        tmp.touch(file, "#include <stdatomic.h>\natomic_int counter;\n");
+        auto ref = add(file, {driver.c_str(), "-isystem", spelled.c_str(), "-c"});
+        ZASSERT(f.toolchain.resolve(ref.command, ref.language));
+        auto rendered = f.toolchain.render(ref, f.db.files().spelling(ref.file));
+        ZEXPECT(rendered.hidden.hides(path::join(spelled, "stdatomic.h")));
+        auto unit = clice::compile({
+            .kind = CompilationKind::Content,
+            .input = {.arguments = {rendered.argv.begin(), rendered.argv.end()},
+                      .directory = tmp.root,
+                      .vfs = llvm::makeIntrusiveRefCnt<vfs::View>(std::move(rendered.hidden))},
+        });
+        ZASSERT(unit->completed());
+        ZEXPECT(unit->diagnostics().empty());
+
+        /// clice's own include search agrees with the compile.
+        auto search = f.toolchain.search_config(ref);
+        vfs::DirCache cache;
+        vfs::Scope scope(cache);
+        auto atomic = resolve_include("stdatomic.h", true, "", false, {}, search, scope);
+        ZASSERT(atomic);
+        ZEXPECT(
+            fs::equivalent(atomic->path.str(), path::join(resource_dir(), "include", "stdatomic.h"))
+                .value_or(false));
+    }
+
+    /// A directory of the sysroot names none of them.
+    auto sysroot = add("sysroot.c", {driver.c_str(), "-isystem=/include", "-c"});
+    ZEXPECT(f.toolchain.resolve(sysroot.command, sysroot.language));
+}
+
 ZEST_CASE(GCCTargetNames) {
     auto render = [&](llvm::StringRef target, llvm::StringRef options) {
         auto driver =
@@ -701,7 +755,7 @@ ZEST_CASE(GCCTargetNames) {
 
 ZEST_CASE(GCCSeesWrittenAliases) {
     /// clang reads these as aliases of options GCC names otherwise or not
-    /// at all (`-G 8`, `-flto=full`, `-ftrigraphs`), which GCC rejects.
+    /// at all (`-flto=full`, `-ftrigraphs`), which GCC rejects.
     auto args = tmp.path("args");
     auto driver =
         fake_driver("riscv32-unknown-elf-gcc",
@@ -711,7 +765,7 @@ echo ' {} -E -quiet query.c -dM' >&2
 )",
                                 args,
                                 host_path("/opt/riscv/libexec/gcc/riscv32-unknown-elf/15/cc1")));
-    std::vector<const char*> written = {"-msmall-data-limit=8", "-flto=auto", "-trigraphs"};
+    std::vector<const char*> written = {"-flto=auto", "-trigraphs"};
     auto command = written;
     command.insert(command.begin(), driver.c_str());
     command.push_back("-c");
@@ -725,22 +779,25 @@ echo ' {} -E -quiet query.c -dM' >&2
     for(llvm::StringRef arg: written) {
         ZEXPECT(contains(lines, arg));
     }
-    ZEXPECT(!contains(lines, "-G"));
+    ZEXPECT(!contains(lines, "-ftrigraphs"));
 
     /// A rule's edit keeps what the command wrote.
     std::vector<CommandEdit> edits = {
-        {.kind = CommandEdit::Kind::Append, .flags = {"-fno-common"}}
+        {.kind = CommandEdit::Kind::Append, .flags = {"-funsigned-char"}}
     };
     auto edited = ref;
     edited.command = apply_edits(f.commands, f.file_table, ref.command, {.edits = edits});
     f.resolve(edited);
     passed = vfs::read_text(args);
     ZASSERT(passed);
-    ZEXPECT(llvm::StringRef(*passed).contains("-msmall-data-limit=8\n"));
+    lines.clear();
+    llvm::StringRef(*passed).split(lines, '\n', -1, false);
+    ZEXPECT(contains(lines, "-trigraphs"));
+    ZEXPECT(!contains(lines, "-ftrigraphs"));
 
     /// Two names of one option are two queries: GCC may take one alone.
-    auto clang_name = add("b.c", {driver.c_str(), "-G", "8", "-c"});
-    auto gcc_name = add("c.c", {driver.c_str(), "-msmall-data-limit=8", "-c"});
+    auto clang_name = add("b.c", {driver.c_str(), "-ftrigraphs", "-c"});
+    auto gcc_name = add("c.c", {driver.c_str(), "-trigraphs", "-c"});
     ZEXPECT(f.key(clang_name) != f.key(gcc_name));
 }
 
@@ -765,6 +822,11 @@ echo ' {} -E -quiet query.cpp -fmodules -dM' >&2
     /// The value of another option is that option's.
     argv = f.resolve(add("b.cpp", {driver.c_str(), "-Xpreprocessor", "-Werror", "-c"}));
     ZEXPECT(contains(argv, "-Werror"));
+
+    /// Andes GCC's size levels, which clang refuses.
+    argv = f.resolve(add("c.cpp", {driver.c_str(), "-Os2", "-c"}));
+    ZEXPECT(contains(argv, "-Os"));
+    ZEXPECT(!contains(argv, "-Os2"));
 }
 
 ZEST_CASE(CommandISAForClang) {

@@ -242,6 +242,7 @@ bool applied_by_pragma(const clang::ASTContext& context, clang::SourceLocation l
             return true;
         }
     }
+    // Clang's offsets: the line is read in clang's buffer of it.
     auto [file, offset] = sources.getDecomposedLoc(sources.getExpansionLoc(location));
     auto content = sources.getBufferData(file);
     Lexer lexer(content.substr(logical_line_begin(content, offset)), context.getLangOpts());
@@ -258,6 +259,16 @@ const clang::NamespaceDecl* outermost_namespace(const clang::Decl* decl) {
     return outermost;
 }
 
+bool declares_export(const clang::Decl* decl) {
+    // Clang marks what a named module exports visible to importers — a
+    // namespace too once it holds an exported declaration. What its purview
+    // declares in `extern "C++"` belongs to the global module, which
+    // `{fmt}`'s module exports its headers' declarations from.
+    auto* module = decl->getOwningModule();
+    return module && (module->isNamedModule() || module->isImplicitGlobalModule()) &&
+           decl->getModuleOwnershipKind() == clang::Decl::ModuleOwnershipKind::VisibleWhenImported;
+}
+
 bool is_exported(const clang::Decl* decl) {
     // A concept's or alias template's parameters sit in the enclosing
     // context, the `export` block included.
@@ -265,14 +276,7 @@ bool is_exported(const clang::Decl* decl) {
        !decl->getDeclContext()->getRedeclContext()->isFileContext()) {
         return false;
     }
-    // Clang marks what a named module exports visible to importers — a
-    // namespace too once it holds an exported declaration.
-    return ranges::any_of(decl->redecls(), [](const clang::Decl* redecl) {
-        auto* module = redecl->getOwningModule();
-        return module && module->isNamedModule() &&
-               redecl->getModuleOwnershipKind() ==
-                   clang::Decl::ModuleOwnershipKind::VisibleWhenImported;
-    });
+    return ranges::any_of(decl->redecls(), declares_export);
 }
 
 namespace {
@@ -712,12 +716,17 @@ auto objc_selector_pieces(const clang::ObjCSelectorExpr& expr, const clang::ASTC
         token = token_after(token->getLocation());
     }
     llvm::SmallVector<clang::SourceLocation, 4> pieces;
-    for(unsigned slot = 0; slot < std::max(1U, selector.getNumArgs()) && token; slot += 1) {
-        if(token->is(clang::tok::raw_identifier)) {
+    for(unsigned slot = 0; slot < std::max(1U, selector.getNumArgs()); slot += 1) {
+        auto name = selector.getNameForSlot(slot);
+        if(name.empty()) {
+            pieces.emplace_back();
+        } else if(token && token->is(clang::tok::raw_identifier) &&
+                  token->getRawIdentifier() == name) {
             pieces.push_back(token->getLocation());
             token = token_after(token->getLocation());
         } else {
-            pieces.emplace_back();
+            // A macro writes it: the text here does not spell it.
+            return {};
         }
         if(selector.getNumArgs() != 0 && token && token->is(clang::tok::colon)) {
             token = token_after(token->getLocation());
@@ -734,6 +743,7 @@ auto objc_class_name(const clang::ObjCInterfaceDecl* objc_class, clang::SourceLo
     auto& context = objc_class->getASTContext();
     const auto& sources = context.getSourceManager();
     auto spelling = sources.getSpellingLoc(location);
+    // Clang's offsets: the name is read in clang's buffer of it.
     auto [file, offset] = sources.getDecomposedLoc(spelling);
     auto text = sources.getBufferData(file).drop_front(offset);
     auto name = objc_class->getName();
@@ -751,16 +761,24 @@ auto objc_class_name(const clang::ObjCInterfaceDecl* objc_class, clang::SourceLo
     return objc_class;
 }
 
-auto objc_overridden(const clang::ObjCMethodDecl& method) -> const clang::ObjCMethodDecl* {
+auto objc_overridden(const clang::ObjCMethodDecl& method) -> llvm::SmallVector<ObjCOverridden, 4> {
+    llvm::SmallVector<ObjCOverridden, 4> overridden;
     const auto* objc_class = decls::objc_class(method.getDeclContext());
     for(const auto* base = objc_class ? objc_class->getSuperClass() : nullptr;
         base && base->hasDefinition();
         base = base->getSuperClass()) {
-        if(const auto* own = own_method(*base, method.getSelector(), method.isInstanceMethod())) {
-            return own;
+        const auto* own = own_method(*base, method.getSelector(), method.isInstanceMethod());
+        // No unit of the project writes the @implementation of a class a
+        // system header declares.
+        if(!own && base->getASTContext().getSourceManager().isInSystemHeader(base->getLocation())) {
+            break;
+        }
+        overridden.push_back({.objc_class = base, .method = own});
+        if(own) {
+            break;
         }
     }
-    return nullptr;
+    return overridden;
 }
 
 auto constructor_of(const clang::CXXConstructExpr* construct) -> const clang::CXXConstructorDecl* {
@@ -856,7 +874,7 @@ auto only_instantiation(clang::ParmVarDecl* decl) -> clang::ParmVarDecl* {
             return nullptr;
         if(Param == decl)
             break;
-        ++ParamIdx;
+        ParamIdx += 1;
     }
     if(ParamIdx >= InstantiatedFunction->getNumParams()) {
         return nullptr;

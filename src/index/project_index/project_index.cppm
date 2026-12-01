@@ -127,6 +127,9 @@ enum class SymbolFiles : std::uint8_t {
     Defining,
     /// The files whose instantiations and macro expansions name it.
     Instantiating,
+    /// The module interface units exporting it without declaring it
+    /// (RelationKind::Export).
+    Exporting,
 };
 
 /// The project's index: a view of one read snapshot of the database plus,

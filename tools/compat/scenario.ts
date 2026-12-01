@@ -7,6 +7,8 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { withoutUserSettings } from "../process_gate.ts";
+
 /// What clice must make of one source file's compile command, beyond the
 /// checks every file gets (a database entry, a resolved toolchain, the
 /// real compiler's macro values, a clean parse).
@@ -76,17 +78,20 @@ export interface Scenario {
     /// and its env runs the compiler as the build did.
     posix?: string;
 
-    /// Build steps run in order in the project copy, each an argv.
+    /// Build steps run in order in the project copy, each an argv. What
+    /// one writes beside the copy (`../installed`) stays in the scenario's
+    /// own temporary directory.
     build: [string, ...string[]][];
 
     /// The project's clice.toml: rules a user writes on top of the build.
     config?: string;
 
-    /// The project's source files under check, project-relative.
+    /// The source files under check, relative to the project copy: the
+    /// project's, or one a build step wrote beside it.
     files: Record<string, FileExpectation>;
 
-    /// What a server started as an editor starts it answers in the
-    /// project's files, project-relative, each opening with no error.
+    /// What a server started as an editor starts it answers in files
+    /// named as `files` names them, each opening with no error.
     answers?: Record<string, Answer[]>;
 }
 
@@ -212,7 +217,7 @@ export function cliceEnv(scenario: Scenario): NodeJS.ProcessEnv {
     const env = Object.fromEntries(
         Object.entries(systemEnv()).filter(([name]) => !prompt.has(name.toUpperCase())),
     );
-    return withPath(env, scenario.path);
+    return withoutUserSettings(withPath(env, scenario.path));
 }
 
 function locate(tool: string, env: NodeJS.ProcessEnv): string | undefined {

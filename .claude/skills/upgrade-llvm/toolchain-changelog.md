@@ -8,7 +8,7 @@ toolchain change; drop one once nothing can bring it back.
 
 ## What xclang owns
 
-xclang's Bazel module carries the ThinLTO cache (clice's `.bazelrc` only
+xclang's Bazel module carries the ThinLTO cache (clice's `bazel/clice.bazelrc` only
 names the directory, `--repo_env=XCLANG_THINLTO_CACHE`), `-oso_prefix` on
 macOS (`--keep-icf-stabs` only on the links that make a dSYM), stripping by
 object format, the choice of the ASan libclang (`@libclang` follows
@@ -29,11 +29,31 @@ files.
   stops.** Off a macOS host the macOS targets build against Apple's SDK,
   which xclang's module fetches only once the root module accepts its
   license: `MODULE.bazel`'s `xclang.macos_sdk(accept_license = True)`, for
-  `scripts/modules.py`, which generates every configuration of `modules/`
-  on x64 Linux. CI cross-builds arm64 Linux and both Windows targets on x64
-  Linux, x64 macOS on arm64 macOS (`build_os` in `test.yml`), and tests on
-  the target's runner. Check: `npx bazel build --platforms=@xclang//platforms:aarch64-apple-darwin //modules:demand`
+  `tools/modules/modules.ts`, which generates every configuration of `modules/`
+  on x64 Linux. CI builds every target on x64 Linux (`build_os` in `test.yml`)
+  and tests on the target's runner. Check: `npx bazel build --platforms=@xclang//platforms:aarch64-apple-darwin //modules:demand`
   on x64 Linux.
+- **A bazelrc setting for one target OS never reaches the releases.**
+  `--enable_platform_specific_config` picks a `common:<os>` line by the
+  host, and CI builds every target on Linux: the line
+  `common:macos --@mimalloc//:override=true` reached only builds run on a
+  Mac, so the macOS releases allocated through libmalloc. A setting that
+  depends on the target is a `select()` on its constraints: the registry's
+  mimalloc takes malloc over on Linux and macOS alone, and clice sets the
+  flag for every target. Check: on Linux, `npx bazel aquery --platforms=@xclang//platforms:aarch64-apple-darwin 'mnemonic("CppCompile", @mimalloc//:mimalloc)'`
+  lists `-DMI_MALLOC_OVERRIDE`; `tools/release/system_libraries.ts` fails a
+  Linux or macOS package whose malloc is the system's.
+- **A native build on a Mac or Windows stops in analysis: `//bazel:version_cpp`
+  matches none of its conditions.** Without `--platforms` the target is the
+  host platform, which has only an os and a cpu, and xclang's C library
+  constraint takes its default there, glibc off a musl machine: a triple's
+  `config_setting` that names `macosx` or `mingw` never matches it. CI
+  builds every target on Linux with `--platforms`, whose platforms name
+  their C library, so only a build on the Mac or Windows machine itself
+  meets it (the ecosystem's clice macOS job runs `@compdb//:refresh` there).
+  Fix: `bazel/BUILD.bazel`'s triples name the C library on Linux alone,
+  where glibc and musl share the os and cpu. Check:
+  `npx bazel cquery //bazel:version_cpp` on a macOS box.
 - **Every link of clice takes minutes.** The libclang archives hold ThinLTO
   bitcode; lld redoes its code generation on every link unless its cache has
   it. The cache directory is one path per OS (`.bazelrc`: the path is in the
@@ -68,6 +88,25 @@ files.
   `npx bazel aquery 'mnemonic("CppCompile", //modules:third_party)'` on macOS lists
   `-DSPDLOG_COMPILED_LIB`.
 
+## musl
+
+- **A musl build takes glibc's settings, or fails to choose.** glibc and
+  musl targets share `@platforms//os:linux` and the cpu, so a
+  `config_setting` of those two matches both (the version's triple in
+  `bazel/BUILD.bazel`), and a `modules/` condition of `__linux__` and the
+  cpu holds in both. The C library is `@xclang//platforms/libc:glibc` or
+  `:musl` for Bazel; for the preprocessor, which no macro tells,
+  `__has_include(<gnu/libc-version.h>)` (`tools/modules/modules.ts`).
+  Check: a musl build's crash report, which `tools/release/crash_symbols.ts`
+  makes, names a `-linux-musl` target.
+- **A library fails to compile for musl only.** A package that names a
+  glibc function for every Linux target, as the registry's cpptrace did
+  `dladdr1` until `1.0.4.clice.3`, builds everywhere CI ran before the musl
+  targets; a `modules/` export that musl defines as a macro needs the
+  `#undef` `clice modularize` writes (`#define stdout (stdout)`). Check:
+  `pixi run build RelWithDebInfo -- --platforms=@xclang//platforms:x86_64-unknown-linux-musl --keep_going`
+  lists every such failure at once.
+
 ## macOS
 
 - **The dSYM, hence the GSYM, has no line information for half of clice's
@@ -82,23 +121,17 @@ files.
   recorded by absolute path; xclang's `-oso_prefix` makes the paths relative
   to the execution root, and its `generate_dsym_file` feature links the dSYM
   `xclang_debug_symbols` converts. Check: `dsymutil -s build/RelWithDebInfo/bin/bin/clice | grep OSO`
-  names `bazel-out/...`; `scripts/symbolize.py` on a macOS crash log prints
+  names `bazel-out/...`; `tools/release/symbolize.ts` on a macOS crash log prints
   `file:line` for clice's frames.
 - **The binary links the SDK's `libc++.dylib`.** `--no-default-config`
   (conda-forge's clang habit) drops xclang's config files, which select its
   static, hermetic libc++ (hidden visibility, libc++abi merged in). Never
   pass it. The SDK's `libc++.1.dylib` still arrives through system frameworks
   (libuv → CoreFoundation → libobjc); two libc++ in one process is expected.
-  Check: `scripts/check_artifact_deps.py` (CI runs it on every platform that packages).
+  Check: `tools/release/system_libraries.ts` (CI runs it on every platform that packages).
 
 ## Windows
 
-- **Any compile for `x86_64-pc-windows-msvc` stops at
-  `cannot read configuration file`**, also `-ffreestanding` ones and clice's
-  driver queries. xclang 23.1.2.8's MSVC config files read
-  `../sdk/windows/<target>.cfg`, which only `xclang sdk fetch windows`
-  writes; 23.1.2.9's load without it. Check: `clang++ --target=x86_64-pc-windows-msvc -ffreestanding -nostdinc -fsyntax-only`
-  on an empty file exits 0 on Linux.
 - **MSVC's headers are not found unless `VCToolsInstallDir` is set or
   `cl.exe` is in `PATH`** (#714); the include paths name Visual Studio
   2010–2005. LLVM builds its Visual Studio Setup API lookup (`MSVCPaths.cpp`)
@@ -106,15 +139,6 @@ files.
   `patches/0004` builds it on MinGW until llvm/llvm-project#226794 lands.
   Check: xclang's Windows smoke test, `clang++ --target=<arch>-pc-windows-msvc -###`
   naming `VC\Tools\MSVC\` with no Visual Studio environment.
-- **An `llvm.exe clang++ ...` process left suspended forever** (0 CPU, one
-  suspended thread, parent gone), holding its working directory, so a case
-  fails deleting its workspace (`EPERM`) and the runner never exits; seen
-  when a test kills the server during a toolchain query. xclang's launcher
-  (every `clang++.exe` and other `llvm.exe` name) used to start `llvm.exe`
-  suspended and assign it to its kill-on-close job afterwards; since 23.1.2.4
-  it creates the child inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`).
-  Check: kill a launcher right after it starts a long-running `llvm.exe`
-  (`Stop-Process -Force`); the child must be gone.
 - **`pixi run` hangs for minutes on the Windows checkout.** A `pixi install`
   in progress holds the environment lock: wait or stop it
   (`tasklist | findstr pixi`).

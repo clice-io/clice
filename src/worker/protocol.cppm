@@ -152,7 +152,8 @@ struct IndexRequest {
 struct CompileParams {
     std::string path;
     int version;
-    std::string text;
+    /// The document's bytes (Session::source).
+    std::string bytes;
     std::string directory;
     /// See CompilationInput::project_root.
     std::string project_root;
@@ -195,21 +196,22 @@ enum class CompileStatus : uint8_t {
     Cancelled,
     /// The frontend failed before parsing began: bad invocation, or a
     /// prebuilt input (PCH/PCM) clang could not read. Whether the consumed
-    /// PCH is suspect is a separate signal (pch_suspect).
+    /// PCH is at fault is a separate signal (pch_consume_failure).
     SetupFail,
 };
 
 struct CompileResult {
     CompileStatus status = CompileStatus::Done;
 
-    /// The parse failed and its diagnostics point at the consumed PCH — they
-    /// name the blob's path, or they are AST-deserialization errors naming
-    /// no other prebuilt input. Holds whether the reader rejected the blob
-    /// at setup or hit a fatal error past it (a Done status with real,
-    /// publishable diagnostics). Either way the PCH is at fault:
-    /// the master should retract the pair and rebuild instead of trusting
-    /// the corrupt bytes until the preamble changes.
-    bool pch_suspect = false;
+    /// What clang said of the consumed PCH when the parse failed on it: the
+    /// messages of the diagnostics pointing at it, which name the blob's path
+    /// or are AST-deserialization errors naming no other prebuilt input.
+    /// Set whether the reader rejected the blob at setup or hit a fatal error
+    /// past it (a Done status with real, publishable diagnostics). Either way
+    /// the PCH is at fault: the master retracts the pair and rebuilds it
+    /// instead of trusting it until the preamble changes. Empty when the
+    /// parse did not fail on the PCH.
+    std::string pch_consume_failure;
 
     int version;
     std::vector<feature::FileDiagnostic> diagnostics;
@@ -245,12 +247,13 @@ struct BuildPCHParams {
     /// a header context's synthesized fragments.
     SynthesizedFiles synthesized;
 
-    /// The preamble content, remapped over the file.
-    std::string content;
+    /// The bytes of the document whose preamble is built, remapped over the
+    /// file up to `preamble_bound`, a place in their text.
+    std::string bytes;
     uint32_t preamble_bound = UINT32_MAX;
 
     /// Build the PCH of the whole file as it is on disk: a precompiled
-    /// header the build declares (Project::pch_writer). content and
+    /// header the build declares (Project::pch_writer). bytes and
     /// preamble_bound are unused.
     bool whole_file = false;
 
@@ -354,7 +357,9 @@ struct CompletionParams {
     /// a header context's synthesized fragments.
     SynthesizedFiles synthesized;
 
-    std::string text;
+    /// The document's bytes (Session::source), and the place of the cursor
+    /// in their text.
+    std::string bytes;
     uint32_t offset = 0;
     std::pair<std::string, uint32_t> pch;
     std::unordered_map<std::string, std::string> pcms;
@@ -393,7 +398,9 @@ struct SignatureHelpParams {
     /// a header context's synthesized fragments.
     SynthesizedFiles synthesized;
 
-    std::string text;
+    /// The document's bytes (Session::source), and the place of the cursor
+    /// in their text.
+    std::string bytes;
     uint32_t offset = 0;
     std::pair<std::string, uint32_t> pch;
     std::unordered_map<std::string, std::string> pcms;
@@ -522,8 +529,8 @@ struct CompileUnitResult {
     /// `skipped_diagnostics`).
     std::vector<feature::FileDiagnostic> skipped_diagnostics;
 
-    /// The hash of the text skipped_diagnostics describe.
-    std::uint64_t text_hash = 0;
+    /// The hash of the bytes skipped_diagnostics describe.
+    std::uint64_t hash = 0;
 };
 
 /// Preprocess a unit for its include tree: where its compile enters each

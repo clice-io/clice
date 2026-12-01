@@ -994,6 +994,90 @@ ZEST_CASE(InternalPartitionName) {
     ZEXPECT(ranges::any_of(it->second, [](auto& r) { return r.kind == RelationKind::Definition; }));
 }
 
+ZEST_CASE(ExportedFromHeaders) {
+    kind = CompilationKind::Whole;
+    add_files("w.cppm", R"(
+#[lib.h]
+namespace lib {
+int wrapped(int);
+int kept(int);
+int global(int);
+inline namespace v1 {
+int versioned(int);
+}
+}
+
+#[api.h]
+namespace api {
+export int api_call(int);
+}
+
+#[w.cppm]
+module;
+#include "lib.h"
+export module w;
+export namespace lib {
+using lib::wrapped;
+using lib::versioned;
+}
+export using lib::global;
+extern "C++" {
+#include "api.h"
+}
+export int own(int);
+)");
+    ZASSERT(compile());
+    decode_index(index::build_tu_index(*unit));
+
+    // The interface's own entries hold what it exports that a header
+    // declares: not `::global`, a name the index keeps none of, nor what the
+    // interface declares itself.
+    auto exported = [&](llvm::StringRef name) {
+        auto& relations = tu_index.focus_file_index.relations;
+        auto it = relations.find(symbol_named(name).first);
+        return it != relations.end() && ranges::any_of(it->second, [](const index::Relation& r) {
+                   return r.kind == RelationKind::Export;
+               });
+    };
+    ZEXPECT(exported("wrapped"));
+    ZEXPECT(exported("versioned"));
+    ZEXPECT(exported("api_call"));
+    ZEXPECT(!exported("kept"));
+    ZEXPECT(!exported("global"));
+    ZEXPECT(!exported("own"));
+    ZEXPECT(has(symbol_named("api_call").second, index::SymbolFlags::Exported));
+}
+
+ZEST_CASE(ImportedExportNotReexported) {
+    kind = CompilationKind::Whole;
+    add_files("b.cppm", R"(
+#[h.h]
+int f();
+
+#[a.cppm]
+export module a;
+export extern "C++" {
+#include "h.h"
+}
+
+#[b.cppm]
+module;
+#include "h.h"
+export module b;
+import a;
+export int g();
+)");
+    ZASSERT(compile_with_modules());
+    decode_index(index::build_tu_index(*unit));
+
+    // `a` exports the header's declaration; `b` only includes the header.
+    auto& relations = tu_index.focus_file_index.relations;
+    auto it = relations.find(symbol_named("f").first);
+    ZEXPECT((it == relations.end() || ranges::none_of(it->second, [](const index::Relation& r) {
+                 return r.kind == RelationKind::Export;
+             })));
+}
+
 ZEST_CASE(ImportedDeclarationsSkipped) {
     kind = CompilationKind::Whole;
     add_files("main.cpp", R"(
@@ -1884,7 +1968,7 @@ ZEST_CASE(DeepExpressionChain) {
     // Doubling macros expand to a ~32k-term binary expression chain.
     // Regression test: indexing such an AST must not overflow the stack.
     std::string code = "#define A0 1+1\n";
-    for(int i = 1; i <= 14; i++) {
+    for(int i = 1; i <= 14; i += 1) {
         code += std::format("#define A{} A{}+A{}\n", i, i - 1, i - 1);
     }
     code += "int bomb = A14;\n";
@@ -1904,7 +1988,7 @@ ZEST_CASE(DeepExpressionChain) {
 
     // Index on a deliberately tight stack: the traversal must use
     // constant stack space however deep the expression is, so any
-    // reintroduced per-node recursion crashes here deterministically
+    // per-node recursion crashes here deterministically
     // instead of only on production workers with deeper files.
     InactiveScan scan;
     auto index_thread = sys::Thread::start(2u << 20, [&] {
@@ -1915,7 +1999,7 @@ ZEST_CASE(DeepExpressionChain) {
         // The semantic map must also serve token classification and a
         // selection at the giant expansion's invocation on this stack:
         // per-token ancestor walks and recursive tree materialization
-        // both used to degrade on chains this deep.
+        // both degrade on chains this deep.
         feature::semantic_tokens(*unit, {});
         auto use_offset = static_cast<std::uint32_t>(code.rfind("A14"));
         SelectionTree::create_right(*unit, LocalSourceRange(use_offset, use_offset));
@@ -2325,8 +2409,8 @@ ZEST_CASE(OccurrenceCoverage) {
     ZEXPECT(spelled_in("delegating") ==
             std::vector<Spelled>{
                 {"Delegating", SymbolKind::Method, {RelationKind::Definition}},
-                {"Delegating", SymbolKind::Struct, {RelationKind::Reference} },
-                {"(",          SymbolKind::Method, {RelationKind::Candidate} },
+                {"Delegating", SymbolKind::Method, {RelationKind::Guess}     },
+                {"(",          SymbolKind::Method, {RelationKind::Implied}   },
                 {"T",          SymbolKind::Type,   {RelationKind::Reference} },
     });
 }

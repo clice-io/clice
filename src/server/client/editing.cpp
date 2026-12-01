@@ -245,6 +245,7 @@ void LSPClient::register_editing() {
                                                     project.project.dep_graph,
                                                     path_id,
                                                     project.search_of(path_id),
+                                                    settings.include_delimiters,
                                                     at_most(settings.code_completion.limit)));
     });
 
@@ -365,7 +366,7 @@ void LSPClient::register_editing() {
                 host_session || !host.valid() ? host_path : files.spelling(host).str();
             std::optional<SourceText> host_disk;
             std::optional<SearchConfig> search;
-            std::optional<IncludeArguments> arguments;
+            std::optional<feature::IncludeArguments> arguments;
             auto query = project.editing_query();
             vfs::Scope scope(files.dirs);
             auto resolved = feature::resolve_actions(
@@ -373,6 +374,7 @@ void LSPClient::register_editing() {
                 only,
                 {
                     .query = &query,
+                    .graph = &project.project.dep_graph,
                     .file = path_id,
                     .path = shown,
                     .content = session->text(),
@@ -387,10 +389,15 @@ void LSPClient::register_editing() {
                         return read ? &host_disk.emplace(std::move(*read)) : nullptr;
                     },
                     .include_argument =
-                        [&](CanonicalRef header) {
+                        [&](Fid header) {
                             if(!arguments) {
                                 search = project.search_of(path_id);
-                                arguments.emplace(*search, files.spelling(path_id), scope);
+                                arguments.emplace(files,
+                                                  project.project.dep_graph,
+                                                  path_id,
+                                                  *search,
+                                                  scope,
+                                                  project.project.settings.include_delimiters);
                             }
                             return arguments->of(header);
                         },

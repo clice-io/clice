@@ -4,6 +4,7 @@ import :compile.compilation;
 import :index.query;
 import :index.query.site;
 import :support.prelude;
+import :syntax.dependency_graph;
 import :syntax.source_text;
 import :syntax.token;
 import :vfs.ids;
@@ -23,6 +24,8 @@ constexpr inline std::string_view implement_pure_virtuals =
     "refactor.rewrite.implementPureVirtuals";
 constexpr inline std::string_view memberwise_constructor =
     "refactor.rewrite.generateMemberwiseConstructor";
+constexpr inline std::string_view declare_special_members =
+    "refactor.rewrite.declareSpecialMembers";
 constexpr inline std::string_view populate_switch = "refactor.rewrite.populateSwitch";
 constexpr inline std::string_view expand_deduced_type = "refactor.rewrite.expandDeducedType";
 constexpr inline std::string_view reorder_definitions = "refactor.rewrite.reorderDefinitions";
@@ -39,6 +42,7 @@ constexpr inline std::array code_action_kinds = {
     action_kind::define_missing,
     action_kind::implement_pure_virtuals,
     action_kind::memberwise_constructor,
+    action_kind::declare_special_members,
     action_kind::populate_switch,
     action_kind::expand_deduced_type,
     action_kind::reorder_definitions,
@@ -86,17 +90,39 @@ struct IncludeInsertion {
     }
 };
 
-/// One action per header declaring `name` under `scope` ("std::" style,
-/// empty for an unqualified name), each inserting its include directive
-/// at `insertion` of the focus file.
-struct IncludeRequest {
-    std::string scope;
-    std::string name;
-    IncludeInsertion insertion;
+/// The file a name is reached from, as its compile sees it.
+struct Importer {
+    /// It is a unit of a named module or imports one.
+    bool uses_modules = false;
+
+    /// The module it is a unit of, `name` or `name:partition`; empty
+    /// outside a named module.
+    std::string module;
 };
 
-/// What only the project index can decide: resolve_actions resolves it.
-using IndexRequest = std::variant<DefineRequest, DefineInHostRequest, IncludeRequest>;
+/// The actions bringing `name` under `scope` ("std::" style, empty for an
+/// unqualified name), which the focus file does not see: the import of each
+/// module reaching it (index::ModuleReach), at `import_offset`, where the file takes
+/// one; else the include of each header declaring it, at `insertion`.
+struct UnresolvedNameRequest {
+    std::string scope;
+    std::string name;
+
+    /// The header the standard library declares the name in, for one of its
+    /// names: what an include brings, not a header the index finds.
+    std::optional<std::string> standard_header;
+
+    IncludeInsertion insertion;
+
+    /// The focus file as an importer (action::importer_of).
+    std::optional<Importer> importer;
+
+    std::uint32_t import_offset = 0;
+};
+
+/// What the project decides, by its index and its modules: resolve_actions
+/// resolves it.
+using IndexRequest = std::variant<DefineRequest, DefineInHostRequest, UnresolvedNameRequest>;
 
 struct CodeAction {
     std::string title;
@@ -107,7 +133,7 @@ struct CodeAction {
 
 /// The code actions available on a selection of the focus file. Every
 /// action is computed to completion against this AST: single-TU actions
-/// carry their edits, the ones needing the index carry their request.
+/// carry their edits, the ones needing the project carry their request.
 auto code_actions(CompilationUnit& unit, LocalSourceRange selection) -> std::vector<CodeAction>;
 
 /// Whether a request's kind filter (LSP CodeActionContext.only) admits
@@ -120,12 +146,15 @@ bool admits(llvm::ArrayRef<protocol::CodeActionKind> only, llvm::StringRef kind)
 bool admits_any(llvm::ArrayRef<protocol::CodeActionKind> only);
 
 /// What the index requests of code actions are resolved against: the
-/// project's index, the focus file, and the host source a header's
-/// definitions go to.
+/// project's index and modules, the focus file, and the host source a
+/// header's definitions go to.
 struct ResolveInputs {
     /// Null resolves as an empty index would: every definition is kept and
     /// no header declares a name.
     const index::IndexQuery* query = nullptr;
+
+    /// The project's modules; null resolves as a project building none.
+    const DependencyGraph* graph = nullptr;
 
     /// The focus file, the path whose clang-format style formats the
     /// definitions placed in it, and its text.
@@ -147,9 +176,9 @@ struct ResolveInputs {
     /// The host's text, read only when the index places nothing there.
     llvm::function_ref<SourceText*()> host_text;
 
-    /// The argument an `#include` of `header` takes in the focus file;
-    /// nullopt when no search path reaches it.
-    llvm::function_ref<std::optional<std::string>(CanonicalRef header)> include_argument;
+    /// The argument an `#include` bringing `header` takes in the focus file
+    /// (IncludeArguments); nullopt when none does.
+    llvm::function_ref<std::optional<std::string>(Fid header)> include_argument;
 };
 
 /// Definitions inserted into the host source at `at`, a point of its text.
@@ -178,7 +207,8 @@ struct ResolvedAction {
 /// definition another source defines already is dropped, an action whose
 /// definitions all are goes; definitions for the host go after the
 /// definitions of their container's members there, else at its end; an
-/// IncludeRequest becomes one action per header declaring the name.
+/// UnresolvedNameRequest becomes one action per module or header reaching
+/// the name.
 auto resolve_actions(std::vector<CodeAction> actions,
                      llvm::ArrayRef<protocol::CodeActionKind> only,
                      const ResolveInputs& inputs) -> std::vector<ResolvedAction>;
