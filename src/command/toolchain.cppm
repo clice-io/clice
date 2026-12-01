@@ -181,8 +181,9 @@ private:
     /// queried for `command` or another command of its key: what only the
     /// query asked for goes (its action, input and outputs),
     /// and so does what clice's frontend cannot take — flags our cc1 does
-    /// not know, codegen flags, CPU and ABI names clang's target does not
-    /// know. Another clang's builtin headers go behind ours.
+    /// not know, codegen flags, warnings it does not know, CPU and ABI names
+    /// clang's target does not know. Another clang's builtin headers go
+    /// behind ours.
     Frontend frontend(const Job& job, const Command& command);
 
     /// The frontend with the command's own user content re-attached.

@@ -3,7 +3,7 @@ diagnostics = [
     {
         at = "⟦⟧#define M 1",
         severity = "warning",
-        message = "unknown warning option '-Wlogical-op'; did you mean '-Wlong-long'?",
+        message = "unknown remark option '-Rclice-unknown'; did you mean '-Rsloc-usage'?",
         source = "clang",
         code = "-Wunknown-warning-option",
         related = [],
@@ -41,7 +41,7 @@ diagnostics = [
     {
         at = "⟦⟧#define M 1",
         severity = "warning",
-        message = "unknown warning option '-Wlogical-op'; did you mean '-Wlong-long'?",
+        message = "unknown remark option '-Rclice-unknown'; did you mean '-Rsloc-usage'?",
         source = "clang",
         code = "-Wunknown-warning-option",
         related = [],

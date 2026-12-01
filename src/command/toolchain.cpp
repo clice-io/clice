@@ -441,7 +441,8 @@ Toolchain::Frontend Toolchain::frontend(const Job& job, const Command& command) 
         }
         // What a command leaves out goes here too: a newer external clang
         // may give a known codegen option a value the linked one cannot
-        // parse (-mframe-pointer=non-leaf-no-reserve).
+        // parse (-mframe-pointer=non-leaf-no-reserve), or name a warning
+        // the linked one does not know, as Apple clang's driver does.
         auto local = commands.local_arg(arg, tokens);
         if(!local) {
             continue;
