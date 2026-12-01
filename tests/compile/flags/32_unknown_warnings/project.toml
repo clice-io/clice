@@ -1,4 +1,5 @@
-# Chromium's warnings, which a newer clang knows, under -Werror.
+# Warnings clang does not know, under -Werror, as Chromium's commands write
+# them.
 [units]
 "main.cpp" = ["-Werror", "-Wno-stringop-overread", "-Wno-unsafe-buffer-usage-main-argv"]
 # The driver adds Apple clang's own warning to the job it runs, as Apple
