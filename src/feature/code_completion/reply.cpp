@@ -903,6 +903,13 @@ bool Reply::arguments_follow(bool templated) const {
 }
 
 bool Reply::allowed(llvm::StringRef keyword) const {
+    // Inside a template, Sema offers `template` with the members `->`
+    // reaches after a `.` on a pointer, where only `->template` compiles.
+    if(keyword == "template" &&
+       context.getKind() == clang::CodeCompletionContext::CCC_DotMemberAccess &&
+       context.getBaseType()->isPointerType()) {
+        return false;
+    }
     return (keyword != "import" || imports) && (keyword != "export" || exports);
 }
 
