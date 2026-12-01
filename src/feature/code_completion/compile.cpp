@@ -399,9 +399,11 @@ private:
         // A member `->` reaches carries the edit writing the `->` over the
         // `.`: one instantiation's pointer and another's class share none of
         // their names.
-        auto name_of = [](const protocol::CompletionItem& item) {
-            return (item.additional_text_edits ? "->" : ".") +
-                   (item.filter_text ? *item.filter_text : item.label);
+        auto access_of = [](const protocol::CompletionItem& item) -> std::string {
+            return item.additional_text_edits ? "->" : ".";
+        };
+        auto name_of = [&](const protocol::CompletionItem& item) {
+            return access_of(item) + (item.filter_text ? *item.filter_text : item.label);
         };
         std::vector<Item> items;
         std::set<std::pair<std::string, std::string>> listed;
@@ -416,7 +418,8 @@ private:
                 names.insert(name_of(entry.item));
                 auto& details = entry.item.label_details;
                 auto overload = details && details->detail ? *details->detail : std::string();
-                if(listed.emplace(entry.item.label, std::move(overload)).second) {
+                if(listed.emplace(access_of(entry.item) + entry.item.label, std::move(overload))
+                       .second) {
                     items.push_back(std::move(entry));
                 }
             }
@@ -436,7 +439,8 @@ private:
             using enum protocol::CompletionItemKind;
             if(options.bundle_overloads &&
                (item.kind == Function || item.kind == Method || item.kind == Constructor)) {
-                auto [it, inserted] = bundles.try_emplace(item.label, output.size());
+                auto [it, inserted] =
+                    bundles.try_emplace(access_of(item) + item.label, output.size());
                 if(!inserted) {
                     overloads[it->second] += 1;
                     output[it->second].item.sort_text =

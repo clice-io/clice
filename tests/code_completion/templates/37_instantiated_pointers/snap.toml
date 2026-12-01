@@ -27,8 +27,81 @@ items = [
 [default.pointer_and_object.completion]
 items = []
 
+[default.own_and_reached.completion]
+items = [
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        edits = [
+            { at = "value⟦.⟧; @+0", text = "->" },
+        ],
+    },
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        edits = [
+            { at = "value⟦.⟧; @+0", text = "->" },
+        ],
+    },
+    {
+        label = "y",
+        kind = "Field",
+        detail = "int",
+        insert = "y",
+        edits = [
+            { at = "value⟦.⟧; @+0", text = "->" },
+        ],
+    },
+]
+
+[default.both_ways.completion]
+items = [
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()" },
+    { label = "template", kind = "Keyword", insert = "template" },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        edits = [
+            { at = "value⟦.⟧; @+0", text = "->" },
+        ],
+    },
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        edits = [
+            { at = "value⟦.⟧; @+0", text = "->" },
+        ],
+    },
+    {
+        label = "y",
+        kind = "Field",
+        detail = "int",
+        insert = "y",
+        edits = [
+            { at = "value⟦.⟧; @+0", text = "->" },
+        ],
+    },
+]
+
 [default.pointer.completion]
 items = [
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        edits = [
+            { at = "auto offset = [](auto p) { return p⟦.⟧; };", text = "->" },
+        ],
+    },
     {
         label = "x",
         kind = "Field",
@@ -77,6 +150,18 @@ items = [
 [default.pipeline.completion]
 items = [
     {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        edits = [
+            {
+                at = "auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p⟦.⟧; });",
+                text = "->",
+            },
+        ],
+    },
+    {
         label = "x",
         kind = "Field",
         detail = "int",
@@ -110,6 +195,15 @@ items = []
 
 [configured.pointer_and_object.completion]
 items = []
+
+[configured.own_and_reached.completion]
+items = []
+
+[configured.both_ways.completion]
+items = [
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()" },
+    { label = "template", kind = "Keyword", insert = "template" },
+]
 
 [configured.pointer.completion]
 items = []

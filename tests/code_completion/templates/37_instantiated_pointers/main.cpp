@@ -5,6 +5,7 @@
 struct Point {
     int x;
     int y;
+    void reset();
 };
 
 struct Pixel {
@@ -17,6 +18,12 @@ struct Owner {
     T* operator->() const;
     T* get() const;
     void reset();
+};
+
+struct Cursor {
+    int x;
+    void reset();
+    Point* operator->() const;
 };
 
 template <class T>
@@ -50,7 +57,17 @@ void show(T& value) {
     value.§(pointer_and_object);
 }
 
-void use(Point* point, Pixel* pixel, Owner<Pixel> owner, Range<Point> points) {
+template <class T>
+void move(T& value) {
+    value.§(own_and_reached);
+}
+
+template <class T>
+void clear(T& value) {
+    value.§(both_ways);
+}
+
+void use(Point* point, Pixel* pixel, Owner<Pixel> owner, Owner<Point> held, Cursor cursor, Range<Point> points) {
     auto offset = [](auto p) { return p.§(pointer); };
     offset(point);
     auto shade = [](auto p) { return p.§(owner); };
@@ -62,4 +79,8 @@ void use(Point* point, Pixel* pixel, Owner<Pixel> owner, Range<Point> points) {
     inspect(owner);
     show(point);
     show(*point);
+    move(cursor);
+    move(point);
+    clear(cursor);
+    clear(held);
 }
