@@ -122,7 +122,7 @@ tests/diagnostics/guidance/01_no_database
 - A client that takes only pushed diagnostics gets them when a compile of the file finishes, and anew when it saves an edited file; closing the file clears them.
 - A saved header, or an edited `.clang-tidy`, brings the open files it affects up to date: a client that pulls diagnostics is asked to pull them again — Neovim 0.10 and 0.11 take no such request and show them at their next pull, after an edit — and the others get them recompiled and pushed. Diagnostics follow headers as saved, not their unsaved buffers, as in clangd.
 - In VS Code, Problems lists a file's diagnostics only while an editor or a tab shows the file, even when another extension keeps the file open after it is closed.
-- Each diagnostic carries a `code` — a warning's option (`-Wunused-variable`), clang's name for any other diagnostic, the clang-tidy check, or a name of clice's own (`module-not-built`, `inferred-compile-command`) — and its `source`: clang, clang-tidy or clice. A clang-tidy finding links to its check's documentation, a worker crash to clice's issue tracker.
+- Each diagnostic carries a `code` — a warning's option (`-Wunused-variable`), clang's name for any other diagnostic, the clang-tidy check, or a name of clice's own (`module-not-built`, `inferred-compile-command`) — and its `source`: clang, clang-tidy or clice. clang-tidy's warnings about a `.clang-tidy` itself, such as a deprecated check it enables, show on that file, under `clang-tidy-config`. A clang-tidy finding links to its check's documentation, a worker crash to clice's issue tracker.
 
 ## Diagnostic Suppression
 
@@ -259,6 +259,20 @@ Checks too slow for an editor, such as `misc-const-correctness`, run on open fil
 
 ```case
 tests/diagnostics/clang_tidy/20_slow_checks
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Configuration warnings**
+
+clang-tidy's warnings about the `.clang-tidy` show on that file
+
+A check enabled under a deprecated name, or an option value a check cannot read, is reported on the `.clang-tidy` at the line naming it, once however many open files read it, and the open files show their findings alone. The warnings follow the file as it is saved, and `suppress = ["clang-tidy-config"]` hides them.
+
+```case
+tests/diagnostics/clang_tidy/26_configuration_warnings
 ```
 
 <!-- END CAPABILITY -->

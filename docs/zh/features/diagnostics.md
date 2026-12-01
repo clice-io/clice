@@ -122,7 +122,7 @@ tests/diagnostics/guidance/01_no_database
 - 只接收推送诊断的客户端会在文件编译完成时收到诊断，保存编辑过的文件时还会重新收到一份；关闭文件即清除诊断。
 - 保存头文件或修改 `.clang-tidy` 后，受影响的已打开文件会随之更新：拉取诊断的客户端会收到重新拉取的请求——Neovim 0.10 和 0.11 不接受这一请求，要等编辑后的下一次拉取才会显示——其余客户端则由 clice 重新编译并推送诊断。与 clangd 一样，诊断以头文件已保存的内容为准，而非未保存的缓冲区。
 - 在 VS Code 中，“问题”面板仅在有编辑器或标签页展示某个文件时列出其诊断，即使关闭标签页后仍有其他扩展保持该文件处于打开状态也是如此。
-- 每条诊断都带有 `code`——编译器警告对应的选项（如 `-Wunused-variable`）、其他诊断在 clang 中的内部名称、clang-tidy 检查项名称，或 clice 自有的诊断名称（如 `module-not-built`、`inferred-compile-command`）——以及标明来源的 `source`：clang、clang-tidy 或 clice。clang-tidy 检查结果会链接到对应检查项的文档，worker 崩溃则会链接到 clice 的问题跟踪器。
+- 每条诊断都带有 `code`——编译器警告对应的选项（如 `-Wunused-variable`）、其他诊断在 clang 中的内部名称、clang-tidy 检查项名称，或 clice 自有的诊断名称（如 `module-not-built`、`inferred-compile-command`）——以及标明来源的 `source`：clang、clang-tidy 或 clice。clang-tidy 针对 `.clang-tidy` 本身的警告（例如其中启用了已弃用的检查项）显示在该文件上，诊断代码为 `clang-tidy-config`。clang-tidy 检查结果会链接到对应检查项的文档，worker 崩溃则会链接到 clice 的问题跟踪器。
 
 ## 诊断抑制
 
@@ -259,6 +259,20 @@ tests/diagnostics/clang_tidy/09_turned_off
 
 ```case
 tests/diagnostics/clang_tidy/20_slow_checks
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**配置警告**
+
+clang-tidy 针对 `.clang-tidy` 的警告显示在该文件上
+
+以已弃用的名称启用的检查项，或检查项无法读取的选项值，会报告在 `.clang-tidy` 中提到它的那一行上；无论有多少个已打开文件读取该配置，都只报告一次，已打开的文件则只显示各自的检查结果。这些警告随该文件的保存而更新，`suppress = ["clang-tidy-config"]` 可将其隐藏。
+
+```case
+tests/diagnostics/clang_tidy/26_configuration_warnings
 ```
 
 <!-- END CAPABILITY -->
