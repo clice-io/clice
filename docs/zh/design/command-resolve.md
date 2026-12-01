@@ -55,7 +55,7 @@ g++ -std=c++20 -O2 -g -I../include -DNDEBUG -c src/foo.cpp
 - **nvcc** 通过试运行给出 CUDA 根目录、宿主编译器、nvcc 宏定义及其头文件目录；GCC 或 clang 宿主编译器按上述方式继续查询，最后由 clang 驱动程序构建 CUDA 编译命令。
 - **clice 不主动运行的编译器**——规则设置了 `query_toolchain = false`，或查询失败的编译器——会将命令直接交给 clang 自身的驱动程序，按以该名称安装的 clang 来解析；查询失败时会在受影响文件的顶部显示错误信息。
 
-无法直接沿用的查询结果会针对 clang 做适配。GCC 的私有头文件目录中既混有 clang 无法解析的 GCC 版内置头文件，也有仅 GCC 提供的头文件（如 `omp.h`）：clice 会保留该目录，并隐藏其中可由 clang 自带头文件替代的文件；丢弃 clang 不认识的 CPU 与 ABI 名称；把 GCC、cl 和 nvcc 升级为错误的警告降回普通警告，因为 clang 会报告那些编译器从不报告的警告；将 GCC 的 `-fmodules` 解释为 C++20 模块，而非 clang 的头文件模块。编译器前面的启动器（ccache、sccache、distcc、icecc）会先剥离。
+无法直接沿用的查询结果会针对 clang 做适配。GCC 的私有头文件目录中既混有 clang 无法解析的 GCC 版内置头文件，也有仅 GCC 提供的头文件（如 `omp.h`）：clice 会保留该目录，并隐藏其中可由 clang 自带头文件替代的文件；丢弃 clang 不认识的 CPU 与 ABI 名称，以及它不认识的警告选项，无论来自命令本身还是驱动自行添加；把 GCC、cl 和 nvcc 升级为错误的警告降回普通警告，因为 clang 会报告那些编译器从不报告的警告；将 GCC 的 `-fmodules` 解释为 C++20 模块，而非 clang 的头文件模块。编译器前面的启动器（ccache、sccache、distcc、icecc）会先剥离。
 
 启动时，构建涉及的所有不同工具链查询会在依赖扫描阶段并行发起，使首批编译直接命中缓存。
 

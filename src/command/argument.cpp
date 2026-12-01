@@ -274,6 +274,31 @@ static bool dependency_options(llvm::ArrayRef<const char*> args) {
     return true;
 }
 
+/// Whether clang knows the warning option `-W<value>`, read the way its
+/// frontend reads one (clang/lib/Basic/Warnings.cpp): a warning group,
+/// negated or not, or one of the forms that name none.
+static bool clang_warning(llvm::StringRef value) {
+    auto group = [](llvm::StringRef name) {
+        return clang::DiagnosticIDs::getGroupForWarningOption(name).has_value();
+    };
+    if(value == "format=0") {
+        return true;
+    }
+    value.consume_front("no-");
+    if(value == "system-headers" || value == "everything") {
+        return true;
+    }
+    if(value.consume_front("error")) {
+        return value.empty() || value == "-implicit-function-declaration" ||
+               (value.consume_front("=") && (value.empty() || group(value)));
+    }
+    if(value.consume_front("fatal-errors")) {
+        return value.empty() ||
+               ((value.consume_front("=") || value.consume_front("-")) && group(value));
+    }
+    return group(value);
+}
+
 /// The class of each of clang's options by id, none for one a command leaves
 /// out (option_classes.inc).
 const static std::vector<std::optional<ArgClass>>& option_classes() {
@@ -325,6 +350,13 @@ std::optional<ArgClass> classify_option(unsigned id, llvm::ArrayRef<const char*>
     /// g++ takes an LTO job count (-flto=8), which clang rejects.
     if(id == clang_options::OPT_flto_EQ && values.size() == 1 &&
        !ranges::contains(std::array{"full", "thin", "none"}, llvm::StringRef(values[0]))) {
+        return std::nullopt;
+    }
+    /// A warning clang does not know — g++'s (-Wlogical-op), a newer
+    /// clang's, the one Apple clang's driver adds to its jobs
+    /// (-Wno-error=allocator-wrappers) — would be reported unknown on every
+    /// file, an error under -Werror.
+    if(id == clang_options::OPT_W_Joined && values.size() == 1 && !clang_warning(values[0])) {
         return std::nullopt;
     }
     return option_classes()[id];

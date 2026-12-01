@@ -420,12 +420,14 @@ ZEST_CASE(ClangJobCleaned) {
     /// What only the query asked for goes — zig's dependency output among
     /// it —, and so does what the linked cc1 cannot take: a newer clang's
     /// flag with its value, a codegen flag's newer value, a CPU name the
-    /// target does not know.
+    /// target does not know, a warning it does not know (as Apple clang's
+    /// driver adds one).
     auto driver = fake_clang(clang_job_of(
-        R"("-cc1" "-triple" "x86_64-unknown-linux-gnu" "-E" "-dM" "-v" "-main-file-name" "query.cpp" "-clice-future-flag" "val" "-mframe-pointer=non-leaf-no-reserve" "-target-cpu" "clice-future-cpu" "-fmodules-reduced-bmi" "-fmodule-output=/tmp/query.pcm" "-dependency-file" "/tmp/zig/query.d" "-MT" "query.o" "-sys-header-deps" "-MV" "-o" "-" "-x" "c++" "/tmp/query.cpp")"));
+        R"("-cc1" "-triple" "x86_64-unknown-linux-gnu" "-E" "-dM" "-v" "-main-file-name" "query.cpp" "-clice-future-flag" "val" "-mframe-pointer=non-leaf-no-reserve" "-target-cpu" "clice-future-cpu" "-Wno-error=clice-future-group" "-Wno-error=unused-variable" "-fmodules-reduced-bmi" "-fmodule-output=/tmp/query.pcm" "-dependency-file" "/tmp/zig/query.d" "-MT" "query.o" "-sys-header-deps" "-MV" "-o" "-" "-x" "c++" "/tmp/query.cpp")"));
     auto argv = f.resolve(add("dir/a.cpp", {driver.c_str()}));
 
     ZEXPECT(contains(argv, "-fmodules-reduced-bmi"));
+    ZEXPECT(contains(argv, "-Wno-error=unused-variable"));
     ZEXPECT(ranges::count(argv, "-fsyntax-only"sv) == 1);
     ZEXPECT(ranges::count(argv, "-main-file-name"sv) == 1);
     ZEXPECT(adjacent(argv, "-main-file-name", "a.cpp"));
@@ -437,6 +439,7 @@ ZEST_CASE(ClangJobCleaned) {
         ZEXPECT(arg != "-clice-future-flag");
         ZEXPECT(arg != "val");
         ZEXPECT(arg != "clice-future-cpu");
+        ZEXPECT(arg != "-Wno-error=clice-future-group");
         ZEXPECT(!arg.starts_with("-mframe-pointer"));
         ZEXPECT(!arg.starts_with("-fmodule-output"));
         ZEXPECT(!arg.ends_with("query.cpp"));

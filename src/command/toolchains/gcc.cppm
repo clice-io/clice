@@ -96,9 +96,4 @@ async::task<std::expected<Job, std::string>> ask_gcc_style(std::vector<std::stri
                                                            std::size_t driver_tokens,
                                                            std::string cwd);
 
-/// Whether clang knows the warning option `-W<value>`, read the way its
-/// frontend reads one (clang/lib/Basic/Warnings.cpp): a warning group,
-/// negated or not, or one of the forms that name none.
-bool clang_warning(llvm::StringRef value);
-
 }  // namespace clice

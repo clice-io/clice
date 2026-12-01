@@ -289,10 +289,10 @@ clangd asks a compiler for its system headers and target only when `--query-driv
 
 A `.clangd` often removes from GCC's, cl's or nvcc's commands what clang cannot read. clice reads those commands as their compiler does:
 
-- The warnings GCC knows and clang does not (`-Wlogical-op`, `-Wuseless-cast`) are left out, and the warnings GCC, cl or nvcc make errors (`-Werror`, `-Werror=shadow`, `/WX`) stay warnings: clang warns of things those compilers do not.
+- The warnings GCC, cl or nvcc make errors (`-Werror`, `-Werror=shadow`, `/WX`) stay warnings: clang warns of things those compilers do not.
 - What only shapes the generated code, or writes a file beside the object — the LTO job count, GCC's module mapper and its dependency scan outputs, cl's module interface outputs — is left out.
 - GCC's `-fmodules` reads as C++20 modules, a cross GCC's `-march` and `-mabi` as clang takes them, and nvcc's options as nvcc reads them, those for the host compiler included.
-- An option clang does not know at all is left out of the compile.
+- An option clang does not know at all is left out of the compile, and so is a warning it does not know, which it would report on every file, as an error under `-Werror`: GCC's (`-Wlogical-op`, `-Wuseless-cast`), a newer clang's, one the compiler's driver adds itself (Apple clang's).
 
 ### A Symlinked `compile_commands.json`
 
