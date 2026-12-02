@@ -3,3 +3,6 @@ items = [
     { label = "x", kind = "Field", detail = "int" },
     { label = "y", kind = "Field", detail = "int" },
 ]
+
+[answers.broken_call.completion]
+items = []

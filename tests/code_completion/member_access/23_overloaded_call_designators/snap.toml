@@ -1,0 +1,69 @@
+[answers.either.completion]
+items = [
+    { label = "x (A)", kind = "Field", detail = "int" },
+    { label = "y (A)", kind = "Field", detail = "int" },
+    { label = "a (B)", kind = "Field", detail = "int" },
+    { label = "b (B)", kind = "Field", detail = "int" },
+]
+
+[answers.after_x.completion]
+items = [
+    { label = "y", kind = "Field", detail = "int" },
+]
+
+[answers.three.completion]
+items = [
+    { label = "x (A, C)", kind = "Field", detail = "int" },
+    { label = "y (A)", kind = "Field", detail = "int" },
+    { label = "a (B)", kind = "Field", detail = "int" },
+    { label = "b (B)", kind = "Field", detail = "int" },
+    { label = "z (C)", kind = "Field", detail = "int" },
+]
+
+[answers.two_left.completion]
+items = [
+    { label = "y (A)", kind = "Field", detail = "int" },
+    { label = "z (C)", kind = "Field", detail = "int" },
+]
+
+[answers.each_order.completion]
+items = [
+    { label = "r (D)", kind = "Field", detail = "int" },
+    { label = "p (E)", kind = "Field", detail = "const char *" },
+]
+
+[answers.second_argument.completion]
+items = [
+    { label = "x (A)", kind = "Field", detail = "int" },
+    { label = "y (A)", kind = "Field", detail = "int" },
+    { label = "a (B)", kind = "Field", detail = "int" },
+    { label = "b (B)", kind = "Field", detail = "int" },
+]
+
+[answers.after_template_arguments.completion]
+items = [
+    { label = "x (A)", kind = "Field", detail = "int" },
+    { label = "y (A)", kind = "Field", detail = "int" },
+    { label = "a (B)", kind = "Field", detail = "int" },
+    { label = "b (B)", kind = "Field", detail = "int" },
+]
+
+[answers.after_macro.completion]
+items = [
+    { label = "x (A)", kind = "Field", detail = "int" },
+    { label = "y (A)", kind = "Field", detail = "int" },
+    { label = "a (B)", kind = "Field", detail = "int" },
+    { label = "b (B)", kind = "Field", detail = "int" },
+]
+
+[answers.temporary_only.completion]
+items = [
+    { label = "a", kind = "Field", detail = "int" },
+    { label = "b", kind = "Field", detail = "int" },
+]
+
+[answers.reference_or_pointer.completion]
+items = [
+    { label = "flags", kind = "Field", detail = "int" },
+    { label = "next", kind = "Field", detail = "const void *" },
+]

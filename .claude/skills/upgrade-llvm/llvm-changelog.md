@@ -2,6 +2,10 @@
 
 Breaking changes encountered during each LLVM upgrade, with upstream commit references.
 
+## xclang 23.1.6.1 → 23.1.6.2
+
+The same LLVM 23.1.6 with xclang's patch 0021: `CodeCompleteConsumer::getHook()` and `CodeCompletionHook` (clang/include/clang/Sema/SemaCodeCompletion.h), an entry of the hook for each of `SemaCodeCompletion`'s, `ExpectedArgumentType` handing over a call's overloads before Sema merges their parameter types, and `CodeCompleteDesignator`'s `{` location. Clang's option table and `StmtProfile.cpp` did not change, and the regenerated `modules/` gained `CodeCompletionHook` alone. The completion builder (`src/feature/code_completion/compile.cpp`) is the hook: it no longer uses patches 0002 (an unresolved member base still reported) and 0003 (`CodeCompletionContext::getBaseExpr`), which xclang drops next.
+
 ## LLVM 23.1.5 → 23.1.6
 
 A point release (xclang 23.1.6.1): no API clice uses changed, nothing needed adapting, and `StmtProfile.cpp` did not change. Of clang's headers only `Options.td` changed, `-m[no-]incremental-linker-compatible` becoming one `BoolMOption` ([#222099](https://github.com/llvm/llvm-project/pull/222099), `fd53b625b99f`; xclang carried it as patch 0014 before); libc++'s `_LIBCPP_VERSION` is the one line the regenerated `modules/` changed.
