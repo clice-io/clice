@@ -241,6 +241,7 @@ void LSPClient::retract(Fid path_id) {
                                 .uri = feature::to_uri(server.files.display(path_id)),
                             });
     }
+    publish_configuration_files();
 }
 
 void LSPClient::moved(Fid path_id) {
@@ -269,7 +270,7 @@ void LSPClient::ask_for_restart() {
         }
         return;
     }
-    publish_settings_diagnostics();
+    publish_configuration_files();
     for(auto& reason: server.restart_reasons) {
         if(reason.file.empty() && restarts_told.insert(reason.message).second) {
             LOG_GUIDANCE("{}; it applies once clice restarts", reason.message);
@@ -284,6 +285,7 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
     if(!client_ready) {
         return;
     }
+    publish_configuration_files();
     auto latest = project.latest(session.path_id);
     if(!latest || !latest->output.has_value()) {
         return;
@@ -340,13 +342,14 @@ void LSPClient::push_output(ServedProject& project, const Session& session, bool
     }
 }
 
-/// Publish the configuration files' load problems as diagnostics, each on
-/// its own file's URI: the user's file, a project's and its local one. The
-/// files are usually not open in the editor — publishing to a closed file
-/// is fine, the client shows it in the problems panel. Every loaded file
-/// gets a publish, so a clean load clears diagnostics from a previous
-/// (broken) state.
-void LSPClient::publish_settings_diagnostics() {
+/// Publish the configuration files' problems as diagnostics, each on its
+/// own file's URI: the load problems of the user's clice.toml, a project's
+/// and its local one, and clang-tidy's warnings about a .clang-tidy at its
+/// top. The files are usually not open in the editor — publishing to a
+/// closed file is fine, the client shows it in the problems panel. Every
+/// loaded file gets a publish, and another when what it shows changed, so
+/// a clean load clears diagnostics from a previous (broken) state.
+void LSPClient::publish_configuration_files() {
     if(!client_ready) {
         return;
     }
@@ -362,17 +365,15 @@ void LSPClient::publish_settings_diagnostics() {
         }
         return it->second;
     };
-    for(auto& file: published_settings_files) {
+    for(auto& file: published_configuration_files) {
         by_file.try_emplace(file.getKey());
     }
-    published_settings_files.clear();
     // The user's file is every project's: a problem several projects find
     // in it is listed once.
     std::set<std::tuple<llvm::StringRef, std::uint32_t, std::uint32_t, llvm::StringRef>> listed;
     for(auto& project: server.projects) {
         for(auto& file: project->settings_files) {
             by_file.try_emplace(file.path);
-            published_settings_files.insert(file.path);
         }
         for(auto& issue: project->settings_issues) {
             if(issue.file.empty() ||
@@ -406,7 +407,26 @@ void LSPClient::publish_settings_diagnostics() {
             .level = DiagnosticLevel::Warning,
             .message = std::format("{}; it applies once clice restarts", reason.message),
         });
-        published_settings_files.insert(reason.file);
+    }
+    for(auto& [path_id, document]: server.documents) {
+        auto compiled = document.owner ? document.owner->latest(path_id) : nullptr;
+        if(!compiled || !compiled->output) {
+            continue;
+        }
+        auto& output = *compiled->output;
+        auto& suppress = document.owner->project.settings.diagnostics.suppress;
+        for(auto& warning: output.tidy_warnings) {
+            if(ranges::contains(suppress, warning.code)) {
+                continue;
+            }
+            // By the name the user knows it, as a build spelling a source
+            // with `..` reaches its .clang-tidy so too; a .clang-tidy many
+            // open documents read lists each warning once.
+            auto& warnings = by_file[server.files.display_identity(output.tidy_file)];
+            if(!ranges::contains(warnings, warning.message, &feature::FileDiagnostic::message)) {
+                warnings.push_back(warning);
+            }
+        }
     }
 
     for(auto& [file, diagnostics]: by_file) {
@@ -415,7 +435,12 @@ void LSPClient::publish_settings_diagnostics() {
         if(!diagnostics.empty()) {
             params.diagnostics = to_client(diagnostics, file, text_of(file).positions());
         }
-        publish_diagnostics(peer, params);
+        // Called after every compile: an unchanged file is not pushed again.
+        auto report = llvm::xxh3_64bits(full_report(params.diagnostics).data);
+        auto [last, first] = published_configuration_files.try_emplace(file, report);
+        if(first || std::exchange(last->second, report) != report) {
+            publish_diagnostics(peer, params);
+        }
     }
 }
 

@@ -69,6 +69,15 @@ struct CompileOutput {
     /// What the compile raised and what clice knows of how it compiled.
     feature::CompileDiagnostics diagnostics;
 
+    /// clang-tidy's warnings about its configuration, which show at the top
+    /// of tidy_file (LSPClient::publish_configuration_files), not on the
+    /// document.
+    std::vector<feature::FileDiagnostic> tidy_warnings;
+
+    /// The nearest .clang-tidy the configuration was read from; empty for
+    /// none.
+    std::string tidy_file;
+
     /// The compile failed before parsing: its diagnostics say why, and
     /// nothing else came of it.
     bool failed = false;

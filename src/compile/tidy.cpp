@@ -679,12 +679,13 @@ void ClangTidyChecker::adjust_diag(Diagnostic& diag) {
     }
 }
 
-std::unique_ptr<ClangTidyChecker> configure(CompilationUnit& unit,
-                                            clang::CompilerInstance& instance,
-                                            const TidyParams& params,
-                                            bool batch,
-                                            std::uint32_t preamble_bound,
-                                            llvm::ArrayRef<std::uint32_t> preamble_inactive) {
+void configure(CompilationUnit& unit,
+               std::unique_ptr<ClangTidyChecker>& checker,
+               clang::CompilerInstance& instance,
+               const TidyParams& params,
+               bool batch,
+               std::uint32_t preamble_bound,
+               llvm::ArrayRef<std::uint32_t> preamble_inactive) {
     auto file_name = instance.getFrontendOpts().Inputs[0].getFile();
     tidy::ClangTidyOptions opts = create_options(params, batch);
 
@@ -723,7 +724,7 @@ std::unique_ptr<ClangTidyChecker> configure(CompilationUnit& unit,
     // the configuration asks for their findings.
     clang::ast_matchers::MatchFinder::MatchFinderOptions finder_options;
     finder_options.IgnoreSystemHeaders = !opts.SystemHeaders.value_or(false);
-    std::unique_ptr<ClangTidyChecker> checker = std::make_unique<ClangTidyChecker>(
+    checker = std::make_unique<ClangTidyChecker>(
         std::make_unique<tidy::DefaultOptionsProvider>(tidy::ClangTidyGlobalOptions(), opts),
         finder_options);
     checker->batch = batch;
@@ -770,7 +771,6 @@ std::unique_ptr<ClangTidyChecker> configure(CompilationUnit& unit,
                                                             preamble_bound,
                                                             preamble_inactive));
     }
-    return checker;
 }
 
 std::vector<std::string> slow_checks(const TidyParams& params) {

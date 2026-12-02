@@ -1041,6 +1041,21 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
         .source = source,
         .diagnostics = facts(),
     };
+    auto about_configuration = [](const feature::FileDiagnostic& diagnostic) {
+        return diagnostic.code == "clang-tidy-config";
+    };
+    ranges::copy_if(diagnostics,
+                    std::back_inserter(next->output->tidy_warnings),
+                    about_configuration);
+    std::erase_if(diagnostics, about_configuration);
+    if(tidy_config) {
+        auto& files = tidy_config->files;
+        if(auto read =
+               ranges::find_if(files, [](const ReportedInput& file) { return !file.absent; });
+           read != files.end()) {
+            next->output->tidy_file = read->path;
+        }
+    }
     next->output->diagnostics.own = std::move(diagnostics);
     next->output->diagnostics.unconfirmed = std::move(unconfirmed);
     next->output->diagnostics.skipped = served.shown_skipped_diagnostics(*session, *next->output);

@@ -478,6 +478,30 @@ ZEST_CASE(ExtraArgsCommandSplit) {
     ZASSERT(pairs.append == kept);
 }
 
+ZEST_CASE(ConfigWarningNamedOnce) {
+    // The check gives the value it cannot read as it is made, and again as
+    // it looks up the configuration for the header's directory: one
+    // warning, clang-tidy's, under the code `suppress` takes.
+    Sources sources = {
+        {"main.cpp",    "#include \"sub/names.h\"\nint value = NAMED;\n"},
+        {"sub/names.h", "#define NAMED 1\n"                             },
+    };
+    auto unit = compile_main(
+        sources,
+        {
+            .checks = "-*,readability-identifier-naming",
+            .options = {{"readability-identifier-naming.MacroDefinitionCase", "bogus"}},
+        });
+    ZASSERT(unit->completed());
+    auto diagnostics = unit->diagnostics();
+    ZASSERT(diagnostics.size() == 1);
+    ZEXPECT(diagnostics[0].id.source == DiagnosticSource::ClangTidy);
+    ZEXPECT(diagnostics[0].id.diagnostic_code() == "clang-tidy-config");
+    ZEXPECT(diagnostics[0].message ==
+            "invalid configuration value 'bogus' for option "
+            "'readability-identifier-naming.MacroDefinitionCase'");
+}
+
 };  // ZEST_SUITE(ClangTidy)
 }  // namespace
 }  // namespace clice::testing
