@@ -5,7 +5,7 @@
      GENERATED markers by hand — edit the cases' README.md and run
      `pixi run docs-update`. -->
 
-clice 针对选区提供代码操作：依据编译器掌握的信息生成或改写代码的重构、为文件尚未触及的名称提供的快速修复，以及编译器和 clang-tidy 附在诊断上的修复。每项操作在给出时就已计算完毕，应用时无需再等待第二次请求；编辑内容附带计算时所依据的文档版本，一旦缓冲区已继续修改，编辑器就会拒绝应用。同一批操作也可通过 `clice inspect code-action` 以无头方式运行。
+clice 针对选区提供代码操作：依据编译器掌握的信息生成或改写代码的重构、为文件尚未触及的名称提供的快速修复，以及编译器和 clang-tidy 附在诊断上的修复，这些修复既可逐个应用，也可一次全部应用。每项操作在给出时就已计算完毕，应用时无需再等待第二次请求；编辑内容附带计算时所依据的文档版本，一旦缓冲区已继续修改，编辑器就会拒绝应用。同一批操作也可通过 `clice inspect code-action` 以无头方式运行。
 
 每项操作都锚定在选区覆盖的最内层结构上——方法声明、类名、`switch`、`auto`——从而保持列表简短：点击方法名给出适用于该方法的操作，点击类名给出适用于该类的操作。
 
@@ -26,6 +26,7 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 | 为 switch 补全缺失的枚举分支           | `refactor.rewrite.populateSwitch`                |
 | 展开推导类型                           | `refactor.rewrite.expandDeducedType`             |
 | 按声明顺序重排定义                     | `refactor.rewrite.reorderDefinitions`            |
+| 将函数的新签名应用到各处               | `refactor.rewrite.changeSignature`               |
 | 展开宏                                 | `refactor.inline.macro`                          |
 | 添加头文件包含或模块导入、应用诊断修复 | `quickfix`                                       |
 
@@ -51,6 +52,16 @@ VS Code 扩展为每种重构提供了一条命令，命令名为 `clice.` 加�
 ```
 
 在 Neovim 中，`:LspCliceRefactor {kind}` 的效果相同。
+
+应用文件中全部修复的操作，其种类为 `source.fixAll`，编辑器会在保存时运行它。在 VS Code 中，可在 `settings.json` 中开启它，或通过 **Fix All** 命令运行：
+
+```json
+{
+  "editor.codeActionsOnSave": { "source.fixAll": "explicit" }
+}
+```
+
+在 Neovim 中，`:LspCliceRefactor source.fixAll` 会应用该操作。
 
 ## 定义函数
 
@@ -574,6 +585,82 @@ tests/code_actions/reorder/05_dependencies
 
 <!-- END GENERATED ITEMS -->
 
+## 修改签名
+
+在函数的某个声明中修改它写出的参数——调整顺序、增加、删除、改名或改类型——然后在保存文件之前，对该声明执行 **Apply the new signature everywhere** 操作。clice 会将这些参数与索引为该声明记录的参数比对，再把改动作为一次编辑，带到该函数的其他声明和定义、虚函数的各个重写函数，以及项目中的每一处调用。新旧参数按名称对应，未命名的参数按类型对应，改了名的参数则按位置对应。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/signature -->
+
+<!-- BEGIN CAPABILITY: supported clangd#460 -->
+
+**修改函数签名**
+
+在一处声明中修改的参数，会同步到该函数的其他声明和项目中的每一处调用
+
+在函数声明处调整参数的顺序、增加、删除、改名或改类型，然后在保存前于该处执行操作：定义随之换上新参数，每处调用按新顺序传递实参。新增的参数在调用处取其默认实参：能省略它的调用就省略。
+
+```case
+tests/code_actions/signature/01_parameters_everywhere
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#77 -->
+
+**从定义修改**
+
+在定义中修改参数后，头文件中的声明随之更新，函数体也会跟上改名后的参数
+
+```case
+tests/code_actions/signature/02_edit_in_definition
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**默认实参**
+
+省略参数而取默认实参的调用，能继续省略时保持省略，无法再省略时则补上该默认实参
+
+默认实参留在写出它们的声明上，写在定义上的默认实参会移到那个声明上。新增的参数需要有默认实参，调用处才有值可传：先写上默认实参并执行操作；若不想保留，再删去它，操作便会在每处调用中传入该值。指名了某个实体的默认实参不会抄写到调用处，因为调用处的作用域可能看到的是另一个实体。
+
+```case
+tests/code_actions/signature/03_default_arguments
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**重写函数随基类一同修改**
+
+虚函数的各个重写函数换上新参数，经由其中任何一个发起的调用也随之更新
+
+每个重写函数的声明也会换上新的默认实参，因为经由它发起的调用读取的是它自己的默认实参。
+
+```case
+tests/code_actions/signature/04_overrides
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**保持不变的用法**
+
+操作无法修改的用法会在应用后的消息中指出：指向该函数的指针、宏体中写出的调用
+
+经由指针的调用取决于指针的类型，而操作不会修改该类型；宏体在另一次展开中调用的可能是另一个函数。
+
+```case
+tests/code_actions/signature/05_left_alone
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## 宏
 
 将宏调用替换为它展开后的代码。
@@ -684,7 +771,7 @@ tests/code_actions/include/25_module_imports
 
 ## 诊断修复
 
-选区下的诊断会将其附带的修复作为快速修复提供，编译器和 clang-tidy 的诊断均如此。需要修改宏定义内部或其他文件的修复不会提供。
+选区下的诊断会将其附带的修复作为快速修复提供，编译器和 clang-tidy 的诊断均如此；若文件中还有同类诊断，还会再提供一个快速修复，一次应用它们全部的修复。需要修改宏定义内部或其他文件的修复不会提供。
 
 <!-- BEGIN GENERATED ITEMS: code_actions/fix -->
 
@@ -728,6 +815,56 @@ tests/code_actions/fix/03_note_fixes
 
 <!-- END CAPABILITY -->
 
+<!-- BEGIN CAPABILITY: supported clangd#830 -->
+
+**同类诊断的全部修复**
+
+除了诊断自身的修复，另一个快速修复会一次修复文件中所有同类诊断
+
+示例中两个未使用的命名空间别名被删除，而 `#endif` 之后多余的 Token 属于另一类诊断，保持不变。
+
+```case
+tests/code_actions/fix/07_every_fix_of_a_kind
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 应用全部修复
+
+一项操作即可应用文件中警告附带的所有修复，编译器和 clang-tidy 的都包括在内，编辑器会在保存时运行它。它只采用警告自身附带的修复：不采用附注的修复，因为那是供你选择的几种备选方案；也不采用错误的修复，因为那只是编译器对原意的猜测。两个修复若修改同一段文本，或作用在同一位置，后一个要等文件按前一个修改并重新编译之后，在下一次运行时再应用。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/fix_all -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1446 -->
+
+**一次应用全部修复**
+
+无论光标在哪里，一项操作即可应用文件中警告附带的所有修复，编译器和 clang-tidy 的都包括在内
+
+这就是编辑器在保存时运行的 `source.fixAll` 操作。附注附带的修复不会应用，与 clang-tidy 的 `--fix` 一致：示例中未使用的 using 声明保留了下来，删除它的修复由附注提供。
+
+```case
+tests/code_actions/fix_all/01_every_fix
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1446 -->
+
+**不修复错误**
+
+错误的修复不随其他修复一同应用：每个都仍作为快速修复供你选择
+
+错误的修复是编译器对原意的猜测。示例中把 `totl` 改为 `total` 能够通过编译，但这可能并非你想要的名字。
+
+```case
+tests/code_actions/fix_all/02_errors_left
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## 格式化
@@ -758,3 +895,6 @@ tests/code_actions/formatting/01_project_style
 - 已在另一个源文件中定义的成员，只有在项目索引记录了该定义时才会从“定义缺失的成员”操作中排除；只要索引尚未收录定义它们的文件，所有未定义的成员仍会全部列出。
 - 在类模板中，只有参数直接指名类本身时，“声明隐式的特殊成员”操作才能识别类已声明的拷贝或移动操作：若参数类型要到实例化后才成为该类（如 `std::pair` 的条件拷贝赋值），或其后跟着参数包（parameter pack），该操作会被再次声明，导致类无法通过编译。它声明的拷贝操作接受 `const` 参数，若某个实例化的成员只能从非 const 对象拷贝（如 `std::auto_ptr`），该实例化就会删除这些拷贝操作。
 - 缺失头文件的候选来自标准库映射以及项目索引见过的头文件；未被任何已索引源文件包含过的头文件不会出现在建议中。
+- 新签名是与索引上次读取的文件比对得出的：文件一旦保存并重新索引，旧参数便不复存在，操作也不再提供，因此要在保存前应用它（若 VS Code 的 `files.autoSave` 设为 `afterDelay`，就要在编辑后立即应用）。声明上方另有未保存的修改时，操作同样不会提供。
+- 修改签名不会在构造函数、运算符、可变参数函数和参数包上提供；对带有显式特化的函数模板则会拒绝执行。名称和位置同时改变的参数会被视为删除了一个参数、又新增了另一个。
+- 参数类型按被编辑声明中的写法写入其他声明；对于位于函数作用域之外的声明，则按函数的作用域写出该类型。因此，只有被编辑文件所包含的头文件才声明的类型，在看不到它的头文件中无法通过编译；以其他模板参数名重新声明的模板，也会沿用被编辑声明中的名称。
