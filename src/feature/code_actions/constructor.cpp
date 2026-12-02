@@ -232,7 +232,7 @@ void memberwise_constructor(const Context& ctx, std::vector<CodeAction>& out) {
             .text = insertion.text("<utility>")
         });
     }
-    edits.push_back(std::move(*members));
+    edits.push_back(std::move(members->second));
     out.push_back(CodeAction{
         .title = std::format("Generate a memberwise constructor for '{}'", record->getName()),
         .kind = action_kind::memberwise_constructor,

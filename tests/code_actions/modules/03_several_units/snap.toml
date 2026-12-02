@@ -1,0 +1,92 @@
+[[answers.helper.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'helper' in math_foo.cppm"
+compiles = true
+
+[answers.helper.code_actions.edits]
+"math_foo.cppm" = '''
+
+ export int foo();
++
++export int helper();
+'''
+
+[[answers.helper.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'helper' in math.cppm"
+compiles = true
+
+[answers.helper.code_actions.edits]
+"math.cppm" = '''
+ export import :foo;
+ export import :bar;
++
++export int helper();
+'''
+
+[[answers.helper.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'helper' in math_bar.cppm"
+compiles = true
+
+[answers.helper.code_actions.edits]
+"math_bar.cppm" = '''
+
+ export int bar();
++
++export int helper();
+'''
+
+[[answers.foo.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'foo' out of line"
+compiles = true
+
+[answers.foo.code_actions.edits]
+"math_foo.cppm" = '''
+
+ export int foo();
++
++int foo() {
++}
+'''
+
+[[answers.foo.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'foo' in math_foo.cpp"
+compiles = true
+
+[answers.foo.code_actions.edits]
+"math_foo.cpp" = '''
+     return 2;
+ }
++
++int foo() {
++}
+'''
+
+[[answers.foo.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'foo' in a.cpp"
+compiles = true
+
+[answers.foo.code_actions.edits]
+"a.cpp" = '''
+ module math;
++
++int foo() {
++}
+'''
+
+[[answers.foo.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'foo' in b.cpp"
+compiles = true
+
+[answers.foo.code_actions.edits]
+"b.cpp" = '''
+ module math;
++
++int foo() {
++}
+'''

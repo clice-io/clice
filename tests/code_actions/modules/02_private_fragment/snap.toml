@@ -1,0 +1,85 @@
+[[answers.into_block.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'into_block' out of line"
+compiles = true
+
+[answers.into_block.code_actions.edits]
+"framed.cppm" = '''
+ namespace framed {
+ export int into_block();
++
++int into_block() {
+ }
+
++}
++
+ module :private;
+'''
+
+[[answers.into_block.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'framed::into_block' in the private module fragment"
+compiles = true
+
+[answers.into_block.code_actions.edits]
+"framed.cppm" = '''
+     return 0;
+ }
++
++int into_block() {
+ }
++}
+'''
+
+[[answers.declared.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'declared' out of line"
+compiles = true
+
+[answers.declared.code_actions.edits]
+"solo.cppm" = '''
+ export int declared();
+
++int declared() {
++}
++
+ export int defined() {
+     return 1;
+'''
+
+[[answers.declared.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'solo::declared' in the private module fragment"
+compiles = true
+
+[answers.declared.code_actions.edits]
+"solo.cppm" = '''
+ }
+ }
++
++module :private;
++
++int solo::declared() {
++}
+'''
+
+[[answers.defined.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'solo::defined' to the private module fragment"
+compiles = true
+
+[answers.defined.code_actions.edits]
+"solo.cppm" = '''
+ export int declared();
+
+-export int defined() {
++export int defined();
++}
++
++module :private;
++
++int solo::defined() {
+     return 1;
+ }
+-}
+'''

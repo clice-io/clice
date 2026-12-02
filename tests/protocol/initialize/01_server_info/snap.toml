@@ -44,6 +44,7 @@ value = '''
             "refactor.rewrite.define.inline",
             "refactor.rewrite.define.outOfLine",
             "refactor.rewrite.define.missing",
+            "refactor.rewrite.declare",
             "refactor.rewrite.implementPureVirtuals",
             "refactor.rewrite.generateMemberwiseConstructor",
             "refactor.rewrite.declareSpecialMembers",

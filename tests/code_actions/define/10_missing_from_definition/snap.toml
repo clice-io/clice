@@ -1,4 +1,23 @@
 [[answers.parse.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'Parser::parse' to its declaration"
+compiles = true
+
+[answers.parse.code_actions.edits]
+"main.cpp" = '''
+ struct Parser {
+-    void parse();
++    void parse() {
++    }
+     void reset();
+     bool done() const;
+ };
+
+-void Parser::parse() {
+-}
+'''
+
+[[answers.parse.code_actions]]
 kind = "refactor.rewrite.define.missing"
 title = "Define missing members of 'Parser'"
 compiles = true

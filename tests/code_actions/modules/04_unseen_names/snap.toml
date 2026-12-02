@@ -1,0 +1,69 @@
+[[answers.uses_header.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'uses_header' to including.cpp"
+compiles = true
+
+[answers.uses_header.code_actions.edits]
+"foo.cppm" = '''
+ struct Local {};
+
+-export int uses_header(Util util) {
+-    return TWICE(util.value);
+-}
++export int uses_header(Util util);
+
+ export int uses_purview(Local) {
+'''
+"including.cpp" = '''
+ #include "util.h"
+ module foo;
++
++int uses_header(Util util) {
++    return TWICE(util.value);
++}
+'''
+
+[[answers.uses_purview.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'uses_purview' to including.cpp"
+compiles = true
+
+[answers.uses_purview.code_actions.edits]
+"foo.cppm" = '''
+ }
+
+-export int uses_purview(Local) {
+-    return 1;
+-}
++export int uses_purview(Local);
+'''
+"including.cpp" = '''
+ #include "util.h"
+ module foo;
++
++int uses_purview(Local) {
++    return 1;
++}
+'''
+
+[[answers.uses_purview.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'uses_purview' to plain.cpp"
+compiles = true
+
+[answers.uses_purview.code_actions.edits]
+"foo.cppm" = '''
+ }
+
+-export int uses_purview(Local) {
+-    return 1;
+-}
++export int uses_purview(Local);
+'''
+"plain.cpp" = '''
+ module foo;
++
++int uses_purview(Local) {
++    return 1;
++}
+'''

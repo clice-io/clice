@@ -1,4 +1,25 @@
 [[answers.done.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'Widget::done' to its declaration"
+compiles = true
+
+[answers.done.code_actions.edits]
+"main.cpp" = '''
+ #include "widget.h"
+
+-void Widget::done() {
+-}
+'''
+"widget.h" = '''
+     static const Tag& last();
+     virtual void draw(int scale = 1);
+-    void done();
++    void done() {
++    }
+ };
+'''
+
+[[answers.done.code_actions]]
 kind = "refactor.rewrite.define.missing"
 title = "Define missing members of 'Widget'"
 compiles = true

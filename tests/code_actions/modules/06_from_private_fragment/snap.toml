@@ -1,0 +1,41 @@
+[[answers.defined.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'declared' to its declaration"
+compiles = true
+
+[answers.defined.code_actions.edits]
+"foo.cppm" = '''
+ export module foo;
+
+-export int declared();
++export int declared() {
++    return 1;
++}
+
+ module :private;
+
+-int declared() {
+-    return 1;
+-}
+'''
+
+[[answers.defined.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'declared' to foo.cpp"
+compiles = true
+
+[answers.defined.code_actions.edits]
+"foo.cpp" = '''
+ module foo;
++
++int declared() {
++    return 1;
++}
+'''
+"foo.cppm" = '''
+ module :private;
+
+-int declared() {
+-    return 1;
+-}
+'''

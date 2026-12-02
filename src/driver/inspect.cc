@@ -552,34 +552,75 @@ std::optional<codec::raw_value> run_selection_range(const FeatureParams& params)
     return to_raw_json(feature::selection_ranges(params.unit, {params.range.begin}).front());
 }
 
+struct RawFileEdit {
+    protocol::Range range;
+    std::string text;
+};
+
+/// The edits of a file other than the focus file, at UTF-16 positions.
+struct RawFileChange {
+    std::string path;
+    std::vector<RawFileEdit> edits;
+};
+
 struct RawCodeAction {
     std::string title;
     std::string kind;
     std::vector<TextReplacement> edits;
-    /// The definitions a host-source request would place; the request
-    /// itself stays unresolved here, having no host and no index.
-    std::optional<std::vector<std::string>> host_definitions;
+    std::optional<std::vector<RawFileChange>> changes;
+    /// The texts a request for files of the project would place; the
+    /// request itself stays unresolved here, having no project and no
+    /// index.
+    std::optional<std::vector<std::string>> unplaced;
 };
 
 /// The actions resolved as an empty index would: definitions into the
-/// focus file are all kept, no header declares any name.
+/// focus file are all kept, no header declares any name, the other files
+/// read as the disk holds them.
 std::optional<codec::raw_value> run_code_action(const FeatureParams& params) {
     auto& unit = params.unit;
+    llvm::StringMap<std::unique_ptr<SourceText>> disk;
+    auto text = [&](llvm::StringRef path) -> SourceText* {
+        auto& read = disk[path];
+        if(!read) {
+            auto bytes = vfs::read_text(path);
+            if(!bytes) {
+                return nullptr;
+            }
+            read = std::make_unique<SourceText>(std::move(*bytes));
+            read->set_dialect(unit.lang_options());
+        }
+        return read.get();
+    };
     std::vector<RawCodeAction> out;
     auto actions = feature::resolve_actions(feature::code_actions(unit, params.range),
                                             {},
                                             {
                                                 .path = unit.file_path(unit.focus_file().file()),
                                                 .content = unit.focus_file().content(),
+                                                .text = text,
                                             });
     for(auto& action: actions) {
-        out.push_back({
+        auto& raw = out.emplace_back(RawCodeAction{
             .title = std::move(action.title),
             .kind = std::string(action.kind),
             .edits = std::move(action.edits),
         });
-        if(!action.host_definitions.empty()) {
-            out.back().host_definitions = std::move(action.host_definitions);
+        if(!action.changes.empty()) {
+            auto& changes = raw.changes.emplace();
+            for(auto& change: action.changes) {
+                auto& file = changes.emplace_back(RawFileChange{.path = std::move(change.path)});
+                for(auto& edit: change.edits) {
+                    file.edits.push_back({
+                        .range = {edit.begin.position(PositionEncoding::UTF16),
+                                  edit.end.position(PositionEncoding::UTF16)},
+                        .text = std::move(edit.text),
+                    });
+                }
+            }
+        }
+        if(!action.unplaced.empty()) {
+            raw.unplaced = std::move(action.unplaced);
         }
     }
     return to_raw_json(out);

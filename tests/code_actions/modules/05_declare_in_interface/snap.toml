@@ -1,0 +1,49 @@
+[[answers.fresh.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'foo::fresh' in foo.cppm"
+compiles = true
+
+[answers.fresh.code_actions.edits]
+"foo.cpp" = '''
+ }
+
+-auto fresh(int x = 42) {
++int fresh(int x) {
+     return x;
+ }
+'''
+"foo.cppm" = '''
+ export namespace foo {
+ int existing();
++
++int fresh(int x = 42);
+ }
+'''
+
+[[answers.global.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'global' in foo.cppm"
+compiles = true
+
+[answers.global.code_actions.edits]
+"foo.cppm" = '''
+ int existing();
+ }
++
++export int global();
+'''
+
+[answers.internal]
+code_actions = []
+
+[answers.uses_local]
+code_actions = []
+
+["declaration compiles".applied]
+diagnostics = []
+
+["declaration compiles"."foo.cppm"]
+errors = []
+
+["declaration compiles"."foo.cpp"]
+errors = []

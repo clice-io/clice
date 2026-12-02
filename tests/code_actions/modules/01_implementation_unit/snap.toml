@@ -1,0 +1,145 @@
+[[answers.declared.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'declared' out of line"
+compiles = true
+
+[answers.declared.code_actions.edits]
+"foo.cppm" = '''
+ int declared(int x = 42);
+
++int declared(int x) {
++}
++
+ int defined(int x = 1) {
+     return x + 1;
+'''
+
+[[answers.declared.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'foo::declared' in foo.cpp"
+compiles = true
+
+[answers.declared.code_actions.edits]
+"foo.cpp" = '''
+     return 0;
+ }
++
++int declared(int x) {
+ }
++}
+'''
+
+[[answers.defined.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'foo::defined' to foo.cpp"
+compiles = true
+
+[answers.defined.code_actions.edits]
+"foo.cpp" = '''
+     return 0;
+ }
++
++int defined(int x) {
++    return x + 1;
+ }
++}
+'''
+"foo.cppm" = '''
+ int declared(int x = 42);
+
+-int defined(int x = 1) {
+-    return x + 1;
+-}
++int defined(int x = 1);
+
+ auto deduced() {
+'''
+
+[[answers.deduced.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'foo::deduced' to foo.cpp"
+compiles = true
+
+[answers.deduced.code_actions.edits]
+"foo.cpp" = '''
+     return 0;
+ }
++
++int deduced() {
++    return 42;
+ }
++}
+'''
+"foo.cppm" = '''
+ }
+
+-auto deduced() {
+-    return 42;
+-}
++int deduced();
+
+ class Widget {
+'''
+
+[[answers.method.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'foo::Widget::method' to foo.cpp"
+compiles = true
+
+[answers.method.code_actions.edits]
+"foo.cpp" = '''
+     return 0;
+ }
++
++int Widget::method() const {
++    return 1;
+ }
++}
+'''
+"foo.cppm" = '''
+ class Widget {
+ public:
+-    int method() const {
+-        return 1;
+-    }
++    int method() const;
+
+ private:
+'''
+
+[[answers.impl.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'Widget::Impl' out of line"
+compiles = true
+
+[answers.impl.code_actions.edits]
+"foo.cppm" = '''
+     Impl* impl_ = nullptr;
+ };
++
++struct Widget::Impl {
++};
++
+ }
+'''
+
+[[answers.impl.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'foo::Widget::Impl' in foo.cpp"
+compiles = true
+
+[answers.impl.code_actions.edits]
+"foo.cpp" = '''
+     return 0;
+ }
++
++struct Widget::Impl {
++};
+ }
+'''
+
+["moved body compiles"."foo.cppm"]
+diagnostics = []
+
+["moved body compiles"."foo.cpp"]
+errors = []

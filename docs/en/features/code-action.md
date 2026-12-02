@@ -15,19 +15,20 @@ In VS Code, the actions at the cursor are behind the lightbulb and `Ctrl+.`, and
 
 Each refactoring has its own code action kind, so an editor can ask for one alone:
 
-| Action                                                | Kind                                             |
-| ----------------------------------------------------- | ------------------------------------------------ |
-| Define a method inline                                | `refactor.rewrite.define.inline`                 |
-| Define a function out of line, or in the host source  | `refactor.rewrite.define.outOfLine`              |
-| Define the missing members of a class                 | `refactor.rewrite.define.missing`                |
-| Implement pure virtual methods                        | `refactor.rewrite.implementPureVirtuals`         |
-| Generate a memberwise constructor                     | `refactor.rewrite.generateMemberwiseConstructor` |
-| Declare the implicit special members                  | `refactor.rewrite.declareSpecialMembers`         |
-| Add the missing enum cases to a switch                | `refactor.rewrite.populateSwitch`                |
-| Expand a deduced type                                 | `refactor.rewrite.expandDeducedType`             |
-| Reorder definitions by declaration order              | `refactor.rewrite.reorderDefinitions`            |
-| Expand a macro                                        | `refactor.inline.macro`                          |
-| Add an include or an import, apply a diagnostic's fix | `quickfix`                                       |
+| Action                                                 | Kind                                             |
+| ------------------------------------------------------ | ------------------------------------------------ |
+| Define a method inline, move a body to its declaration | `refactor.rewrite.define.inline`                 |
+| Define a function or move its body to another place    | `refactor.rewrite.define.outOfLine`              |
+| Define the missing members of a class                  | `refactor.rewrite.define.missing`                |
+| Declare a function in its module's interface           | `refactor.rewrite.declare`                       |
+| Implement pure virtual methods                         | `refactor.rewrite.implementPureVirtuals`         |
+| Generate a memberwise constructor                      | `refactor.rewrite.generateMemberwiseConstructor` |
+| Declare the implicit special members                   | `refactor.rewrite.declareSpecialMembers`         |
+| Add the missing enum cases to a switch                 | `refactor.rewrite.populateSwitch`                |
+| Expand a deduced type                                  | `refactor.rewrite.expandDeducedType`             |
+| Reorder definitions by declaration order               | `refactor.rewrite.reorderDefinitions`            |
+| Expand a macro                                         | `refactor.inline.macro`                          |
+| Add an include or an import, apply a diagnostic's fix  | `quickfix`                                       |
 
 The VS Code extension has a command for each refactoring, named `clice.` followed by its kind and titled after the action in the Command Palette ("clice: Add Missing Enum Cases to Switch"). It applies the action at once when it is the only one offered, and lets you pick otherwise. Bind a key to it in `keybindings.json`:
 
@@ -54,7 +55,7 @@ In Neovim, `:LspCliceRefactor {kind}` does the same.
 
 ## Defining Functions
 
-A declared function can be defined inline, after its class, or in the source file a header is compiled with. On a class name, every member still missing a definition is defined at once.
+A declared function can be defined inline, after its class, or in the source file a header is compiled with. A defined one can move its body between its declaration and that source file, the declaration staying. On a class name, every member still missing a definition is defined at once.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/define -->
 
@@ -170,6 +171,13 @@ tests/code_actions/define/11_host_source
 
 <!-- END CAPABILITY -->
 
+<!-- END GENERATED ITEMS -->
+
+## Module Units
+
+In a module, a function an interface declares can be defined, or have its body moved, in an implementation unit of the module, or in the interface's private module fragment; a function an implementation unit defines can be declared in an interface. Each implementation unit or interface is offered apart, those sharing the most with the file first, then one of the same name.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/modules -->
 <!-- END GENERATED ITEMS -->
 
 ## Implementing Interfaces
@@ -687,7 +695,7 @@ tests/code_actions/include/25_module_imports
 
 ## Diagnostic Fixes
 
-A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike. A fix that would edit inside a macro definition or another file is not offered.
+A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike. A fix of theirs that would edit inside a macro definition or another file is not offered. A member defined out of its class, which does not declare it, can be declared in the class.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/fix -->
 
@@ -761,3 +769,5 @@ tests/code_actions/formatting/01_project_style
 - Members already defined in another source file are left out of a "define missing members" action only when the project index knows that definition; while the index does not hold the file defining them, every undefined member is offered.
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
+- A body moves into another file only when what it names is seen there through the includes and imports the build knows; a using-directive or using-declaration of the source file keeps a body from moving into a header, whatever the body names.
+- A private module fragment is opened only in a primary module interface the build knows no other unit of, as the standard requires. In another file, a definition goes into a namespace block the file's text writes: a block a macro opens is not recognized.

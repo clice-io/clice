@@ -126,7 +126,9 @@ interface RawCodeAction {
     kind: string;
     /// Replacements of the requested file.
     edits: { range: RawRange; text: string }[];
-    host_definitions?: string[] | null;
+    /// Edits of other files, by absolute path.
+    changes?: { path: string; edits: { range: proto.Range; text: string }[] }[] | null;
+    unplaced?: string[] | null;
 }
 
 /// A semantic token, its kind and modifiers by the names the legend gives
@@ -418,16 +420,29 @@ export class Inspect extends Client {
                 only.length === 0 ||
                 only.some((kind) => raw.kind === kind || raw.kind.startsWith(`${kind}.`)),
         );
+        const context = this.context();
         return admitted.map((raw) => {
-            const edits = raw.edits.map((edit) => ({
-                range: this.range(source, edit.range),
-                newText: edit.text,
-            }));
+            const edits = new Map<string, TextEdit[]>();
+            if (raw.edits.length > 0) {
+                edits.set(
+                    file,
+                    raw.edits.map((edit) => ({
+                        range: this.range(source, edit.range),
+                        newText: edit.text,
+                    })),
+                );
+            }
+            for (const change of raw.changes ?? []) {
+                edits.set(
+                    context.pathOfFile(change.path),
+                    change.edits.map((edit) => ({ range: edit.range, newText: edit.text })),
+                );
+            }
             return {
                 kind: raw.kind,
                 title: raw.title,
-                edits: new Map(edits.length === 0 ? [] : [[file, edits]]),
-                host: raw.host_definitions ?? [],
+                edits,
+                host: raw.unplaced ?? [],
             };
         });
     }

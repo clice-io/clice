@@ -11,6 +11,7 @@ import :index.query.reach;
 import :semantic.selection;
 import :support.prelude;
 import :support.text;
+import :syntax.lexical_scan;
 
 namespace clice::feature::action {
 
@@ -18,6 +19,8 @@ struct Context {
     CompilationUnit& unit;
     /// The node the action anchored on.
     const SelectionTree::Node& node;
+    /// The innermost node the selection covers, `node` or one below it.
+    const SelectionTree::Node& innermost;
     /// Whether the focus file is a header: a definition then belongs in the
     /// host source (the DefineInHostRequest) as much as in the header.
     bool focus_is_header;
@@ -41,6 +44,7 @@ struct Spec {
 };
 
 void define(const Context& ctx, std::vector<CodeAction>& out);
+void declare(const Context& ctx, std::vector<CodeAction>& out);
 void define_missing(const Context& ctx, std::vector<CodeAction>& out);
 void implement_pure_virtuals(const Context& ctx, std::vector<CodeAction>& out);
 void memberwise_constructor(const Context& ctx, std::vector<CodeAction>& out);
@@ -146,11 +150,12 @@ struct Member {
 
 /// `members` appended to the class body in their order, on the body's own
 /// indentation, under an access label wherever the access changes from
-/// the one the body ends in; nullopt when the class head or brace is
-/// spelled by a macro.
-std::optional<TextReplacement> insert_members(CompilationUnit& unit,
-                                              const clang::CXXRecordDecl* record,
-                                              llvm::ArrayRef<Member> members);
+/// the one the body ends in, in the file the class is written in; nullopt
+/// when the class head or brace is spelled by a macro.
+std::optional<std::pair<clang::FileID, TextReplacement>>
+    insert_members(CompilationUnit& unit,
+                   const clang::CXXRecordDecl* record,
+                   llvm::ArrayRef<Member> members);
 
 /// Visit the focus file's declarations at file scope — the translation
 /// unit's and, descending, those of namespaces, linkage specifications and
@@ -166,5 +171,32 @@ std::vector<const clang::FunctionDecl*> out_of_line_definitions(CompilationUnit&
 /// The function's outermost written declaration: the function template
 /// when it is one.
 const clang::Decl* written_declaration(const clang::FunctionDecl* decl);
+
+/// A namespace's block written at file scope: `namespace a::b {`, or the
+/// innermost of nested blocks `namespace a { namespace b {`.
+struct NamespaceBlock {
+    /// The names of the namespaces it is in from file scope, its own last.
+    llvm::SmallVector<llvm::StringRef, 2> names;
+
+    /// The offsets of its `namespace` keyword and of its closing brace.
+    std::uint32_t begin = 0;
+    std::uint32_t close = 0;
+
+    /// What it declares is exported: written `export namespace`, or in an
+    /// `export` block or an exported namespace.
+    bool exported = false;
+};
+
+/// The namespace blocks a file's text writes at file scope, in the order
+/// they close; an inline or unnamed one and those inside it left out. The
+/// text alone decides: none when its braces do not balance outside its
+/// conditionals, an include guard's aside — one a conditional or a macro
+/// writes may have opened elsewhere.
+std::vector<NamespaceBlock> namespace_blocks(llvm::StringRef content, const LexicalInfo& lexical);
+
+/// Where text inserted at the end of a block whose closing brace is at
+/// `close` goes: at the start of the brace's line when nothing else is
+/// on it before the brace, else at the brace on a line of its own.
+TextReplacement before_brace(llvm::StringRef content, std::uint32_t close, llvm::StringRef text);
 
 }  // namespace clice::feature::action

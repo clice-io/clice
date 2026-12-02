@@ -52,27 +52,29 @@ struct Shape {
     auto path = unit->file_path(unit->focus_file().file());
     auto host_path = file("host.cpp");
     bool read = false;
-    auto actions =
-        feature::resolve_actions(feature::code_actions(*unit, {offset, offset}),
-                                 {},
-                                 {
-                                     .query = &opened,
-                                     .file = project.file_table.intern(Spelling::absolute(path)),
-                                     .path = path,
-                                     .content = unit->focus_file().content(),
-                                     .host = host_id,
-                                     .host_path = host_path,
-                                     .host_style_path = host_path,
-                                     .host_text = [&]() -> SourceText* {
-                                         read = true;
-                                         return nullptr;
-                                     },
-                                 });
+    auto actions = feature::resolve_actions(
+        feature::code_actions(*unit, {offset, offset}),
+        {},
+        {
+            .query = &opened,
+            .file = project.file_table.intern(Spelling::absolute(path)),
+            .path = path,
+            .content = unit->focus_file().content(),
+            .host = host_id,
+            .other =
+                [&](llvm::StringRef) {
+                    return feature::OtherFile{.shown = host_path, .style_path = host_path};
+                },
+            .text = [&](llvm::StringRef) -> SourceText* {
+                read = true;
+                return nullptr;
+            },
+        });
     auto action = ranges::find_if(actions, [](const feature::ResolvedAction& action) {
         return action.title == "Define 'Shape::draw' in host.cpp";
     });
     ZASSERT(action != actions.end());
-    ZASSERT(action->host.has_value());
+    ZASSERT(action->changes.size() == 1u);
     ZEXPECT(!read);
 }
 

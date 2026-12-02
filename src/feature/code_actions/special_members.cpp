@@ -106,7 +106,7 @@ void special_members(const Context& ctx, std::vector<CodeAction>& out) {
     out.push_back(CodeAction{
         .title = std::format("Declare the implicit special members of '{}'", name),
         .kind = action_kind::declare_special_members,
-        .edits = {std::move(*insertion)},
+        .edits = {std::move(insertion->second)},
     });
 }
 

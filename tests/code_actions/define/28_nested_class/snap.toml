@@ -1,0 +1,56 @@
+[[answers.inspect.impl.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'Widget::Impl' out of line"
+compiles = true
+
+[answers.inspect.impl.code_actions.edits]
+"widget.h" = '''
+     Impl* impl_;
+ };
++
++struct Widget::Impl {
++};
++
+ }
+'''
+
+[[answers.inspect.impl.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'ns::Widget::Impl'"
+host = [
+    '''
+struct ns::Widget::Impl {
+};
+''',
+]
+
+[[answers.server.impl.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'Widget::Impl' out of line"
+compiles = true
+
+[answers.server.impl.code_actions.edits]
+"widget.h" = '''
+     Impl* impl_;
+ };
++
++struct Widget::Impl {
++};
++
+ }
+'''
+
+[[answers.server.impl.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'ns::Widget::Impl' in main.cpp"
+compiles = true
+
+[answers.server.impl.code_actions.edits]
+"main.cpp" = '''
+ namespace ns {
+ Widget::Widget() : impl_(nullptr) {}
++
++struct ns::Widget::Impl {
++};
+ }
+'''
