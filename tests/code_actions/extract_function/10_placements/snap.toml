@@ -170,3 +170,24 @@ compiles = true
 +    return keep(extracted(a, b));
  }
 '''
+
+[[answers.declared_type.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.declared_type.code_actions.edits]
+"main.cpp" = '''
+ int g(int value);
+
+-void declared_type(int x) {
++static void extracted(int x) {
+     using T = decltype(x);
+     T y = 1;
+     g(y);
+ }
++
++void declared_type(int x) {
++    extracted(x);
++}
+'''

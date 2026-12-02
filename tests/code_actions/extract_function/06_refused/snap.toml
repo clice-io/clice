@@ -63,3 +63,6 @@ code_actions = []
 
 [answers.declared_after_class]
 code_actions = []
+
+[answers.local_macro]
+code_actions = []

@@ -166,6 +166,10 @@ std::string fresh_name(CompilationUnit& unit,
                        LocalSourceRange within,
                        llvm::function_ref<bool(llvm::StringRef)> taken = nullptr);
 
+/// Whether the macros the focus-file text `moved` invokes mean the same
+/// at offset `to`: no `#define` or `#undef` of one lies between.
+bool same_macros(CompilationUnit& unit, LocalSourceRange moved, std::uint32_t to);
+
 /// `text` to replace `range` of `content`, a space added on a side where
 /// it would otherwise run into an identifier written flush against the
 /// range.

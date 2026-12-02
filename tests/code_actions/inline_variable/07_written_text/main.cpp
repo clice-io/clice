@@ -29,3 +29,12 @@ int macro_shadowed(int a) {
         return next + a;
     }
 }
+
+#define LIMIT 1
+
+int redefined() {
+    int §(redefined)limit = LIMIT;
+#undef LIMIT
+#define LIMIT 2
+    return limit;
+}

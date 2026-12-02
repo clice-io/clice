@@ -3,7 +3,8 @@
 // string moves with its lines as written. The function goes before the
 // `extern "C"` beginning the definition, and into the namespace a
 // qualified definition names; a reference it returns designates the
-// caller's variables, passed by reference.
+// caller's variables, passed by reference, and a variable a `decltype`
+// names is passed as declared.
 
 void report(int value);
 
@@ -62,4 +63,12 @@ int keep(const int& value);
 
 int bigger(int a, int b) {
     return keep(§(reference_result)⟦larger(a, b)⟧);
+}
+
+int g(int value);
+
+void declared_type(int x) {
+    §(declared_type)⟦using T = decltype(x);
+    T y = 1;
+    g(y);⟧
 }

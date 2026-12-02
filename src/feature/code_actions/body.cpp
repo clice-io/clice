@@ -1,6 +1,7 @@
 module clice;
 
 import :compile.compilation;
+import :compile.directive;
 import :feature.code_actions.body;
 
 namespace clice::feature::action {
@@ -809,6 +810,26 @@ std::string fresh_name(CompilationUnit& unit,
         name = std::format("{}{}", base, suffix);
     }
     return name;
+}
+
+bool same_macros(CompilationUnit& unit, LocalSourceRange moved, std::uint32_t to) {
+    auto focus = unit.focus_file();
+    LocalSourceRange between =
+        to < moved.begin ? LocalSourceRange{to, moved.begin} : LocalSourceRange{moved.end, to};
+    const auto& macros = unit.directives()[focus.file()].macros;
+    llvm::StringSet<> invoked;
+    for(const auto& reference: macros) {
+        auto at = unit.produced_at(reference.loc);
+        if(reference.kind == MacroRef::Ref && at.file == focus.file() &&
+           moved.contains(at.offset)) {
+            invoked.insert(unit.token_spelling(reference.loc));
+        }
+    }
+    return ranges::none_of(macros, [&](const MacroRef& reference) {
+        auto at = unit.produced_at(reference.loc);
+        return reference.kind != MacroRef::Ref && at.file == focus.file() &&
+               between.contains(at.offset) && invoked.contains(unit.token_spelling(reference.loc));
+    });
 }
 
 std::string separated(llvm::StringRef content, LocalSourceRange range, std::string text) {

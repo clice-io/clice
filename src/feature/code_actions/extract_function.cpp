@@ -262,6 +262,15 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
         return in_loop([&] { return Base::TraverseCXXForRangeStmt(loop); });
     }
 
+    /// `decltype(x)` is the type `x` is declared with: so must its
+    /// parameter be.
+    bool TraverseDecltypeTypeLoc(clang::DecltypeTypeLoc loc, bool traverse_qualifier = true) {
+        typed += 1;
+        auto result = Base::TraverseDecltypeTypeLoc(loc, traverse_qualifier);
+        typed -= 1;
+        return result;
+    }
+
     bool TraverseSwitchStmt(clang::SwitchStmt* selection) {
         switches += 1;
         auto result = Base::TraverseSwitchStmt(selection);
@@ -458,7 +467,10 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
                 return;
             }
             bool variable = llvm::isa<clang::VarDecl, clang::BindingDecl>(decl);
-            if(variable && name) {
+            if(variable && name && typed > 0) {
+                capture_variable(llvm::cast<clang::ValueDecl>(decl), Use::Read);
+                declared_type.push_back(llvm::cast<clang::ValueDecl>(decl));
+            } else if(variable && name) {
                 capture_variable(llvm::cast<clang::ValueDecl>(decl), body.use(name));
             } else if(!variable) {
                 foreign = true;
@@ -497,6 +509,9 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
 
     std::vector<Captured> captured;
 
+    /// The captured variables a `decltype` names.
+    std::vector<const clang::ValueDecl*> declared_type;
+
     /// The declarations at file scope it names, which must be declared
     /// where the new function goes.
     std::vector<const clang::NamedDecl*> file_scope;
@@ -505,6 +520,7 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
     std::uint32_t nested = 0;
     std::uint32_t loops = 0;
     std::uint32_t switches = 0;
+    std::uint32_t typed = 0;
 
     bool uses_this = false;
     bool needs_class = false;
@@ -1029,8 +1045,12 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         if(type->isVoidType()) {
             returned = type;
         } else if(expr->isLValue()) {
+            // A bit-field's value is promoted where it is read.
+            auto promoted = expr->refersToBitField()
+                                ? context.isPromotableBitField(const_cast<clang::Expr*>(expr))
+                                : clang::QualType();
             if(read) {
-                returned = type.getUnqualifiedType();
+                returned = promoted.isNull() ? type.getUnqualifiedType() : promoted;
             } else if(expr->refersToBitField() || !options.CPlusPlus) {
                 return;
             } else {
@@ -1102,7 +1122,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         bool shared = aliased.contains(local.decl) || (var && var->isStaticLocal()) ||
                       type.isVolatileQualified();
         if(!options.CPlusPlus) {
-            if(changed || type->isArrayType()) {
+            if(changed || shared || type->isArrayType()) {
                 return;
             }
         } else if(auto* reference = type->getAs<clang::ReferenceType>()) {
@@ -1112,7 +1132,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         } else if(shared || !type->isScalarType()) {
             type = context.getLValueReferenceType(type.withConst());
         }
-        if(local.decl->getName().empty()) {
+        if(local.decl->getName().empty() || (ranges::contains(survey.declared_type, local.decl) &&
+                                             !context.hasSameType(type, local.decl->getType()))) {
             return;
         }
         types.push_back(type);
@@ -1205,11 +1226,14 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         }
         auto member =
             insert_members(unit, record, Member{clang::AS_private, define(specifiers + *head, "")});
-        if(!member) {
+        if(!member || !same_macros(unit, selected->range, member->range.begin)) {
             return;
         }
         edits.push_back(std::move(*member));
     } else {
+        if(!same_macros(unit, selected->range, *insertion)) {
+            return;
+        }
         std::string prefix;
         if(placement == Placement::Free) {
             prefix = !options.CPlusPlus ? (ctx.focus_is_header ? "static inline " : "static ")

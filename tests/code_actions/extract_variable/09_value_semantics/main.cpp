@@ -154,3 +154,11 @@ struct Stepper {
 int bound_member(Stepper& stepper) {
     return §(bound_member)⟦stepper.step⟧(1);
 }
+
+struct Bit {
+    unsigned on : 1;
+};
+
+bool promoted(Bit bit) {
+    return §(promoted)⟦bit.on⟧ < -1;
+}

@@ -1,6 +1,7 @@
 module clice;
 
 import :compile.compilation;
+import :compile.directive;
 import :feature.code_actions.action;
 import :feature.formatting;
 import :syntax.lexer;
@@ -357,8 +358,8 @@ private:
     /// macro-expanded, within the parentheses of a nested invocation,
     /// would reach that invocation as written, its commas and a `#` of it
     /// seeing other tokens; put in twice, it would be expanded twice, and
-    /// a `__COUNTER__` in it advance twice. `__LINE__` is the line of the
-    /// invocation's end, here its start.
+    /// a `__COUNTER__` in it advance twice, or after the body's.
+    /// `__LINE__` is the line of the invocation's end, here its start.
     bool stable() {
         auto name = spelling(invocation.front());
         if(ranges::contains(words, name, &Word::text)) {
@@ -367,13 +368,24 @@ private:
         auto counter = [](llvm::StringRef name, const clang::MacroInfo*) {
             return name == "__COUNTER__";
         };
+        bool argument_counts = false;
         for(auto [argument, count]: views::zip(arguments, uses)) {
             llvm::StringSet<> seen;
-            if(count > 1 && ranges::any_of(argument, [&](const Token& token) {
+            if(count > 0 && ranges::any_of(argument, [&](const Token& token) {
                    return token.is_identifier() && reaches(spelling(token), counter, seen);
                })) {
-                return false;
+                if(count > 1) {
+                    return false;
+                }
+                argument_counts = true;
             }
+        }
+        llvm::StringSet<> seen_counter;
+        if(argument_counts && ranges::any_of(words, [&](const Word& word) {
+               return !word.argument && clang::isAsciiIdentifierStart(word.text.front()) &&
+                      reaches(word.text, counter, seen_counter);
+           })) {
+            return false;
         }
         auto line = [](llvm::StringRef name, const clang::MacroInfo*) {
             return name == "__LINE__";

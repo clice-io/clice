@@ -83,7 +83,7 @@ compiles = true
 
  int bits(Flags& flags) {
 -    int total = flags.count + 1;
-+    auto extracted = flags.count;
++    int extracted = flags.count;
 +    int total = extracted + 1;
      flags.ready = 1;
      return total;
@@ -148,3 +148,18 @@ compiles = true
 
 [answers.bound_member]
 code_actions = []
+
+[[answers.promoted.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.promoted.code_actions.edits]
+"main.cpp" = '''
+
+ bool promoted(Bit bit) {
+-    return bit.on < -1;
++    int extracted = bit.on;
++    return extracted < -1;
+ }
+'''

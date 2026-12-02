@@ -30,3 +30,6 @@ compiles = true
 
 [answers.macro_shadowed]
 code_actions = []
+
+[answers.redefined]
+code_actions = []

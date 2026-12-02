@@ -1,5 +1,6 @@
-// C has no references: code writing a variable of the enclosing function
-// stays, and the rest takes its variables by value.
+// C has no references: code writing a variable of the enclosing function,
+// or reading one a pointer may change, stays; the rest takes its variables
+// by value.
 
 int score(int value);
 
@@ -9,4 +10,17 @@ int total(const int* values, int count) {
         §(written)⟦sum += score(values[i]);⟧
     }
     return sum + §(expression)⟦score(count) * 2⟧;
+}
+
+int* watched;
+
+void reset(void) {
+    *watched = 2;
+}
+
+int aliased(void) {
+    int x = 1;
+    watched = &x;
+    §(aliased)⟦reset();
+    return x;⟧
 }

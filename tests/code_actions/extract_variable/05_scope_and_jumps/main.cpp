@@ -66,3 +66,10 @@ int first_occurrence(int x) {
     int w = (§(first_occurrence)⟦x + y⟧) * 3;
     return z + w;
 }
+
+int local_type() {
+    if(struct Local { int x; } local{}; §(local_type)⟦sizeof(Local)⟧ > 0) {
+        return local.x;
+    }
+    return 0;
+}

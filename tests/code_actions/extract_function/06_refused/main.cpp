@@ -188,3 +188,10 @@ void Widget::run() {
     Config config{3};
     §(declared_after_class)⟦total += config.depth;⟧
 }
+
+int local_macro(int x) {
+#define TWICE(v) ((v) * 2)
+    §(local_macro)⟦int doubled = g(TWICE(x));⟧
+#undef TWICE
+    return doubled;
+}

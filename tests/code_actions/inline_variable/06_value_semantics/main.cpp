@@ -80,3 +80,16 @@ int destroyed() {
     int b = logger.level();
     return a + b;
 }
+
+struct Pair {
+    int first;
+};
+
+Pair make_pair();
+int choose(const int& value);
+int choose(int&& value);
+
+int field_overload() {
+    Pair §(field_overload)pair = make_pair();
+    return choose(pair.first);
+}

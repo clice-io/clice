@@ -92,11 +92,17 @@ std::optional<Declaration> declaration(CompilationUnit& unit,
     bool read = cast && (cast->getCastKind() == clang::CK_LValueToRValue ||
                          cast->getCastKind() == clang::CK_ArrayToPointerDecay ||
                          cast->getCastKind() == clang::CK_FunctionToPointerDecay);
+    // A bit-field's value is promoted where it is read: so is the copy.
+    auto promoted = expr->refersToBitField()
+                        ? context.isPromotableBitField(const_cast<clang::Expr*>(expr))
+                        : clang::QualType();
     if(!options.CPlusPlus) {
         if(expr->isGLValue() && !read) {
             return std::nullopt;
         }
-        auto type = expr->isGLValue() ? cast->getType() : expr->getType();
+        auto type = !promoted.isNull()  ? promoted
+                    : expr->isGLValue() ? cast->getType()
+                                        : expr->getType();
         auto head = type_name(context, type.getUnqualifiedType(), from, at, name);
         if(!head) {
             return std::nullopt;
@@ -109,7 +115,14 @@ std::optional<Declaration> declaration(CompilationUnit& unit,
             if(!read) {
                 return std::nullopt;
             }
-            return Declaration{.head = std::format("auto {}", name)};
+            if(promoted.isNull()) {
+                return Declaration{.head = std::format("auto {}", name)};
+            }
+            auto head = type_name(context, promoted, from, at, name);
+            if(!head) {
+                return std::nullopt;
+            }
+            return Declaration{.head = std::move(*head)};
         }
         if(body.dangles(expr, context.getLValueReferenceType(expr->getType()))) {
             return std::nullopt;
@@ -147,22 +160,40 @@ bool reached(const clang::CompoundStmt* block, const clang::Stmt* statement) {
     return !entered_by_jump(after);
 }
 
+/// The declarations an expression names: its variables and functions,
+/// and the types it spells.
+struct NamedDecls : clang::RecursiveASTVisitor<NamedDecls> {
+    bool VisitDeclRefExpr(clang::DeclRefExpr* name) {
+        found.push_back(name->getDecl());
+        return true;
+    }
+
+    bool VisitTagTypeLoc(clang::TagTypeLoc loc) {
+        found.push_back(loc.getDecl());
+        return true;
+    }
+
+    bool VisitTypedefTypeLoc(clang::TypedefTypeLoc loc) {
+        found.push_back(loc.getDecl());
+        return true;
+    }
+
+    std::vector<const clang::NamedDecl*> found;
+};
+
 /// Whether what `expr` names is declared before `statement`, or within
 /// `expr` itself.
 bool declared_before(CompilationUnit& unit, const clang::Expr* expr, const clang::Stmt* statement) {
     auto inside = [&](clang::SourceLocation location, clang::SourceRange outer) {
         return !unit.before(location, outer.getBegin()) && !unit.before(outer.getEnd(), location);
     };
-    bool found = true;
-    Body::for_each_expr(expr, [&](const clang::Expr* node) {
-        auto* name = llvm::dyn_cast<clang::DeclRefExpr>(node);
-        if(name) {
-            auto location = name->getDecl()->getLocation();
-            found &= !inside(location, statement->getSourceRange()) ||
-                     inside(location, expr->getSourceRange());
-        }
+    NamedDecls named;
+    named.TraverseStmt(const_cast<clang::Expr*>(expr));
+    return ranges::all_of(named.found, [&](const clang::NamedDecl* decl) {
+        auto location = decl->getLocation();
+        return !inside(location, statement->getSourceRange()) ||
+               inside(location, expr->getSourceRange());
     });
-    return found;
 }
 
 /// Where the declaration goes: right before the statement, on its own

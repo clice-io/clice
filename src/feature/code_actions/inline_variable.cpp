@@ -114,17 +114,32 @@ bool takes_whole(const Body& body, const clang::Expr* use) {
 }
 
 /// Whether a prvalue of class type, in place of the lvalue `use`, reaches
-/// what the lvalue does: the object of a field's access or of a member
-/// function called alike on both, a copy the prvalue makes elided, or the
-/// argument of a function with no overload an rvalue could choose.
+/// what the lvalue does: the object of a member function called alike on
+/// both, of a field whose value is read or used alike in turn, a copy the
+/// prvalue makes elided, or the argument of a function with no overload
+/// an rvalue could choose. A field of the prvalue is an xvalue, which a
+/// constructor moves from.
 bool same_function(const Body& body, const clang::DeclRefExpr* use) {
     const clang::Stmt* node = use;
     auto* parent = body.parent(node);
-    while(auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(parent)) {
-        if(cast->getCastKind() != clang::CK_NoOp) {
-            return false;
+    bool field = false;
+    while(true) {
+        while(auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(parent)) {
+            if(field && cast->getCastKind() == clang::CK_LValueToRValue) {
+                return true;
+            }
+            if(cast->getCastKind() != clang::CK_NoOp) {
+                return false;
+            }
+            node = cast;
+            parent = body.parent(node);
         }
-        node = cast;
+        auto* member = llvm::dyn_cast_or_null<clang::MemberExpr>(parent);
+        if(!member || !llvm::isa<clang::FieldDecl>(member->getMemberDecl())) {
+            break;
+        }
+        field = true;
+        node = member;
         parent = body.parent(node);
     }
     if(auto* member = llvm::dyn_cast_or_null<clang::MemberExpr>(parent)) {
@@ -132,7 +147,7 @@ bool same_function(const Body& body, const clang::DeclRefExpr* use) {
         return !method || method->getRefQualifier() == clang::RQ_None;
     }
     if(llvm::isa_and_present<clang::CXXConstructExpr>(parent)) {
-        return true;
+        return !field;
     }
     auto* call = llvm::dyn_cast_or_null<clang::CallExpr>(parent);
     auto* callee = call ? call->getDirectCallee() : nullptr;
@@ -302,7 +317,8 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         }
         hidden |= token.is_identifier() && declared.names.contains(token.text(content));
     }
-    if(hidden) {
+    auto furthest = replaceable_range(unit, body, names.found.back());
+    if(hidden || !same_macros(unit, *written, furthest->begin)) {
         return;
     }
 
