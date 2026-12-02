@@ -974,9 +974,6 @@ void ServedProject::CompileAttempt::assemble(std::vector<feature::FileDiagnostic
     for(auto& choice: module_choices(imports.imports, project)) {
         diagnostics.push_back(feature::ambiguous_module(choice, session->text()));
     }
-    if(tidy_config && !tidy_config->error.empty()) {
-        diagnostics.insert(diagnostics.begin(), feature::invalid_tidy_config(*tidy_config));
-    }
 }
 
 Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
@@ -1049,6 +1046,7 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
                     about_configuration);
     std::erase_if(diagnostics, about_configuration);
     if(tidy_config) {
+        next->output->tidy_errors = tidy_config->errors;
         auto& files = tidy_config->files;
         if(auto read =
                ranges::find_if(files, [](const ReportedInput& file) { return !file.absent; });

@@ -287,8 +287,8 @@ struct ConfigFiles : clang::tidy::FileOptionsProvider {
     /// Each configuration file that did not parse, as the parser reports it.
     std::string error;
 
-    /// The places in them the parser's messages point at.
-    std::vector<ErrorLocation> locations;
+    /// The parser's messages, where each points.
+    std::vector<ConfigError> errors;
 
     llvm::ErrorOr<clang::tidy::ClangTidyOptions> parse(llvm::MemoryBufferRef bytes) {
         // Parsed as its text, so the parser's lines, columns and places are
@@ -301,14 +301,12 @@ struct ConfigFiles : clang::tidy::FileOptionsProvider {
             config,
             [&](const llvm::SMDiagnostic& diagnostic) {
                 diagnostic.print(nullptr, os, /*ShowColors=*/false);
-                if(auto at = diagnostic.getLoc(); at.isValid()) {
-                    locations.push_back({
-                        .path = config.getBufferIdentifier().str(),
-                        .offset =
-                            static_cast<std::uint32_t>(at.getPointer() - config.getBufferStart()),
-                        .message = diagnostic.getMessage().str(),
-                    });
-                }
+                errors.push_back({
+                    .path = config.getBufferIdentifier().str(),
+                    .line = static_cast<std::uint32_t>(diagnostic.getLineNo()),
+                    .column = static_cast<std::uint32_t>(std::max(diagnostic.getColumnNo(), 0)),
+                    .message = diagnostic.getMessage().str(),
+                });
             });
         if(parsed) {
             return parsed;
@@ -800,7 +798,14 @@ TidyResolution resolve_tidy_params(llvm::StringRef file) {
 
     TidyResolution resolution;
     resolution.error = llvm::StringRef(provider.error).rtrim().str();
-    resolution.locations = std::move(provider.locations);
+    resolution.errors = std::move(provider.errors);
+    // What the options merged from the files says is wrong shows at the top
+    // of the nearest.
+    auto in_nearest = [&](std::string message) {
+        auto nearest =
+            ranges::find_if(reads->files, [](const ReportedInput& read) { return !read.absent; });
+        resolution.errors.push_back({.path = nearest->path, .message = std::move(message)});
+    };
     // clang-tidy reads an extension without its dot, in letters and digits;
     // the context a run builds reports any other through a diagnostics
     // engine it cannot have yet, and crashes.
@@ -815,14 +820,16 @@ TidyResolution resolve_tidy_params(llvm::StringRef file) {
             return !ranges::all_of(extension.trim(), clang::isAlphanumeric);
         });
         if(invalid != (*extensions)->end()) {
-            if(!resolution.error.empty()) {
-                resolution.error += '\n';
-            }
-            resolution.error += std::format(
+            auto message = std::format(
                 "{} lists `{}`, but clang-tidy takes an extension without its dot, in letters "
                 "and digits (`h`, not `.h`)",
                 option,
                 *invalid);
+            if(!resolution.error.empty()) {
+                resolution.error += '\n';
+            }
+            resolution.error += message;
+            in_nearest(std::move(message));
             extensions->reset();
         }
     }
@@ -848,6 +855,7 @@ TidyResolution resolve_tidy_params(llvm::StringRef file) {
         resolution.error =
             "CustomChecks are not supported: clice's clang-tidy is built without "
             "query-based checks";
+        in_nearest(resolution.error);
     }
     resolution.files = std::move(reads->files);
     return resolution;

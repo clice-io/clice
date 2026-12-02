@@ -264,9 +264,9 @@ struct ModuleChoice {
 /// module it took; on the file's top for an import it does not write.
 FileDiagnostic ambiguous_module(const ModuleChoice& choice, llvm::StringRef text);
 
-/// The warning at a file's top that clang-tidy does not run on it while
-/// its configuration fails to parse, each place the error names a note.
-FileDiagnostic invalid_tidy_config(const tidy::TidyResolution& resolution);
+/// The error, at `offset` of a .clang-tidy, that clang-tidy does not run
+/// under the configuration for `reason` (tidy::TidyResolution::errors).
+FileDiagnostic invalid_tidy_config(std::uint32_t offset, llvm::StringRef reason);
 
 /// What a compile reports in place of an index that could not be handed
 /// over.

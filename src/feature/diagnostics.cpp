@@ -634,19 +634,13 @@ FileDiagnostic ambiguous_module(const ModuleChoice& choice, llvm::StringRef text
     return warning;
 }
 
-FileDiagnostic invalid_tidy_config(const tidy::TidyResolution& resolution) {
-    auto warning = file_warning(
-        std::format("clang-tidy does not run on this file until its configuration parses. {}",
-                    resolution.error));
-    warning.code = "invalid-clang-tidy-config";
-    for(const auto& location: resolution.locations) {
-        warning.notes.push_back({
-            .path = location.path,
-            .range = {location.offset, location.offset},
-            .message = location.message,
-        });
-    }
-    return warning;
+FileDiagnostic invalid_tidy_config(std::uint32_t offset, llvm::StringRef reason) {
+    return {
+        .range = {offset, offset},
+        .level = DiagnosticLevel::Error,
+        .code = "invalid-clang-tidy-config",
+        .message = std::format("clang-tidy does not run under this configuration: {}", reason),
+    };
 }
 
 FileDiagnostic index_unavailable(llvm::StringRef cause) {
