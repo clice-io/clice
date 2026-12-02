@@ -300,7 +300,7 @@ A constructor's parameter becomes a member of the class, initialized from it.
 
 A constructor's parameter becomes a member of the class, initialized from it in the member initializer list
 
-A parameter taken by value or by rvalue reference is moved into the member when nothing else reads it; one taken by reference to `const` is copied, and a scalar too. The member goes at the end of the class, under `private:` in a `class`, and follows the class's naming convention for its fields: a trailing `_` or a leading `m_`.
+A parameter taken by value or by rvalue reference is moved into the member when nothing else reads it; one taken by reference to `const` is copied, and a scalar too. The member goes at the end of the class, under `private:` in a `class`, and follows the class's naming convention for its fields: a trailing `_` or a leading `m_`. The action is left out where the member would break what the class does now: construction from the parameter, its other constructors, its copies and assignments.
 
 ```case
 tests/code_actions/member/01_parameter_to_member
@@ -646,7 +646,7 @@ tests/code_actions/arguments/01_argument_comments
 
 A `/*name=*/` comment naming another parameter than the one its argument passes offers a fix renaming it
 
-The names compare as clang-tidy's `bugprone-argument-comment` compares them: in any case and around underscores.
+The names compare as clang-tidy's `bugprone-argument-comment` compares them: ignoring case, and underscores at either end.
 
 ```case
 tests/code_actions/arguments/02_wrong_comment
@@ -682,7 +682,7 @@ The operands of a binary operator trade places where the swap keeps the meaning.
 
 A binary operator's operands trade places, a relation turning into its mirror: `a < b` becomes `b > a`
 
-Offered only where the swap keeps the meaning: for an operator whose operands commute or mirror, never `-`, `/`, `<=>` or `,`; where at most one operand changes anything the other could read; for `&&` and `||`, only between plain reads that cannot fail, as their right operand runs only as the left one lets it. An operator a class overloads is left alone: nothing tells whether it is symmetric. Parentheses keep the grouping where the moved operand would group the other way.
+Offered only where the swap keeps the meaning: for an operator whose operands commute or mirror, never `-`, `/`, `<=>` or `,`; where at most one operand changes anything the other could read; for `&&` and `||`, only between plain reads that cannot fail, as their right operand runs only as the left one lets it. An operand of a class or enumeration type keeps its place, as an operator a class overloads may not be symmetric, and the swapped one may find another overload. Parentheses keep the grouping where the moved operand would group the other way.
 
 ```case
 tests/code_actions/swap/01_swap_operands
@@ -1025,7 +1025,7 @@ A function defined inside another function's body moves out of it, or becomes a 
 
 A function definition written in another function's body, which the language rejects, can move out before that function or become a lambda
 
-Moving it out is offered while its text names nothing of the function around it, and its name is free there. The lambda captures by reference what it names of the scope it stands in, and is offered unless the function calls itself, which a lambda cannot do by its name.
+Moving it out is offered while its text names nothing of the function around it, and its name is free there. The lambda captures by reference when it names anything of the scope it stands in, and nothing otherwise, so that it still converts to a function pointer; it is offered unless the function calls itself, which a lambda cannot do by its name.
 
 ```case
 tests/code_actions/nested/01_nested_definition
