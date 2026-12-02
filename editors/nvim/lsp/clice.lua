@@ -11,7 +11,8 @@
 --- - `:LspCliceSwitchConfiguration`: select the build configuration (the `configuration` tags of
 ---   the `clice.toml` rules) and restart clice under it; before Neovim 0.12, from its next start.
 --- - `:LspCliceRefactor {kind}`: apply the refactoring of a code action kind at the cursor, such as
----   `refactor.rewrite.populateSwitch`, offering a choice when several apply.
+---   `refactor.rewrite.populateSwitch`, offering a choice when several apply; `source.fixAll`
+---   applies every fix the buffer's diagnostics carry.
 --- - `:LspCliceSwitchSourceHeader`: open the file the buffer pairs with — a header's source, a
 ---   source's header, a module's interface or implementation — or pick one when several qualify.
 
@@ -267,7 +268,8 @@ return {
       nargs = 1,
       complete = function(lead)
         return vim.tbl_filter(function(kind)
-          return vim.startswith(kind, 'refactor.') and vim.startswith(kind, lead)
+          return (vim.startswith(kind, 'refactor.') or kind == 'source.fixAll')
+            and vim.startswith(kind, lead)
         end, client.server_capabilities.codeActionProvider.codeActionKinds)
       end,
       desc = 'Apply the refactoring of a code action kind',

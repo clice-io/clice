@@ -566,7 +566,7 @@ struct RawCodeAction {
 std::optional<codec::raw_value> run_code_action(const FeatureParams& params) {
     auto& unit = params.unit;
     std::vector<RawCodeAction> out;
-    auto actions = feature::resolve_actions(feature::code_actions(unit, params.range),
+    auto actions = feature::resolve_actions(feature::code_actions(unit, params.range, {}),
                                             {},
                                             {
                                                 .path = unit.file_path(unit.focus_file().file()),

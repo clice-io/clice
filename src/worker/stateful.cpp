@@ -427,7 +427,9 @@ void StatefulWorker::register_handlers() {
                 feature::RequestKind::CodeAction,
                 params,
                 std::vector<feature::CodeAction>{},
-                [&](DocumentEntry& doc) { return feature::code_actions(*doc.unit, params.range); });
+                [&](DocumentEntry& doc) {
+                    return feature::code_actions(*doc.unit, params.range, params.only);
+                });
         });
 
     // === SelectionRange ===

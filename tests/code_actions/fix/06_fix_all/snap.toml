@@ -1,0 +1,20 @@
+[[answers.all.code_actions]]
+kind = "source.fixAll"
+title = "Apply every fix in the file"
+compiles = true
+
+[answers.all.code_actions.edits]
+"main.cpp" = '''
+ #if FEATURE
+ int first() { return 1; }
+-#endif FEATURE
++#endif //FEATURE
+
+ #if FEATURE
+ int second() { return 2; }
+-#endif FEATURE
++#endif //FEATURE
+
+-namespace short_name = detail;
+ using detail::value;
+'''

@@ -48,6 +48,7 @@ void special_members(const Context& ctx, std::vector<CodeAction>& out);
 void populate_switch(const Context& ctx, std::vector<CodeAction>& out);
 void expand_deduced_type(const Context& ctx, std::vector<CodeAction>& out);
 void reorder_definitions(const Context& ctx, std::vector<CodeAction>& out);
+void change_signature(const Context& ctx, std::vector<CodeAction>& out);
 
 /// Anchored on the macro expansion under the selection, not on the tree.
 void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out);
@@ -57,7 +58,14 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
 
 /// The fixes the diagnostics on the selection carry, the compiler's and
 /// clang-tidy's: each diagnostic's own and those of its notes.
+/// Beside each, every fix of its kind in the file at once, where the file
+/// has another.
 void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out);
+
+/// Every fix the focus file's diagnostics carry of their own, at once: no
+/// note's, which is an alternative, and of fixes touching one another the
+/// first alone.
+void fix_all(CompilationUnit& unit, std::vector<CodeAction>& out);
 
 IncludeInsertion include_insertion(CompilationUnit& unit);
 

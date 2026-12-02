@@ -1,5 +1,6 @@
 module clice;
 
+import :feature.change_signature;
 import :feature.code_actions;
 import :feature.code_actions.action;
 import :feature.formatting;
@@ -148,22 +149,10 @@ void reach_name(const UnresolvedNameRequest& request,
     }
 }
 
-/// One file's edits as an LSP code action.
-protocol::CodeAction to_protocol(std::string title,
-                                 protocol::CodeActionKind kind,
-                                 protocol::TextDocumentEdit change) {
-    protocol::WorkspaceEdit edit;
-    edit.document_changes = std::vector<protocol::variant<protocol::TextDocumentEdit,
-                                                          protocol::CreateFile,
-                                                          protocol::RenameFile,
-                                                          protocol::DeleteFile>>{};
-    edit.document_changes->emplace_back(std::move(change));
-    return protocol::CodeAction{
-        .title = std::move(title),
-        .kind = std::move(kind),
-        .edit = std::move(edit),
-    };
-}
+using DocumentChange = protocol::variant<protocol::TextDocumentEdit,
+                                         protocol::CreateFile,
+                                         protocol::RenameFile,
+                                         protocol::DeleteFile>;
 
 }  // namespace
 
@@ -250,6 +239,30 @@ auto resolve_actions(std::vector<CodeAction> actions,
                 .kind = std::move(action.kind),
                 .host = std::move(insertion),
             });
+        } else if(auto* request = std::get_if<SignatureRequest>(&*action.index)) {
+            if(!inputs.before_edit) {
+                continue;
+            }
+            auto change = plan_signature_change(*request,
+                                                {
+                                                    .query = *inputs.before_edit,
+                                                    .files = *inputs.files,
+                                                    .file = inputs.file,
+                                                    .path = inputs.path,
+                                                    .content = inputs.content,
+                                                    .scope = *inputs.scope,
+                                                });
+            if(!change) {
+                continue;
+            }
+            resolved.push_back({
+                .title = std::move(action.title),
+                .kind = std::move(action.kind),
+                .edits = std::move(change->focus),
+                .elsewhere = std::move(change->others),
+                .refusal = std::move(change->refusal),
+                .notice = std::move(change->notice),
+            });
         } else {
             reach_name(std::get<UnresolvedNameRequest>(*action.index),
                        action.kind,
@@ -261,36 +274,77 @@ auto resolve_actions(std::vector<CodeAction> actions,
     return resolved;
 }
 
-auto to_protocol(std::vector<ResolvedAction> actions,
-                 const PositionMap& positions,
-                 PositionEncoding encoding,
-                 const protocol::OptionalVersionedTextDocumentIdentifier& focus,
-                 const protocol::OptionalVersionedTextDocumentIdentifier& host)
+auto to_protocol(std::vector<ResolvedAction> actions, const ActionForm& form)
     -> std::vector<protocol::CodeAction> {
     std::vector<protocol::CodeAction> result;
     for(auto& action: actions) {
-        protocol::TextDocumentEdit change;
+        if(!action.refusal.empty()) {
+            if(form.disabled) {
+                result.push_back({
+                    .title = std::move(action.title),
+                    .kind = std::move(action.kind),
+                    .disabled = protocol::CodeActionDisabled{.reason = std::move(action.refusal)},
+                });
+            }
+            continue;
+        }
+        if(!action.host_definitions.empty()) {
+            continue;
+        }
+        std::vector<DocumentChange> changes;
         if(action.host) {
-            auto at = action.host->at.position(encoding);
-            change.text_document = host;
-            change.edits.emplace_back(protocol::TextEdit{
-                .range = {at, at},
-                .new_text = std::move(action.host->text)
+            auto at = action.host->at.position(form.encoding);
+            changes.emplace_back(protocol::TextDocumentEdit{
+                .text_document = form.host,
+                .edits = {protocol::TextEdit{
+                    .range = {at, at},
+                    .new_text = std::move(action.host->text),
+                }},
             });
-        } else if(action.host_definitions.empty()) {
-            auto edits = to_protocol(action.edits, positions, encoding);
+        }
+        if(!action.edits.empty()) {
+            auto edits = to_protocol(action.edits, form.positions, form.encoding);
             if(!edits) {
                 continue;
             }
-            change.text_document = focus;
+            protocol::TextDocumentEdit change{.text_document = form.focus};
             for(auto& edit: *edits) {
                 change.edits.emplace_back(std::move(edit));
             }
-        } else {
-            continue;
+            changes.emplace_back(std::move(change));
         }
-        result.push_back(
-            to_protocol(std::move(action.title), std::move(action.kind), std::move(change)));
+        protocol::TextDocumentEdit* other = nullptr;
+        for(auto& edit: action.elsewhere) {
+            auto uri = to_uri(edit.site.path);
+            if(!other || other->text_document.uri != uri) {
+                other = &std::get<protocol::TextDocumentEdit>(
+                    changes.emplace_back(protocol::TextDocumentEdit{
+                        .text_document = {.uri = uri, .version = form.version_of(edit.site.file)},
+                    }));
+            }
+            other->edits.emplace_back(protocol::TextEdit{
+                .range = to_range(edit.site, form.encoding),
+                .new_text = std::move(edit.text),
+            });
+        }
+        protocol::CodeAction converted{
+            .title = std::move(action.title),
+            .kind = std::move(action.kind),
+            .edit = protocol::WorkspaceEdit{.document_changes = std::move(changes)},
+        };
+        if(!action.notice.empty()) {
+            auto argument = codec::dyn::to_dyn<ipc::lsp_format>(protocol::ShowMessageParams{
+                .type = protocol::MessageType::Warning,
+                .message = std::move(action.notice),
+            });
+            assert(argument && "a message encodes");
+            converted.command = protocol::Command{
+                .title = "Show what the action left alone",
+                .command = std::string(show_notice_command),
+                .arguments = std::vector{std::move(*argument)},
+            };
+        }
+        result.push_back(std::move(converted));
     }
     return result;
 }

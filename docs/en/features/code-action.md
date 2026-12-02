@@ -5,7 +5,7 @@
      GENERATED markers by hand — edit the cases' README.md and run
      `pixi run docs-update`. -->
 
-clice offers code actions on a selection: refactorings that generate or reshape code from what the compiler knows about it, quick fixes for names the file does not reach, and the fixes the compiler and clang-tidy attach to their diagnostics. Every action is computed to completion when it is offered, so applying one never waits on a second request; edits carry the document version they were computed for, and an editor refuses them once the buffer moved on. The same actions run headless through `clice inspect code-action`.
+clice offers code actions on a selection: refactorings that generate or reshape code from what the compiler knows about it, quick fixes for names the file does not reach, and the fixes the compiler and clang-tidy attach to their diagnostics, one at a time or all at once. Every action is computed to completion when it is offered, so applying one never waits on a second request; edits carry the document version they were computed for, and an editor refuses them once the buffer moved on. The same actions run headless through `clice inspect code-action`.
 
 An action anchors on the innermost construct the selection covers — a method declaration, a class name, a `switch`, an `auto` — so the list stays short: a click on a method name offers what applies to that method, a click on the class name what applies to the class.
 
@@ -26,6 +26,7 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 | Add the missing enum cases to a switch                | `refactor.rewrite.populateSwitch`                |
 | Expand a deduced type                                 | `refactor.rewrite.expandDeducedType`             |
 | Reorder definitions by declaration order              | `refactor.rewrite.reorderDefinitions`            |
+| Apply a function's new signature everywhere           | `refactor.rewrite.changeSignature`               |
 | Expand a macro                                        | `refactor.inline.macro`                          |
 | Add an include or an import, apply a diagnostic's fix | `quickfix`                                       |
 
@@ -51,6 +52,16 @@ A kind also covers the kinds below it: given `refactor.rewrite.define`, VS Code'
 ```
 
 In Neovim, `:LspCliceRefactor {kind}` does the same.
+
+The action applying every fix of the file has the kind `source.fixAll`, which editors run on save. In VS Code, turn it on in `settings.json`, or run it with the **Fix All** command:
+
+```json
+{
+  "editor.codeActionsOnSave": { "source.fixAll": "explicit" }
+}
+```
+
+In Neovim, `:LspCliceRefactor source.fixAll` applies it.
 
 ## Defining Functions
 
@@ -574,6 +585,13 @@ tests/code_actions/reorder/05_dependencies
 
 <!-- END GENERATED ITEMS -->
 
+## Changing Signatures
+
+Edit the parameters of a function where one of its declarations writes them — reorder, add, remove, rename or retype them — then apply **Apply the new signature everywhere** on that declaration, before saving the file. clice compares the parameters with the ones the index recorded for that declaration, and carries the change to the function's other declarations and definitions, to the overrides of a virtual function, and to every call in the project, as one edit. A parameter keeps its identity by its name, an unnamed one by its type, and one whose name changed by its place.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/signature -->
+<!-- END GENERATED ITEMS -->
+
 ## Macros
 
 A macro invocation is replaced by the code it expands to.
@@ -687,7 +705,7 @@ tests/code_actions/include/25_module_imports
 
 ## Diagnostic Fixes
 
-A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike. A fix that would edit inside a macro definition or another file is not offered.
+A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike, and a second quick fix applying every fix of the same kind in the file. A fix that would edit inside a macro definition or another file is not offered. The action applying every fix at once takes the fixes the diagnostics carry themselves, not those of their notes, which are alternatives to choose from; of two fixes changing the same text, or made at one place, the second waits for the next run, once the file compiled with the first.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/fix -->
 
@@ -761,3 +779,6 @@ tests/code_actions/formatting/01_project_style
 - Members already defined in another source file are left out of a "define missing members" action only when the project index knows that definition; while the index does not hold the file defining them, every undefined member is offered.
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
+- A new signature is measured against the file as the index last read it: once the file is saved and indexed again, the old parameters are gone and the action is no longer offered, so apply it before saving (with VS Code's `files.autoSave` set to `afterDelay`, right after editing). Other unsaved changes above the declaration keep it from being offered too.
+- Changing a signature is not offered on constructors, operators, variadic functions and parameter packs, and refused for a function template with explicit specializations. A parameter whose name and place both change is taken for one removed and another added.
+- A parameter's type is written into the other declarations as the edited one spells it, or spelled for the function's scope where that declaration stands outside it: a type only the edited file's includes declare does not compile in a header that does not see it, and a template redeclared under other names for its template parameters keeps the edited declaration's names.

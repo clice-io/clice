@@ -1,12 +1,15 @@
 module clice:feature.code_actions;
 
 import :compile.compilation;
+import :feature.change_signature;
+import :feature.rename;
 import :index.query;
 import :index.query.site;
 import :support.prelude;
 import :syntax.dependency_graph;
 import :syntax.source_text;
 import :syntax.token;
+import :vfs.file_table;
 import :vfs.ids;
 import :vfs.path;
 
@@ -14,7 +17,8 @@ namespace clice::feature {
 
 /// One kind per refactoring, below the standard `refactor.rewrite` and
 /// `refactor.inline`, so that a client can ask for one alone: an editor
-/// binds a key to it. Fixes are all `quickfix`.
+/// binds a key to it. Fixes are all `quickfix`, but the one applying every
+/// fix of the file, `source.fixAll`, which an editor runs on save.
 namespace action_kind {
 
 constexpr inline std::string_view define_inline = "refactor.rewrite.define.inline";
@@ -29,6 +33,7 @@ constexpr inline std::string_view declare_special_members =
 constexpr inline std::string_view populate_switch = "refactor.rewrite.populateSwitch";
 constexpr inline std::string_view expand_deduced_type = "refactor.rewrite.expandDeducedType";
 constexpr inline std::string_view reorder_definitions = "refactor.rewrite.reorderDefinitions";
+constexpr inline std::string_view change_signature = "refactor.rewrite.changeSignature";
 constexpr inline std::string_view expand_macro = "refactor.inline.macro";
 
 }  // namespace action_kind
@@ -37,6 +42,7 @@ constexpr inline std::string_view expand_macro = "refactor.inline.macro";
 /// request's `only` filter is matched against.
 constexpr inline std::array code_action_kinds = {
     protocol::CodeActionKind::QuickFix,
+    protocol::CodeActionKind::SourceFixAll,
     action_kind::define_inline,
     action_kind::define_out_of_line,
     action_kind::define_missing,
@@ -46,6 +52,7 @@ constexpr inline std::array code_action_kinds = {
     action_kind::populate_switch,
     action_kind::expand_deduced_type,
     action_kind::reorder_definitions,
+    action_kind::change_signature,
     action_kind::expand_macro,
 };
 
@@ -122,7 +129,8 @@ struct UnresolvedNameRequest {
 
 /// What the project decides, by its index and its modules: resolve_actions
 /// resolves it.
-using IndexRequest = std::variant<DefineRequest, DefineInHostRequest, UnresolvedNameRequest>;
+using IndexRequest =
+    std::variant<DefineRequest, DefineInHostRequest, UnresolvedNameRequest, SignatureRequest>;
 
 struct CodeAction {
     std::string title;
@@ -131,10 +139,14 @@ struct CodeAction {
     std::optional<IndexRequest> index;
 };
 
-/// The code actions available on a selection of the focus file. Every
-/// action is computed to completion against this AST: single-TU actions
-/// carry their edits, the ones needing the project carry their request.
-auto code_actions(CompilationUnit& unit, LocalSourceRange selection) -> std::vector<CodeAction>;
+/// The code actions available on a selection of the focus file, and the
+/// one applying every fix of the file, of the kinds `only` admits (admits).
+/// Every action is computed to completion against this AST: single-TU
+/// actions carry their edits, the ones needing the project carry their
+/// request.
+auto code_actions(CompilationUnit& unit,
+                  LocalSourceRange selection,
+                  llvm::ArrayRef<protocol::CodeActionKind> only) -> std::vector<CodeAction>;
 
 /// Whether a request's kind filter (LSP CodeActionContext.only) admits
 /// `kind`: LSP kinds are hierarchical, a requested "refactor" admits
@@ -152,6 +164,17 @@ struct ResolveInputs {
     /// Null resolves as an empty index would: every definition is kept and
     /// no header declares a name.
     const index::IndexQuery* query = nullptr;
+
+    /// The index reading the focus file as closed, from the shard of its
+    /// text before the edit, which a change of signature is measured
+    /// against; null changes no signature.
+    const index::IndexQuery* before_edit = nullptr;
+
+    /// The project's files, and where a change of signature may edit;
+    /// read with before_edit alone.
+    FileTable* files = nullptr;
+
+    const RenameScope* scope = nullptr;
 
     /// The project's modules; null resolves as a project building none.
     const DependencyGraph* graph = nullptr;
@@ -201,7 +224,21 @@ struct ResolvedAction {
     /// The definitions of a DefineInHostRequest the index keeps, when the
     /// file has no host to place them in.
     std::vector<std::string> host_definitions;
+
+    /// The edits of the project's other files: a change of signature's.
+    std::vector<SignatureEdit> elsewhere;
+
+    /// Why the action cannot be made, which a client may show it with.
+    std::string refusal;
+
+    /// What the action leaves alone, which the user is told once it is
+    /// made.
+    std::string notice;
 };
+
+/// The command telling the user an action's notice (ResolvedAction::
+/// notice), which a client runs once it applied the action's edits.
+constexpr inline std::string_view show_notice_command = "clice.lsp.showNotice";
 
 /// The actions `only` admits, their index requests resolved. A
 /// definition another source defines already is dropped, an action whose
@@ -213,14 +250,30 @@ auto resolve_actions(std::vector<CodeAction> actions,
                      llvm::ArrayRef<protocol::CodeActionKind> only,
                      const ResolveInputs& inputs) -> std::vector<ResolvedAction>;
 
-/// The LSP form of resolved actions: the focus file's edits placed in the
-/// text `positions` maps, each file's edit naming it as `focus` and `host`
-/// do. An action holding definitions no host takes is left out.
-auto to_protocol(std::vector<ResolvedAction> actions,
-                 const PositionMap& positions,
-                 PositionEncoding encoding,
-                 const protocol::OptionalVersionedTextDocumentIdentifier& focus,
-                 const protocol::OptionalVersionedTextDocumentIdentifier& host)
+/// How resolved actions take their LSP form.
+struct ActionForm {
+    /// The text the focus file's edits are placed in.
+    PositionMap positions;
+
+    PositionEncoding encoding;
+
+    /// The focus file and the host as each file's edit names them.
+    protocol::OptionalVersionedTextDocumentIdentifier focus;
+
+    protocol::OptionalVersionedTextDocumentIdentifier host;
+
+    /// The version of another file's open buffer; none for a closed file.
+    llvm::function_ref<std::optional<int>(Fid)> version_of;
+
+    /// An action that cannot be made is shown disabled, with its refusal;
+    /// without, it is left out.
+    bool disabled = false;
+};
+
+/// The LSP form of resolved actions. An action holding definitions no
+/// host takes is left out; one with a notice runs show_notice_command
+/// once applied.
+auto to_protocol(std::vector<ResolvedAction> actions, const ActionForm& form)
     -> std::vector<protocol::CodeAction>;
 
 }  // namespace clice::feature

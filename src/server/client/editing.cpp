@@ -353,6 +353,7 @@ void LSPClient::register_editing() {
                         feature::RequestKind::CodeAction,
                         worker::CodeActionParams{
                             .range = session->positions().offset_range(params.range, encoding),
+                            .only = only,
                         },
                         ctx.cancellation)
                     .or_fail();
@@ -369,46 +370,82 @@ void LSPClient::register_editing() {
             std::optional<feature::IncludeArguments> arguments;
             auto query = project.editing_query();
             vfs::Scope scope(files.dirs);
-            auto resolved = feature::resolve_actions(
-                std::move(actions),
-                only,
-                {
-                    .query = &query,
-                    .graph = &project.project.dep_graph,
-                    .file = path_id,
-                    .path = shown,
-                    .content = session->text(),
-                    .host = host,
-                    .host_path = host_path,
-                    .host_style_path = host_style_path,
-                    .host_text = [&]() -> SourceText* {
-                        if(host_session) {
-                            return host_session->source.get();
-                        }
-                        auto read = vfs::read_text(host_path);
-                        return read ? &host_disk.emplace(std::move(*read)) : nullptr;
-                    },
-                    .include_argument =
-                        [&](Fid header) {
-                            if(!arguments) {
-                                search = project.search_of(path_id);
-                                arguments.emplace(files,
-                                                  project.project.dep_graph,
-                                                  path_id,
-                                                  *search,
-                                                  scope,
-                                                  project.project.settings.include_delimiters);
+            auto resolve = [&](const feature::RenameScope* rename_scope) {
+                // A change of signature measures the buffer against the shard
+                // of the text before the edit.
+                auto before_edit = query.closing(path_id);
+                return feature::resolve_actions(
+                    std::move(actions),
+                    only,
+                    {
+                        .query = &query,
+                        .before_edit = rename_scope ? &before_edit : nullptr,
+                        .files = &files,
+                        .scope = rename_scope,
+                        .graph = &project.project.dep_graph,
+                        .file = path_id,
+                        .path = shown,
+                        .content = session->text(),
+                        .host = host,
+                        .host_path = host_path,
+                        .host_style_path = host_style_path,
+                        .host_text = [&]() -> SourceText* {
+                            if(host_session) {
+                                return host_session->source.get();
                             }
-                            return arguments->of(header);
+                            auto read = vfs::read_text(host_path);
+                            return read ? &host_disk.emplace(std::move(*read)) : nullptr;
                         },
-                });
+                        .include_argument =
+                            [&](Fid header) {
+                                if(!arguments) {
+                                    search = project.search_of(path_id);
+                                    arguments.emplace(files,
+                                                      project.project.dep_graph,
+                                                      path_id,
+                                                      *search,
+                                                      scope,
+                                                      project.project.settings.include_delimiters);
+                                }
+                                return arguments->of(header);
+                            },
+                    });
+            };
+            bool changes_signature = ranges::any_of(actions, [](const feature::CodeAction& action) {
+                return action.index &&
+                       std::holds_alternative<feature::SignatureRequest>(*action.index);
+            });
+            auto resolved = changes_signature
+                                ? with_rename_scope(server,
+                                                    project,
+                                                    path_id,
+                                                    [&](feature::RenameScope rename_scope) {
+                                                        // An open unit's own compile indexes
+                                                        // its buffer.
+                                                        rename_scope.units_pending =
+                                                            project.project.units_pending(
+                                                                [&](Fid unit) {
+                                                                    return query.serving(unit)
+                                                                        .has_value();
+                                                                });
+                                                        return resolve(&rename_scope);
+                                                    })
+                                : resolve(nullptr);
             result = feature::to_protocol(
                 std::move(resolved),
-                session->positions(),
-                encoding,
-                {.uri = feature::to_uri(path), .version = version},
-                {.uri = host.valid() ? feature::to_uri(host_path) : std::string(),
-                 .version = host_session ? std::optional(host_session->version) : std::nullopt});
+                {
+                    .positions = session->positions(),
+                    .encoding = encoding,
+                    .focus = {.uri = feature::to_uri(path), .version = version},
+                    .host = {.uri = host.valid() ? feature::to_uri(host_path) : std::string(),
+                             .version = host_session ? std::optional(host_session->version)
+                                                     : std::nullopt},
+                    .version_of = [&](Fid file) -> std::optional<int> {
+                        auto open = server.find_session(file);
+                        return open ? std::optional(open->version) : std::nullopt;
+                    },
+                    .disabled = disabled_actions,
+                });
             if(!versioned_edits) {
                 for(auto& action: result) {
                     unversion(*action.edit);

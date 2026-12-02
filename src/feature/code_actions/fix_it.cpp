@@ -45,14 +45,16 @@ std::string fix_title(llvm::StringRef content, const Diagnostic& diagnostic) {
 /// A fix's edits as the focus file takes them. clang-tidy inserts an
 /// include into a file without one at its first byte, which in a module
 /// unit is before its declaration, where no directive may go: there it
-/// goes where an added include goes. And a check whose fix removes code
-/// counts on the cleanup clang-tidy does as it applies the fix.
+/// goes where an added include goes, the first one of an action opening
+/// the global module fragment (`insertion`, shared by the fixes an action
+/// applies together). And a check whose fix removes code counts on the
+/// cleanup clang-tidy does as it applies the fix.
 std::vector<TextReplacement> fix_edits(CompilationUnit& unit,
                                        const Diagnostic& main,
-                                       llvm::ArrayRef<TextReplacement> fix) {
+                                       llvm::ArrayRef<TextReplacement> fix,
+                                       std::optional<IncludeInsertion>& insertion) {
     std::vector<TextReplacement> edits(fix.begin(), fix.end());
     if(unit.is_named_module()) {
-        std::optional<IncludeInsertion> insertion;
         for(auto& edit: edits) {
             llvm::StringRef header = edit.text;
             if(edit.range.begin == 0 && edit.range.length() == 0 &&
@@ -81,10 +83,91 @@ std::vector<TextReplacement> fix_edits(CompilationUnit& unit,
                          std::move(edits));
 }
 
+std::vector<TextReplacement> fix_edits(CompilationUnit& unit,
+                                       const Diagnostic& main,
+                                       llvm::ArrayRef<TextReplacement> fix) {
+    std::optional<IncludeInsertion> insertion;
+    return fix_edits(unit, main, fix, insertion);
+}
+
+/// The line an edit adds when it adds an include, whether it opens the
+/// global module fragment for it or not; nullopt for any other edit.
+std::optional<llvm::StringRef> added_include(const TextReplacement& edit) {
+    llvm::StringRef text = edit.text;
+    text.consume_front("module;\n");
+    if(edit.range.length() != 0 || !text.starts_with("#include ")) {
+        return std::nullopt;
+    }
+    return text;
+}
+
+/// Whether two edits of fixes computed apart cannot apply together: they
+/// change the same text, or are made at one place, which leaves their
+/// order to a guess. Includes added at one place all go there.
+bool clash(const TextReplacement& kept, const TextReplacement& edit) {
+    auto& one = kept.range;
+    auto& other = edit.range;
+    if(added_include(kept) && added_include(edit)) {
+        return false;
+    }
+    return (one.begin < other.end && other.begin < one.end) || one.begin == other.begin;
+}
+
+/// The main fixes of `diagnostics` applied together, in the file's order:
+/// a fix clashing with an earlier one is left for the next time, once the
+/// file compiles again with the earlier one in place; an edit another fix
+/// makes alike is made once.
+std::vector<TextReplacement> merged_fixes(CompilationUnit& unit,
+                                          llvm::ArrayRef<const Diagnostic*> diagnostics) {
+    std::vector<const Diagnostic*> ordered(diagnostics.begin(), diagnostics.end());
+    ranges::stable_sort(ordered, {}, [](const Diagnostic* diagnostic) {
+        return diagnostic->range.begin;
+    });
+
+    auto same = [](const TextReplacement& kept, const TextReplacement& edit) {
+        if(kept.range != edit.range) {
+            return false;
+        }
+        auto line = added_include(edit);
+        return line ? added_include(kept) == line : kept.text == edit.text;
+    };
+    std::optional<IncludeInsertion> insertion;
+    std::vector<TextReplacement> merged;
+    for(const auto* diagnostic: ordered) {
+        auto opened = insertion;
+        auto edits = fix_edits(unit, *diagnostic, diagnostic->fix, opened);
+        std::erase_if(edits, [&](const TextReplacement& edit) {
+            return ranges::any_of(merged, [&](const auto& kept) { return same(kept, edit); });
+        });
+        if(ranges::any_of(edits, [&](const TextReplacement& edit) {
+               return ranges::any_of(merged, [&](const auto& kept) { return clash(kept, edit); });
+           })) {
+            continue;
+        }
+        insertion = opened;
+        merged.append_range(std::move(edits));
+    }
+    ranges::stable_sort(merged, {}, [](const TextReplacement& edit) { return edit.range.begin; });
+    return merged;
+}
+
+/// The focus file's diagnostics carrying a fix of their own.
+std::vector<const Diagnostic*> fixable(CompilationUnit& unit) {
+    std::vector<const Diagnostic*> found;
+    for(const auto& main: unit.diagnostics()) {
+        if(unit.focus_file().contains(main.fid) && !main.fix.empty()) {
+            found.push_back(&main);
+        }
+    }
+    return found;
+}
+
 }  // namespace
 
 void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out) {
     auto content = unit.focus_file().content();
+    auto all = fixable(unit);
+    llvm::SmallVector<const DiagnosticID*> offered;
     for(const auto& main: unit.diagnostics()) {
         if(!unit.focus_file().contains(main.fid) || !main.range.intersects(selection)) {
             continue;
@@ -95,6 +178,25 @@ void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<Code
                 .kind = protocol::CodeActionKind::QuickFix,
                 .edits = fix_edits(unit, main, main.fix),
             });
+            auto alike = [&](const DiagnosticID* id) {
+                return id->source == main.id.source && id->value == main.id.value &&
+                       id->name == main.id.name;
+            };
+            std::vector<const Diagnostic*> same_kind;
+            for(const auto* diagnostic: all) {
+                if(alike(&diagnostic->id)) {
+                    same_kind.push_back(diagnostic);
+                }
+            }
+            if(same_kind.size() > 1 && ranges::none_of(offered, alike)) {
+                offered.push_back(&main.id);
+                out.push_back(CodeAction{
+                    .title = std::format("Apply every '{}' fix in the file",
+                                         main.id.diagnostic_code()),
+                    .kind = protocol::CodeActionKind::QuickFix,
+                    .edits = merged_fixes(unit, same_kind),
+                });
+            }
         }
         // A note's fix is an alternative the note itself describes.
         for(const auto& note: main.notes) {
@@ -106,6 +208,17 @@ void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<Code
                 });
             }
         }
+    }
+}
+
+void fix_all(CompilationUnit& unit, std::vector<CodeAction>& out) {
+    auto edits = merged_fixes(unit, fixable(unit));
+    if(!edits.empty()) {
+        out.push_back(CodeAction{
+            .title = "Apply every fix in the file",
+            .kind = protocol::CodeActionKind::SourceFixAll,
+            .edits = std::move(edits),
+        });
     }
 }
 

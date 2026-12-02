@@ -326,11 +326,19 @@ export class AnswerContext {
             if (!("kind" in item)) {
                 throw new Error("clice replies with code actions of a kind, never commands");
             }
+            // The notice comes as the command the client runs once it applied
+            // the edits.
+            const notice =
+                item.command?.command === "clice.lsp.showNotice"
+                    ? (item.command.arguments?.[0] as proto.ShowMessageParams).message
+                    : undefined;
             return {
                 kind: item.kind,
                 title: item.title,
                 edits: this.workspaceEdit(item.edit ?? null),
                 host: [],
+                disabled: item.disabled?.reason,
+                notice,
             };
         });
     }
