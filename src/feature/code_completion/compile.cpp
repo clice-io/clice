@@ -212,6 +212,10 @@ public:
         }
         /// The members of a dependent specialization read its template's
         /// parameters as its arguments.
+        // LIMITATION: the members `->` reaches read the object's arguments
+        // alone: those of a dependent specialization it points to (`Box<T*>`
+        // behind `Handle<T>`'s `operator->`) show the parameters their own
+        // template names them with.
         llvm::SaveAndRestore shown(completing.display_options.specialization,
                                    object->getAs<clang::TemplateSpecializationType>());
         if(record || arrow.record) {
