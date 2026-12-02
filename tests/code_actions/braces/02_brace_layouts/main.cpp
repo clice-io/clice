@@ -60,3 +60,13 @@ done:
         return 1;
     }
 }
+
+int twice(bool ready) {
+    if (ready) goto done;
+    §(spliced_twice)else\
+\
+{
+done:
+    return 1;
+}
+}

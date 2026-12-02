@@ -89,26 +89,44 @@ bool directive_follows(CompilationUnit& unit, const clang::CompoundStmt* block) 
     return after.begin() != after.end() && after.begin()->is_directive_hash();
 }
 
+/// Where the line splice ending the line before the one starting at `line`
+/// begins: its `\`, or under `trigraphs` its `??/`; none when no splice
+/// ends that line.
+std::optional<std::uint32_t> splice_before(llvm::StringRef content,
+                                           std::uint32_t line,
+                                           bool trigraphs) {
+    auto before = content.take_front(line);
+    if(!before.consume_back("\n")) {
+        return std::nullopt;
+    }
+    before = before.rtrim(" \t\v\f\r");
+    if(before.ends_with("\\")) {
+        return static_cast<std::uint32_t>(before.size() - 1);
+    }
+    if(trigraphs && before.ends_with("??/")) {
+        return static_cast<std::uint32_t>(before.size() - 3);
+    }
+    return std::nullopt;
+}
+
 /// The text deleting `brace` takes along: its whole line when nothing
 /// else is on it; the blanks around it when it ends its line; else the
 /// blanks after it. The brace's line is that of its character, which a
-/// line splice may part from the start of its token. A whole line a splice
-/// continues takes the splice along, which would otherwise join the lines
-/// around it, and the splice's line when nothing else is on it.
-LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace) {
+/// line splice may part from the start of its token. A whole line takes
+/// the splices continuing onto it along, which would otherwise join the
+/// lines around it, and their lines when nothing else is on them.
+LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace, bool trigraphs) {
     auto at = brace.end - 1;
     auto end = line_end(content, at);
     bool ends_line = content.slice(brace.end, end).trim().empty();
     if(ends_line && begins_line(content, at)) {
         auto begin = line_begin(content, at);
-        if(auto before = content.take_front(begin); before.consume_back("\n")) {
-            before = before.rtrim(" \t\v\f\r");
-            if(before.ends_with('\\')) {
-                begin = static_cast<std::uint32_t>(before.size() - 1);
-                if(begins_line(content, begin)) {
-                    begin = line_begin(content, begin);
-                }
+        while(auto splice = splice_before(content, begin, trigraphs)) {
+            begin = *splice;
+            if(!begins_line(content, begin)) {
+                break;
             }
+            begin = line_begin(content, begin);
         }
         return {begin, end};
     }
@@ -148,9 +166,8 @@ void dedent(CompilationUnit& unit,
     for(auto line = line_end(content, open.end); line < kept_until;
         line = line_end(content, line)) {
         auto token = lexical.token_at(line);
-        auto previous = content.take_front(line - 1).rtrim(" \t\v\f\r");
-        bool spliced = previous.ends_with("\\") || (trigraphs && previous.ends_with("??/"));
-        if(spliced || (token < lexical.tokens.size() && lexical.tokens[token].range.begin < line)) {
+        if(splice_before(content, line, trigraphs) ||
+           (token < lexical.tokens.size() && lexical.tokens[token].range.begin < line)) {
             continue;
         }
         if(content.drop_front(line).starts_with(inner)) {
@@ -232,8 +249,9 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
     }
 
     auto content = focus.content();
-    auto opening = brace_deletion(content, *open);
-    auto closing = brace_deletion(content, *close);
+    bool trigraphs = unit.lang_options().Trigraphs;
+    auto opening = brace_deletion(content, *open, trigraphs);
+    auto closing = brace_deletion(content, *close, trigraphs);
     std::vector<TextReplacement> edits = {
         {opening, separated(unit, opening, "")}
     };
