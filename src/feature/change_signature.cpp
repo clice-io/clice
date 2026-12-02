@@ -254,17 +254,14 @@ bool names_nothing(llvm::StringRef text) {
     return true;
 }
 
-/// Spaces collapsed, for telling whether a parameter's text changed.
+/// The tokens of `text` one space apart, for telling whether a
+/// parameter's text changed: spaces and comments do not count.
 std::string normalized(llvm::StringRef text) {
+    std::string owned = text.str();
     std::string out;
-    for(auto part: llvm::split(text, ' ')) {
-        for(auto word: llvm::split(part, '\n')) {
-            word = word.trim();
-            if(!word.empty()) {
-                out += out.empty() ? "" : " ";
-                out += word;
-            }
-        }
+    for(auto& [token, kind]: tokens_of(owned, {0, static_cast<std::uint32_t>(owned.size())})) {
+        out += out.empty() ? "" : " ";
+        out += token.text(owned);
     }
     return out;
 }
