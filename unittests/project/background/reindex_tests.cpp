@@ -292,6 +292,23 @@ ZEST_CASE(MoveSeveralInOrder) {
     ZEXPECT(drain() == std::vector<Fid>{Fid{6}, Fid{5}});
 }
 
+ZEST_CASE(MovedLeadNextPass) {
+    // A pass beginning keeps the files moved to the front ahead of those it
+    // picks first.
+    for(auto id: {1u, 2u, 3u}) {
+        queue.record(Fid{id}, ReindexReason::DepsOnly);
+    }
+    queue.move_to_front(Fid{3});
+    queue.begin_pass([](Fid id) { return id == Fid{2}; });
+    std::vector<Fid> order;
+    while(auto next = queue.take_next()) {
+        order.push_back(next->id);
+        queue.finish(*next);
+    }
+    queue.end_pass();
+    ZEXPECT(order == std::vector<Fid>{Fid{3}, Fid{2}, Fid{1}});
+}
+
 };  // ZEST_SUITE(ReindexQueue)
 
 }  // namespace

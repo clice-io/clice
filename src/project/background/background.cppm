@@ -105,8 +105,9 @@ public:
     /// only one of the two commits a result.
     void move_to_front(llvm::ArrayRef<Fid> files);
 
-    /// Start a pass over every file queued now, those `first` picks ahead
-    /// of the others; how many places it has. Anything queued during the
+    /// Start a pass over every file queued now — those moved to the front
+    /// first, then those `first` picks, then the others; how many places it
+    /// has. Anything queued during the
     /// pass — its own failures' requeues included — waits for the next
     /// one: consuming a requeue in the pass that produced it is what let a
     /// worker outage spin the dispatch loop against instant failures (#611).
@@ -235,6 +236,10 @@ private:
     /// The files holding a place not taken yet, for record()'s fresh-place
     /// decision.
     llvm::DenseSet<Fid> queued_files;
+
+    /// Of those, the files move_to_front moved, which begin_pass keeps
+    /// ahead of the files its `first` picks.
+    llvm::DenseSet<Fid> moved_files;
 
     std::uint64_t seq = 0;
 
