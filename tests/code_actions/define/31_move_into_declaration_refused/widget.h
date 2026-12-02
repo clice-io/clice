@@ -75,6 +75,19 @@ inline int counter = 1;
 #define READ_COUNTER (counter)
 int read_count(int counter);
 
+constexpr int width = 4;
+#define DEFAULT_WIDTH width
+int widened(int old, int extra = DEFAULT_WIDTH);
+
+int defaulting(int);
+int calls_default();
+
+#pragma pack(push, 1)
+struct Packet {
+    int meta_size();
+};
+#pragma pack(pop)
+
 constexpr int stored = 2;
 #define ALIASED stored
 #define stored 1

@@ -43,6 +43,15 @@ code_actions = []
 [answers.aliased]
 code_actions = []
 
+[answers.widened]
+code_actions = []
+
+[answers.calls_default]
+code_actions = []
+
+[answers.meta_size]
+code_actions = []
+
 [answers.pad]
 code_actions = []
 

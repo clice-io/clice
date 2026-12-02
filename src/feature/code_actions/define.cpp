@@ -1376,12 +1376,54 @@ Uses completed_types(const clang::FunctionDecl* decl) {
     return std::move(finder.uses);
 }
 
+/// The parameters whose default arguments the calls of the body of `decl`
+/// take, each in the declaration that gives it: text moved where that
+/// declaration is not seen would call with too few arguments.
+Uses default_arguments(const clang::FunctionDecl* decl) {
+    struct Finder : clang::RecursiveASTVisitor<Finder> {
+        bool VisitCXXDefaultArgExpr(clang::CXXDefaultArgExpr* expr) {
+            const auto* param = expr->getParam();
+            const auto* function = llvm::dyn_cast<clang::FunctionDecl>(param->getDeclContext());
+            if(!function) {
+                return true;
+            }
+            auto index = param->getFunctionScopeIndex();
+            for(const auto* redecl: function->redecls()) {
+                if(index < redecl->getNumParams()) {
+                    const auto* each = redecl->getParamDecl(index);
+                    if(each->hasDefaultArg() && !each->hasInheritedDefaultArg()) {
+                        uses.decls.push_back(each);
+                    }
+                }
+            }
+            return true;
+        }
+
+        Uses uses;
+    };
+
+    Finder finder;
+    finder.TraverseDecl(const_cast<clang::FunctionDecl*>(decl));
+    return std::move(finder.uses);
+}
+
+/// The definition completing `record` in this TU: a class template's
+/// implicit specialization completes with its pattern's definition,
+/// instantiated yet or not.
+const clang::TagDecl* completing_definition(CompilationUnit& unit,
+                                            const clang::CXXRecordDecl* record) {
+    if(auto* specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
+       specialization && !specialization->isExplicitSpecialization()) {
+        return pattern_definition(unit, specialization);
+    }
+    return record->getDefinition();
+}
+
 /// The last definition of the classes a definition of the function needs
-/// complete (completed_types); null when it needs none, nullopt when one
-/// has no definition in this TU. A class template's implicit
-/// specialization completes with its pattern's definition, instantiated
-/// yet or not. A class the compiler defines itself, such as AArch64's
-/// `va_list`, is complete everywhere.
+/// complete (completed_types, completing_definition); null when it needs
+/// none, nullopt when one has no definition in this TU. A class the
+/// compiler defines itself, such as AArch64's `va_list`, is complete
+/// everywhere.
 std::optional<const clang::TagDecl*> last_needed_definition(CompilationUnit& unit,
                                                             const clang::FunctionDecl* decl) {
     const clang::TagDecl* last = nullptr;
@@ -1390,11 +1432,7 @@ std::optional<const clang::TagDecl*> last_needed_definition(CompilationUnit& uni
         if(!record) {
             continue;
         }
-        const clang::TagDecl* definition = record->getDefinition();
-        if(auto* specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
-           specialization && !specialization->isExplicitSpecialization()) {
-            definition = pattern_definition(unit, specialization);
-        }
+        const auto* definition = completing_definition(unit, record);
         if(!definition) {
             return std::nullopt;
         }
@@ -1857,11 +1895,21 @@ void define_in_module(CompilationUnit& unit,
     if(!written) {
         return;
     }
-    // In the private module fragment, a definition of a declaration goes
-    // past the classes it needs complete, which the definition its body
-    // moves from had. An implementation unit may define them itself.
+    // A definition of a declaration needs complete the classes it takes or
+    // holds by value, which the definition its body moves from had: in the
+    // private module fragment, past their definitions; in an
+    // implementation unit, defined there when this compile has none.
     auto needed =
         moved ? std::optional<const clang::TagDecl*>(nullptr) : last_needed_definition(unit, decl);
+    std::vector<std::uint64_t> defines;
+    if(!needed) {
+        for(const auto* named: completed_types(decl).decls) {
+            const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(named);
+            if(record && !completing_definition(unit, record)) {
+                defines.push_back(unit.get<EntityTable>().entity(record));
+            }
+        }
+    }
     std::uint32_t after = 0;
     if(needed && *needed) {
         auto [file, offset] = unit.written_at((*needed)->getEndLoc());
@@ -1907,7 +1955,8 @@ void define_in_module(CompilationUnit& unit,
                                           .scope = scope,
                                           .pieces = {std::move(*piece)},
                                           .reads = std::move(*reads),
-                                          .names = used_names(unit, uses)},
+                                          .names = used_names(unit, uses),
+                                          .defines = std::move(defines)},
             });
         }
     }
@@ -2060,14 +2109,35 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
         if(begin.file != file) {
             return std::nullopt;
         }
+        // The names it spells, and those the macros it expands spell.
         auto target_content = unit.file_content(file);
+        auto& preprocessor = unit.sema().getPreprocessor();
         llvm::StringMap<std::uint32_t> spelled;
+        llvm::SmallPtrSet<const clang::MacroInfo*, 4> followed;
+        auto spell = [&](this auto& self,
+                         const clang::IdentifierInfo* identifier,
+                         clang::SourceLocation where) -> void {
+            spelled[identifier->getName()] += 1;
+            const auto* macro =
+                identifier->hadMacroDefinition()
+                    ? preprocessor.getMacroDefinitionAtLoc(identifier, where).getMacroInfo()
+                    : nullptr;
+            if(!macro || !followed.insert(macro).second) {
+                return;
+            }
+            for(const auto& token: macro->tokens()) {
+                if(const auto* inner = token.getIdentifierInfo()) {
+                    self(inner, where);
+                }
+            }
+        };
         for(const auto& token: unit.lexical(file).code_from(begin.offset)) {
             if(token.range.begin >= at) {
                 break;
             }
             if(token.is_identifier()) {
-                spelled[token.text(target_content)] += 1;
+                spell(preprocessor.getIdentifierInfo(token.text(target_content)),
+                      unit.create_location(file, token.range.begin));
             }
         }
         if(ranges::any_of(replaced,
@@ -2127,12 +2197,38 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
     add_usings(unit, uses, decl);
     auto completed = completed_types(decl);
     uses.decls.append(completed.decls.begin(), completed.decls.end());
+    auto defaults = default_arguments(decl);
+    uses.decls.append(defaults.decls.begin(), defaults.decls.end());
     if(!seen_at(unit,
                 uses,
                 point,
                 llvm::dyn_cast<clang::CXXRecordDecl>(target->getDeclContext())) ||
        !expands_alike(unit, moved_range, point)) {
         return std::nullopt;
+    }
+    // A class the body defines takes the packing `#pragma pack` sets where
+    // the body is, a class's in its body.
+    if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(target->getDeclContext())) {
+        struct Finder : clang::RecursiveASTVisitor<Finder> {
+            bool VisitCXXRecordDecl(clang::CXXRecordDecl* local) {
+                records.push_back(local);
+                return true;
+            }
+
+            llvm::SmallVector<const clang::CXXRecordDecl*, 2> records;
+        };
+
+        auto packing = [](const clang::RecordDecl* each) {
+            const auto* attr = each->getAttr<clang::MaxFieldAlignmentAttr>();
+            return attr ? attr->getAlignment() : 0u;
+        };
+        Finder finder;
+        finder.TraverseStmt(decl->getBody());
+        if(ranges::any_of(finder.records, [&](const clang::CXXRecordDecl* local) {
+               return packing(local) != packing(record);
+           })) {
+            return std::nullopt;
+        }
     }
 
     auto path = unit.file_path(file);

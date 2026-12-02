@@ -149,6 +149,10 @@ struct InsertionRequest {
     /// Where the first declaration of a name the text uses ends in a file
     /// it may go to, the last of them in each: the text goes past it there.
     std::vector<PathOffset> after;
+
+    /// The classes the text needs complete that its compile defines
+    /// nowhere: a file it goes to defines each, as its index knows.
+    std::vector<std::uint64_t> defines;
 };
 
 /// Edits of a file the focus file's compile read other than the focus

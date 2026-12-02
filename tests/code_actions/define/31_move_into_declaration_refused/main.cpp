@@ -4,11 +4,13 @@
 // catching, or through what a member or a base destroys; a function a
 // friend declaration alone would declare; a parameter renamed that the
 // declaration names again, or named as a default argument names a
-// variable, or one the definition leaves unnamed that the declaration
-// names as the body, or a macro it expands, names a variable; an
-// attribute or a default template argument only the definition writes; a
-// name a macro the declaration sees would replace, in the body or in a
-// macro it expands, or one found through a using-directive the header
+// variable, directly or through a macro, or one the definition leaves
+// unnamed that the declaration names as the body, or a macro it expands,
+// names a variable; a call taking a default argument only a later
+// declaration gives; a class the body defines, packed otherwise in the
+// class; an attribute or a default template argument only the definition
+// writes; a name a macro the declaration sees would replace, in the body or
+// in a macro it expands, or one found through a using-directive the header
 // writes after it.
 
 #include "widget.h"
@@ -99,6 +101,25 @@ int §(read_count)read_count(int) {
 
 int §(aliased)aliased() {
     return ALIASED;
+}
+
+int §(widened)widened(int width, int extra) {
+    return width + extra;
+}
+
+int defaulting(int n = 42);
+
+int §(calls_default)calls_default() {
+    return defaulting();
+}
+
+int Packet::§(meta_size)meta_size() {
+    struct Meta {
+        char c;
+        int i;
+    };
+
+    return sizeof(Meta);
 }
 
 int §(pad)pad(int fallback, int n) {

@@ -155,6 +155,25 @@ bool declares_other(const ResolveInputs& inputs, Fid target, llvm::ArrayRef<Used
     return declares;
 }
 
+/// Whether `target`'s index defines each of `entities`.
+bool defines_all(const ResolveInputs& inputs, Fid target, llvm::ArrayRef<std::uint64_t> entities) {
+    if(entities.empty()) {
+        return true;
+    }
+    auto source = inputs.query->serving(target);
+    if(!source) {
+        return false;
+    }
+    llvm::SmallDenseSet<std::uint64_t, 4> defined;
+    source->shard->for_each_relation([&](index::SymbolHash hash, const index::Relation& relation) {
+        if(relation.kind == RelationKind::Definition && ranges::contains(entities, hash)) {
+            defined.insert(hash);
+        }
+        return true;
+    });
+    return defined.size() == entities.size();
+}
+
 /// Where an InsertionRequest's pieces go in `target`, shown and formatted
 /// as `other` says: after the last definition of a member of its
 /// container with a body, at file scope or in a block of its namespace,
@@ -321,7 +340,8 @@ void insert(ResolvedAction action,
             break;
         }
         if(!reads_all(inputs, target, request.reads) ||
-           declares_other(inputs, target, request.names)) {
+           declares_other(inputs, target, request.names) ||
+           !defines_all(inputs, target, request.defines)) {
             continue;
         }
         auto path = inputs.query->file_table().resolve(target).str();
