@@ -184,19 +184,44 @@ std::optional<List> read_list(llvm::StringRef text,
     }
 }
 
+/// Visit the tokens of `text`, a whole file's text, from `begin` on, with
+/// their kinds, until `visit` returns false.
+void for_each_token(llvm::StringRef text,
+                    std::uint32_t begin,
+                    llvm::function_ref<bool(const Token&, TokenKind)> visit) {
+    auto rest = text.substr(begin);
+    Lexer lexer(rest, dialect());
+    const auto& words = keywords(dialect());
+    for(auto token = lexer.advance(); !token.is_eof(); token = lexer.advance()) {
+        auto kind = token.is_identifier() ? keyword_kind(token.text(rest), words) : token.kind;
+        token.range = {begin + token.range.begin, begin + token.range.end};
+        if(!visit(token, kind)) {
+            return;
+        }
+    }
+}
+
 /// The tokens of `range` in `text`, a whole file's text, with their kinds.
 std::vector<std::pair<Token, TokenKind>> tokens_of(llvm::StringRef text, LocalSourceRange range) {
     std::vector<std::pair<Token, TokenKind>> tokens;
-    Lexer lexer(text.substr(range.begin), dialect());
-    const auto& words = keywords(dialect());
-    for(auto token = lexer.advance(); !token.is_eof() && token.range.begin < range.length();
-        token = lexer.advance()) {
-        auto kind = token.is_identifier() ? keyword_kind(token.text(text.substr(range.begin)), words)
-                                          : token.kind;
-        token.range = {range.begin + token.range.begin, range.begin + token.range.end};
+    for_each_token(text, range.begin, [&](const Token& token, TokenKind kind) {
+        if(token.range.begin >= range.end) {
+            return false;
+        }
         tokens.emplace_back(token, kind);
-    }
+        return true;
+    });
     return tokens;
+}
+
+/// The first token of `text` at or after `offset`, with its kind.
+std::optional<std::pair<Token, TokenKind>> token_at(llvm::StringRef text, std::uint32_t offset) {
+    std::optional<std::pair<Token, TokenKind>> first;
+    for_each_token(text, offset, [&](const Token& token, TokenKind kind) {
+        first.emplace(token, kind);
+        return false;
+    });
+    return first;
 }
 
 /// Where a parameter's default argument begins: past the `=` standing
@@ -316,7 +341,8 @@ struct Argument {
 class Planner {
 public:
     Planner(const SignatureRequest& request, const SignatureInputs& inputs) :
-        request(request), inputs(inputs), query(inputs.query.written_only()) {}
+        request(request), inputs(inputs), query(inputs.query.written_only()),
+        buffer_source(inputs.content, dialect()) {}
 
     std::optional<SignatureChange> run();
 
@@ -326,6 +352,10 @@ private:
     void refuse(std::string reason) {
         refusals.push_back(std::move(reason));
     }
+
+    /// The 0-based line holding `offset` of the text the index read, as
+    /// the user sees it: in the focus file, in its buffer.
+    std::uint32_t line_of(Fid file, std::uint32_t offset);
 
     std::string where(Fid file, std::uint32_t offset);
 
@@ -390,6 +420,8 @@ private:
 
     index::IndexQuery query;
 
+    SourceText buffer_source;
+
     llvm::DenseMap<Fid, std::unique_ptr<Text>> texts;
 
     /// How the focus file's text the index read and its buffer agree: from
@@ -442,9 +474,17 @@ Text* Planner::text_of(Fid file) {
     return slot.get();
 }
 
+std::uint32_t Planner::line_of(Fid file, std::uint32_t offset) {
+    if(file == inputs.file) {
+        if(auto moved = to_buffer(offset)) {
+            return buffer_source.positions().position(*moved, PositionEncoding::UTF8)->line;
+        }
+    }
+    return text_of(file)->source.positions().position(offset, PositionEncoding::UTF8)->line;
+}
+
 std::string Planner::where(Fid file, std::uint32_t offset) {
-    auto line = text_of(file)->source.positions().position(offset, PositionEncoding::UTF8);
-    return std::format("{}:{}", inputs.files.display(file), line ? line->line + 1 : 0);
+    return std::format("{}:{}", inputs.files.display(file), line_of(file, offset) + 1);
 }
 
 Angle Planner::angle(Fid file, std::uint32_t offset) {
@@ -478,19 +518,19 @@ Angle Planner::angle(Fid file, std::uint32_t offset) {
 
 std::optional<std::uint32_t> Planner::after_name(Fid file, const index::Site& site) {
     auto& text = text_of(file)->text;
-    auto next = tokens_of(text, {site.range.end, static_cast<std::uint32_t>(text.size())});
-    if(next.empty()) {
+    auto next = token_at(text, site.range.end);
+    if(!next) {
         return std::nullopt;
     }
-    if(next.front().second != clang::tok::less) {
-        return next.front().first.range.begin;
+    if(next->second != clang::tok::less) {
+        return next->first.range.begin;
     }
-    auto arguments = list_at(file, next.front().first.range.begin);
+    auto arguments = list_at(file, next->first.range.begin);
     if(!arguments) {
         return std::nullopt;
     }
-    auto after = tokens_of(text, {arguments->close + 1, static_cast<std::uint32_t>(text.size())});
-    return after.empty() ? std::nullopt : std::optional(after.front().first.range.begin);
+    auto after = token_at(text, arguments->close + 1);
+    return after ? std::optional(after->first.range.begin) : std::nullopt;
 }
 
 std::optional<LocalSourceRange> Planner::parameter_name(Fid file, LocalSourceRange declarator) {
@@ -691,23 +731,23 @@ bool Planner::body_names(const Declaration& declaration, llvm::StringRef name) {
     auto& text = text_of(file)->text;
     std::int32_t depth = 0;
     bool entered = false;
-    for(auto& [token, kind]:
-        tokens_of(text, {declaration.list.close, static_cast<std::uint32_t>(text.size())})) {
+    bool named = false;
+    for_each_token(text, declaration.list.close, [&](const Token& token, TokenKind kind) {
         if(kind == clang::tok::l_brace) {
             depth += 1;
             entered = true;
         } else if(kind == clang::tok::r_brace) {
             depth -= 1;
-            if(entered && depth == 0) {
-                return false;
-            }
+            return !entered || depth != 0;
         } else if(kind == clang::tok::semi && !entered) {
             return false;
         } else if(entered && kind == clang::tok::identifier && token.text(text) == name) {
-            return true;
+            named = true;
+            return false;
         }
-    }
-    return false;
+        return true;
+    });
+    return named;
 }
 
 void Planner::rewrite_declaration(const Declaration& declaration) {
@@ -743,8 +783,10 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
                                      : llvm::StringRef();
             // A new name reaches the declarations naming it as the edited one
             // did.
-            auto name = !edited_name(*i).empty() && my_name == edited_name(*i) ? written_name
-                                                                                : my_name;
+            auto name = !edited_name(*i).empty() && !written_name.empty() &&
+                                my_name == edited_name(*i)
+                            ? written_name
+                            : my_name;
             auto& old_text = text_of(inputs.file)->text;
             auto shape = [&](const OldParameter& each, llvm::StringRef in) {
                 auto declarator = in.slice(each.declarator.begin, each.declarator.end);
@@ -1020,7 +1062,7 @@ std::optional<SignatureChange> Planner::run() {
     RenameScope scope{
         .editable = inputs.scope.editable,
         .read = read,
-        .units_pending = inputs.scope.units_pending,
+        .units_pending = inputs.units_pending(),
         .outside_folders = inputs.scope.outside_folders,
     };
     auto plan = spelled_name(inputs.query, inputs.files, *target, scope);
@@ -1039,10 +1081,12 @@ std::optional<SignatureChange> Planner::run() {
     }
     for(auto& note: plan.unconfirmed) {
         notes.emplace_back(note.site.path,
-                           note.site.begin.line,
+                           line_of(note.site.file, note.site.range.begin),
                            std::format("{} ({})", note.line, note.reason));
     }
-    warnings = std::move(plan.warnings);
+    if(scope.units_pending) {
+        warnings.push_back("some units of the build are not indexed yet: their calls are not changed");
+    }
 
     // The declarations, then the uses.
     std::vector<const RenameEdit*> uses;
@@ -1187,7 +1231,7 @@ std::optional<SignatureChange> Planner::run() {
         }
         notes.emplace_back(
             use->site.path,
-            use->site.begin.line,
+            line_of(file, use->site.range.begin),
             std::format("{} (named here without a call, which the change leaves alone)",
                         line.trim()));
     }

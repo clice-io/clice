@@ -590,6 +590,75 @@ tests/code_actions/reorder/05_dependencies
 Edit the parameters of a function where one of its declarations writes them — reorder, add, remove, rename or retype them — then apply **Apply the new signature everywhere** on that declaration, before saving the file. clice compares the parameters with the ones the index recorded for that declaration, and carries the change to the function's other declarations and definitions, to the overrides of a virtual function, and to every call in the project, as one edit. A parameter keeps its identity by its name, an unnamed one by its type, and one whose name changed by its place.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/signature -->
+
+<!-- BEGIN CAPABILITY: supported clangd#460 -->
+
+**Change a signature**
+
+Parameters edited in one declaration reach the function's other declarations and every call in the project
+
+Reorder, add, remove, rename or retype the parameters where the function is declared, then apply the action there before saving: the definition takes the new parameters, and each call passes its arguments in the new order. A new parameter takes its default argument at the calls, which leave it out where they can.
+
+```case
+tests/code_actions/signature/01_parameters_everywhere
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#77 -->
+
+**From the definition**
+
+A definition whose parameters were edited updates its declaration in the header, and its body follows a renamed parameter
+
+```case
+tests/code_actions/signature/02_edit_in_definition
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Default arguments**
+
+A call that leaves a parameter to its default keeps doing so where it can, and is passed the default where it no longer can
+
+The default arguments stay on the declaration that writes them, and one written on the definition moves there. A new parameter needs a default for the calls to pass: write one, apply the action, then remove the default if you want, and the action passes it at every call. A default that names something is not copied to the calls, whose scope may see another.
+
+```case
+tests/code_actions/signature/03_default_arguments
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Overrides change with the base**
+
+A virtual function's overrides take its new parameters, and so do the calls through any of them
+
+Each override's declaration takes the new default arguments too, as a call through it reads its own.
+
+```case
+tests/code_actions/signature/04_overrides
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Uses left alone**
+
+What the action cannot change is named in a message once it is applied: a pointer to the function, a call a macro's body writes
+
+The calls through a pointer depend on its type, which the action does not change, and a macro's body may call another function in another expansion.
+
+```case
+tests/code_actions/signature/05_left_alone
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Macros
@@ -745,6 +814,34 @@ Each note that carries a fix offers it as a quick fix, titled by the note
 
 ```case
 tests/code_actions/fix/03_note_fixes
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1446 -->
+
+**Apply every fix**
+
+One action applies every fix the file's diagnostics carry, the compiler's and clang-tidy's, wherever the cursor is
+
+It is the `source.fixAll` action an editor runs on save. A fix a note carries is left out, as clang-tidy's `--fix` leaves it: the unused using-declaration stays, whose removal its note offers.
+
+```case
+tests/code_actions/fix/06_fix_all
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#830 -->
+
+**Every fix of a kind**
+
+Beside a diagnostic's fix, another fixes every diagnostic of its kind in the file at once
+
+Here the two unused namespace aliases go, and the extra tokens after `#endif`, of another kind, stay.
+
+```case
+tests/code_actions/fix/07_every_fix_of_a_kind
 ```
 
 <!-- END CAPABILITY -->

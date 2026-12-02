@@ -251,6 +251,7 @@ auto resolve_actions(std::vector<CodeAction> actions,
                                                     .path = inputs.path,
                                                     .content = inputs.content,
                                                     .scope = *inputs.scope,
+                                                    .units_pending = inputs.units_pending,
                                                 });
             if(!change) {
                 continue;

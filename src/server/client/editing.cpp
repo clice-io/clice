@@ -370,6 +370,11 @@ void LSPClient::register_editing() {
             std::optional<feature::IncludeArguments> arguments;
             auto query = project.editing_query();
             vfs::Scope scope(files.dirs);
+            // An open unit's own compile indexes its buffer.
+            auto units_pending = [&] {
+                return project.project.units_pending(
+                    [&](Fid unit) { return query.serving(unit).has_value(); });
+            };
             auto resolve = [&](const feature::RenameScope* rename_scope) {
                 // A change of signature measures the buffer against the shard
                 // of the text before the edit.
@@ -382,6 +387,7 @@ void LSPClient::register_editing() {
                         .before_edit = rename_scope ? &before_edit : nullptr,
                         .files = &files,
                         .scope = rename_scope,
+                        .units_pending = units_pending,
                         .graph = &project.project.dep_graph,
                         .file = path_id,
                         .path = shown,
@@ -419,15 +425,7 @@ void LSPClient::register_editing() {
                                 ? with_rename_scope(server,
                                                     project,
                                                     path_id,
-                                                    [&](feature::RenameScope rename_scope) {
-                                                        // An open unit's own compile indexes
-                                                        // its buffer.
-                                                        rename_scope.units_pending =
-                                                            project.project.units_pending(
-                                                                [&](Fid unit) {
-                                                                    return query.serving(unit)
-                                                                        .has_value();
-                                                                });
+                                                    [&](const feature::RenameScope& rename_scope) {
                                                         return resolve(&rename_scope);
                                                     })
                                 : resolve(nullptr);

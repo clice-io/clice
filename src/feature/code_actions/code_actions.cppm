@@ -170,11 +170,13 @@ struct ResolveInputs {
     /// against; null changes no signature.
     const index::IndexQuery* before_edit = nullptr;
 
-    /// The project's files, and where a change of signature may edit;
-    /// read with before_edit alone.
+    /// The project's files, and where a change of signature may edit
+    /// (SignatureInputs); read with before_edit alone.
     FileTable* files = nullptr;
 
     const RenameScope* scope = nullptr;
+
+    llvm::function_ref<bool()> units_pending;
 
     /// The project's modules; null resolves as a project building none.
     const DependencyGraph* graph = nullptr;

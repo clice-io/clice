@@ -95,7 +95,13 @@ struct SignatureInputs {
     Fid file;
     llvm::StringRef path;
     llvm::StringRef content;
+
+    /// Its units_pending is not read: `units_pending` tells it, asked once
+    /// there is a change to plan, as an editor asks for actions wherever
+    /// the cursor stops.
     const RenameScope& scope;
+
+    llvm::function_ref<bool()> units_pending;
 };
 
 /// The change the parameters `request` holds make, measured against the
