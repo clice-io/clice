@@ -131,8 +131,7 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
     // writes or a conditional directive splits keeps the function.
     std::vector<LocalSourceRange> removed;
     for(const auto* redecl: function->redecls()) {
-        if(!redecl->getLocation().isFileID() ||
-           !focus.contains(unit.file_id(redecl->getLocation()))) {
+        if(!focus.offset(redecl->getLocation())) {
             continue;
         }
         auto extent = declaration_extent(unit, written_declaration(redecl));

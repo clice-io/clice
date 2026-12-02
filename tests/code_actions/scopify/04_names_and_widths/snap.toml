@@ -76,3 +76,20 @@ compiles = true
 
 [answers.hidden]
 code_actions = []
+
+[[answers.namespaced.code_actions]]
+kind = "refactor.rewrite.scopifyEnum"
+title = "Convert 'Hue' to a scoped enum"
+compiles = true
+
+[answers.namespaced.code_actions.edits]
+"main.cpp" = '''
+
+ namespace palette {
+-enum Hue { Warm };
++enum class Hue { Warm };
+
+-Hue hue = Warm;
++Hue hue = Hue::Warm;
+ }  // namespace palette
+'''

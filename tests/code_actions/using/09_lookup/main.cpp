@@ -77,3 +77,16 @@ int measure() {
 }
 
 §(self_alias)using namespace grow::self;
+
+namespace outer {
+inline namespace version {
+namespace deep {
+int depth = 1;
+}  // namespace deep
+}  // namespace version
+}  // namespace outer
+
+int dive() {
+    §(inline_namespace)using namespace outer::version::deep;
+    return depth;
+}

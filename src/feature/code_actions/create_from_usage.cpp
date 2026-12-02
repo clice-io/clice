@@ -214,13 +214,36 @@ std::optional<std::string> parameter_list(CompilationUnit& unit,
                                           const clang::DeclContext* from,
                                           clang::SourceLocation at) {
     auto& context = unit.context();
+    // No parameter takes a name a type of the list spells, which it would
+    // hide (`int Foo, const Foo& x`), or a template parameter's of the
+    // scope.
     llvm::StringSet<> taken{function};
-    std::string list;
-    for(auto [index, argument]: views::enumerate(arguments)) {
+    for(const auto* argument: arguments) {
         if(argument->containsErrors() || argument->isTypeDependent() ||
            argument->getType()->isVoidType()) {
             return std::nullopt;
         }
+        auto spelled = type_name(context, parameter_type(context, argument), from, at);
+        llvm::StringRef rest = spelled.value_or("");
+        auto identifier = [](char c) {
+            return clang::isAsciiIdentifierContinue(c);
+        };
+        while(!rest.empty()) {
+            rest = rest.drop_until(identifier);
+            auto word = rest.take_while(identifier);
+            taken.insert(word);
+            rest = rest.drop_front(word.size());
+        }
+    }
+    for(const auto* scope = from; scope; scope = scope->getParent()) {
+        if(const auto* params = llvm::cast<clang::Decl>(scope)->getDescribedTemplateParams()) {
+            for(const auto* param: *params) {
+                taken.insert(param->getName());
+            }
+        }
+    }
+    std::string list;
+    for(auto [index, argument]: views::enumerate(arguments)) {
         auto name = suggested_name(argument);
         if(!name.empty() && !taken.insert(name).second) {
             name = {};
@@ -339,6 +362,11 @@ void create_from_usage(CompilationUnit& unit,
             continue;
         }
         record = record->getDefinition();
+        // A class template's specialization takes the member in the template,
+        // whose names the declaration is spelled among.
+        if(const auto* pattern = record->getTemplateInstantiationPattern()) {
+            record = pattern;
+        }
         auto at = record->getBraceRange().getEnd();
         auto parameters = parameter_list(unit, usage->arguments, name, record, at);
         auto returned = type_name(context, *result, record, at);

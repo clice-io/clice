@@ -80,4 +80,33 @@ compiles = true
 -int* single = nullptr;
 +Pointer single = nullptr;
  int* shared = nullptr, count = 1;
+
+…
+ };
+
+-using Ints = int*;
++using Ints = Pointer;
+
+ void pointers() {
 '''
+
+[[answers.redeclared_using.code_actions]]
+kind = "refactor.rewrite.dropQualifiers"
+title = "Drop the qualifiers 'using ns::Foo' makes redundant"
+compiles = true
+
+[answers.redeclared_using.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace nested
+
+-ns::Foo foo;
++Foo foo;
+
+ struct Base {
+'''
+
+[answers.member_using]
+code_actions = []
+
+[answers.const_pointer]
+code_actions = []

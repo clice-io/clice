@@ -41,6 +41,16 @@ bool copy_assignable(const clang::CXXRecordDecl* record) {
            });
 }
 
+/// Whether the class's copy or move assignment is the compiler's, which a
+/// reference member deletes.
+bool assigns_by_default(const clang::CXXRecordDecl* record) {
+    return record->hasSimpleCopyAssignment() || record->hasSimpleMoveAssignment() ||
+           ranges::any_of(record->methods(), [](const clang::CXXMethodDecl* method) {
+               return (method->isCopyAssignmentOperator() || method->isMoveAssignmentOperator()) &&
+                      method->isDefaulted() && !method->isDeleted();
+           });
+}
+
 }  // namespace
 
 void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
@@ -85,11 +95,12 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
 
     // A reference to non-const is kept as one, anything else held as a
     // value: copied from a reference to const, moved from a parameter
-    // taken by value or by rvalue reference when nothing else reads it,
-    // which the move would leave empty.
+    // taken by value or by rvalue reference to non-const when nothing else
+    // reads it, which the move would leave empty.
     bool moves = false;
     if(!type->isLValueReferenceType() || type.getNonReferenceType().isConstQualified()) {
-        bool owned = !type->isLValueReferenceType();
+        bool owned =
+            !type->isLValueReferenceType() && !type.getNonReferenceType().isConstQualified();
         type = type.getNonReferenceType().getUnqualifiedType();
         moves = owned && !type->isScalarType() && !param->isReferenced();
     }
@@ -100,18 +111,24 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
     // The class must do with the member what it does today: construct it
     // from the parameter, leave it to default initialization in its other
     // constructors, and copy and assign as it does now.
-    bool others = ranges::any_of(record->ctors(), [&](const clang::CXXConstructorDecl* other) {
-        return other->getCanonicalDecl() != ctor->getCanonicalDecl() && !other->isImplicit() &&
-               !other->isDeleted() && !(other->isCopyOrMoveConstructor() && other->isDefaulted());
+    bool others = ranges::any_of(record->decls(), [&](const clang::Decl* decl) {
+        const auto* other =
+            llvm::dyn_cast_if_present<clang::CXXConstructorDecl>(decl->getAsFunction());
+        return other && other->getCanonicalDecl() != ctor->getCanonicalDecl() &&
+               !other->isImplicit() && !other->isDeleted() &&
+               !(other->isCopyOrMoveConstructor() && other->isDefaulted());
     });
     if(type->isReferenceType()) {
-        if(others || record->hasSimpleCopyAssignment() || record->hasSimpleMoveAssignment()) {
+        if(others || assigns_by_default(record)) {
             return;
         }
     } else if(const auto* held = type->getAsCXXRecordDecl(); held && !type->isDependentType()) {
+        // The member's class is complete where the member goes.
         held = held->getDefinition();
         const auto* destructor = held ? held->getDestructor() : nullptr;
-        if(!held || held->isAbstract() ||
+        if(!held ||
+           !unit.before(held->getBraceRange().getEnd(), record->getBraceRange().getEnd()) ||
+           held->isAbstract() ||
            (destructor &&
             (destructor->isDeleted() || destructor->getAccess() != clang::AS_public))) {
             return;

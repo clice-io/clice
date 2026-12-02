@@ -232,20 +232,20 @@ const clang::DeclContext* scope_at(CompilationUnit& unit, std::uint32_t offset) 
 
 /// Whether a name the skipped text spells means something only inside
 /// the function holding it — a parameter, a local, a member of its class,
-/// a template parameter — or something declared past where the text
-/// moves to, which it would not see there.
+/// a template parameter, what a using-directive or -declaration there
+/// brings — or something declared past where the text moves to, in
+/// `destination`, which it would not see there.
 bool names_local(CompilationUnit& unit,
                  const clang::DeclContext* inside,
+                 const clang::DeclContext* destination,
                  llvm::StringRef name,
                  clang::SourceLocation moved_to) {
-    auto& context = unit.context();
-    for(const auto* entity: unqualified_lookup(inside, &context.Idents.get(name))) {
-        const auto* scope = entity->getDeclContext();
-        if(!scope->isFileContext() || !unit.before(entity->getLocation(), moved_to)) {
-            return true;
-        }
-    }
-    return false;
+    auto* identifier = &unit.context().Idents.get(name);
+    auto found = unqualified_lookup(inside, identifier);
+    return found != unqualified_lookup(destination, identifier) ||
+           ranges::any_of(found, [&](const clang::Decl* entity) {
+               return !unit.before(entity->getLocation(), moved_to);
+           });
 }
 
 /// The text without the indentation its first line has, from each line
@@ -319,15 +319,15 @@ void nested_definition(CompilationUnit& unit,
         // names nothing of its scope, through a macro either, and its own
         // name is free there.
         const auto* inside = scope_at(unit, skipped->range.begin);
+        const auto* destination = outer->getLexicalDeclContext();
         auto moved_to = unit.create_location(focus.file(), lines->range.begin);
         auto& context = unit.context();
-        bool movable =
-            inside && !names_this &&
-            unqualified_lookup(outer->getLexicalDeclContext(), &context.Idents.get(name)).empty() &&
-            ranges::none_of(names, [&](llvm::StringRef used) {
-                return context.Idents.get(used).hadMacroDefinition() ||
-                       names_local(unit, inside, used, moved_to);
-            });
+        bool movable = inside && !names_this &&
+                       unqualified_lookup(destination, &context.Idents.get(name)).empty() &&
+                       ranges::none_of(names, [&](llvm::StringRef used) {
+                           return context.Idents.get(used).hadMacroDefinition() ||
+                                  names_local(unit, inside, destination, used, moved_to);
+                       });
         if(movable) {
             auto indent = line_indent(content, lines->range.begin);
             auto moved = indent.str() + reindented(text, old_indent, indent) + "\n\n";

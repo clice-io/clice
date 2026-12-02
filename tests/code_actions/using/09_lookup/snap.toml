@@ -68,4 +68,37 @@ compiles = true
  }
 
 -using namespace grow::self;
+-
+ namespace outer {
+ inline namespace version {
+'''
+
+[[answers.inline_namespace.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace outer::version::deep' with using-declarations"
+compiles = true
+
+[answers.inline_namespace.code_actions.edits]
+"main.cpp" = '''
+
+ int dive() {
+-    using namespace outer::version::deep;
++    using outer::version::deep::depth;
+     return depth;
+ }
+'''
+
+[[answers.inline_namespace.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace outer::version::deep' and qualify the names it brings"
+compiles = true
+
+[answers.inline_namespace.code_actions.edits]
+"main.cpp" = '''
+
+ int dive() {
+-    using namespace outer::version::deep;
+-    return depth;
++    return outer::version::deep::depth;
+ }
 '''

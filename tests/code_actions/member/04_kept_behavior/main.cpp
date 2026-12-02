@@ -88,3 +88,34 @@ private:
 struct Assigning {
     Assigning(const Locked& §(private_assignment)locked) {}
 };
+
+struct Copyable {
+    Copyable(const Copyable& §(own_type)other) {}
+};
+
+struct MoveOnly {
+    MoveOnly() = default;
+    MoveOnly(const MoveOnly&) = delete;
+    MoveOnly(MoveOnly&&) = default;
+    MoveOnly& operator=(const MoveOnly&) = delete;
+    MoveOnly& operator=(MoveOnly&&) = default;
+};
+
+struct Owner {
+    Owner(const MoveOnly §(const_value)owned) {}
+    Owner(const Owner&) = delete;
+    Owner& operator=(const Owner&) = delete;
+};
+
+struct Generic {
+    Generic(int& §(template_constructor)count) {}
+
+    template <class T>
+    Generic(T) {}
+};
+
+struct Assignable {
+    Assignable(int& §(defaulted_assignment)count) {}
+
+    Assignable& operator=(const Assignable&) = default;
+};

@@ -234,7 +234,13 @@ std::expected<std::vector<FileEdits>, std::string>
             return true;
         }
         auto extent = index::extent_of(source, relation);
-        if(!extent || !seen.insert({source.file, extent->range.begin}).second) {
+        if(!extent) {
+            error = std::format("the declaration of {} in {} cannot be removed alone",
+                                request.subject,
+                                path::filename(source.path));
+            return false;
+        }
+        if(!seen.insert({source.file, extent->range.begin}).second) {
             return true;
         }
         std::string kept;

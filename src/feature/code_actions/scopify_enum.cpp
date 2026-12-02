@@ -149,7 +149,7 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
                     : Other;
             named.push_back({
                 expr->getLocation(),
-                scopes.empty() ? context.getTranslationUnitDecl() : scopes.back(),
+                scopes.back(),
                 kind,
             });
         }
@@ -214,7 +214,9 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
 
     Uses uses(context, enumeration);
     for_each_file_scope_decl(unit, [&](const clang::Decl* decl) {
+        uses.scopes.push_back(decl->getDeclContext());
         uses.TraverseDecl(const_cast<clang::Decl*>(decl));
+        uses.scopes.pop_back();
     });
 
     std::vector<Edit> edits;

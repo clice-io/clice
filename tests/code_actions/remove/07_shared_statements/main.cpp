@@ -24,3 +24,14 @@ int bounded[1 < 2], §(bound)spare();
 int first() {
     return bounded[0];
 }
+
+#define DECLARE(name) void name();
+
+DECLARE(spelled)
+
+void §(macro_declared)spelled() {}
+
+template <bool B>
+struct Flag {};
+
+Flag<0 < 1> §(template_argument)kept_flag(), dropped_flag();

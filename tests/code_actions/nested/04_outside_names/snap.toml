@@ -9,6 +9,7 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
 ]
 
@@ -26,6 +27,7 @@ kind = "quickfix"
 title = "Move 'inner' out of 'operator()'"
 compiles = false
 errors = [
+    "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
@@ -57,6 +59,7 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
 ]
 
@@ -74,6 +77,7 @@ kind = "quickfix"
 title = "Turn 'read' into a lambda"
 compiles = false
 errors = [
+    "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
@@ -104,3 +108,27 @@ code_actions = []
 
 [answers.redeclared]
 code_actions = []
+
+[[answers.local_directive.code_actions]]
+kind = "quickfix"
+title = "Turn 'turn' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'again'",
+]
+
+[answers.local_directive.code_actions.edits]
+"main.cpp" = '''
+ void workshop() {
+     using namespace tools;
+-    int turn(Wrench wrench) { return 0; }
++    auto turn = [&](Wrench wrench) -> int { return 0; };
+ }
+'''

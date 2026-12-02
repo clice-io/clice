@@ -27,3 +27,9 @@ code_actions = [
 
 [answers.bound]
 code_actions = []
+
+[answers.macro_declared]
+code_actions = []
+
+[answers.template_argument]
+code_actions = []

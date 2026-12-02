@@ -37,3 +37,12 @@ void declared() {
     void §(redeclared)twice() {}
     twice();
 }
+
+namespace tools {
+struct Wrench {};
+}  // namespace tools
+
+void workshop() {
+    using namespace tools;
+    int §(local_directive)turn(Wrench wrench) { return 0; }
+}

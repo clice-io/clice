@@ -45,3 +45,34 @@ void place() {
 
 int* single = nullptr;
 int* shared = nullptr, count = 1;
+
+namespace ns {
+struct Foo {};
+}  // namespace ns
+
+§(redeclared_using)using ns::Foo;
+
+namespace nested {
+using ns::Foo;
+}  // namespace nested
+
+ns::Foo foo;
+
+struct Base {
+    void f();
+};
+
+struct Derived : Base {
+    §(member_using)using Base::f;
+
+    void g() {
+        Base::f();
+    }
+};
+
+§(const_pointer)using Ints = int*;
+
+void pointers() {
+    int* const first = nullptr, second = 1;
+    int** third = nullptr, fourth = 1;
+}

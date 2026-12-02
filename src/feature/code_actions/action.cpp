@@ -872,8 +872,9 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
                                                     std::uint32_t name) {
     // A declaration sharing its statement with another declarator (`void
     // kept(), removed();`): a comma follows it, or one stands before its name
-    // at the declaration's own level, where angle brackets outside other
-    // brackets enclose template arguments (`int a[1 < 2], removed();`).
+    // at the declaration's own level, where a `<` after a name, outside other
+    // brackets, opens template arguments (`X<0 < 1> kept(), removed();`). A
+    // name inside brackets is a macro's argument (`PAIR(removed, kept)`).
     auto end = range.end;
     auto after = lexical.code_from(end);
     if(after.begin() != after.end() && after.begin()->kind == clang::tok::comma) {
@@ -882,18 +883,21 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
     // An `extern "C"` or `export` without braces belongs to the declaration.
     llvm::ArrayRef<Token> tokens = lexical.tokens;
     auto first = static_cast<std::size_t>(lexical.token_at(range.begin));
-    if(auto previous = code_before(tokens, first)) {
-        auto spelled = tokens[*previous].text(content);
+    while(auto previous = code_before(tokens, first)) {
         auto keyword = code_before(tokens, *previous);
-        if(spelled == "export") {
-            range.begin = tokens[*previous].range.begin;
+        if(tokens[*previous].text(content) == "export") {
+            first = *previous;
         } else if(tokens[*previous].kind == clang::tok::string_literal && keyword &&
                   tokens[*keyword].text(content) == "extern") {
-            range.begin = tokens[*keyword].range.begin;
+            first = *keyword;
+        } else {
+            break;
         }
     }
+    range.begin = tokens[first].range.begin;
     std::int32_t brackets = 0;
     std::int32_t angles = 0;
+    bool after_name = false;
     for(const auto& token: lexical.code_from(range.begin)) {
         if(token.range.begin >= name) {
             break;
@@ -905,16 +909,22 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
             case clang::tok::r_paren:
             case clang::tok::r_square:
             case clang::tok::r_brace: brackets -= 1; break;
-            case clang::tok::less: angles += brackets == 0 ? 1 : 0; break;
-            case clang::tok::greater: angles -= brackets == 0 ? 1 : 0; break;
-            case clang::tok::greatergreater: angles -= brackets == 0 ? 2 : 0; break;
+            case clang::tok::less: angles += brackets == 0 && after_name ? 1 : 0; break;
+            case clang::tok::greater: angles -= brackets == 0 && angles > 0 ? 1 : 0; break;
+            case clang::tok::greatergreater:
+                angles -= brackets == 0 ? std::min(angles, 2) : 0;
+                break;
             case clang::tok::comma:
-                if(brackets == 0 && angles <= 0) {
+                if(brackets == 0 && angles == 0) {
                     return std::nullopt;
                 }
                 break;
             default: break;
         }
+        after_name = token.kind == clang::tok::raw_identifier;
+    }
+    if(brackets != 0) {
+        return std::nullopt;
     }
     if(after.begin() != after.end() && after.begin()->kind == clang::tok::semi) {
         end = after.begin()->range.end;
@@ -1255,19 +1265,21 @@ void for_each_file_scope_decl(CompilationUnit& unit,
     }
 }
 
-/// The `extern "C"` or `export` written without braces around `decl`,
-/// whose text it heads; else `decl` itself.
+/// The `extern "C"` and `export` written without braces around `decl`,
+/// whose text they head (`export extern "C" void f();`), with it.
 const static clang::Decl* with_unbraced_wrapper(const clang::Decl* decl) {
-    const auto* scope = decl->getLexicalDeclContext();
-    if(const auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(scope);
-       linkage && !linkage->hasBraces()) {
-        return linkage;
+    while(true) {
+        const auto* scope = decl->getLexicalDeclContext();
+        const auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(scope);
+        const auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
+        if(linkage && !linkage->hasBraces()) {
+            decl = linkage;
+        } else if(exported && !exported->hasBraces()) {
+            decl = exported;
+        } else {
+            return decl;
+        }
     }
-    if(const auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
-       exported && !exported->hasBraces()) {
-        return exported;
-    }
-    return decl;
 }
 
 const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offset) {
@@ -1281,7 +1293,8 @@ const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offse
     return found;
 }
 
-/// The classes, enumerations, aliases and templates a type names.
+/// The classes, enumerations, aliases and templates a type names, and
+/// the declarations its template arguments name, written or deduced.
 struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
     bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* type) {
         if(auto* decl = type->getTemplateName().getAsTemplateDecl()) {
@@ -1292,12 +1305,23 @@ struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
 
     bool VisitTagType(clang::TagType* type) {
         decls.push_back(type->getDecl());
+        if(const auto* specialization =
+               llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(type->getDecl())) {
+            TraverseTemplateArguments(specialization->getTemplateArgs().asArray());
+        }
         return true;
     }
 
     bool VisitTypedefType(clang::TypedefType* type) {
         decls.push_back(type->getDecl());
         return true;
+    }
+
+    bool TraverseTemplateArgument(const clang::TemplateArgument& argument) {
+        if(argument.getKind() == clang::TemplateArgument::Declaration) {
+            decls.push_back(argument.getAsDecl());
+        }
+        return RecursiveASTVisitor::TraverseTemplateArgument(argument);
     }
 
     llvm::SmallVector<const clang::NamedDecl*, 4> decls;

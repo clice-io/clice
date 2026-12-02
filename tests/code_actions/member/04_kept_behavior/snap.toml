@@ -53,3 +53,15 @@ code_actions = []
 
 [answers.private_assignment]
 code_actions = []
+
+[answers.own_type]
+code_actions = []
+
+[answers.const_value]
+code_actions = []
+
+[answers.template_constructor]
+code_actions = []
+
+[answers.defaulted_assignment]
+code_actions = []

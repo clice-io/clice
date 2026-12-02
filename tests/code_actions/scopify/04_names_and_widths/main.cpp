@@ -40,3 +40,9 @@ Level lowest() {
     struct Level {};
     return Low;
 }
+
+namespace palette {
+enum §(namespaced)Hue { Warm };
+
+Hue hue = Warm;
+}  // namespace palette

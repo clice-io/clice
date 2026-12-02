@@ -9,9 +9,12 @@ kind = "quickfix"
 title = "Declare function 'missing'"
 compiles = false
 errors = [
+    "no member named 'add' in 'Store<int>'",
+    "no member named 'put' in 'Holder'",
     "no member named 'refresh' in 'Sensor'",
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'label'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'wrap'",
 ]
@@ -31,8 +34,11 @@ kind = "quickfix"
 title = "Declare 'refresh' in 'Sensor'"
 compiles = false
 errors = [
+    "no member named 'add' in 'Store<int>'",
+    "no member named 'put' in 'Holder'",
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'label'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'wrap'",
@@ -58,8 +64,11 @@ kind = "quickfix"
 title = "Declare function 'attach'"
 compiles = false
 errors = [
+    "no member named 'add' in 'Store<int>'",
+    "no member named 'put' in 'Holder'",
     "no member named 'refresh' in 'Sensor'",
     "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'label'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'wrap'",
@@ -73,4 +82,55 @@ errors = [
 +
  void listen(volatile Port& port) {
      attach(port);
+'''
+
+[answers.deduced]
+code_actions = []
+
+[[answers.template_member.code_actions]]
+kind = "quickfix"
+title = "Declare 'add' in 'Store'"
+compiles = false
+errors = [
+    "no member named 'put' in 'Holder'",
+    "no member named 'refresh' in 'Sensor'",
+    "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'label'",
+    "use of undeclared identifier 'missing'",
+    "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'wrap'",
+]
+
+[answers.template_member.code_actions.edits]
+"main.cpp" = '''
+ struct Store {
+     T value;
++    void add(const ::T& item);
+ };
+'''
+
+[[answers.shadowed_type.code_actions]]
+kind = "quickfix"
+title = "Declare function 'label'"
+compiles = false
+errors = [
+    "no member named 'add' in 'Store<int>'",
+    "no member named 'put' in 'Holder'",
+    "no member named 'refresh' in 'Sensor'",
+    "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'missing'",
+    "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'wrap'",
+]
+
+[answers.shadowed_type.code_actions.edits]
+"main.cpp" = '''
+ struct Name {};
+
++void label(int, const Name& name);
++
+ void shadow(Name name) {
+     int Name = 1;
 '''

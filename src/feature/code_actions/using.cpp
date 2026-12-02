@@ -582,7 +582,9 @@ void drop_qualifiers(const Context& ctx, std::vector<CodeAction>& out) {
     }
     std::vector<TextReplacement> edits;
 
-    // `using ns::Foo;` makes `ns::` redundant where `Foo` finds it.
+    // `using ns::Foo;` makes `ns::` redundant where `Foo` finds it. A class
+    // qualifier stays: `Base::f()` calls no override, `&Base::f` takes a
+    // member pointer.
     if(const auto* declaration = llvm::dyn_cast<clang::UsingDecl>(introducer)) {
         llvm::SmallVector<const clang::Decl*, 2> targets;
         for(const auto* shadow: declaration->shadows()) {
@@ -590,12 +592,16 @@ void drop_qualifiers(const Context& ctx, std::vector<CodeAction>& out) {
         }
         ranges::sort(targets);
         targets.erase(ranges::unique(targets).begin(), targets.end());
-        if(targets.empty() || !declaration->getQualifier()) {
+        if(targets.empty() ||
+           declaration->getQualifier().getKind() != clang::NestedNameSpecifier::Kind::Namespace) {
             return;
         }
+        // Each later name of a target, but in another using-declaration,
+        // which needs its qualifier.
         for(auto& name: written_names(unit, end->end)) {
             const auto* decl = name.reference.decl;
             if(!name.offset || name.reference.kind.declares() ||
+               llvm::isa_and_present<clang::BaseUsingDecl>(name.node->get<clang::Decl>()) ||
                !reach->covers(name.scope, name.seen) ||
                !ranges::contains(targets, entity_of(decl))) {
                 continue;
@@ -661,9 +667,14 @@ void drop_qualifiers(const Context& ctx, std::vector<CodeAction>& out) {
                                unqualified.getAs<clang::ArrayTypeLoc>() ||
                                unqualified.getAs<clang::FunctionTypeLoc>() ||
                                unqualified.getAs<clang::ParenTypeLoc>();
-        const auto* declared = entry.parent == Semantics::invalid
-                                   ? nullptr
-                                   : entries[entry.parent].node.get<clang::Decl>();
+        // The declaration the type is written in, through the types around
+        // it, which are declarator parts too (`int* const a, b;`).
+        const clang::Decl* declared = nullptr;
+        for(auto at = entry.parent; at != Semantics::invalid && !declared;
+            at = entries[at].parent) {
+            declared = entries[at].node.get<clang::Decl>();
+            declarator_part |= !declared && entries[at].node.get<clang::TypeLoc>();
+        }
         const auto* at = scope_of(unit, entries, i);
         auto found = unqualified_lookup(at, alias->getDeclName());
         if(reach->covers(at, range->begin) && found == decltype(found){entity_of(alias)} &&

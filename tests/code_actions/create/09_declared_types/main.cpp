@@ -42,3 +42,37 @@ struct Port {};
 void listen(volatile Port& port) {
     §(volatile_argument)attach(port);
 }
+
+template <typename T>
+struct Box {};
+
+template <typename T>
+T identity(T value) {
+    return value;
+}
+
+struct Holder {};
+
+struct Later {};
+
+void deduce(Holder holder) {
+    holder.§(deduced)put(identity(Box<Later>{}));
+}
+
+struct T {};
+
+template <typename T>
+struct Store {
+    T value;
+};
+
+void stock(Store<int>& store, T item) {
+    store.§(template_member)add(item);
+}
+
+struct Name {};
+
+void shadow(Name name) {
+    int Name = 1;
+    §(shadowed_type)label(Name, name);
+}
