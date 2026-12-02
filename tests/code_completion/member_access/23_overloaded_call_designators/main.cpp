@@ -23,6 +23,7 @@ void pick(C);
 struct D {
     int p;
     int q;
+    int r;
 };
 
 struct E {
@@ -34,6 +35,9 @@ void mix(D);
 void mix(E);
 
 #define LIMIT 4
+
+void bind(A&);
+void bind(B);
 
 void place(int, A);
 void place(int, B);
@@ -65,5 +69,6 @@ void use(Buffer buffer) {
     place(count({ .a = 1 }), { .§(second_argument) });
     lay(Grid<1, 2>{}, { .§(after_template_arguments) });
     place(LIMIT, { .§(after_macro) });
+    bind({ .§(temporary_only) });
     buffer.begin({ .§(reference_or_pointer) }, 0);
 }

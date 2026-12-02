@@ -526,6 +526,11 @@ private:
         llvm::SmallPtrSet<const clang::Decl*, 4> seen;
         std::vector<std::pair<clang::QualType, clang::CXXRecordDecl*>> kept;
         for(auto type: argument->types) {
+            // A braced initializer is a temporary, which no reference to
+            // non-const binds.
+            if(type->isLValueReferenceType() && !type.getNonReferenceType().isConstQualified()) {
+                continue;
+            }
             type = type.getNonReferenceType().getUnqualifiedType();
             auto* record = class_of(sema, loc, type->getAsTagDecl());
             if(record && record->isAggregate() && seen.insert(record->getCanonicalDecl()).second &&

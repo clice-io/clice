@@ -856,13 +856,13 @@ Reply::Reply(Completing& completing,
             auto& follows = may_follow[record->getCanonicalDecl()];
             auto shown = display::type(ast, aggregate, completing.display_options).text;
             for(auto& [name, place]: own) {
-                order.try_emplace(name, offset + place);
                 bool whole = ranges::any_of(written, [&](const WrittenDesignator& designator) {
                     return designator.whole && designator.field == name;
                 });
                 if(place < passed || whole) {
                     continue;
                 }
+                order.try_emplace(name, offset + place);
                 follows.insert(name);
                 if(aggregates.size() > 1) {
                     auto& in = classes[name];

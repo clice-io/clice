@@ -28,6 +28,7 @@ items = [
 
 [answers.each_order.completion]
 items = [
+    { label = "r (D)", kind = "Field", detail = "int" },
     { label = "p (E)", kind = "Field", detail = "const char *" },
 ]
 
@@ -53,6 +54,12 @@ items = [
     { label = "y (A)", kind = "Field", detail = "int" },
     { label = "a (B)", kind = "Field", detail = "int" },
     { label = "b (B)", kind = "Field", detail = "int" },
+]
+
+[answers.temporary_only.completion]
+items = [
+    { label = "a", kind = "Field", detail = "int" },
+    { label = "b", kind = "Field", detail = "int" },
 ]
 
 [answers.reference_or_pointer.completion]
