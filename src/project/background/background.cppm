@@ -347,8 +347,8 @@ public:
     /// at most related_limit units still queued lead the queue, and a pass
     /// starts without the idle delay — the file itself, its counterparts
     /// best first, then the units including it, one include level after
-    /// another, nearest in the directory tree first within a level. The
-    /// file opened last leads.
+    /// another, nearest in the directory tree first within a level. A
+    /// later call's units lead an earlier one's.
     void index_related_first(Fid file);
 
     /// The last run's skipped-body diagnostics of the file; null for none,

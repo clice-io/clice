@@ -496,8 +496,8 @@ void BackgroundIndex::index_related_first(Fid file) {
                 if(reindexes.queued(reader)) {
                     auto reader_path = files.resolve(reader);
                     queued_readers.emplace_back(path::tree_distance(path, reader_path),
-                                        reader_path,
-                                        reader);
+                                                reader_path,
+                                                reader);
                 }
             }
         }
