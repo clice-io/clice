@@ -51,3 +51,12 @@ done:
     return 1;
 }
 }
+
+int indented(bool ready) {
+    if (ready) goto done;
+    §(spliced_indented)else\
+    {
+done:
+        return 1;
+    }
+}

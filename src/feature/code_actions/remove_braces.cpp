@@ -91,16 +91,26 @@ bool directive_follows(CompilationUnit& unit, const clang::CompoundStmt* block) 
 
 /// The text deleting `brace` takes along: its whole line when nothing
 /// else is on it; the blanks around it when it ends its line; else the
-/// blanks after it. The brace's token starts at a line splice written
-/// before it: its line is that of its character, and the splice goes with
-/// it, its line too when nothing else is on it.
+/// blanks after it. The brace's line is that of its character, which a
+/// line splice may part from the start of its token. A whole line a splice
+/// continues takes the splice along, which would otherwise join the lines
+/// around it, and the splice's line when nothing else is on it.
 LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace) {
     auto at = brace.end - 1;
     auto end = line_end(content, at);
     bool ends_line = content.slice(brace.end, end).trim().empty();
     if(ends_line && begins_line(content, at)) {
-        return {begins_line(content, brace.begin) ? line_begin(content, brace.begin) : brace.begin,
-                end};
+        auto begin = line_begin(content, at);
+        if(auto before = content.take_front(begin); before.consume_back("\n")) {
+            before = before.rtrim(" \t\v\f\r");
+            if(before.ends_with('\\')) {
+                begin = static_cast<std::uint32_t>(before.size() - 1);
+                if(begins_line(content, begin)) {
+                    begin = line_begin(content, begin);
+                }
+            }
+        }
+        return {begin, end};
     }
     auto after = content.drop_front(brace.end);
     auto blanks = static_cast<std::uint32_t>(after.size() - after.ltrim(" \t").size());
