@@ -15,3 +15,12 @@ code_actions = []
 
 [answers.define]
 code_actions = []
+
+[answers.pair]
+code_actions = []
+
+[answers.init_macro]
+code_actions = []
+
+[answers.label]
+code_actions = []

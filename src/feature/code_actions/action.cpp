@@ -757,6 +757,12 @@ std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::Source
 }
 
 bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options) {
+    // C++ reads an identifier right after a literal's closing quote as its
+    // suffix, and rejects one that does not start with `_`.
+    if(options.CPlusPlus11 && (left.ends_with('"') || left.ends_with('\'')) && !right.empty() &&
+       clang::isAsciiIdentifierStart(right.front())) {
+        return true;
+    }
     auto text = (left + right).str();
     Lexer lexer(text, options, {.keep_comments = true});
     auto token = lexer.advance();

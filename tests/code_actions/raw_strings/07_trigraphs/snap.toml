@@ -14,6 +14,7 @@ compiles = true
 +const char* escaped = R"(a??=b
 +)";
  const char* raw = R"(a??=b)";
+ const char* spliced = R??/
 '''
 
 [[answers.raw.code_actions]]
@@ -27,4 +28,9 @@ compiles = true
  const char* escaped = "a?\?=b\n";
 -const char* raw = R"(a??=b)";
 +const char* raw = "a?\?=b";
+ const char* spliced = R??/
+ "(a\b)";
 '''
+
+[answers.spliced]
+code_actions = []

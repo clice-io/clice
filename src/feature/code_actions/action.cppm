@@ -93,7 +93,8 @@ std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::Source
 
 /// Whether `left` written right before `right` lexes as other tokens, one
 /// of them running across where the two meet: `-` `-` as a decrement, `/`
-/// `*` as a comment, `:` `::` as `::` `:`.
+/// `*` as a comment, `:` `::` as `::` `:`, a literal and a word as the
+/// literal with a suffix.
 bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options);
 
 /// `text` as the replacement of `range` in the focus file, a space put

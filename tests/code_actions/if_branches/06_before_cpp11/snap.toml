@@ -1,0 +1,13 @@
+[[answers.digraph.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.digraph.code_actions.edits]
+"main.cpp" = '''
+
+ void check(int value) {
+-    if (value>=::limit) yes(); else no();
++    if (value< ::limit) no(); else yes();
+ }
+'''

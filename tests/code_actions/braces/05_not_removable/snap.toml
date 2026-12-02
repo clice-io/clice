@@ -13,6 +13,9 @@ code_actions = []
 [answers.empty]
 code_actions = []
 
+[answers.label]
+code_actions = []
+
 [answers.null]
 code_actions = []
 

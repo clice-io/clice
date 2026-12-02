@@ -148,6 +148,35 @@ compiles = true
 -        )) step(); else fail();
 +    if (value // why
 +) fail(); else step();
+     if (value) { step(); }else STEP_STATEMENT
      return 0;
+'''
+
+[[answers.macro_flush.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.macro_flush.code_actions.edits]
+"main.cpp" = '''
+     if (!(value // why
+         )) step(); else fail();
+-    if (value) { step(); }else STEP_STATEMENT
++    if (!value) STEP_STATEMENT else { step(); }
+     return 0;
+ }
+'''
+
+[[answers.dependent.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.dependent.code_actions.edits]
+"main.cpp" = '''
+ template <class T>
+ void negate(T value) {
+-    if (!value) step(); else fail();
++    if (!!value) fail(); else step();
  }
 '''

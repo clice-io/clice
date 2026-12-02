@@ -5,8 +5,24 @@ compiles = true
 
 [answers.flush.code_actions.edits]
 "main.cpp" = '''
- // A raw string's `R` written flush against a keyword is set apart from it.
+ // literal before it, which would read it as its suffix, is set apart.
 
 -const char* path(){return"a\\b";}
 +const char* path(){return R"(a\b)";}
+ const char* joined = "a""b\n";
+'''
+
+[[answers.joined.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = false
+errors = ["invalid suffix on literal; C++11 requires a space between literal and identifier"]
+
+[answers.joined.code_actions.edits]
+"main.cpp" = '''
+
+ const char* path(){return"a\\b";}
+-const char* joined = "a""b\n";
++const char* joined = "a"R"(b
++)";
 '''

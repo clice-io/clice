@@ -59,8 +59,19 @@ compiles = true
  const char* joined = "first\n" "second\n";
 '''
 
-[answers.suffix]
-code_actions = []
+[[answers.suffix.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.suffix.code_actions.edits]
+"main.cpp" = '''
+ const char16_t* utf16 = u"tab\there";
+ const char32_t* utf32 = UR"(x"y)";
+-Text text = "a\\b"_text;
++Text text = R"(a\b)"_text;
+ const char* joined = "first\n" "second\n";
+'''
 
 [[answers.second.code_actions]]
 kind = "refactor.rewrite.toggleRawString"

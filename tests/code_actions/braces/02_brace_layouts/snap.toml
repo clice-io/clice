@@ -71,4 +71,20 @@ compiles = true
 
 -int tight(bool ready){if(ready)return 1;else{return 2;}}
 +int tight(bool ready){if(ready)return 1;else return 2;}
+
+ void macro(bool ready) {
+'''
+
+[[answers.macro_flush.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.macro_flush.code_actions.edits]
+"main.cpp" = '''
+
+ void macro(bool ready) {
+-    if (ready) { STEP} else rest();
++    if (ready) STEP else rest();
+ }
 '''
