@@ -80,16 +80,22 @@ std::string negation(CompilationUnit& unit, const clang::Expr* condition, LocalS
         auto bang = editable_range(unit, unary->getOperatorLoc());
         if(bang && bang->begin == range.begin) {
             auto operand = text.drop_front(bang->length()).ltrim();
-            // `!(a == b)` becomes `a == b`, `!(a = b)` keeps the parentheses
-            // that tell the assignment is meant.
+            // `!(a == b)` becomes `a == b`; `!(a = b)` keeps the parentheses
+            // that tell the assignment is meant, and that keep `T(x) = y`
+            // from reading as a declaration.
             if(const auto* paren =
                    llvm::dyn_cast<clang::ParenExpr>(unary->getSubExpr()->IgnoreImplicit())) {
                 auto left = editable_range(unit, paren->getLParen());
                 auto right = editable_range(unit, paren->getRParen());
-                const auto* inner =
-                    llvm::dyn_cast<clang::BinaryOperator>(paren->getSubExpr()->IgnoreImplicit());
+                const auto* inner = paren->getSubExpr()->IgnoreImplicit();
+                bool assigns = false;
+                if(const auto* builtin = llvm::dyn_cast<clang::BinaryOperator>(inner)) {
+                    assigns = builtin->isAssignmentOp();
+                } else if(const auto* call = llvm::dyn_cast<clang::CXXOperatorCallExpr>(inner)) {
+                    assigns = call->isAssignmentOp();
+                }
                 if(left && right && left->begin == range.end - operand.size() &&
-                   right->end == range.end && !(inner && inner->isAssignmentOp())) {
+                   right->end == range.end && !assigns) {
                     // A line comment inside keeps its line break.
                     operand = content.slice(left->end, right->begin).trim(" \t");
                 }
@@ -102,26 +108,24 @@ std::string negation(CompilationUnit& unit, const clang::Expr* condition, LocalS
        !binary->getLHS()->isTypeDependent() && !binary->getRHS()->isTypeDependent() &&
        (binary->isEqualityOp() || !binary->getLHS()->getType()->isFloatingType())) {
         if(auto op = editable_range(unit, binary->getOperatorLoc())) {
-            auto opposite = clang::BinaryOperator::getOpcodeStr(
-                                clang::BinaryOperator::negateComparisonOp(binary->getOpcode()))
-                                .str();
-            auto before = text.take_front(op->begin - range.begin);
-            auto after = text.drop_front(op->end - range.begin);
             // `>=` turned `<` before `::` would make the digraph `<:`.
-            const auto& options = unit.lang_options();
-            if(glues(before, opposite, options)) {
-                opposite.insert(0, " ");
-            }
-            if(glues(opposite, after, options)) {
-                opposite += ' ';
-            }
-            return (before + opposite + after).str();
+            auto opposite =
+                separated(unit,
+                          *op,
+                          clang::BinaryOperator::getOpcodeStr(
+                              clang::BinaryOperator::negateComparisonOp(binary->getOpcode()))
+                              .str());
+            return (text.take_front(op->begin - range.begin) + opposite +
+                    text.drop_front(op->end - range.begin))
+                .str();
         }
     }
-    // LIMITATION: a `!` before a condition of class type calls the class's
-    // own `operator!` when it has one: a class whose `operator!` is not the
-    // negation of its conversion to `bool` runs the swapped branches in other
-    // cases than before.
+    // LIMITATION: the negation trusts the operators it writes to negate what
+    // they replace: a `!` before a condition of class type calls the class's
+    // own `operator!`, and the opposite of a comparison of enums, or of
+    // classes converted to built-in types, calls a user-declared opposite
+    // operator when there is one. One that is not the negation runs the
+    // swapped branches in other cases than before.
     bool binds_looser = llvm::isa<clang::BinaryOperator,
                                   clang::AbstractConditionalOperator,
                                   clang::CXXRewrittenBinaryOperator,
@@ -154,8 +158,6 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
     if(!keyword || !left || !right || !else_keyword) {
         return;
     }
-    // Offered on the head of the `if` and on its `else`, not inside the
-    // branches.
     auto at = ctx.selection.begin;
     if(!LocalSourceRange{keyword->begin, right->end}.touches(at) && !else_keyword->touches(at)) {
         return;
@@ -172,9 +174,9 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
     }
     // Each branch carries the conditionals inside it along; one between the
     // branches, or one whose block the other branch closes, would change
-    // what other configurations compile. Any other directive would move
-    // past the code of the other branch: a macro defined in one branch and
-    // used in the other.
+    // what other configurations compile. Any other directive, or a pragma
+    // operator, would move past the code of the other branch: a macro
+    // defined in one branch and used in the other.
     const auto& lexical = focus.lexical();
     if(ranges::any_of(lexical.directives,
                       [&](const LexicalInfo::Directive& directive) {
@@ -186,7 +188,8 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
                                  (!conditional ||
                                   (!then_text->contains(offset) && !else_text->contains(offset)));
                       }) ||
-       !keeps_conditionals(lexical, *then_text) || !keeps_conditionals(lexical, *else_text)) {
+       !keeps_conditionals(lexical, *then_text) || !keeps_conditionals(lexical, *else_text) ||
+       has_pragma_operator(unit, {keyword->begin, else_text->end})) {
         return;
     }
 

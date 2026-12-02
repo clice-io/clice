@@ -12,6 +12,10 @@ namespace {
 /// a newline, a tab, a backslash, a quote or a question mark. Any other
 /// escape, a line splice among them, has none.
 std::optional<std::string> unescaped(llvm::StringRef text) {
+    // A line break written in the text belongs to a line splice.
+    if(text.find_first_of("\r\n") != llvm::StringRef::npos) {
+        return std::nullopt;
+    }
     std::string value;
     for(std::size_t index = 0; index < text.size(); index += 1) {
         if(text[index] != '\\') {
@@ -78,7 +82,6 @@ void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out) {
         }
         literal = llvm::cast<clang::StringLiteral>(suffixed->getCookedLiteral()->IgnoreImpCasts());
     }
-    // Of literals written one after another, the one under the selection.
     std::optional<LocalSourceRange> token;
     for(unsigned index = 0; index < literal->getNumConcatenated() && !token; index += 1) {
         auto range = editable_range(unit, literal->getStrTokenLoc(index));

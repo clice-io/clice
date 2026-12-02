@@ -149,7 +149,7 @@ compiles = true
 +    if (value // why
 +) fail(); else step();
      if (value) { step(); }else STEP_STATEMENT
-     return 0;
+ #ifdef FAST
 '''
 
 [[answers.macro_flush.code_actions]]
@@ -163,9 +163,12 @@ compiles = true
          )) step(); else fail();
 -    if (value) { step(); }else STEP_STATEMENT
 +    if (!value) STEP_STATEMENT else { step(); }
-     return 0;
- }
+ #ifdef FAST
+     if (value > 1) {
 '''
+
+[answers.split_head]
+code_actions = []
 
 [[answers.dependent.code_actions]]
 kind = "refactor.rewrite.swapIfBranches"

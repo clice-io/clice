@@ -759,7 +759,7 @@ std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::Source
 bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options) {
     // C++ reads an identifier right after a literal's closing quote as its
     // suffix, and rejects one that does not start with `_`.
-    if(options.CPlusPlus11 && (left.ends_with('"') || left.ends_with('\'')) && !right.empty() &&
+    if(options.CPlusPlus11 && (left.ends_with('"') || left.ends_with('\'')) &&
        clang::isAsciiIdentifierStart(right.front())) {
         return true;
     }
@@ -778,14 +778,20 @@ std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string
     const auto& lexical = focus.lexical();
     const auto& tokens = lexical.tokens;
     const auto& options = unit.lang_options();
+    // Line splices alone part no tokens.
+    auto flush = [&](std::uint32_t begin, std::uint32_t end) {
+        return unspliced(content.slice(begin, end)).empty();
+    };
+    // The end of a directive on the line before is its line break.
     std::optional<llvm::StringRef> left;
     if(auto before = lexical.token_at(range.begin);
-       before > 0 && !tokens[before - 1].is_eod() && tokens[before - 1].range.end == range.begin) {
+       before > 0 && !tokens[before - 1].is_eod() &&
+       flush(tokens[before - 1].range.end, range.begin)) {
         left = tokens[before - 1].text(content);
     }
     std::optional<llvm::StringRef> right;
     if(auto after = lexical.token_at(range.end);
-       after < tokens.size() && tokens[after].range.begin == range.end) {
+       after < tokens.size() && flush(range.end, tokens[after].range.begin)) {
         right = tokens[after].text(content);
     }
     if(text.empty()) {
@@ -798,6 +804,13 @@ std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string
         text += ' ';
     }
     return text;
+}
+
+bool has_pragma_operator(CompilationUnit& unit, LocalSourceRange range) {
+    return ranges::any_of(unit.directives()[unit.focus_file().file()].pragma_operators,
+                          [&](clang::SourceLocation location) {
+                              return range.contains(unit.produced_at(location).offset);
+                          });
 }
 
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset) {

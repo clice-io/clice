@@ -25,7 +25,7 @@ compiles = true
 -    if (count < 10) yes(); else no();
 +    if (count >= 10) no(); else yes();
      if (ratio < 0.5) yes(); else no();
-     if (!ready) yes(); else no();
+     if (ratio == 0.5) yes(); else no();
 '''
 
 [[answers.floating.code_actions]]
@@ -39,6 +39,36 @@ compiles = true
      if (count < 10) yes(); else no();
 -    if (ratio < 0.5) yes(); else no();
 +    if (!(ratio < 0.5)) no(); else yes();
+     if (ratio == 0.5) yes(); else no();
+     if (slot == nullptr) yes(); else no();
+'''
+
+[[answers.floating_equal.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.floating_equal.code_actions.edits]
+"main.cpp" = '''
+     if (count < 10) yes(); else no();
+     if (ratio < 0.5) yes(); else no();
+-    if (ratio == 0.5) yes(); else no();
++    if (ratio != 0.5) no(); else yes();
+     if (slot == nullptr) yes(); else no();
+     if (!ready) yes(); else no();
+'''
+
+[[answers.pointer.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.pointer.code_actions.edits]
+"main.cpp" = '''
+     if (ratio < 0.5) yes(); else no();
+     if (ratio == 0.5) yes(); else no();
+-    if (slot == nullptr) yes(); else no();
++    if (slot != nullptr) no(); else yes();
      if (!ready) yes(); else no();
      if (!(count == 0 || ready)) yes(); else no();
 '''
@@ -50,8 +80,8 @@ compiles = true
 
 [answers.negated.code_actions.edits]
 "main.cpp" = '''
-     if (count < 10) yes(); else no();
-     if (ratio < 0.5) yes(); else no();
+     if (ratio == 0.5) yes(); else no();
+     if (slot == nullptr) yes(); else no();
 -    if (!ready) yes(); else no();
 +    if (ready) no(); else yes();
      if (!(count == 0 || ready)) yes(); else no();
@@ -65,7 +95,7 @@ compiles = true
 
 [answers.negated_group.code_actions.edits]
 "main.cpp" = '''
-     if (ratio < 0.5) yes(); else no();
+     if (slot == nullptr) yes(); else no();
      if (!ready) yes(); else no();
 -    if (!(count == 0 || ready)) yes(); else no();
 +    if (count == 0 || ready) no(); else yes();

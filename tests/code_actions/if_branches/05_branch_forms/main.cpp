@@ -1,10 +1,12 @@
 // Branches of different forms trade places with the `;` ending them; a
 // branch a macro writes moves whole, its own `;` included; conditionals
-// inside one branch move with it, one spanning both stops the swap; the
+// inside one branch move with it, one spanning both or opened before the
+// branch stops the swap; the
 // condition after an init statement is the one negated; a branch moved
 // flush against `else` keeps a space after it; a line comment inside the
 // parentheses a `!` loses keeps its line break; a dependent `!x` stays, as
-// an instantiation may call its own `operator!`.
+// an instantiation may call its own `operator!`; a line splice alone parts
+// nothing from the branch moved next to it.
 
 #define CHECK(x) do { if (!(x)) fail(); } while (0);
 #define READY(x) x == 1
@@ -45,6 +47,18 @@ int run(int value) {
     §(commented)if (!(value // why
         )) step(); else fail();
     §(macro_flush)if (value) { step(); }else STEP_STATEMENT
+    §(splice)if (value) return 1;
+    else\
+{ return 2; }
+#ifdef FAST
+    if (value > 1) {
+#else
+    §(split_head)if (value) {
+#endif
+        step();
+    } else {
+        fail();
+    }
     return 0;
 }
 

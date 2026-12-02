@@ -82,7 +82,8 @@ LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace)
 /// The edits moving the lines after the block's `open` brace, up to
 /// `kept_until`, out by the indentation its first statement has over the
 /// brace's line; none when that statement shares the brace's line. A line
-/// starting inside a token, a raw string's or a comment's, keeps its text.
+/// starting inside a token, a raw string's or a comment's, keeps its text,
+/// and so does one a splice continues, whose blanks part two tokens.
 void dedent(CompilationUnit& unit,
             LocalSourceRange open,
             std::uint32_t kept_until,
@@ -103,7 +104,8 @@ void dedent(CompilationUnit& unit,
     for(auto line = line_end(content, open.end); line < kept_until;
         line = line_end(content, line)) {
         auto token = lexical.token_at(line);
-        if(token < lexical.tokens.size() && lexical.tokens[token].range.begin < line) {
+        if(logical_line_begin(content, line) != line ||
+           (token < lexical.tokens.size() && lexical.tokens[token].range.begin < line)) {
             continue;
         }
         if(content.drop_front(line).starts_with(inner)) {
@@ -130,10 +132,6 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
 
-    // A loop's body or an `if`'s branch holding one statement becomes that
-    // statement, unless an `else` after it would then belong to an `if`
-    // the statement ends with. A block among statements gives them to the
-    // statements around it, unless it scopes a declaration.
     const auto* if_stmt = llvm::dyn_cast<clang::IfStmt>(parent);
     bool branch =
         if_stmt || llvm::isa<clang::ForStmt, clang::WhileStmt, clang::CXXForRangeStmt>(parent);
@@ -146,7 +144,8 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
         // brace, it would label what follows.
         const auto* single = block->body_front();
         const auto* last = llvm::dyn_cast<clang::NullStmt>(last_statement(single));
-        if(block->size() != 1 || llvm::isa<clang::DeclStmt, clang::NullStmt>(single) ||
+        if(block->size() != 1 ||
+           llvm::isa<clang::DeclStmt, clang::NullStmt>(single->stripLabelLikeStatements()) ||
            (last && !written_semicolon(unit, last)) ||
            (takes_else(single) && else_follows(block, owner))) {
             return;
@@ -177,8 +176,10 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
     // A conditional inside may hold other statements than this compile
     // saw, and a pragma inside may not stand where a block did.
     auto focus = unit.focus_file();
-    if(ranges::any_of(focus.lexical().directives, [&](const LexicalInfo::Directive& directive) {
-           return open->end <= directive.range.begin && directive.range.begin < close->begin;
+    LocalSourceRange inside{open->end, close->begin};
+    if(has_pragma_operator(unit, inside) ||
+       ranges::any_of(focus.lexical().directives, [&](const LexicalInfo::Directive& directive) {
+           return inside.contains(directive.range.begin);
        })) {
         return;
     }

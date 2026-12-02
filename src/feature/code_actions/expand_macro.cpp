@@ -51,9 +51,7 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
     if(touching.empty()) {
         return;
     }
-    const auto& options = unit.lang_options();
     auto content = focus.content();
-    auto spelled = tokens.spelled();
     for(const auto& expansion: tokens.expansions_overlapping(touching)) {
         // A macro named after a keyword (`#define inline`) stays as written.
         const auto& name = expansion.spelled.front();
@@ -62,22 +60,13 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
         }
         auto begin = name.range.begin;
         auto end = expansion.spelled.back().range.end;
-        auto first = static_cast<std::size_t>(expansion.spelled.begin() - spelled.begin());
-        auto last = first + expansion.spelled.size();
-        auto gap = [&](std::size_t index) {
-            return content.slice(spelled[index - 1].range.end, spelled[index].range.begin);
-        };
         // Macro references in a directive (`#if GUARD`) expand to nothing
         // in the token stream.
         if(focus.lexical().directive_at(content, begin)) {
             continue;
         }
         // A pragma the expansion executes leaves no token behind.
-        if(ranges::any_of(unit.directives()[focus.file()].pragma_operators,
-                          [&](clang::SourceLocation loc) {
-                              auto offset = unit.produced_at(loc).offset;
-                              return begin <= offset && offset < end;
-                          })) {
+        if(has_pragma_operator(unit, {begin, end})) {
             return;
         }
 
@@ -85,26 +74,10 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
         for(const auto& token: expansion.expanded) {
             words.push_back(unit.token_spelling(token.location()));
         }
-        auto text = spaced(content, {begin, end}, llvm::join(words, " "));
-
         // The text lands between the tokens written flush against the
-        // invocation, which must not run into it either; the end of a
-        // directive on the line before is its line break, not one of them.
-        std::optional<llvm::StringRef> preceding;
-        if(first > 0 && gap(first).empty() && !spelled[first - 1].is_eod()) {
-            preceding = spelled[first - 1].text(content);
-        }
-        std::optional<llvm::StringRef> following;
-        if(last < spelled.size() && gap(last).empty()) {
-            following = spelled[last].text(content);
-        }
-        auto head = words.empty() ? following : std::optional<llvm::StringRef>(words.front());
-        if(preceding && head && glues(*preceding, *head, options)) {
-            text.insert(text.begin(), ' ');
-        }
-        if(following && !words.empty() && glues(words.back(), *following, options)) {
-            text += ' ';
-        }
+        // invocation, which must not run into it either.
+        auto text =
+            separated(unit, {begin, end}, spaced(content, {begin, end}, llvm::join(words, " ")));
 
         out.push_back(CodeAction{
             .title = std::format("Expand macro '{}'",

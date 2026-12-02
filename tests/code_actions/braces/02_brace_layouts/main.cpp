@@ -1,5 +1,6 @@
 // Each brace takes its line along when nothing else is on it, else the
-// blanks next to it; a keyword it parted from the statement keeps a space.
+// blanks next to it; a keyword it parted from the statement keeps a space,
+// a line splice alone parting nothing.
 
 #define STEP step();
 
@@ -25,4 +26,10 @@ int tight(bool ready){if(ready)return 1;§(flush)else{return 2;}}
 
 void macro(bool ready) {
     §(macro_flush)if (ready) { STEP} else rest();
+}
+
+int spliced(bool ready) {
+    if (ready) return 1;
+    else\
+§(splice){ return 2; }
 }

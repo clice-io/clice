@@ -16,6 +16,9 @@ code_actions = []
 [answers.define]
 code_actions = []
 
+[answers.pragma_operator]
+code_actions = []
+
 [answers.pair]
 code_actions = []
 
@@ -23,4 +26,7 @@ code_actions = []
 code_actions = []
 
 [answers.label]
+code_actions = []
+
+[answers.range_for]
 code_actions = []

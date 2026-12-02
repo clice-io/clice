@@ -1,0 +1,52 @@
+[[answers.splice.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.splice.code_actions.edits]
+"main.cpp" = '''
+
+ const char* text() {
+-    {
+-        print(TEXT(a\
++    print(TEXT(a\
+         b));
+-    }
+     {
+         print(R"(first
+'''
+
+[[answers.raw.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.raw.code_actions.edits]
+"main.cpp" = '''
+         b));
+     }
+-    {
+-        print(R"(first
++    print(R"(first
+         second)");
+-    }
+     { print("a");
+         print("b"); }
+'''
+
+[[answers.shared.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.shared.code_actions.edits]
+"main.cpp" = '''
+         second)");
+     }
+-    { print("a");
+-        print("b"); }
++    print("a");
++        print("b");
+     return "";
+ }
+'''

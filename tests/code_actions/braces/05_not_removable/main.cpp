@@ -1,7 +1,9 @@
 // Blocks whose braces cannot go: more than one statement, a declaration,
-// nothing, an empty statement, a label closing the block, `if consteval`, a
-// conditional or a pragma inside, the last statement of a statement
-// expression, a function body and braces a macro writes.
+// labeled or not, nothing, an empty statement, a label closing the block,
+// directly or after a loop, `if consteval`, a
+// conditional, a pragma or a pragma operator inside, the last statement of a
+// statement expression, a function body, the body of a `switch` or a `do`,
+// a `try` block and braces a macro writes.
 
 #define OPEN {
 #define CLOSE }
@@ -26,8 +28,15 @@ int run(bool ready) §(function){
     }
     §(empty)if (ready) {}
     §(label)if (ready) {
-        step();
     done:
+    }
+    §(loop_label)if (ready) {
+        while (!ready)
+        again:
+    }
+    §(labeled_declaration)if (ready) {
+    named:
+        int unused = 0;
     }
     §(null)if (ready) {
         ;
@@ -42,6 +51,13 @@ int run(bool ready) §(function){
 #pragma clang diagnostic ignored "-Wunused"
         step();
     }
+    §(pragma_operator)if (ready) {
+        _Pragma("clang fp contract(fast)")
+        step();
+    }
+    switch (ready) §(switch){ default: step(); }
+    do §(do){ step(); } while (!ready);
+    try §(try){ step(); } catch (...) {}
     §(macro)if (ready) OPEN step(); CLOSE
     return pick(1);
 }

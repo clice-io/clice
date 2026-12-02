@@ -25,6 +25,18 @@ code_actions = []
 [answers.pragma]
 code_actions = []
 
+[answers.pragma_operator]
+code_actions = []
+
+[answers.switch]
+code_actions = []
+
+[answers.do]
+code_actions = []
+
+[answers.try]
+code_actions = []
+
 [answers.macro]
 code_actions = []
 

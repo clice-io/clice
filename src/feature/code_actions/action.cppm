@@ -104,6 +104,10 @@ bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions
 /// run into each other.
 std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string text);
 
+/// Whether a `_Pragma` or `__pragma` operator the preprocessor executed is
+/// produced in `range` of the focus file.
+bool has_pragma_operator(CompilationUnit& unit, LocalSourceRange range);
+
 /// The whitespace opening the line containing `offset`.
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset);
 
