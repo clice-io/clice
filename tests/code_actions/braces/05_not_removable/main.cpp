@@ -1,6 +1,7 @@
 // Blocks whose braces cannot go: more than one statement, a declaration,
 // labeled or not, nothing, an empty statement, a label closing the block,
-// directly or after a loop, `if consteval`, a
+// directly or after a loop, a statement ending in an `if` that an `else`
+// another configuration compiles would follow, `if consteval`, a
 // conditional, a pragma or a pragma operator inside, the last statement of a
 // statement expression, a function body, the body of a `switch` or a `do`,
 // a `try` block and braces a macro writes.
@@ -58,6 +59,13 @@ int run(bool ready) §(function){
     switch (ready) §(switch){ default: step(); }
     do §(do){ step(); } while (!ready);
     try §(try){ step(); } catch (...) {}
+    §(other_else)if (ready) {
+        if (!ready) step();
+    }
+#ifdef VERBOSE
+    else
+        step();
+#endif
     §(macro)if (ready) OPEN step(); CLOSE
     return pick(1);
 }

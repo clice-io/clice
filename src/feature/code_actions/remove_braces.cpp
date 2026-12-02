@@ -60,6 +60,18 @@ bool else_follows(const clang::Stmt* child, const SelectionTree::Node* parent) {
     return false;
 }
 
+/// Whether a directive is the first code after `block`: an `else` another
+/// configuration compiles there follows the block as much as one this
+/// compile saw.
+bool directive_follows(CompilationUnit& unit, const clang::CompoundStmt* block) {
+    auto close = editable_range(unit, block->getRBracLoc());
+    if(!close) {
+        return false;
+    }
+    auto after = unit.focus_file().lexical().code_from(close->end);
+    return after.begin() != after.end() && after.begin()->is_directive_hash();
+}
+
 /// The text deleting `brace` takes along: its whole line when nothing
 /// else is on it; the blanks around it when it ends its line; else the
 /// blanks after it.
@@ -147,7 +159,7 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
         if(block->size() != 1 ||
            llvm::isa<clang::DeclStmt, clang::NullStmt>(single->stripLabelLikeStatements()) ||
            (last && !written_semicolon(unit, last)) ||
-           (takes_else(single) && else_follows(block, owner))) {
+           (takes_else(single) && (else_follows(block, owner) || directive_follows(unit, block)))) {
             return;
         }
     } else {
