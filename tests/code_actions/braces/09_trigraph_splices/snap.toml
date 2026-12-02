@@ -1,0 +1,16 @@
+[[answers.block.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.block.code_actions.edits]
+"main.cpp" = '''
+
+ void run() {
+-    {
+-        print(TEXT(a??/
++    print(TEXT(a??/
+         b));
+-    }
+ }
+'''

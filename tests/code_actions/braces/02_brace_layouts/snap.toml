@@ -103,3 +103,18 @@ compiles = true
 +    else return 2;
  }
 '''
+
+[[answers.lonely_splice.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.lonely_splice.code_actions.edits]
+"main.cpp" = '''
+     if (ready)
+     \
+-{
+         step();
+-    }
+ }
+'''
