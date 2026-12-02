@@ -111,10 +111,29 @@ compiles = true
 
 [answers.lonely_splice.code_actions.edits]
 "main.cpp" = '''
+ void lonely(bool ready) {
      if (ready)
-     \
+-    \
 -{
          step();
 -    }
  }
+'''
+
+[[answers.spliced_else.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.spliced_else.code_actions.edits]
+"main.cpp" = '''
+ int labeled(bool ready) {
+     if (ready) goto done;
+-    else\
+-{
+-done:
++    else done:
+     return 1;
+ }
+-}
 '''
