@@ -1,0 +1,48 @@
+[answers.guarded]
+code_actions = []
+
+[answers.branch]
+code_actions = []
+
+[answers.condition]
+code_actions = []
+
+[[answers.body.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.body.code_actions.edits]
+"main.cpp" = '''
+     }
+     for(int i = 0; i < limit; i += 1) {
+-        total += g(i);
++        auto extracted = g(i);
++        total += extracted;
+     }
+     total += sizeof(next());
+'''
+
+[answers.unevaluated]
+code_actions = []
+
+[answers.sequenced]
+code_actions = []
+
+[answers.written]
+code_actions = []
+
+[[answers.first.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.first.code_actions.edits]
+"main.cpp" = '''
+     total = (next(), next() + 1);
+     total = (total += 1, total * 2);
+-    return g(total) + next();
++    auto extracted = g(total);
++    return extracted + next();
+ }
+'''

@@ -26,7 +26,11 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 | Add the missing enum cases to a switch                | `refactor.rewrite.populateSwitch`                |
 | Expand a deduced type                                 | `refactor.rewrite.expandDeducedType`             |
 | Reorder definitions by declaration order              | `refactor.rewrite.reorderDefinitions`            |
+| Extract a variable                                    | `refactor.extract.variable`                      |
+| Inline a variable                                     | `refactor.inline.variable`                       |
+| Extract a function                                    | `refactor.extract.function`                      |
 | Expand a macro                                        | `refactor.inline.macro`                          |
+| Expand a macro one level                              | `refactor.inline.macroOneLevel`                  |
 | Add an include or an import, apply a diagnostic's fix | `quickfix`                                       |
 
 The VS Code extension has a command for each refactoring, named `clice.` followed by its kind and titled after the action in the Command Palette ("clice: Add Missing Enum Cases to Switch"). It applies the action at once when it is the only one offered, and lets you pick otherwise. Bind a key to it in `keybindings.json`:
@@ -574,9 +578,30 @@ tests/code_actions/reorder/05_dependencies
 
 <!-- END GENERATED ITEMS -->
 
+## Extracting Variables
+
+A selected expression becomes a local variable, declared right before the statement that uses it. It is offered only where computing the expression there means the same as computing it in place: not for an expression the statement evaluates conditionally, repeatedly or not at all, nor for one that could interfere with what the statement evaluates before it.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/extract_variable -->
+<!-- END GENERATED ITEMS -->
+
+## Inlining Variables
+
+A local variable is replaced by its initializer wherever it is used, and its declaration removed, where the initializer computes the same value at each use.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/inline_variable -->
+<!-- END GENERATED ITEMS -->
+
+## Extracting Functions
+
+Selected statements, or a selected expression, become a new function, and a call to it takes their place.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/extract_function -->
+<!-- END GENERATED ITEMS -->
+
 ## Macros
 
-A macro invocation is replaced by the code it expands to.
+A macro invocation is replaced by the code it expands to, fully or one level at a time.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/macro -->
 
@@ -761,3 +786,6 @@ tests/code_actions/formatting/01_project_style
 - Members already defined in another source file are left out of a "define missing members" action only when the project index knows that definition; while the index does not hold the file defining them, every undefined member is offered.
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
+- An extracted variable lives until the end of its block, where the temporary the expression made ended with its statement.
+- Code that needs its class, extracted from a member function defined outside the class, is offered only when the class is defined in the same file: the new member is declared there.
+- Extracting a function from a function template, or from a generic lambda, is not offered: the new function would have to be a template of its own.

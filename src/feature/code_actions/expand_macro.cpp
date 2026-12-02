@@ -51,6 +51,308 @@ bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions
     return lexer.advance().range.end != left.size();
 }
 
+/// Whether `text` lexes as a single token, as a `##` paste must form.
+bool one_token(llvm::StringRef text, const clang::LangOptions& options) {
+    auto copy = text.str();
+    Lexer lexer(copy, options, {.keep_comments = true});
+    auto token = lexer.advance();
+    return !token.is_eof() && token.range.end == text.size() && lexer.advance().is_eof();
+}
+
+bool is_character_literal(TokenKind kind) {
+    using enum clang::tok::TokenKind;
+    return ranges::contains(std::array{char_constant,
+                                       wide_char_constant,
+                                       utf8_char_constant,
+                                       utf16_char_constant,
+                                       utf32_char_constant},
+                            kind);
+}
+
+/// One token of a one-level expansion. A token a parameter's plain use
+/// copies from the invocation keeps the argument it belongs to: the
+/// preprocessor substitutes that argument macro-expanded, the expansion
+/// writes it as the invocation does.
+struct Word {
+    std::string text;
+    std::optional<std::size_t> argument;
+};
+
+/// The macro's body with the invocation's arguments put in for its
+/// parameters, as written, and the macro invocations it holds left as
+/// they are: what the preprocessor rescans after one replacement, but
+/// with each argument as written rather than macro-expanded first.
+class OneLevel {
+public:
+    OneLevel(CompilationUnit& unit, const MacroExpansion& expansion, const clang::MacroInfo& macro) :
+        unit(unit), focus(unit.focus_file()), expansion(expansion), macro(macro) {}
+
+    /// Nullopt where an argument as written could expand otherwise than
+    /// the argument the preprocessor substituted, or where the text would
+    /// not expand as the invocation did once compiled where it stands.
+    std::optional<std::vector<Word>> run() {
+        if(macro.isBuiltinMacro() || (macro.isFunctionLike() && !split_arguments())) {
+            return std::nullopt;
+        }
+        auto body = flattened_body();
+        if(!body) {
+            return std::nullopt;
+        }
+        for(std::size_t index = 0; index < body->size(); index += 1) {
+            const auto& token = (*body)[index];
+            if(token.is(clang::tok::hashat)) {
+                return std::nullopt;
+            }
+            if(macro.isFunctionLike() && token.is(clang::tok::hash)) {
+                // Assembler-with-cpp keeps a `#` before anything else.
+                auto param = index + 1 < body->size() ? parameter((*body)[index + 1]) : -1;
+                if(param < 0 || !emit(stringized(arguments[param]), std::nullopt)) {
+                    return std::nullopt;
+                }
+                index += 1;
+                continue;
+            }
+            if(token.is(clang::tok::hashhash)) {
+                // `, ## __VA_ARGS__` drops the comma before an empty
+                // variadic argument and pastes nothing otherwise.
+                if(macro.isVariadic() && index > 0 && (*body)[index - 1].is(clang::tok::comma) &&
+                   index + 1 < body->size() &&
+                   parameter((*body)[index + 1]) == macro.getNumParams() - 1) {
+                    if(arguments.back().empty()) {
+                        words.pop_back();
+                    }
+                    continue;
+                }
+                paste = !placemarker;
+                continue;
+            }
+            if(auto param = parameter(token); param >= 0) {
+                bool operand = (index > 0 && (*body)[index - 1].is(clang::tok::hashhash)) ||
+                               (index + 1 < body->size() && (*body)[index + 1].is(clang::tok::hashhash));
+                const auto& argument = arguments[param];
+                if(argument.empty()) {
+                    if(paste) {
+                        paste = false;
+                    } else {
+                        placemarker = true;
+                    }
+                    continue;
+                }
+                for(const auto& word: argument) {
+                    if(!emit(spelling(word),
+                             operand ? std::nullopt
+                                     : std::optional<std::size_t>(static_cast<std::size_t>(param)))) {
+                        return std::nullopt;
+                    }
+                }
+                continue;
+            }
+            if(!emit(unit.token_spelling(token.getLocation()), std::nullopt)) {
+                return std::nullopt;
+            }
+        }
+        if(!stable()) {
+            return std::nullopt;
+        }
+        return std::move(words);
+    }
+
+private:
+    /// The arguments between the invocation's parentheses, comments left
+    /// out, one per parameter: the variadic one takes the rest, commas
+    /// and all, and one not passed is empty. False when a directive lies
+    /// inside the invocation.
+    bool split_arguments() {
+        arguments.resize(macro.getNumParams());
+        if(arguments.empty()) {
+            return true;
+        }
+        auto inside = expansion.spelled.drop_front().drop_while([](const Token& token) {
+            return token.kind != clang::tok::l_paren;
+        });
+        std::size_t current = 0;
+        std::uint32_t depth = 0;
+        for(const auto& token: inside.drop_front().drop_back()) {
+            if(token.is_eod()) {
+                return false;
+            }
+            if(token.kind == clang::tok::comment) {
+                continue;
+            }
+            if(token.kind == clang::tok::l_paren) {
+                depth += 1;
+            } else if(token.kind == clang::tok::r_paren) {
+                depth -= 1;
+            } else if(token.kind == clang::tok::comma && depth == 0 &&
+                      current + 1 < arguments.size()) {
+                current += 1;
+                continue;
+            }
+            arguments[current].push_back(token);
+        }
+        return true;
+    }
+
+    /// The body with each `__VA_OPT__(...)` replaced by what it holds when
+    /// the variadic argument has tokens, by nothing otherwise. Nullopt for
+    /// one the operators touch, and for a variadic argument holding a macro
+    /// name, which may expand to nothing and empty it.
+    std::optional<llvm::SmallVector<clang::Token>> flattened_body() {
+        llvm::SmallVector<clang::Token> body;
+        auto tokens = macro.tokens();
+        for(std::size_t index = 0; index < tokens.size(); index += 1) {
+            const auto& token = tokens[index];
+            auto* identifier = token.getIdentifierInfo();
+            if(!identifier || identifier->getName() != "__VA_OPT__") {
+                body.push_back(token);
+                continue;
+            }
+            auto operators = [](const clang::Token& near) {
+                return near.isOneOf(clang::tok::hash, clang::tok::hashhash, clang::tok::hashat);
+            };
+            if((index > 0 && operators(tokens[index - 1])) ||
+               ranges::any_of(arguments.back(), [&](const Token& word) {
+                   return is_macro(spelling(word));
+               })) {
+                return std::nullopt;
+            }
+            std::size_t close = index + 2;
+            for(std::uint32_t depth = 1; close < tokens.size(); close += 1) {
+                if(tokens[close].is(clang::tok::l_paren)) {
+                    depth += 1;
+                } else if(tokens[close].is(clang::tok::r_paren) && (depth -= 1) == 0) {
+                    break;
+                }
+            }
+            if(close + 1 < tokens.size() && operators(tokens[close + 1])) {
+                return std::nullopt;
+            }
+            auto content = tokens.slice(index + 2, close - index - 2);
+            if(!content.empty() &&
+               (content.front().is(clang::tok::hashhash) || content.back().is(clang::tok::hashhash))) {
+                return std::nullopt;
+            }
+            if(!arguments.back().empty()) {
+                body.append(content.begin(), content.end());
+            }
+            index = close;
+        }
+        return body;
+    }
+
+    /// The parameter `token` names, -1 for none.
+    int parameter(const clang::Token& token) const {
+        auto* identifier = token.getIdentifierInfo();
+        return identifier && macro.isFunctionLike() ? macro.getParameterNum(identifier) : -1;
+    }
+
+    std::string spelling(const Token& token) {
+        return unit.token_spelling(focus.location(token.range.begin));
+    }
+
+    bool is_macro(llvm::StringRef text) {
+        return clang::isAsciiIdentifierStart(text.front()) && !unit.macro_definitions(text).empty();
+    }
+
+    /// The string `#` makes of an argument: its tokens as written, one
+    /// space wherever blanks or a comment part two, and the quotes and
+    /// backslashes of its literals escaped.
+    std::string stringized(llvm::ArrayRef<Token> argument) {
+        std::string text;
+        for(auto [index, token]: views::enumerate(argument)) {
+            if(index > 0 && argument[index - 1].range.end != token.range.begin) {
+                text += ' ';
+            }
+            auto word = spelling(token);
+            auto kind = focus.kind(token);
+            text += clang::tok::isStringLiteral(kind) || is_character_literal(kind)
+                        ? clang::Lexer::Stringify(word)
+                        : word;
+        }
+        return "\"" + text + "\"";
+    }
+
+    /// Append a token, pasted onto the last one after a `##`; false when
+    /// the paste forms no single token.
+    bool emit(std::string text, std::optional<std::size_t> argument) {
+        placemarker = false;
+        if(paste) {
+            paste = false;
+            auto pasted = words.back().text + text;
+            if(!one_token(pasted, unit.lang_options())) {
+                return false;
+            }
+            words.back() = {std::move(pasted), std::nullopt};
+            return true;
+        }
+        words.push_back({std::move(text), argument});
+        return true;
+    }
+
+    /// Whether the text, compiled in place of the invocation, expands to
+    /// what the invocation did. An argument the preprocessor substituted
+    /// macro-expanded, within the parentheses of a nested invocation,
+    /// would reach that invocation as written, its commas and a `#` of it
+    /// seeing other tokens. `__LINE__` is the line of the invocation's
+    /// end, here its start.
+    bool stable() {
+        llvm::SmallVector<bool, 1> invocations;
+        llvm::DenseMap<std::size_t, bool> holds_macro;
+        auto content = focus.content();
+        bool spans_lines =
+            content.slice(expansion.spelled.front().range.begin, expansion.spelled.back().range.end)
+                .contains('\n');
+        for(auto [index, word]: views::enumerate(words)) {
+            if(word.text == "__LINE__" && spans_lines) {
+                return false;
+            }
+            if(word.text == "(") {
+                invocations.push_back(index > 0 && is_macro(words[index - 1].text));
+            } else if(word.text == ")" && !invocations.empty()) {
+                invocations.pop_back();
+            }
+            if(!word.argument || !ranges::contains(invocations, true)) {
+                continue;
+            }
+            auto [it, inserted] = holds_macro.try_emplace(*word.argument, false);
+            if(inserted) {
+                it->second = ranges::any_of(arguments[*word.argument], [&](const Token& token) {
+                    return is_macro(spelling(token));
+                });
+            }
+            if(it->second) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    CompilationUnit& unit;
+    FocusFile focus;
+    const MacroExpansion& expansion;
+    const clang::MacroInfo& macro;
+
+    std::vector<std::vector<Token>> arguments;
+
+    std::vector<Word> words;
+
+    /// A `##` waits for the token it pastes onto the last one.
+    bool paste = false;
+
+    /// The last operand produced nothing: a `##` after it pastes nothing.
+    bool placemarker = false;
+};
+
+/// The definition the invocation whose name is at `name` expands.
+const clang::MacroInfo* invoked_macro(CompilationUnit& unit, clang::SourceLocation name) {
+    for(const auto& reference: unit.directives()[unit.focus_file().file()].macros) {
+        if(reference.kind == MacroRef::Ref && reference.loc == name) {
+            return reference.macro;
+        }
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out) {
@@ -81,20 +383,6 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
         if(focus.lexical().directive_at(content, begin)) {
             continue;
         }
-        // A pragma the expansion executes leaves no token behind.
-        if(ranges::any_of(unit.directives()[focus.file()].pragma_operators,
-                          [&](clang::SourceLocation loc) {
-                              auto offset = unit.produced_at(loc).offset;
-                              return begin <= offset && offset < end;
-                          })) {
-            return;
-        }
-
-        llvm::SmallVector<std::string> words;
-        for(const auto& token: expansion.expanded) {
-            words.push_back(unit.token_spelling(token.location()));
-        }
-        auto text = spaced(content, {begin, end}, llvm::join(words, " "));
 
         // The text lands between the tokens written flush against the
         // invocation, which must not run into it either; the end of a
@@ -107,19 +395,63 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
         if(last < spelled.size() && gap(last).empty()) {
             following = spelled[last].text(content);
         }
-        auto head = words.empty() ? following : std::optional<llvm::StringRef>(words.front());
-        if(preceding && head && glues(*preceding, *head, options)) {
-            text.insert(text.begin(), ' ');
+        auto replacement = [&](llvm::ArrayRef<std::string> words) {
+            auto text = spaced(content, {begin, end}, llvm::join(words, " "));
+            auto head = words.empty() ? following : std::optional<llvm::StringRef>(words.front());
+            if(preceding && head && glues(*preceding, *head, options)) {
+                text.insert(text.begin(), ' ');
+            }
+            if(following && !words.empty() && glues(words.back(), *following, options)) {
+                text += ' ';
+            }
+            return TextReplacement{{begin, end}, std::move(text)};
+        };
+        auto macro_name = unit.token_spelling(focus.location(name.range.begin));
+
+        llvm::SmallVector<std::string> words;
+        for(const auto& token: expansion.expanded) {
+            words.push_back(unit.token_spelling(token.location()));
         }
-        if(following && !words.empty() && glues(words.back(), *following, options)) {
-            text += ' ';
+        // The preprocessor rescans an expansion with the macro turned off:
+        // its name left in the tokens would expand again where the text
+        // replaces the invocation.
+        if(ranges::any_of(views::zip(expansion.expanded, words), [&](const auto& pair) {
+               return std::get<0>(pair).kind() == clang::tok::identifier &&
+                      std::get<1>(pair) == macro_name;
+           })) {
+            return;
+        }
+        // A pragma the expansion executes leaves no token behind.
+        bool executes_pragma = ranges::any_of(
+            unit.directives()[focus.file()].pragma_operators,
+            [&](clang::SourceLocation loc) {
+                auto offset = unit.produced_at(loc).offset;
+                return begin <= offset && offset < end;
+            });
+        if(!executes_pragma) {
+            out.push_back(CodeAction{
+                .title = std::format("Expand macro '{}'", macro_name),
+                .kind = action_kind::expand_macro,
+                .edits = {replacement(words)},
+            });
         }
 
+        const auto* macro = invoked_macro(unit, focus.location(begin));
+        if(!macro) {
+            return;
+        }
+        auto level = OneLevel(unit, expansion, *macro).run();
+        if(!level) {
+            return;
+        }
+        auto texts = *level | views::transform(&Word::text) | ranges::to<std::vector>();
+        if(ranges::equal(texts, words)) {
+            return;
+        }
         out.push_back(CodeAction{
-            .title = std::format("Expand macro '{}'",
-                                 unit.token_spelling(focus.location(name.range.begin))),
-            .kind = action_kind::expand_macro,
-            .edits = {{{begin, end}, std::move(text)}},
+            .title = std::format("Expand macro '{}' one level", macro_name),
+            .kind = action_kind::expand_macro_one_level,
+            .edits = {replacement(texts)},
         });
         return;
     }

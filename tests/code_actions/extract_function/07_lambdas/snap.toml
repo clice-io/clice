@@ -1,0 +1,21 @@
+[[answers.body.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.body.code_actions.edits]
+"main.cpp" = '''
+ int g(int value);
+
++static int extracted(const int& base, const int& offset, int x) {
++    return g(x + base) * offset;
++}
++
+ int f(int base) {
+     int offset = 2;
+     auto apply = [&](int x) {
+-        return g(x + base) * offset;
++        return extracted(base, offset, x);
+     };
+     return apply(1);
+'''

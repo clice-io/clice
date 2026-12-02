@@ -1,0 +1,22 @@
+[[answers.search.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.search.code_actions.edits]
+"main.cpp" = '''
+ int weight(int item);
+
+-int heaviest(const int* items, int count) {
++static int extracted(const int* items, int count) {
+     int best = 0;
+     for(int i = 0; i < count; i += 1) {
+…
+     return best;
+ }
++
++int heaviest(const int* items, int count) {
++    int best = extracted(items, count);
++    return best;
++}
+'''

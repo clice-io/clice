@@ -1,0 +1,20 @@
+[answers.breaks]
+code_actions = []
+
+[answers.continues]
+code_actions = []
+
+[answers.some_paths]
+code_actions = []
+
+[answers.declared]
+code_actions = []
+
+[answers.function_name]
+code_actions = []
+
+[answers.template]
+code_actions = []
+
+[answers.into_label]
+code_actions = []

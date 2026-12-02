@@ -1,5 +1,29 @@
-[answers.direct]
-code_actions = []
+[[answers.direct.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'PACKED_BEGIN' one level"
+compiles = true
 
-[answers.nested]
-code_actions = []
+[answers.direct.code_actions.edits]
+"main.cpp" = '''
+ #define WARNINGS_POP DO_PRAGMA(GCC diagnostic pop)
+
+-PACKED_BEGIN
++_Pragma("pack(push, 1)")
+ struct Header {
+     char tag;
+'''
+
+[[answers.nested.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'WARNINGS_PUSH' one level"
+compiles = true
+
+[answers.nested.code_actions.edits]
+"main.cpp" = '''
+ PACKED_END
+
+-WARNINGS_PUSH
++DO_PRAGMA(GCC diagnostic push)
+ int quiet;
+ WARNINGS_POP
+'''

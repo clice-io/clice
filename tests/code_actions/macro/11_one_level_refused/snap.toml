@@ -1,0 +1,48 @@
+[[answers.stringized.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'STR'"
+compiles = true
+
+[answers.stringized.code_actions.edits]
+"main.cpp" = '''
+
+ void f(int a) {
+-    const char* s = STR(VALUE);
++    const char* s = "42";
+     int sum = APPLY(PAIR);
+     int line = LINE_OF(
+'''
+
+[[answers.split.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'APPLY'"
+compiles = true
+
+[answers.split.code_actions.edits]
+"main.cpp" = '''
+ void f(int a) {
+     const char* s = STR(VALUE);
+-    int sum = APPLY(PAIR);
++    int sum = 1 + 2;
+     int line = LINE_OF(
+         0);
+'''
+
+[[answers.lines.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'LINE_OF'"
+compiles = true
+
+[answers.lines.code_actions.edits]
+"main.cpp" = '''
+     const char* s = STR(VALUE);
+     int sum = APPLY(PAIR);
+-    int line = LINE_OF(
+-        0);
++    int line = ((23) + (23));
+     int doubled = twice(a);
+ }
+'''
+
+[answers.self]
+code_actions = []
