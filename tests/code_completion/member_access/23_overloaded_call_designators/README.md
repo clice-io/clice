@@ -6,4 +6,4 @@ issues: [clice#1175]
 
 `{ .` as an argument of an overloaded call lists the fields of every aggregate an overload takes there
 
-The designators written already leave out the overloads whose aggregate has no such field. An overload taking a pointer, beside one taking a reference, takes no designators.
+Where the aggregates are several, each field names the ones that have it. The designators written already leave out the aggregates without such a field, and an overload taking a pointer adds nothing: beside one taking a reference, the aggregate's fields are listed.

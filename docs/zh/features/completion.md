@@ -293,6 +293,20 @@ tests/code_completion/member_access/22_constructor_initializers
 
 <!-- END CAPABILITY -->
 
+<!-- BEGIN CAPABILITY: supported clice#1175 -->
+
+**重载调用中的指定初始化器**
+
+在重载调用的实参处输入 `{ .`，会列出各重载在该位置接受的每个聚合类型的字段
+
+聚合类型不止一个时，每个字段后注明含有它的类型。已写出的指定初始化器会排除没有对应字段的聚合类型；接受指针的重载不增加任何字段：与接受引用的重载并存时，列出的是该聚合类型的字段。
+
+```case
+tests/code_completion/member_access/23_overloaded_call_designators
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## 函数与代码片段
