@@ -45,5 +45,5 @@ test("told", async (t) => {
         command: command.command,
         arguments: command.arguments,
     });
-    await t.show("guidance", s.guidance());
+    await t.show("guidance", await s.guidance());
 });

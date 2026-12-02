@@ -41,6 +41,7 @@ value = '''
     "codeActionProvider": {
         "codeActionKinds": [
             "quickfix",
+            "source.fixAll",
             "refactor.rewrite.define.inline",
             "refactor.rewrite.define.outOfLine",
             "refactor.rewrite.define.missing",
@@ -50,6 +51,7 @@ value = '''
             "refactor.rewrite.populateSwitch",
             "refactor.rewrite.expandDeducedType",
             "refactor.rewrite.reorderDefinitions",
+            "refactor.rewrite.changeSignature",
             "refactor.inline.macro",
             "source.clice.context",
             "source.clice.configuration"
@@ -68,7 +70,8 @@ value = '''
         "commands": [
             "clice.lsp.switchContext",
             "clice.lsp.resetContext",
-            "clice.lsp.switchConfiguration"
+            "clice.lsp.switchConfiguration",
+            "clice.lsp.showNotice"
         ]
     },
     "callHierarchyProvider": true,
