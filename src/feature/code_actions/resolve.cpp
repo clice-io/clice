@@ -321,7 +321,7 @@ auto to_protocol(std::vector<ResolvedAction> actions, const ActionForm& form)
                 other = &std::get<protocol::TextDocumentEdit>(
                     changes.emplace_back(protocol::TextDocumentEdit{
                         .text_document = {.uri = uri, .version = form.version_of(edit.site.file)},
-                    }));
+                }));
             }
             other->edits.emplace_back(protocol::TextEdit{
                 .range = to_range(edit.site, form.encoding),

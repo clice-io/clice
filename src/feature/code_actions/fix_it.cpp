@@ -191,8 +191,8 @@ void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<Code
             if(same_kind.size() > 1 && ranges::none_of(offered, alike)) {
                 offered.push_back(&main.id);
                 out.push_back(CodeAction{
-                    .title = std::format("Apply every '{}' fix in the file",
-                                         main.id.diagnostic_code()),
+                    .title =
+                        std::format("Apply every '{}' fix in the file", main.id.diagnostic_code()),
                     .kind = protocol::CodeActionKind::QuickFix,
                     .edits = merged_fixes(unit, same_kind),
                 });

@@ -35,8 +35,7 @@ test("inserted", (t) =>
     }));
 
 // A default removed is passed where the calls left it out.
-test("removed", (t) =>
-    change(t, "scale.h", { replace: "int factor = 2", with: "int factor" }));
+test("removed", (t) => change(t, "scale.h", { replace: "int factor = 2", with: "int factor" }));
 
 // A default written on the definition goes to the declaration callers see.
 test("from the definition", (t) =>

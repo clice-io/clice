@@ -6,7 +6,10 @@ test(async (t) => {
     const s = await t.start();
     await s.diagnostics("main.cpp");
     await s.indexed();
-    s.edit("main.cpp", { replace: "int area(int width, int height)", with: "int area(int height, int width)" });
+    s.edit("main.cpp", {
+        replace: "int area(int width, int height)",
+        with: "int area(int height, int width)",
+    });
     await s.diagnostics("main.cpp");
     await t.show(
         "actions",

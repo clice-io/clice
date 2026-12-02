@@ -436,14 +436,14 @@ void LSPClient::register_editing() {
                     .encoding = encoding,
                     .focus = {.uri = feature::to_uri(path), .version = version},
                     .host = {.uri = host.valid() ? feature::to_uri(host_path) : std::string(),
-                             .version = host_session ? std::optional(host_session->version)
+                              .version = host_session ? std::optional(host_session->version)
                                                      : std::nullopt},
                     .version_of = [&](Fid file) -> std::optional<int> {
                         auto open = server.find_session(file);
                         return open ? std::optional(open->version) : std::nullopt;
-                    },
+                              },
                     .disabled = disabled_actions,
-                });
+            });
             if(!versioned_edits) {
                 for(auto& action: result) {
                     unversion(*action.edit);

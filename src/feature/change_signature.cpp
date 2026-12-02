@@ -315,9 +315,8 @@ struct Declaration {
 
     /// It writes default arguments.
     bool defaults() const {
-        return ranges::any_of(parameters, [](const OldParameter& each) {
-            return each.value.has_value();
-        });
+        return ranges::any_of(parameters,
+                              [](const OldParameter& each) { return each.value.has_value(); });
     }
 };
 
@@ -593,9 +592,9 @@ bool Planner::match_parameters() {
         if(!each.name) {
             return normalized(declarator);
         }
-        return without_name(declarator,
-                            {each.name->begin - each.declarator.begin,
-                             each.name->end - each.declarator.begin});
+        return without_name(
+            declarator,
+            {each.name->begin - each.declarator.begin, each.name->end - each.declarator.begin});
     };
     auto new_name = [&](std::size_t j) {
         auto& written = request.parameters[j].written;
@@ -683,10 +682,11 @@ std::optional<std::string> Planner::new_default(index::SymbolHash symbol, std::s
     }
     auto i = *from[j];
     auto& text = text_of(inputs.file)->text;
-    auto edited = old[i].value ? std::optional(llvm::StringRef(text)
-                                                   .slice(old[i].value->begin, old[i].value->end)
-                                                   .str())
-                               : std::nullopt;
+    auto edited =
+        old[i].value
+            ? std::optional(
+                  llvm::StringRef(text).slice(old[i].value->begin, old[i].value->end).str())
+            : std::nullopt;
     // Unchanged where the user wrote it, a default stays as it is.
     if(edited == written_default) {
         return old_default(symbol, i);
@@ -753,20 +753,20 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
     auto symbol = declaration.symbol;
     bool own = symbol == function;
     auto found = defaulting.find(symbol);
-    bool writes_defaults = found != defaulting.end() &&
-                           &declarations[found->second] == &declaration;
+    bool writes_defaults =
+        found != defaulting.end() && &declarations[found->second] == &declaration;
     auto& edited_text = text_of(inputs.file)->text;
     auto edited_name = [&](std::size_t i) {
-        return old[i].name ? llvm::StringRef(edited_text).slice(old[i].name->begin, old[i].name->end)
-                           : llvm::StringRef();
+        return old[i].name
+                   ? llvm::StringRef(edited_text).slice(old[i].name->begin, old[i].name->end)
+                   : llvm::StringRef();
     };
 
     std::vector<std::string> items;
     for(std::size_t j = 0; j < request.parameters.size(); j += 1) {
         auto& written = request.parameters[j];
-        auto written_name =
-            llvm::StringRef(written.written.text).slice(written.written.name.begin,
-                                                        written.written.name.end);
+        auto written_name = llvm::StringRef(written.written.text)
+                                .slice(written.written.name.begin, written.written.name.end);
         std::optional<ParameterText> spelled;
         if(own) {
             spelled = written.declared;
@@ -776,14 +776,14 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
         std::string item;
         if(auto i = from[j]) {
             auto& mine = declaration.parameters[*i];
-            auto my_name = mine.name ? text.slice(mine.name->begin, mine.name->end)
-                                     : llvm::StringRef();
+            auto my_name =
+                mine.name ? text.slice(mine.name->begin, mine.name->end) : llvm::StringRef();
             // A new name reaches the declarations naming it as the edited one
             // did.
-            auto name = !edited_name(*i).empty() && !written_name.empty() &&
-                                my_name == edited_name(*i)
-                            ? written_name
-                            : my_name;
+            auto name =
+                !edited_name(*i).empty() && !written_name.empty() && my_name == edited_name(*i)
+                    ? written_name
+                    : my_name;
             auto& old_text = text_of(inputs.file)->text;
             auto shape = [&](const OldParameter& each, llvm::StringRef in) {
                 auto declarator = in.slice(each.declarator.begin, each.declarator.end);
@@ -794,7 +794,8 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
                                     {each.name->begin - each.declarator.begin,
                                      each.name->end - each.declarator.begin});
             };
-            if(shape(old[*i], old_text) == without_name(written.written.text, written.written.name)) {
+            if(shape(old[*i], old_text) ==
+               without_name(written.written.text, written.written.name)) {
                 // Retyped nowhere: the declaration keeps its own text.
                 auto declarator = text.slice(mine.declarator.begin, mine.declarator.end).str();
                 // Only a name the declaration writes changes.
@@ -821,14 +822,16 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
                 }
                 if(mine.name) {
                     auto cursor = query.symbol_at(file, mine.name->begin);
-                    auto parameter = cursor ? query.resolve_at(*cursor) : std::vector<index::IndexQuery::Located>();
+                    auto parameter = cursor ? query.resolve_at(*cursor)
+                                            : std::vector<index::IndexQuery::Located>();
                     for(auto& located: parameter) {
                         if(located.symbol.kind != SymbolKind::Parameter) {
                             continue;
                         }
                         auto target = rename_target(query, located);
                         if(target) {
-                            renamings.push_back({.target = std::move(*target), .new_name = name.str()});
+                            renamings.push_back(
+                                {.target = std::move(*target), .new_name = name.str()});
                         }
                     }
                 }
@@ -930,8 +933,7 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
         auto i = from[j];
         values.push_back(i && *i < passed ? Argument{.written = arguments->items[*i]} : Argument{});
     }
-    while(!values.empty() && !values.back().written &&
-          new_default(symbol, values.size() - 1)) {
+    while(!values.empty() && !values.back().written && new_default(symbol, values.size() - 1)) {
         values.pop_back();
     }
     std::vector<std::string> items;
@@ -948,18 +950,20 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
             value = old_default(symbol, *from[j]);
         }
         if(!value) {
-            refuse(std::format("the call at {} needs a value for `{}`: give it a default "
-                               "argument, which the calls take",
-                               at,
-                               name));
+            refuse(
+                std::format("the call at {} needs a value for `{}`: give it a default "
+                            "argument, which the calls take",
+                            at,
+                            name));
             return;
         }
         if(!names_nothing(*value)) {
-            refuse(std::format("the call at {} would pass `{}`, the default argument of `{}`, "
-                               "which may name something else there",
-                               at,
-                               *value,
-                               name));
+            refuse(
+                std::format("the call at {} would pass `{}`, the default argument of `{}`, "
+                            "which may name something else there",
+                            at,
+                            *value,
+                            name));
             return;
         }
         items.push_back(std::move(*value));
@@ -997,8 +1001,14 @@ std::optional<SignatureChange> Planner::run() {
     for(auto& located: query.resolve_at(*cursor)) {
         auto& symbol = located.symbol;
         if(index::is_function(symbol.kind) && symbol.name == request.function &&
-           (query.relates_at(inputs.file, cursor->site.range, symbol.hash, RelationKind::Declaration) ||
-            query.relates_at(inputs.file, cursor->site.range, symbol.hash, RelationKind::Definition))) {
+           (query.relates_at(inputs.file,
+                             cursor->site.range,
+                             symbol.hash,
+                             RelationKind::Declaration) ||
+            query.relates_at(inputs.file,
+                             cursor->site.range,
+                             symbol.hash,
+                             RelationKind::Definition))) {
             declared = located;
         }
     }
@@ -1040,9 +1050,10 @@ std::optional<SignatureChange> Planner::run() {
     }
     for(auto& member: target->group) {
         if(index::has_flag(member.symbol.flags, index::SymbolFlags::Specialization)) {
-            refuse(std::format("`{}` has explicit specializations, whose parameters this does not "
-                               "write",
-                               request.function));
+            refuse(
+                std::format("`{}` has explicit specializations, whose parameters this does not "
+                            "write",
+                            request.function));
             return finish();
         }
     }
@@ -1070,8 +1081,8 @@ std::optional<SignatureChange> Planner::run() {
                            llvm::join(plan.stale, ", ")));
     }
     if(!plan.unindexed.empty()) {
-        refuse(std::format("these files are not indexed yet: {}",
-                           llvm::join(plan.unindexed, ", ")));
+        refuse(
+            std::format("these files are not indexed yet: {}", llvm::join(plan.unindexed, ", ")));
     }
     if(!refusals.empty()) {
         return finish();
@@ -1082,7 +1093,8 @@ std::optional<SignatureChange> Planner::run() {
                            std::format("{} ({})", note.line, note.reason));
     }
     if(scope.units_pending) {
-        warnings.push_back("some units of the build are not indexed yet: their calls are not changed");
+        warnings.push_back(
+            "some units of the build are not indexed yet: their calls are not changed");
     }
 
     // The declarations, then the uses.
@@ -1153,9 +1165,10 @@ std::optional<SignatureChange> Planner::run() {
             auto has = new_default(symbol, j).has_value();
             if(defaulted && !has) {
                 auto& parameter = request.parameters[j].written;
-                refuse(std::format(
-                    "`{}` would follow a parameter with a default argument without one",
-                    llvm::StringRef(parameter.text).slice(parameter.name.begin, parameter.name.end)));
+                refuse(
+                    std::format("`{}` would follow a parameter with a default argument without one",
+                                llvm::StringRef(parameter.text)
+                                    .slice(parameter.name.begin, parameter.name.end)));
                 return finish();
             }
             if(has) {
@@ -1198,10 +1211,12 @@ std::optional<SignatureChange> Planner::run() {
                 continue;
             }
             auto at = query.symbol_at(inputs.file, old[*i].name->begin);
-            for(auto& located: at ? query.resolve_at(*at) : std::vector<index::IndexQuery::Located>()) {
+            for(auto& located:
+                at ? query.resolve_at(*at) : std::vector<index::IndexQuery::Located>()) {
                 if(located.symbol.kind == SymbolKind::Parameter) {
                     if(auto parameter = rename_target(query, located)) {
-                        renamings.push_back({.target = std::move(*parameter), .new_name = name.str()});
+                        renamings.push_back(
+                            {.target = std::move(*parameter), .new_name = name.str()});
                     }
                 }
             }
@@ -1289,7 +1304,10 @@ SignatureChange Planner::finish() {
                     where(file, replacement.range.begin));
                 return change;
             }
-            mapped.second.push_back({{*begin, *end}, std::move(replacement.text)});
+            mapped.second.push_back({
+                {*begin, *end},
+                std::move(replacement.text)
+            });
         }
     }
     if(!buffer_edits.empty()) {
@@ -1307,10 +1325,10 @@ SignatureChange Planner::finish() {
         // A call's arguments moving where a renamed parameter is spelled.
         for(std::size_t k = 1; k < replacements.size(); k += 1) {
             if(replacements[k].range.begin < replacements[k - 1].range.end) {
-                change.refusal = std::format(
-                    "cannot change the signature of `{}`: its edits at {} overlap",
-                    request.function,
-                    path);
+                change.refusal =
+                    std::format("cannot change the signature of `{}`: its edits at {} overlap",
+                                request.function,
+                                path);
                 return change;
             }
         }

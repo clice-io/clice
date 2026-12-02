@@ -268,8 +268,7 @@ return {
       nargs = 1,
       complete = function(lead)
         return vim.tbl_filter(function(kind)
-          return (vim.startswith(kind, 'refactor.') or kind == 'source.fixAll')
-            and vim.startswith(kind, lead)
+          return (vim.startswith(kind, 'refactor.') or kind == 'source.fixAll') and vim.startswith(kind, lead)
         end, client.server_capabilities.codeActionProvider.codeActionKinds)
       end,
       desc = 'Apply the refactoring of a code action kind',

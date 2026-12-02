@@ -9,10 +9,7 @@ test(async (t) => {
     s.edit("area.cpp", { replace: "int area(int width,", with: "int area(long w," });
     await s.diagnostics("area.cpp");
     const at = t.at("area.cpp", "int |area(");
-    await t.show(
-        "changed",
-        s.codeActions(at, { only: ["refactor.rewrite.changeSignature"] }),
-    );
+    await t.show("changed", s.codeActions(at, { only: ["refactor.rewrite.changeSignature"] }));
     await t.show("applied", s.applyAction(at, "Apply the new signature of 'area' everywhere"));
     // The others compile against the saved file.
     s.save("area.cpp");

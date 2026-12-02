@@ -21,7 +21,8 @@ std::optional<ParameterText> spelled_for(CompilationUnit& unit,
                                          const clang::DeclContext* from) {
     auto& context = unit.context();
     auto* function = llvm::cast<clang::FunctionDecl>(param->getDeclContext());
-    auto text = type_name(context, param->getOriginalType(), from, function->getLocation(), placeholder);
+    auto text =
+        type_name(context, param->getOriginalType(), from, function->getLocation(), placeholder);
     if(!text) {
         return std::nullopt;
     }
