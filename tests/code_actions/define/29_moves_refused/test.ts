@@ -3,14 +3,15 @@ import { answers } from "@clice/tools/testing";
 // A body stays in the header when moving it would not compile or would find
 // other names: one deducing a lambda's type, a redefinition that deduces
 // its return type or gives default arguments or attributes, a body calling
-// `helper`, of which main.cpp declares another overload, or `pick`, which
-// the header overloads further on, one reading `hidden`, which a namespace
+// `helper`, of which main.cpp declares another overload, or `pick` or
+// `picked`, which the header overloads further on, `picked` found through a
+// using-directive, one reading `hidden`, which a namespace
 // searched first declares further on, a function an earlier declaration
 // makes inline, one of an inline namespace, which a definition at file
 // scope would not define, one written across a conditional's branches or
 // one opened in its head, one reading `level`, a macro further on, one
-// deducing a type that names `secret`, declared further on, or that a
-// friend declaration keeps undeduced. A class of an inline namespace is
+// deducing a type that names `secret` or `Later`, declared further on, or
+// that a friend declaration keeps undeduced. A class of an inline namespace is
 // defined only where its namespace is open, beside a class of its name. A
 // function-try-block moves whole, a comment before the body stays with the
 // head, and a function a friend declaration alone declared keeps a

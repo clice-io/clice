@@ -997,6 +997,8 @@ llvm::SmallVector<const clang::Decl*, 4> requirements(clang::ASTContext& context
             add(variable->getInitializingDeclaration());
         }
         complete(variable->getType());
+    } else if(auto* alias = llvm::dyn_cast<clang::TypedefNameDecl>(decl)) {
+        complete(alias->getUnderlyingType());
     }
     return out;
 }
@@ -1023,8 +1025,10 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
     const auto& guard = lexical.include_guard;
     std::uint32_t depth = 0;
     std::size_t directive = 0;
-    // The head of the namespace block being read, from its keyword on.
+    // The head of the namespace block being read, from its keyword on, and
+    // the brackets of its attributes open there.
     std::optional<Frame> head;
+    std::uint32_t attribute_nesting = 0;
     bool exporting = false;
     bool inlining = false;
     std::optional<std::uint32_t> exported_at;
@@ -1052,6 +1056,19 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
         }
         bool enclosing_exported = !frames.empty() && frames.back().exported;
         if(head) {
+            if(token.kind == clang::tok::l_square || token.kind == clang::tok::l_paren) {
+                attribute_nesting += 1;
+                continue;
+            }
+            if(attribute_nesting > 0) {
+                if(token.kind == clang::tok::r_square || token.kind == clang::tok::r_paren) {
+                    attribute_nesting -= 1;
+                }
+                continue;
+            }
+            if(text == "__attribute__") {
+                continue;
+            }
             if(token.kind == clang::tok::l_brace) {
                 head->opaque |=
                     head->names.empty() ||

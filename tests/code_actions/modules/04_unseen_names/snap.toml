@@ -21,8 +21,8 @@ compiles = true
  export int uses_purview(Local) {
 '''
 "including.cpp" = '''
- #include "util.h"
- module foo;
+     return 0;
+ }
 +
 +int uses_header(Util util) {
 +    return TWICE(util.value);
@@ -46,8 +46,8 @@ compiles = true
  export void pick(double);
 '''
 "including.cpp" = '''
- #include "util.h"
- module foo;
+     return 0;
+ }
 +
 +int uses_purview(Local) {
 +    return 1;
@@ -80,3 +80,16 @@ compiles = true
 
 [answers.picks]
 code_actions = []
+
+[[answers.pasted.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'uses_pasted' in foo.cppm"
+compiles = true
+
+[answers.pasted.code_actions.edits]
+"foo.cppm" = '''
+
+ export void pick(int);
++
++export int uses_pasted(pasted_type);
+'''

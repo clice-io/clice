@@ -19,6 +19,10 @@ int §(gadget)uses_gadget(Gadget) {
     return 4;
 }
 
+int §(sized)sized(int n = sizeof(Sized)) {
+    return n;
+}
+
 int §(in_bar)in_bar() {
     return 2;
 }

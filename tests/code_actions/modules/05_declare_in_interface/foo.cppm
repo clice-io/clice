@@ -1,5 +1,7 @@
 export module foo;
 
+export struct Sized;
+
 export namespace foo {
 int existing();
 }
@@ -16,3 +18,7 @@ struct Box {
 };
 
 export struct Gadget {};
+
+export struct Sized {
+    int value;
+};

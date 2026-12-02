@@ -182,6 +182,12 @@ code_actions = []
 [answers.inspect.pointing]
 code_actions = []
 
+[answers.inspect.through]
+code_actions = []
+
+[answers.inspect.holding]
+code_actions = []
+
 [answers.inspect.straddled]
 code_actions = []
 
@@ -358,6 +364,12 @@ code_actions = []
 code_actions = []
 
 [answers.server.pointing]
+code_actions = []
+
+[answers.server.through]
+code_actions = []
+
+[answers.server.holding]
 code_actions = []
 
 [answers.server.straddled]

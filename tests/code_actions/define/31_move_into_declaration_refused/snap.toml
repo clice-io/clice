@@ -28,6 +28,21 @@ code_actions = []
 [answers.take]
 code_actions = []
 
+[answers.catches]
+code_actions = []
+
+[answers.cast_source]
+code_actions = []
+
+[answers.defaulted]
+code_actions = []
+
+[answers.read_count]
+code_actions = []
+
+[answers.aliased]
+code_actions = []
+
 [answers.pad]
 code_actions = []
 

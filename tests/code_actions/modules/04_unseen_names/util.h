@@ -5,3 +5,6 @@ struct Util {
 };
 
 #define TWICE(x) ((x) * 2)
+
+#define DECLARE_TYPE(name) struct name##_type {}
+DECLARE_TYPE(pasted);

@@ -164,6 +164,18 @@ struct S {
     ZEXPECT(*found == std::vector<std::string>{"a::b", "c::d", "c", "export e", "export f"});
 }
 
+/// A block's attributes, before or after its name, leave it its name.
+ZEST_CASE(Attributes) {
+    auto found = blocks_of(R"(
+namespace [[gnu::visibility("default")]] m {
+}
+namespace n __attribute__((visibility("default"))) {
+}
+)");
+    ZASSERT(found);
+    ZEXPECT(*found == std::vector<std::string>{"m", "n"});
+}
+
 /// Braces a conditional holds may balance otherwise when it is taken: no
 /// block is read. An include guard is no such conditional.
 ZEST_CASE(Conditionals) {

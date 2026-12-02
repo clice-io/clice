@@ -1,13 +1,15 @@
 // What the header's declarations would not compile with stays out of them:
 // a body needing a class the header only declares, its own or a nested
-// one, by name, by value, by stepping a pointer or through what a member
-// or a base destroys; a function a
+// one, by name or an alias, by value, by stepping a pointer, casting or
+// catching, or through what a member or a base destroys; a function a
 // friend declaration alone would declare; a parameter renamed that the
 // declaration names again, or named as a default argument names a
 // variable, or one the definition leaves unnamed that the declaration
-// names as the body names a variable; an attribute only the definition
-// writes; a name a macro the declaration sees would replace, or one
-// found through a using-directive the header writes after it.
+// names as the body, or a macro it expands, names a variable; an
+// attribute or a default template argument only the definition writes; a
+// name a macro the declaration sees would replace, in the body or in a
+// macro it expands, or one found through a using-directive the header
+// writes after it.
 
 #include "widget.h"
 
@@ -71,6 +73,33 @@ struct Opaque {
 };
 
 void §(take)take(Opaque opaque) {}
+
+void §(catches)catches() {
+    try {
+    } catch(OpaqueAlias&) {
+    }
+}
+
+struct Source {
+    virtual ~Source() {}
+};
+
+Interface* §(cast_source)cast_source(Source* source) {
+    return dynamic_cast<Interface*>(source);
+}
+
+template <class T = int>
+int §(defaulted)defaulted() {
+    return sizeof(T);
+}
+
+int §(read_count)read_count(int) {
+    return READ_COUNTER;
+}
+
+int §(aliased)aliased() {
+    return ALIASED;
+}
 
 int §(pad)pad(int fallback, int n) {
     return fallback + n;

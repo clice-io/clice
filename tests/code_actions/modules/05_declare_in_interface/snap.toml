@@ -30,11 +30,34 @@ compiles = true
 
 [answers.gadget.code_actions.edits]
 "foo.cppm" = '''
-
- export struct Gadget {};
+     int value;
+ };
 +
 +namespace bar {
 +export int uses_gadget(Gadget);
++}
+'''
+
+[[answers.sized.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'bar::sized' in foo.cppm"
+compiles = true
+
+[answers.sized.code_actions.edits]
+"foo.cpp" = '''
+ }
+
+-int sized(int n = sizeof(Sized)) {
++int sized(int n) {
+     return n;
+ }
+'''
+"foo.cppm" = '''
+     int value;
+ };
++
++namespace bar {
++export int sized(int n = sizeof(Sized));
 +}
 '''
 
@@ -59,8 +82,8 @@ compiles = true
 
 [answers.in_baz.code_actions.edits]
 "foo.cppm" = '''
-
- export struct Gadget {};
+     int value;
+ };
 +
 +namespace baz {
 +export int in_baz();
@@ -74,8 +97,8 @@ compiles = true
 
 [answers.global.code_actions.edits]
 "foo.cppm" = '''
-
- export struct Gadget {};
+     int value;
+ };
 +
 +export int global();
 '''

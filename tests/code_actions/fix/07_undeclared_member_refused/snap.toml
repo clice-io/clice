@@ -6,3 +6,6 @@ code_actions = []
 
 [answers.names_later]
 code_actions = []
+
+[answers.macro_named]
+code_actions = []

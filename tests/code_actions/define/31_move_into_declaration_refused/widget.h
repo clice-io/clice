@@ -57,6 +57,29 @@ Node* next(Node* node);
 
 struct Opaque;
 void take(Opaque opaque);
+using OpaqueAlias = Opaque;
+void catches();
+
+struct Source;
+
+struct Interface {
+    virtual ~Interface() {}
+};
+
+Interface* cast_source(Source* source);
+
+template <class T>
+int defaulted();
+
+inline int counter = 1;
+#define READ_COUNTER (counter)
+int read_count(int counter);
+
+constexpr int stored = 2;
+#define ALIASED stored
+#define stored 1
+int aliased();
+#undef stored
 
 constexpr int fallback = 1;
 int pad(int, int n = fallback);

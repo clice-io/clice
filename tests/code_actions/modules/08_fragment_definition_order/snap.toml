@@ -5,11 +5,12 @@ compiles = true
 
 [answers.take.code_actions.edits]
 "solo.cppm" = '''
-
  struct solo::Opaque {};
-+
+
 +void solo::take(Opaque opaque) {
 +}
++
+ struct solo::Shell::Core {};
 '''
 
 [[answers.take.code_actions]]
@@ -20,8 +21,36 @@ compiles = true
 [answers.take.code_actions.edits]
 "solo.cppm" = '''
 
- struct solo::Opaque {};
+ struct solo::Shell::Core {};
 +
 +void solo::take(Opaque opaque) {
++}
+'''
+
+[[answers.shell.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'solo::Shell::~Shell' out of line"
+compiles = true
+
+[answers.shell.code_actions.edits]
+"solo.cppm" = '''
+
+ struct solo::Shell::Core {};
++
++solo::Shell::~Shell() {
++}
+'''
+
+[[answers.shell.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'solo::Shell::~Shell' in the private module fragment"
+compiles = true
+
+[answers.shell.code_actions.edits]
+"solo.cppm" = '''
+
+ struct solo::Shell::Core {};
++
++solo::Shell::~Shell() {
 +}
 '''

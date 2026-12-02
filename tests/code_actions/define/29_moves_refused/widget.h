@@ -126,6 +126,32 @@ struct Maker {
     static const int secret;
 };
 
+namespace other {
+int picked(long);
+}
+
+using namespace other;
+
+struct Caller {
+    int §(through)through() const {
+        return picked(1);
+    }
+};
+
+int picked(int);
+
+template <template <class> class C>
+struct Holding {};
+
+struct Making {
+    auto §(holding)holding() const {
+        return Holding<Later>{};
+    }
+
+    template <class T>
+    struct Later {};
+};
+
 int §(straddled)straddled()
 #if 1
 {
