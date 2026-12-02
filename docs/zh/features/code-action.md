@@ -26,8 +26,18 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 | 为 switch 补全缺失的枚举分支           | `refactor.rewrite.populateSwitch`                |
 | 展开推导类型                           | `refactor.rewrite.expandDeducedType`             |
 | 按声明顺序重排定义                     | `refactor.rewrite.reorderDefinitions`            |
+| 删除未使用的函数 | `refactor.rewrite.removeFunction` |
+| 以构造函数参数初始化成员 | `refactor.rewrite.memberFromParameter` |
+| 将 `using namespace` 替换为 using 声明（using-declarations） | `refactor.rewrite.usingDeclarations` |
+| 删除 `using namespace`，并为它引入的名称加上限定 | `refactor.rewrite.removeUsingNamespace` |
+| 为带限定的名称添加 using 声明 | `refactor.rewrite.addUsing` |
+| 去掉因 using 声明或别名而变得多余的限定符 | `refactor.rewrite.dropQualifiers` |
+| 改用指定初始化器（designated initializers） | `refactor.rewrite.designatedInitializers` |
+| 添加实参名注释 | `refactor.rewrite.argumentComments` |
+| 将枚举转为有作用域枚举 | `refactor.rewrite.scopifyEnum` |
+| 交换二元运算符的操作数 | `refactor.rewrite.swapOperands` |
 | 展开宏                                 | `refactor.inline.macro`                          |
-| 添加头文件包含或模块导入、应用诊断修复 | `quickfix`                                       |
+| 添加头文件包含、模块导入或 using 声明，声明被调用的函数，移出嵌套定义，修正实参注释，应用诊断修复 | `quickfix`                                       |
 
 VS Code 扩展为每种重构提供了一条命令，命令名为 `clice.` 加上对应种类，在命令面板中的标题取自该操作（“clice: Add Missing Enum Cases to Switch”）。若只给出一个候选操作则立即应用，否则让你选择。可在 `keybindings.json` 中为其绑定快捷键：
 
@@ -51,6 +61,8 @@ VS Code 扩展为每种重构提供了一条命令，命令名为 `clice.` 加�
 ```
 
 在 Neovim 中，`:LspCliceRefactor {kind}` 的效果相同。
+
+无法应用的操作——例如仍被使用的函数、其值被代码转换为整数的枚举——会以禁用状态连同原因一起提供给能显示此类操作的编辑器：VS Code 在重构菜单中将其显示为灰色，并在绑定到该操作的快捷键请求它时显示原因。
 
 ## 定义函数
 
@@ -276,6 +288,28 @@ tests/code_actions/constructor/07_move_only_fields
 
 <!-- END GENERATED ITEMS -->
 
+## 参数转为成员
+
+构造函数的参数转为类的成员，并由该参数初始化。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/member -->
+
+<!-- BEGIN CAPABILITY: supported clangd#454 -->
+
+**将参数转为成员**
+
+构造函数的参数转为类的成员，并在成员初始化列表中由该参数初始化
+
+按值或按右值引用接收的参数若没有其他地方读取，会移动进成员；按 `const` 引用接收的参数会被拷贝，标量也是如此。成员放在类的末尾，在 `class` 中位于 `private:` 之下，并遵循该类字段的命名约定：尾随 `_` 或前缀 `m_`。
+
+```case
+tests/code_actions/member/01_parameter_to_member
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## 特殊成员
 
 编译器为类隐式声明的默认构造函数、拷贝操作和移动操作，会显式写进类中：写作 `= default`，编译器删除的写作 `= delete`；编译器抑制或删除的移动操作则不予声明。
@@ -434,6 +468,42 @@ tests/code_actions/switch_cases/03_unscoped_enum
 
 ```case
 tests/code_actions/switch_cases/04_complete_switch
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 有作用域枚举
+
+无作用域的 `enum` 转为 `enum class`，其枚举项的各处使用都加上枚举名限定。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/scopify -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**为枚举加上作用域**
+
+无作用域的 `enum` 转为 `enum class`，枚举项的每处使用都加上枚举名限定
+
+已带限定的使用保持不变，枚举项自身的初始化式也一样。比较该枚举的两个值，以及标签全部指名该枚举的 switch，在加上作用域后都照常工作。
+
+```case
+tests/code_actions/scopify/01_scopify
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**有转换的枚举保持不变**
+
+代码将其值转换为整数的枚举保持无作用域：操作会指出转换发生在哪里
+
+有作用域枚举不会隐式转换为任何类型，因此 `Read | Write` 和 `flag == 1` 将无法再通过编译。其他文件中的使用通过项目索引查找，索引能给出位置，却无法说明它们如何使用这些值：因此其他文件用到的枚举同样不会转换。
+
+```case
+tests/code_actions/scopify/02_conversions
 ```
 
 <!-- END CAPABILITY -->
