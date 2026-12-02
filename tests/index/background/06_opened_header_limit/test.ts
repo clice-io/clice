@@ -4,7 +4,8 @@ import { generate, type Park, type Serve, test } from "@clice/tools/testing";
 // Opening a header more units include than an open moves ahead: the 16
 // nearest lead — of those including it directly, the ones in its own
 // directory, by path — and the rest wait their turn: the 17th and 18th,
-// apps/far.cpp one directory further, deep.cpp through deep.h. The
+// apps/far.cpp one directory further, deep.cpp through deep.h — in the
+// queue's order, by path, with alpha.cpp, which does not include it. The
 // background index compiles one unit at a time, and only the open starts
 // it; every unit parks where its compile starts, so the order they park in
 // is the order they run in.
@@ -46,6 +47,5 @@ test(async (t) => {
     while (order.length < AHEAD.length + BEHIND.length) {
         order.push(await next());
     }
-    expect(order.slice(0, 16)).toEqual(AHEAD);
-    expect(order.slice(16).sort()).toEqual(BEHIND);
+    expect(order).toEqual([...AHEAD, ...BEHIND]);
 });

@@ -46,7 +46,9 @@ test(async (t) => {
     expect(await next()).toBe("src/button.cpp");
     expect(await next()).toBe("src/panel.cpp");
     // panel.cpp went out once widget.cpp's run had ended, its index merged;
-    // the rest of the queue waits behind it.
+    // the rest of the queue waits behind it. widget.h has no preamble, so
+    // reading it builds no precompiled header, which would ask the parked
+    // compile to stop for its worker.
     await t.show("definition", s.definition(t.marker("area")));
     expect([await next(), await next()].sort()).toEqual(["src/alpha.cpp", "src/beta.cpp"]);
 });
