@@ -24,3 +24,6 @@ code_actions = [
         disabled = "'original' is still used in this compile",
     },
 ]
+
+[answers.bound]
+code_actions = []

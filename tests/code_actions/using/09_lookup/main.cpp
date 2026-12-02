@@ -55,3 +55,25 @@ int read() {
     struct values {};
     return x;
 }
+
+namespace grow {
+int size(int) {
+    return 1;
+}
+
+namespace self = grow;
+}  // namespace grow
+
+§(reopened)using namespace grow;
+
+namespace grow {
+int size(double) {
+    return 2;
+}
+}  // namespace grow
+
+int measure() {
+    return size(0.5);
+}
+
+§(self_alias)using namespace grow::self;

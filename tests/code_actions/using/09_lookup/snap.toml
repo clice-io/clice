@@ -36,3 +36,36 @@ compiles = true
      struct values {};
      return x;
 '''
+
+[[answers.reopened.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace grow' and qualify the names it brings"
+compiles = true
+
+[answers.reopened.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace grow
+
+-using namespace grow;
+-
+ namespace grow {
+ int size(double) {
+…
+
+ int measure() {
+-    return size(0.5);
++    return grow::size(0.5);
+ }
+'''
+
+[[answers.self_alias.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace grow::self' and qualify the names it brings"
+compiles = true
+
+[answers.self_alias.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-using namespace grow::self;
+'''

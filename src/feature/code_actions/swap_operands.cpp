@@ -65,7 +65,7 @@ int precedence(clang::BinaryOperatorKind op) {
 /// subscript, arithmetic, which may overflow or divide by zero, a
 /// conversion that may not fit, a call, a read of a local declared without
 /// an initializer, which the guard may be all that sets (`ready && x`), or
-/// anything not known to be a plain read.
+/// through a local reference, or anything not known to be a plain read.
 struct Effects : clang::RecursiveASTVisitor<Effects> {
     explicit Effects(clang::ASTContext& context) : context(context) {}
 
@@ -109,7 +109,8 @@ struct Effects : clang::RecursiveASTVisitor<Effects> {
     bool VisitDeclRefExpr(clang::DeclRefExpr* expr) {
         const auto* variable = llvm::dyn_cast<clang::VarDecl>(expr->getDecl());
         may_fail |= variable && variable->hasLocalStorage() &&
-                    !llvm::isa<clang::ParmVarDecl>(variable) && !variable->hasInit();
+                    !llvm::isa<clang::ParmVarDecl>(variable) &&
+                    (!variable->hasInit() || variable->getType()->isReferenceType());
         return true;
     }
 

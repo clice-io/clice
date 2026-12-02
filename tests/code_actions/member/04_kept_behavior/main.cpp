@@ -66,3 +66,25 @@ struct Holding {
 
     Holding() {}
 };
+
+struct Hidden {
+    Hidden(const Hidden&) = default;
+
+private:
+    ~Hidden() = default;
+};
+
+struct Destroyed {
+    Destroyed(const Hidden& §(private_destructor)hidden) {}
+};
+
+struct Locked {
+    Locked(const Locked&) = default;
+
+private:
+    Locked& operator=(const Locked&) = default;
+};
+
+struct Assigning {
+    Assigning(const Locked& §(private_assignment)locked) {}
+};

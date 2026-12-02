@@ -36,3 +36,9 @@ struct Crate {
         §(specialization)wrap(box);
     }
 };
+
+struct Port {};
+
+void listen(volatile Port& port) {
+    §(volatile_argument)attach(port);
+}

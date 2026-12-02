@@ -47,3 +47,9 @@ code_actions = []
 
 [answers.protected_default]
 code_actions = []
+
+[answers.private_destructor]
+code_actions = []
+
+[answers.private_assignment]
+code_actions = []

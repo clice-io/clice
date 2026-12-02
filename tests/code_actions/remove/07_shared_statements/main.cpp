@@ -18,3 +18,9 @@ int copy() __attribute__((alias("original")));
 int call() {
     return copy();
 }
+
+int bounded[1 < 2], §(bound)spare();
+
+int first() {
+    return bounded[0];
+}

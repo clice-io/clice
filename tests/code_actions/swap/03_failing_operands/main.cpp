@@ -41,3 +41,12 @@ bool flagged(bool ready) {
     }
     return ready §(uninitialized)&& value;
 }
+
+bool referenced(bool ready) {
+    int value;
+    if(ready) {
+        value = 1;
+    }
+    int& alias = value;
+    return ready §(reference)&& alias;
+}

@@ -872,8 +872,8 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
                                                     std::uint32_t name) {
     // A declaration sharing its statement with another declarator (`void
     // kept(), removed();`): a comma follows it, or one stands before its name
-    // at the declaration's own level, where angle brackets enclose template
-    // arguments.
+    // at the declaration's own level, where angle brackets outside other
+    // brackets enclose template arguments (`int a[1 < 2], removed();`).
     auto end = range.end;
     auto after = lexical.code_from(end);
     if(after.begin() != after.end() && after.begin()->kind == clang::tok::comma) {
@@ -892,7 +892,8 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
             range.begin = tokens[*keyword].range.begin;
         }
     }
-    std::int32_t depth = 0;
+    std::int32_t brackets = 0;
+    std::int32_t angles = 0;
     for(const auto& token: lexical.code_from(range.begin)) {
         if(token.range.begin >= name) {
             break;
@@ -900,15 +901,15 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
         switch(token.kind) {
             case clang::tok::l_paren:
             case clang::tok::l_square:
-            case clang::tok::l_brace:
-            case clang::tok::less: depth += 1; break;
+            case clang::tok::l_brace: brackets += 1; break;
             case clang::tok::r_paren:
             case clang::tok::r_square:
-            case clang::tok::r_brace:
-            case clang::tok::greater: depth -= 1; break;
-            case clang::tok::greatergreater: depth -= 2; break;
+            case clang::tok::r_brace: brackets -= 1; break;
+            case clang::tok::less: angles += brackets == 0 ? 1 : 0; break;
+            case clang::tok::greater: angles -= brackets == 0 ? 1 : 0; break;
+            case clang::tok::greatergreater: angles -= brackets == 0 ? 2 : 0; break;
             case clang::tok::comma:
-                if(depth == 0) {
+                if(brackets == 0 && angles <= 0) {
                     return std::nullopt;
                 }
                 break;

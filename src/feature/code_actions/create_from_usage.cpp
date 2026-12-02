@@ -88,14 +88,15 @@ std::optional<Usage> usage_at(CompilationUnit& unit,
 }
 
 /// The type a parameter takes an argument of: by value, an array or a
-/// function decayed to a pointer; a class by reference to const in C++.
+/// function decayed to a pointer; a class by reference to const in C++,
+/// keeping its `volatile`.
 clang::QualType parameter_type(clang::ASTContext& context, const clang::Expr* argument) {
     auto type = argument->getType().getUnqualifiedType();
     if(type->isArrayType() || type->isFunctionType()) {
         return context.getDecayedType(type).getUnqualifiedType();
     }
     if(context.getLangOpts().CPlusPlus && type->isRecordType()) {
-        return context.getLValueReferenceType(type.withConst());
+        return context.getLValueReferenceType(argument->getType().withConst());
     }
     return type;
 }

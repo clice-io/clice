@@ -36,3 +36,6 @@ compiles = true
 
 [answers.uninitialized]
 code_actions = []
+
+[answers.reference]
+code_actions = []

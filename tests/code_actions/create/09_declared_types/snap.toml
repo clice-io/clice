@@ -11,6 +11,7 @@ compiles = false
 errors = [
     "no member named 'refresh' in 'Sensor'",
     "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'attach'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'wrap'",
 ]
@@ -31,6 +32,7 @@ title = "Declare 'refresh' in 'Sensor'"
 compiles = false
 errors = [
     "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'attach'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'wrap'",
@@ -50,3 +52,25 @@ errors = [
 
 [answers.specialization]
 code_actions = []
+
+[[answers.volatile_argument.code_actions]]
+kind = "quickfix"
+title = "Declare function 'attach'"
+compiles = false
+errors = [
+    "no member named 'refresh' in 'Sensor'",
+    "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'missing'",
+    "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'wrap'",
+]
+
+[answers.volatile_argument.code_actions.edits]
+"main.cpp" = '''
+ struct Port {};
+
++void attach(const volatile Port& port);
++
+ void listen(volatile Port& port) {
+     attach(port);
+'''

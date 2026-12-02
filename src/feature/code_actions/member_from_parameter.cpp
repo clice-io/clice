@@ -32,11 +32,12 @@ std::string member_name(const clang::CXXRecordDecl* record, llvm::StringRef para
     return parameter.str();
 }
 
-/// Whether the class's objects can be copy-assigned.
+/// Whether the class's objects can be copy-assigned, from anywhere.
 bool copy_assignable(const clang::CXXRecordDecl* record) {
     return record->hasSimpleCopyAssignment() ||
            ranges::any_of(record->methods(), [](const clang::CXXMethodDecl* method) {
-               return method->isCopyAssignmentOperator() && !method->isDeleted();
+               return method->isCopyAssignmentOperator() && !method->isDeleted() &&
+                      method->getAccess() == clang::AS_public;
            });
 }
 
@@ -109,7 +110,10 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
         }
     } else if(const auto* held = type->getAsCXXRecordDecl(); held && !type->isDependentType()) {
         held = held->getDefinition();
-        if(!held || held->isAbstract()) {
+        const auto* destructor = held ? held->getDestructor() : nullptr;
+        if(!held || held->isAbstract() ||
+           (destructor &&
+            (destructor->isDeleted() || destructor->getAccess() != clang::AS_public))) {
             return;
         }
         // A member's default constructor must be public, as a base's need

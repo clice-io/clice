@@ -384,19 +384,19 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
     auto& context = unit.context();
     const auto* scope = directive->getDeclContext();
     // The first name of the qualifier, `std` of `std::chrono`, must name
-    // its namespace at each use too.
+    // what it names at the directive at each use too.
     llvm::SmallVector<const clang::Decl*, 2> first;
     clang::IdentifierInfo* first_name = nullptr;
     if(!llvm::StringRef(text->spelled).starts_with("::")) {
-        const clang::DeclContext* named = ns;
-        for(auto count = nominated.count("::"); count != 0; count -= 1) {
-            named = named->getParent();
-            while(named->isInlineNamespace()) {
-                named = named->getParent();
-            }
+        const clang::NamedDecl* written = directive->getNominatedNamespaceAsWritten();
+        for(auto qualifier = directive->getQualifier();
+            qualifier.getKind() == clang::NestedNameSpecifier::Kind::Namespace;) {
+            auto [prefix_namespace, prefix] = qualifier.getAsNamespaceAndPrefix();
+            written = prefix_namespace;
+            qualifier = prefix;
         }
-        first_name = &context.Idents.get(nominated.take_until([](char c) { return c == ':'; }));
-        first.push_back(entity_of(llvm::cast<clang::NamespaceDecl>(named)));
+        first_name = written->getIdentifier();
+        first.push_back(entity_of(written));
     }
     for(auto& name: written_names(unit, text->range.end)) {
         const auto* decl = name.reference.decl;
@@ -465,6 +465,10 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
     // directive's names count as declared in the namespace enclosing both.
     // Between the two, a function's overloads from outside the namespace
     // would no longer be found.
+    // Names the namespace declares past the directive, which it finds.
+    bool reopened = ranges::any_of(ns->redecls(), [&](const clang::NamespaceDecl* redecl) {
+        return unit.before(directive->getLocation(), redecl->getLocation());
+    });
     bool hides_overloads =
         !scope->Encloses(ns) && llvm::any_of(functions.keys(), [&](llvm::StringRef function) {
             return ranges::any_of(unqualified_lookup(scope, &context.Idents.get(function)),
@@ -474,7 +478,7 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
         });
 
     auto removed = removed_text(content, text->range);
-    if(!brought.empty() && !hides_overloads) {
+    if(!brought.empty() && !hides_overloads && !reopened) {
         auto indent = line_indent(content, text->range.begin);
         std::vector<std::string> lines;
         for(auto& entry: brought) {
