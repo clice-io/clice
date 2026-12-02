@@ -268,6 +268,30 @@ ZEST_CASE(MoveSparesRunningPass) {
     ZEXPECT(drain() == std::vector<Fid>{Fid{1}, Fid{3}});
 }
 
+ZEST_CASE(MoveSeveralInOrder) {
+    // Files moved together lead in the order given, each on its side of the
+    // running pass's end; a file holding no place moves nothing.
+    for(auto id: {1u, 2u, 3u, 4u}) {
+        queue.record(Fid{id}, ReindexReason::DepsOnly);
+    }
+    queue.begin_pass([](Fid) { return false; });
+    auto taken = queue.take_next();
+    ZASSERT(taken);
+    queue.finish(*taken);
+    queue.record(Fid{5}, ReindexReason::DepsOnly);
+    queue.record(Fid{6}, ReindexReason::DepsOnly);
+
+    queue.move_to_front({Fid{6}, Fid{4}, Fid{9}, Fid{3}});
+    std::vector<Fid> order;
+    while(auto next = queue.take_next()) {
+        order.push_back(next->id);
+        queue.finish(*next);
+    }
+    queue.end_pass();
+    ZEXPECT(order == std::vector<Fid>{Fid{4}, Fid{3}, Fid{2}});
+    ZEXPECT(drain() == std::vector<Fid>{Fid{6}, Fid{5}});
+}
+
 };  // ZEST_SUITE(ReindexQueue)
 
 }  // namespace

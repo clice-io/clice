@@ -13,6 +13,8 @@ namespace clice::feature {
 /// module interfaces) and what defines (sources, module implementation
 /// units).
 struct CounterpartCandidate {
+    Fid file;
+
     std::string path;
 
     /// The same file name but for the extension.
@@ -74,5 +76,11 @@ query::Result<CounterpartsResult> counterparts(query::Context& ctx,
                                                const DependencyGraph& graph,
                                                llvm::ArrayRef<Fid> members,
                                                const Spelling& path);
+
+/// The files counterparts() lists for `file`, best first.
+llvm::SmallVector<Fid> counterpart_files(query::Context& ctx,
+                                         const DependencyGraph& graph,
+                                         llvm::ArrayRef<Fid> members,
+                                         Fid file);
 
 }  // namespace clice::feature

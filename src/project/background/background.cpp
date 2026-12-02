@@ -1,11 +1,15 @@
 module clice;
 
+import :feature.counterparts;
+import :feature.query;
 import :index.project_index;
 import :project.background;
 import :project.graph.unit;
 import :project.project;
 import :support.logging;
 import :support.process;
+import :syntax.dependency_graph;
+import :vfs.path;
 import :worker.pool;
 
 namespace clice {
@@ -446,6 +450,67 @@ void BackgroundIndex::index_first(Fid file, bool diagnostics) {
     }
     // The file someone is reading beats the bulk backlog.
     reindexes.move_to_front(file);
+    schedule(/*immediate=*/true);
+}
+
+void BackgroundIndex::index_related_first(Fid file) {
+    // With nothing queued, as in most sessions on a warm index, the search
+    // below would read every file the scan knows for nothing.
+    if(reindexes.queued() == 0) {
+        return;
+    }
+    llvm::SmallVector<Fid, related_limit> ahead;
+    auto full = [&] {
+        return ahead.size() == related_limit;
+    };
+    auto take = [&](Fid unit) {
+        if(!full() && reindexes.queued(unit) && !ranges::contains(ahead, unit)) {
+            ahead.push_back(unit);
+        }
+    };
+    take(file);
+    feature::query::Context context{
+        .query = project.index_query,
+        .root = project.root,
+        .documentation = project.settings.documentation,
+    };
+    auto& graph = project.dep_graph;
+    for(auto counterpart: feature::counterpart_files(context, graph, project.members(), file)) {
+        take(counterpart);
+    }
+    auto& files = project.file_table;
+    auto path = files.resolve(file);
+    llvm::DenseSet<Fid> seen{file};
+    llvm::SmallVector<Fid> level{file};
+    while(!level.empty() && !full()) {
+        llvm::SmallVector<Fid> next;
+        llvm::SmallVector<std::tuple<std::pair<std::size_t, std::size_t>, llvm::StringRef, Fid>>
+            queued_readers;
+        for(auto current: level) {
+            for(auto reader: llvm::concat<const Fid>(graph.get_includers(current),
+                                                     graph.get_forcing_units(current))) {
+                if(!seen.insert(reader).second) {
+                    continue;
+                }
+                next.push_back(reader);
+                if(reindexes.queued(reader)) {
+                    auto reader_path = files.resolve(reader);
+                    queued_readers.emplace_back(path::tree_distance(path, reader_path),
+                                        reader_path,
+                                        reader);
+                }
+            }
+        }
+        ranges::sort(queued_readers);
+        for(auto reader: views::elements<2>(queued_readers)) {
+            take(reader);
+        }
+        level = std::move(next);
+    }
+    if(ahead.empty()) {
+        return;
+    }
+    reindexes.move_to_front(ahead);
     schedule(/*immediate=*/true);
 }
 

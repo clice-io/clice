@@ -36,13 +36,17 @@ void ReindexQueue::record(Fid id, ReindexReason reason, bool diagnostics) {
     }
 }
 
-void ReindexQueue::move_to_front(Fid id) {
-    auto it = std::find(order.begin() + position, order.end(), id);
-    if(it == order.end()) {
-        return;
+void ReindexQueue::move_to_front(llvm::ArrayRef<Fid> files) {
+    llvm::SmallDenseMap<Fid, std::size_t, 16> rank;
+    for(auto [i, file]: views::enumerate(files)) {
+        rank.try_emplace(file, i);
     }
-    auto past_pass = it >= order.begin() + pass_end;
-    std::rotate(order.begin() + (past_pass ? pass_end : position), it, it + 1);
+    auto lead = [&](auto begin, auto end) {
+        auto rest = ranges::stable_partition(begin, end, [&](Fid id) { return rank.contains(id); });
+        ranges::sort(begin, rest.begin(), {}, [&](Fid id) { return rank.find(id)->second; });
+    };
+    lead(order.begin() + position, order.begin() + pass_end);
+    lead(order.begin() + pass_end, order.end());
 }
 
 std::size_t ReindexQueue::begin_pass(llvm::function_ref<bool(Fid)> first) {
