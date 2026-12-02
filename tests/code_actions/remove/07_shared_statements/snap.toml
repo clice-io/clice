@@ -48,3 +48,6 @@ code_actions = [
 
 [answers.retained]
 code_actions = []
+
+[answers.defines]
+code_actions = []

@@ -8,3 +8,11 @@ struct Point {};
 
 geo::§(qualified)Point origin;
 §(corrected)Point corner;
+
+namespace extra {
+int count = 0;
+}  // namespace extra
+
+§(header_directive)using namespace extra;
+
+int total = count;

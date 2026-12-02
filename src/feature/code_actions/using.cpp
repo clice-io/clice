@@ -1,6 +1,7 @@
 module clice;
 
 import :compile.compilation;
+import :compile.inactive_regions;
 import :feature.code_actions.action;
 import :semantic.selection;
 import :semantic.semantics;
@@ -375,9 +376,18 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
     if(!text) {
         return;
     }
+    // A directive at a header's namespace scope serves its includers too,
+    // and one reaching code the preprocessor skipped serves that code: no
+    // scan of this file's names sees those uses.
     auto reach = reach_of(unit, ctx.node, directive->getDeclContext());
-    if(!reach) {
+    if(!reach || (ctx.focus_is_header && !reach->block_end)) {
         return;
+    }
+    auto skipped = inactive_regions(unit).regions;
+    for(std::size_t i = 0; i + 1 < skipped.size(); i += 2) {
+        if(skipped[i] >= text->range.end && (!reach->block_end || skipped[i] < *reach->block_end)) {
+            return;
+        }
     }
     // The nominated namespace as a qualifier spells it, without the global
     // scope's `::`.
@@ -589,8 +599,13 @@ void add_using(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
     auto offset = unit.focus_file().offset(location);
+    // `typename` takes a qualified name alone.
     auto qualifier = offset ? written_qualifier(unit, *offset) : std::nullopt;
-    if(!qualifier) {
+    const auto& lexical = unit.focus_file().lexical();
+    auto keyword =
+        qualifier ? code_before(lexical.tokens, lexical.token_at(qualifier->begin)) : std::nullopt;
+    if(!qualifier ||
+       (keyword && unit.focus_file().kind(lexical.tokens[*keyword]) == clang::tok::kw_typename)) {
         return;
     }
     // The use must find nothing unqualified now, which the using-declaration

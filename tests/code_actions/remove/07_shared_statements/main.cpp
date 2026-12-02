@@ -52,3 +52,9 @@ int start(int) __attribute__((alias("countdown")));
 }
 
 [[gnu::retain]] void §(retained)kept_by_linker() {}
+
+void §(defines)configure() {
+#define LIMIT 4
+}
+
+int limit_used = LIMIT;

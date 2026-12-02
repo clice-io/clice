@@ -61,3 +61,9 @@ int sizes() {
     int width = 2;
     return units::width() + width + units::length(units::Inch{});
 }
+
+namespace kinds {
+struct Shape {};
+}  // namespace kinds
+
+typename kinds::§(typename_use)Shape shape;

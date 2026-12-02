@@ -51,3 +51,6 @@ code_actions = []
 
 [answers.adl_qualifier]
 code_actions = []
+
+[answers.typename_use]
+code_actions = []

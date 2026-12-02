@@ -94,10 +94,12 @@ struct Effects : clang::RecursiveASTVisitor<Effects> {
         return true;
     }
 
+    /// Ordering pointers is defined only within one object (`p && p < end`).
     bool VisitBinaryOperator(clang::BinaryOperator* op) {
         writes |= op->isAssignmentOp();
-        may_fail |=
-            op->isMultiplicativeOp() || op->isAdditiveOp() || op->isShiftOp() || op->isPtrMemOp();
+        may_fail |= op->isMultiplicativeOp() || op->isAdditiveOp() || op->isShiftOp() ||
+                    op->isPtrMemOp() ||
+                    (op->isRelationalOp() && op->getLHS()->getType()->isPointerType());
         return true;
     }
 

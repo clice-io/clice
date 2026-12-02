@@ -12,4 +12,9 @@ compiles = true
  geo::Point origin;
 -Point corner;
 +geo::Point corner;
+
+ namespace extra {
 '''
+
+[answers.header_directive]
+code_actions = []

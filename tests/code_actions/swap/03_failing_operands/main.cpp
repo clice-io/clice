@@ -71,3 +71,7 @@ int pasted(int a, int b) {
 int unary(int x, int a, int b) {
     return x-a §(minus_operand)*-b;
 }
+
+bool before(const int* p, const int* end) {
+    return p §(pointer_order)&& p < end;
+}

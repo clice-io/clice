@@ -913,7 +913,8 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
     // A declaration sharing its statement with another declarator (`void
     // kept(), removed();`): a comma follows it, or one stands before its name
     // at the declaration's own level, where a `<` after a name, outside other
-    // brackets, opens template arguments (`X<0 < 1> kept(), removed();`). A
+    // brackets and before an initializer's `=`, opens template arguments
+    // (`X<0 < 1> kept(), removed();`, `int kept = a < b, removed();`). A
     // name inside brackets is a macro's argument (`PAIR(removed, kept)`).
     auto end = range.end;
     auto after = lexical.code_from(end);
@@ -938,6 +939,7 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
     std::int32_t brackets = 0;
     std::int32_t angles = 0;
     bool after_name = false;
+    bool initializer = false;
     for(const auto& token: lexical.code_from(range.begin)) {
         if(token.range.begin >= name) {
             break;
@@ -949,7 +951,10 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
             case clang::tok::r_paren:
             case clang::tok::r_square:
             case clang::tok::r_brace: brackets -= 1; break;
-            case clang::tok::less: angles += brackets == 0 && after_name ? 1 : 0; break;
+            case clang::tok::equal: initializer |= brackets == 0 && angles == 0; break;
+            case clang::tok::less:
+                angles += brackets == 0 && after_name && !initializer ? 1 : 0;
+                break;
             case clang::tok::greater: angles -= brackets == 0 && angles > 0 ? 1 : 0; break;
             case clang::tok::greatergreater:
                 angles -= brackets == 0 ? std::min(angles, 2) : 0;
@@ -975,7 +980,11 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
        content.slice(end, line_end(content, end)).trim().empty()) {
         removed = removed_lines(content, {lines.begin, line_end(content, end)});
     }
-    if(splits_conditional(lexical, removed)) {
+    // A directive in it reaches past the declaration: a `#define` the rest
+    // of the file uses, a conditional the declaration does not close.
+    if(ranges::any_of(lexical.directives, [&](const auto& directive) {
+           return removed.contains(directive.range.begin);
+       })) {
         return std::nullopt;
     }
     return removed;
