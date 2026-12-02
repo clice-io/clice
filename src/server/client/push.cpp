@@ -415,17 +415,32 @@ void LSPClient::publish_configuration_files() {
         }
         auto& output = *compiled->output;
         auto& suppress = document.owner->project.settings.diagnostics.suppress;
+        // A .clang-tidy by the name the user knows it, as a build spelling a
+        // source with `..` reaches its .clang-tidy so too; one many open
+        // documents read lists each problem once.
+        auto add = [&](llvm::StringRef file, feature::FileDiagnostic diagnostic) {
+            if(ranges::contains(suppress, diagnostic.code)) {
+                return;
+            }
+            auto& shown = by_file[server.files.display_identity(file)];
+            if(ranges::none_of(shown, [&](const feature::FileDiagnostic& other) {
+                   return feature::same_diagnostic(other, diagnostic);
+               })) {
+                shown.push_back(std::move(diagnostic));
+            }
+        };
         for(auto& warning: output.tidy_warnings) {
-            if(ranges::contains(suppress, warning.code)) {
-                continue;
-            }
-            // By the name the user knows it, as a build spelling a source
-            // with `..` reaches its .clang-tidy so too; a .clang-tidy many
-            // open documents read lists each warning once.
-            auto& warnings = by_file[server.files.display_identity(output.tidy_file)];
-            if(!ranges::contains(warnings, warning.message, &feature::FileDiagnostic::message)) {
-                warnings.push_back(warning);
-            }
+            add(output.tidy_file, warning);
+        }
+        // The parser's place is in the file as read; one changed since is
+        // about to compile its readers again.
+        for(auto& error: output.tidy_errors) {
+            auto offset = text_of(server.files.display_identity(error.path))
+                              .positions()
+                              .offset_clamped({.line = error.line > 0 ? error.line - 1 : 0,
+                                               .character = error.column},
+                                              PositionEncoding::UTF8);
+            add(error.path, feature::invalid_tidy_config(offset, error.message));
         }
     }
 

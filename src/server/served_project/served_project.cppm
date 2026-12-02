@@ -2,6 +2,7 @@ module clice:server.served_project;
 
 import :command.database;
 import :command.search_config;
+import :compile.tidy;
 import :feature.diagnostics;
 import :feature.document_links;
 import :index.query;
@@ -77,6 +78,10 @@ struct CompileOutput {
     /// The nearest .clang-tidy the configuration was read from; empty for
     /// none.
     std::string tidy_file;
+
+    /// Why the configuration does not take, which show on its files
+    /// (LSPClient::publish_configuration_files): clang-tidy did not run.
+    std::vector<tidy::ConfigError> tidy_errors;
 
     /// The compile failed before parsing: its diagnostics say why, and
     /// nothing else came of it.

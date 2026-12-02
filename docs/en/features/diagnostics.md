@@ -284,5 +284,5 @@ tests/diagnostics/clang_tidy/26_configuration_warnings
 - `.clang-tidy` edits apply to open files at their next compile.
 - A crash of a clang-tidy check pauses clang-tidy on that file, not its other features.
 - clang-tidy's warnings that originate in macros of system headers are left out ([clangd#1587](https://github.com/clangd/clangd/issues/1587), [clangd#2000](https://github.com/clangd/clangd/issues/2000)).
-- A malformed `.clang-tidy` is reported at the top of the files it configures, and runs no check ([clangd#2313](https://github.com/clangd/clangd/issues/2313)).
+- A malformed `.clang-tidy` is reported on itself, where it does not parse, and runs no check ([clangd#2313](https://github.com/clangd/clangd/issues/2313)).
 - `clice lint` lists the warnings of the whole project ([clangd#1973](https://github.com/clangd/clangd/issues/1973)).
