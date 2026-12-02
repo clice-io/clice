@@ -32,5 +32,5 @@ test("taken in a handler", (t) => changed(t, "volume", "int side,", "int fallbac
 // The new parameter is named as the definition names another.
 test("added", (t) => changed(t, "volume", "int depth)", "int depth, int d = 1)"));
 
-// The handler's parameter is named as the new one.
+// What the handler catches is named as the new parameter.
 test("caught", (t) => changed(t, "volume", "int depth)", "int depth, int code = 0)"));

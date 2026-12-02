@@ -84,3 +84,10 @@ test("character literal operator", (t) =>
         },
         true,
     ));
+
+// A comment between the `=` and the default is the declaration's own.
+test("commented default", (t) =>
+    change(t, "scale.h", {
+        replace: "int value, int factor = 2",
+        with: "int value, int offset = /* none */ 0, int factor = 2",
+    }));

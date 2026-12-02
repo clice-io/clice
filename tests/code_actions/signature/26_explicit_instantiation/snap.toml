@@ -1,0 +1,8 @@
+[test.actions]
+code_actions = [
+    {
+        kind = "refactor.rewrite.changeSignature",
+        title = "Apply the new signature of 'scale' everywhere",
+        disabled = "cannot change the signature of `scale`: the explicit instantiation at ${WS}/main.cpp:9 names the parameters' types, which the change does not write",
+    },
+]

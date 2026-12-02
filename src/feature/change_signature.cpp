@@ -424,7 +424,8 @@ std::vector<Shared> shared_text(llvm::StringRef before, llvm::StringRef after) {
         }
         // Neither ends within a name or a number the change goes on with.
         auto continues = [](llvm::StringRef text, std::size_t at) {
-            return at < text.size() && is_identifier_char(text[at]);
+            return at < text.size() &&
+                   (is_identifier_char(text[at]) || text[at] == '.' || text[at] == '\'');
         };
         while(prefix > 0 && is_identifier_char(old_text[prefix - 1]) &&
               (continues(old_text, prefix) || continues(new_text, prefix))) {
@@ -543,6 +544,42 @@ private:
     /// read.
     void note(const index::Site& site, std::uint32_t offset, llvm::StringRef reason);
 
+    /// The tokens before `name` of `file` in the declaration or statement
+    /// naming it: from past the `;`, `{` or `}` before it.
+    std::vector<std::pair<Token, TokenKind>> leading(Fid file, std::uint32_t name) {
+        llvm::StringRef text = text_of(file)->text;
+        auto start = text.find_last_of(";{}", name);
+        start = start == llvm::StringRef::npos ? 0 : start + 1;
+        return tokens_of(text, {static_cast<std::uint32_t>(start), name});
+    }
+
+    /// Whether the declaration naming the function at `name` declares a
+    /// friend.
+    bool befriends(Fid file, std::uint32_t name) {
+        return ranges::any_of(leading(file, name), [](const auto& token) {
+            return token.second == clang::tok::kw_friend;
+        });
+    }
+
+    /// Whether the name at `name` is of an explicit instantiation: a
+    /// `template` no `<` follows, nor names a member template.
+    bool instantiates(Fid file, std::uint32_t name) {
+        auto tokens = leading(file, name);
+        for(std::size_t i = 0; i < tokens.size(); i += 1) {
+            if(tokens[i].second != clang::tok::kw_template) {
+                continue;
+            }
+            bool opens = i + 1 < tokens.size() && tokens[i + 1].second == clang::tok::less;
+            bool member = i > 0 && (tokens[i - 1].second == clang::tok::coloncolon ||
+                                    tokens[i - 1].second == clang::tok::period ||
+                                    tokens[i - 1].second == clang::tok::arrow);
+            if(!opens && !member) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// What a `<` after the identifier at `offset` of `file` does.
     Angle angle(Fid file, std::uint32_t offset);
 
@@ -573,7 +610,11 @@ private:
             return std::nullopt;
         }
         auto& stretch = *std::prev(next);
-        if(range.end > stretch.before + stretch.length) {
+        auto end = stretch.before + stretch.length;
+        // An insertion at the edge of what the user changed could go on
+        // either side of their change.
+        if(range.end > end ||
+           (range.length() == 0 && (range.begin == stretch.before || range.begin == end))) {
             return std::nullopt;
         }
         return LocalSourceRange{range.begin - stretch.before + stretch.after,
@@ -598,6 +639,12 @@ private:
     /// Whether `macro`, or a macro its body expands, passes a comma no
     /// parentheses hold.
     bool expands_comma(Fid file, index::SymbolHash macro, llvm::DenseSet<index::SymbolHash>& seen);
+
+    /// Whether `macro`'s body, or that of a macro it expands, spells `name`.
+    bool macro_spells(Fid file,
+                      index::SymbolHash macro,
+                      llvm::StringRef name,
+                      llvm::DenseSet<index::SymbolHash>& seen);
 
     /// The uses of `parameter` in the body of the definition `declaration`
     /// follow its new name.
@@ -681,7 +728,7 @@ Text* Planner::text_of(Fid file) {
 
 std::uint32_t Planner::line_of(Fid file, std::uint32_t offset) {
     if(file == inputs.file) {
-        if(auto moved = to_buffer({offset, offset})) {
+        if(auto moved = to_buffer({offset, offset + 1})) {
             return buffer_source.positions().position(moved->begin, PositionEncoding::UTF8)->line;
         }
     }
@@ -694,7 +741,7 @@ std::string Planner::where(Fid file, std::uint32_t offset) {
 
 void Planner::note(const index::Site& site, std::uint32_t offset, llvm::StringRef reason) {
     auto file = site.file;
-    auto moved = file == inputs.file ? to_buffer({offset, offset}) : std::nullopt;
+    auto moved = file == inputs.file ? to_buffer({offset, offset + 1}) : std::nullopt;
     auto line = moved ? index::line_at(buffer_source.positions(), moved->begin)
                       : index::line_at(text_of(file)->source.positions(), offset);
     notes.emplace_back(site.path,
@@ -965,13 +1012,53 @@ bool Planner::body_names(const Declaration& declaration, llvm::StringRef name) {
             parens -= 1;
         } else if(parens == 0 && kind == clang::tok::l_brace) {
             body = true;
-        } else if(body && token.is_identifier() && token.text(text) == name) {
-            named = true;
-            return false;
+        } else if(body && kind == clang::tok::identifier) {
+            named = token.text(text) == name;
+            // A macro's expansion names what its body spells.
+            if(auto cursor = named ? std::nullopt : query.symbol_at(file, token.range.begin)) {
+                llvm::DenseSet<index::SymbolHash> seen;
+                named = ranges::any_of(cursor->symbols, [&](index::SymbolHash symbol) {
+                    return macro_spells(file, symbol, name, seen);
+                });
+            }
+            return !named;
         }
         return true;
     });
     return named;
+}
+
+bool Planner::macro_spells(Fid file,
+                           index::SymbolHash macro,
+                           llvm::StringRef name,
+                           llvm::DenseSet<index::SymbolHash>& seen) {
+    auto info = query.symbol_info(macro, file);
+    if(!info || info->kind != SymbolKind::Macro || !seen.insert(macro).second) {
+        return false;
+    }
+    for(auto& definition: query.definitions(macro, file)) {
+        auto defined = definition.extent.file;
+        auto* source = text_of(defined);
+        if(!source) {
+            continue;
+        }
+        for(auto& [token, kind]:
+            tokens_of(source->text, {definition.site.range.end, definition.extent.range.end})) {
+            if(kind != clang::tok::identifier) {
+                continue;
+            }
+            if(token.text(source->text) == name) {
+                return true;
+            }
+            auto inner = inputs.query.symbol_at(defined, token.range.begin);
+            if(inner && ranges::any_of(inner->symbols, [&](index::SymbolHash symbol) {
+                   return macro_spells(defined, symbol, name, seen);
+               })) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 index::IndexQuery::Located Planner::parameter_symbol(Fid file, const OldParameter& parameter) {
@@ -1117,7 +1204,10 @@ bool Planner::expands_comma(Fid file,
         if(!source) {
             continue;
         }
-        auto parameters = list_at(defined, definition.site.range.end);
+        // A function-like macro's parameters follow its name at once.
+        auto parameters = source->text[definition.site.range.end] == '('
+                              ? list_at(defined, definition.site.range.end)
+                              : std::nullopt;
         auto body = parameters ? parameters->close + 1 : definition.site.range.end;
         std::int32_t depth = 0;
         for(auto& [token, kind]: tokens_of(source->text, {body, definition.extent.range.end})) {
@@ -1173,7 +1263,8 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
         return;
     }
     // A macro expanding to a comma passes more arguments than its call
-    // writes.
+    // writes. LIMITATION: one a function-like macro's argument writes and
+    // its body passes on (`ID(PAIR)`) is taken for one argument.
     for(auto name: arguments->names) {
         auto cursor = query.symbol_at(file, name.begin);
         if(!cursor) {
@@ -1384,11 +1475,22 @@ std::optional<SignatureChange> Planner::run() {
             defaulting[symbol] = writing.front();
             continue;
         }
+        // A friend declaration gives default arguments only as the one
+        // declaration of the function.
+        auto may_default = [&](std::size_t index) {
+            auto& declaration = declarations[index];
+            return indices.size() == 1 ||
+                   !befriends(declaration.site.file, declaration.site.range.begin);
+        };
         // LIMITATION: a source declaring the function itself and calling it
         // before it includes the header sees no default there.
         auto first = ranges::find_if(indices, [&](std::size_t index) {
-            return is_header_path(inputs.files.resolve(declarations[index].site.file));
+            return may_default(index) &&
+                   is_header_path(inputs.files.resolve(declarations[index].site.file));
         });
+        if(first == indices.end()) {
+            first = ranges::find_if(indices, may_default);
+        }
         defaulting[symbol] = first != indices.end() ? *first : indices.front();
     }
     // A default argument never precedes a parameter without one.
@@ -1440,6 +1542,13 @@ std::optional<SignatureChange> Planner::run() {
         auto file = use->site.file;
         auto open = after_name(file, use->site);
         auto& source = text_of(file)->text;
+        if(instantiates(file, use->site.range.begin)) {
+            refuse(
+                std::format("the explicit instantiation at {} names the parameters' types, "
+                            "which the change does not write",
+                            where(file, use->site.range.begin)));
+            continue;
+        }
         if(open && source[*open] == '(') {
             rewrite_call(*use, *open);
             continue;

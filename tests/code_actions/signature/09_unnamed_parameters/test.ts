@@ -30,3 +30,21 @@ test("ambiguous", async (t) => {
         }),
     );
 });
+
+// An unnamed parameter's type is all its list item writes: the attribute
+// before it and the qualifier after it.
+test("qualified", async (t) => {
+    const s = await t.start();
+    await s.diagnostics("put.h");
+    await s.indexed();
+    s.edit("put.h", {
+        replace: "void mark([[maybe_unused]] int const, double)",
+        with: "void mark(double, [[maybe_unused]] int const)",
+    });
+    await s.diagnostics("put.h");
+    const at = t.at("put.h", "void |mark(");
+    await t.show("actions", s.codeActions(at, { only: ["refactor.rewrite.changeSignature"] }));
+    await t.show("applied", s.applyAction(at, "Apply the new signature of 'mark' everywhere"));
+    s.save("put.h");
+    await t.show("main.cpp", s.errors("main.cpp"));
+});

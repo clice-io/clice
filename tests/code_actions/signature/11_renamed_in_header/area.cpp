@@ -7,6 +7,6 @@ int area(int width, int height) {
 int volume(int side, int d) try {
     return side * d;
 } catch(int code) {
-    int fallback = code;
+    int fallback = 0;
     return fallback;
 }

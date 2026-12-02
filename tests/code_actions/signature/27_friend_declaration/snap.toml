@@ -1,0 +1,26 @@
+[[test.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'reset' everywhere"
+
+[test.actions.code_actions.edits]
+"item.cpp" = '''
+ #include "item.h"
+-void reset(Item& item, int to = 0) { item.count = 0; }
++void reset(Item& item, int to) { item.count = 0; }
+'''
+"item.h" = '''
+ #pragma once
+ struct Item {
+-    friend void reset(Item& item);
++    friend void reset(Item& item, int to);
+     int count = 0;
+ };
+-void reset(Item& item);
++void reset(Item& item, int to = 0);
+'''
+
+[test.applied]
+diagnostics = []
+
+[test."main.cpp"]
+errors = []
