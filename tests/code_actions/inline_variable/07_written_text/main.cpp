@@ -58,3 +58,8 @@ int later_macro() {
     return copy;
 #undef value
 }
+
+int hex_operand() {
+    int §(hex_operand)mask = 0xfe;
+    return mask+1;
+}

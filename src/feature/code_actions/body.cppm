@@ -196,8 +196,8 @@ std::string fresh_name(CompilationUnit& unit,
 bool same_macros(CompilationUnit& unit, LocalSourceRange moved, std::uint32_t to);
 
 /// `text` to replace `range` of `content`, a space added on a side where
-/// it would otherwise run into an identifier written flush against the
-/// range.
+/// it would otherwise run into a token written flush against the range:
+/// an identifier, or what a number would take in.
 std::string separated(llvm::StringRef content, LocalSourceRange range, std::string text);
 
 }  // namespace clice::feature::action

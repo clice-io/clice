@@ -315,7 +315,10 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
     const auto* context_decl = &ctx.node.decl_context();
     const auto* function = outermost_function(context_decl);
-    if(!function || !function->getBody()) {
+    // A C++11 constexpr function's body is its `return` alone.
+    const auto* inner = llvm::dyn_cast<clang::FunctionDecl>(context_decl);
+    if(!function || !function->getBody() ||
+       (options.CPlusPlus && !options.CPlusPlus14 && inner && inner->isConstexpr())) {
         return;
     }
     Body body(function->getBody());

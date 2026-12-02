@@ -899,8 +899,20 @@ std::string separated(llvm::StringRef content, LocalSourceRange range, std::stri
        identifier(text.front())) {
         text.insert(text.begin(), ' ');
     }
-    if(!text.empty() && range.end < content.size() && identifier(content[range.end]) &&
-       identifier(text.back())) {
+    if(text.empty() || range.end >= content.size()) {
+        return text;
+    }
+    // A number runs on through `.`, and through the sign after an exponent:
+    // `0xfe` before `+1` would lex as one.
+    auto next = content[range.end];
+    auto start =
+        text.find_last_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.'");
+    auto run = llvm::StringRef(text).drop_front(start == std::string::npos ? 0 : start + 1);
+    bool number = !run.empty() && (clang::isDigit(run.front()) ||
+                                   (run.size() > 1 && run[0] == '.' && clang::isDigit(run[1])));
+    bool exponent = llvm::StringRef("eEpP").contains(text.back()) && (next == '+' || next == '-');
+    if((identifier(next) && identifier(text.back())) ||
+       (number && (next == '.' || next == '\'' || exponent))) {
         text += ' ';
     }
     return text;
