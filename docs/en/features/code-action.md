@@ -294,6 +294,20 @@ A constructor's parameter becomes a member of the class, initialized from it.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/member -->
 
+<!-- BEGIN CAPABILITY: supported clangd#454 -->
+
+**Parameter into a member**
+
+A constructor's parameter becomes a member of the class, initialized from it in the member initializer list
+
+A parameter taken by value or by rvalue reference is moved into the member when nothing else reads it; one taken by reference to `const` is copied, and a scalar too. The member goes at the end of the class, under `private:` in a `class`, and follows the class's naming convention for its fields: a trailing `_` or a leading `m_`.
+
+```case
+tests/code_actions/member/01_parameter_to_member
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Special Members
@@ -466,6 +480,34 @@ An unscoped `enum` becomes an `enum class`, its enumerators' uses qualified with
 
 <!-- BEGIN GENERATED ITEMS: code_actions/scopify -->
 
+<!-- BEGIN CAPABILITY: supported -->
+
+**Scope an enum**
+
+An unscoped `enum` becomes an `enum class`, each use of its enumerators qualified with its name
+
+A use already qualified is left alone, and so are the enumerators' own initializers. Comparing two of its values and switching over it with labels that all name it work the same once it is scoped.
+
+```case
+tests/code_actions/scopify/01_scopify
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Conversions keep an enum**
+
+An enum whose values the code converts to an integer stays unscoped: the action says where it is converted
+
+A scoped enum converts to nothing implicitly, so `Read | Write` and `flag == 1` would no longer compile. Uses in other files are found through the project's index, which tells their places but not what they do with the values: an enum other files use is not converted either.
+
+```case
+tests/code_actions/scopify/02_conversions
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Deduced Types
@@ -562,6 +604,20 @@ A braced initializer of an aggregate names the member each element initializes, 
 
 <!-- BEGIN GENERATED ITEMS: code_actions/designated -->
 
+<!-- BEGIN CAPABILITY: supported clangd#2559 -->
+
+**Designated initializers**
+
+An aggregate's braced initializer names each member it initializes, and lists the members it leaves out, in declaration order
+
+A member left out is written `.member = {}`, which initializes it as leaving it out did; one with a default member initializer stays out, as that initializer is what it takes. Offered in C++20 and later, and in C.
+
+```case
+tests/code_actions/designated/01_designated_initializers
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Argument Comments
@@ -570,6 +626,48 @@ A call's arguments are labeled with the names of the parameters they pass, and a
 
 <!-- BEGIN GENERATED ITEMS: code_actions/arguments -->
 
+<!-- BEGIN CAPABILITY: supported clangd#1971 -->
+
+**Argument name comments**
+
+A call's arguments get a `/*name=*/` comment from the names of the parameters they pass
+
+An argument already commented, or one spelling the parameter's own name, is left alone; so are the default arguments the call leaves out.
+
+```case
+tests/code_actions/arguments/01_argument_comments
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1971 -->
+
+**Wrong argument comment**
+
+A `/*name=*/` comment naming another parameter than the one its argument passes offers a fix renaming it
+
+The names compare as clang-tidy's `bugprone-argument-comment` compares them: in any case and around underscores.
+
+```case
+tests/code_actions/arguments/02_wrong_comment
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1877 -->
+
+**Names from parameter comments**
+
+A parameter left unnamed takes its name from a comment written in its place, as many headers name them
+
+`int /* depth */` names the parameter `depth`.
+
+```case
+tests/code_actions/arguments/03_commented_parameters
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Swapping Operands
@@ -577,6 +675,20 @@ A call's arguments are labeled with the names of the parameters they pass, and a
 The operands of a binary operator trade places where the swap keeps the meaning.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/swap -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Swap the operands**
+
+A binary operator's operands trade places, a relation turning into its mirror: `a < b` becomes `b > a`
+
+Offered only where the swap keeps the meaning: for an operator whose operands commute or mirror, never `-`, `/`, `<=>` or `,`; where at most one operand changes anything the other could read; for `&&` and `||`, only between plain reads that cannot fail, as their right operand runs only as the left one lets it. An operator a class overloads is left alone: nothing tells whether it is symmetric. Parentheses keep the grouping where the moved operand would group the other way.
+
+```case
+tests/code_actions/swap/01_swap_operands
+```
+
+<!-- END CAPABILITY -->
 
 <!-- END GENERATED ITEMS -->
 
@@ -632,6 +744,34 @@ A function nothing uses is removed with all its declarations, in every file of t
 
 <!-- BEGIN GENERATED ITEMS: code_actions/remove -->
 
+<!-- BEGIN CAPABILITY: supported clangd#2580 clangd#448 -->
+
+**Remove an unused function**
+
+A function nothing uses is removed with every declaration and definition of it, the comments above them included
+
+The action is offered on the function's name, in a declaration or the definition. Declarations and definitions in other files go too, as the project's index places them.
+
+```case
+tests/code_actions/remove/01_unused
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#2580 -->
+
+**A used function stays**
+
+A function still used is not removed: the action says where it is used
+
+An editor shows the reason when the action is asked for by name, as VS Code's refactoring menu does, and leaves the action out of the light bulb. Uses in other files are found through the project's index.
+
+```case
+tests/code_actions/remove/02_used
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Using-Declarations
@@ -639,6 +779,90 @@ A function nothing uses is removed with all its declarations, in every file of t
 A `using namespace` gives way to using-declarations or to qualified names, a qualified name gets a using-declaration, and a using-declaration or a type alias takes over the spellings it makes redundant.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/using -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1067 -->
+
+**Using-declarations for a directive**
+
+`using namespace` gives way to a using-declaration for each name of the namespace the file uses
+
+A namespace used through the directive gets a namespace alias. The directive can also be removed with every name it brings qualified, as the next example shows.
+
+```case
+tests/code_actions/using/01_using_declarations
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Remove using namespace**
+
+`using namespace` is removed and each name it brings into its scope is qualified
+
+A directive in a block reaches the rest of that block only. Nothing is offered where qualifying would change what a name means: a call whose arguments' namespaces may find other overloads in a template, an operator only the directive finds, a literal operator, or a name a macro writes.
+
+```case
+tests/code_actions/using/02_remove_using_namespace
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Add a using-declaration**
+
+A qualified name gets a using-declaration, and the qualifier goes from the name at the cursor
+
+The using-declaration goes after the file's last one before the use, else before the declaration holding the use. A header's global scope takes none: it would reach every file including the header.
+
+```case
+tests/code_actions/using/03_add_using
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1619 -->
+
+**Drop redundant qualifiers**
+
+On a using-declaration, the qualifiers it makes redundant after it are removed
+
+A name keeps its qualifier where another declaration closer to it would be found instead, and a function call keeps it where its arguments' namespaces may bring other overloads.
+
+```case
+tests/code_actions/using/04_drop_qualifiers
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1619 -->
+
+**Use a type alias**
+
+On a type alias, each later spelling of the type it names is replaced by the alias
+
+Only spellings of the same type, written the same way, are replaced: `geo::Grid<long>` stays.
+
+```case
+tests/code_actions/using/05_alias
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#976 -->
+
+**Using-declaration for a correction**
+
+A name the compiler finds only qualified offers a using-declaration beside the qualified spelling
+
+The compiler's correction writes the qualifier at the use; the using-declaration leaves the use as written.
+
+```case
+tests/code_actions/using/06_unresolved_name
+```
+
+<!-- END CAPABILITY -->
 
 <!-- END GENERATED ITEMS -->
 
@@ -759,6 +983,34 @@ A call to a function or a method nothing declares offers its declaration, its ty
 
 <!-- BEGIN GENERATED ITEMS: code_actions/create -->
 
+<!-- BEGIN CAPABILITY: supported clangd#467 -->
+
+**Declare a called function**
+
+A call to a function nothing declares offers its declaration, its parameter types taken from the arguments
+
+The declaration goes before the function holding the call, in the same namespace. A parameter is named after the variable passed to it, and a class is taken by reference to `const`. The return type comes from the use: `void` for a call standing alone, the type of the variable it initializes, `bool` for a condition, the return type of the function returning it. Where the use does not tell, as for `auto made = make();`, nothing is offered.
+
+```case
+tests/code_actions/create/01_free_function
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#467 -->
+
+**Declare a called method**
+
+A call of a method the class lacks offers its declaration in the class
+
+The method is `const` when called on a `const` object. It is declared under `public:` when called from outside the class, under `private:` when the class's own methods call it, and goes into the class's header when the class is defined there.
+
+```case
+tests/code_actions/create/02_member
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Nested Definitions
@@ -766,6 +1018,20 @@ A call to a function or a method nothing declares offers its declaration, its ty
 A function defined inside another function's body moves out of it, or becomes a lambda.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/nested -->
+
+<!-- BEGIN CAPABILITY: supported clangd#996 -->
+
+**Nested function definition**
+
+A function definition written in another function's body, which the language rejects, can move out before that function or become a lambda
+
+Moving it out is offered while its text names nothing of the function around it, and its name is free there. The lambda captures by reference what it names of the scope it stands in, and is offered unless the function calls itself, which a lambda cannot do by its name.
+
+```case
+tests/code_actions/nested/01_nested_definition
+```
+
+<!-- END CAPABILITY -->
 
 <!-- END GENERATED ITEMS -->
 
