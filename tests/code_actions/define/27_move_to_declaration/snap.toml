@@ -148,6 +148,33 @@ compiles = true
 
 -int scale(int value) {
 -    return value * 2;
+-}
+-
+ inline int doubled(int v) {
+     return v * 2;
+'''
+"widget.h" = '''
+ };
+
+-int scale(int value);
++inline int scale(int value) {
++    return value * 2;
++}
+ int doubled(int value);
+ }
+'''
+
+[[answers.doubled.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::doubled' to its declaration"
+compiles = true
+
+[answers.doubled.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-inline int doubled(int v) {
+-    return v * 2;
  }
 
 -}
@@ -156,11 +183,11 @@ compiles = true
      return 1;
 '''
 "widget.h" = '''
- };
 
--int scale(int value);
-+inline int scale(int value) {
-+    return value * 2;
+ int scale(int value);
+-int doubled(int value);
++inline int doubled(int v) {
++    return v * 2;
  }
 +}
 '''

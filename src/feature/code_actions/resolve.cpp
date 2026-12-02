@@ -54,7 +54,9 @@ std::string joined(llvm::ArrayRef<DefinitionPiece> pieces,
 /// the serving index of `file`, in the coordinates that source guarantees: the
 /// relations are read directly, as an open file's own index knows its
 /// definitions before the background index merges them into the project
-/// index.
+/// index. A class's or a variable's definition ends before its `;`, and
+/// a definition in the body of a class or a function there ends where text
+/// at file scope cannot go.
 std::optional<index::LineColumn> after_members(const index::IndexQuery& query,
                                                Fid file,
                                                std::uint64_t container) {
@@ -62,33 +64,42 @@ std::optional<index::LineColumn> after_members(const index::IndexQuery& query,
     if(!source) {
         return std::nullopt;
     }
-    std::optional<index::LineColumn> after;
+    std::vector<LocalSourceRange> bodies;
+    std::vector<index::Site> members;
     source->shard->for_each_relation([&](index::SymbolHash hash, const index::Relation& relation) {
         if(relation.kind != RelationKind::Definition) {
             return true;
         }
-        // A class's or a variable's definition ends before its `;`.
         auto symbol = query.symbol_info(hash, source->file);
-        if(!symbol ||
-           !(symbol->kind == SymbolKind::Function || symbol->kind == SymbolKind::Method ||
-             symbol->kind == SymbolKind::Operator)) {
-            return true;
-        }
-        auto chain = query.container_chain(hash, source->file);
-        if(ranges::none_of(chain,
-                           [&](const index::SymbolInfo& each) { return each.hash == container; })) {
-            return true;
-        }
-        auto extent = index::extent_of(*source, relation);
+        auto extent = symbol ? index::extent_of(*source, relation) : std::nullopt;
         if(!extent) {
             return true;
         }
-        auto end = extent->end;
-        if(!after || std::pair(end.line, end.column) > std::pair(after->line, after->column)) {
-            after = end;
+        if(index::is_function(symbol->kind)) {
+            bodies.push_back(extent->range);
+            auto chain = query.container_chain(hash, source->file);
+            if(ranges::any_of(chain, [&](const index::SymbolInfo& each) {
+                   return each.hash == container;
+               })) {
+                members.push_back(std::move(*extent));
+            }
+        } else if(symbol->kind == SymbolKind::Class || symbol->kind == SymbolKind::Struct ||
+                  symbol->kind == SymbolKind::Union) {
+            bodies.push_back(extent->range);
         }
         return true;
     });
+    std::optional<index::LineColumn> after;
+    for(const auto& member: members) {
+        auto nested = ranges::any_of(bodies, [&](LocalSourceRange body) {
+            return body.begin <= member.range.begin && member.range.end <= body.end &&
+                   (body.begin != member.range.begin || body.end != member.range.end);
+        });
+        if(!nested && (!after || std::pair(member.end.line, member.end.column) >
+                                     std::pair(after->line, after->column))) {
+            after = member.end;
+        }
+    }
     return after;
 }
 
@@ -116,13 +127,14 @@ bool reads_all(const ResolveInputs& inputs, Fid target, llvm::ArrayRef<std::stri
     });
 }
 
-/// Whether `target`'s index declares a function of a name the text
-/// calls that the text's compile did not see: a call there may pick it.
+/// Whether `target`'s index declares at namespace scope another entity of
+/// a name `names` holds than those the text's compile saw: lookup there
+/// may find it.
 // LIMITATION: a file the index holds nothing of declares nothing here, and
-// a function a using-directive of the file brings in goes unseen: a body
-// moved there may call another overload than it did.
-bool declares_other(const ResolveInputs& inputs, Fid target, llvm::ArrayRef<CalledName> calls) {
-    if(calls.empty()) {
+// a name a using-directive of the file brings in goes unseen: a body moved
+// there may find another entity than it did.
+bool declares_other(const ResolveInputs& inputs, Fid target, llvm::ArrayRef<UsedName> names) {
+    if(names.empty()) {
         return false;
     }
     auto source = inputs.query->serving(target);
@@ -135,16 +147,21 @@ bool declares_other(const ResolveInputs& inputs, Fid target, llvm::ArrayRef<Call
             return true;
         }
         auto symbol = inputs.query->symbol_info(hash, source->file);
-        auto called = symbol ? ranges::find(calls, llvm::StringRef(symbol->name), &CalledName::name)
-                             : calls.end();
-        declares = called != calls.end() && !ranges::contains(called->entities, hash);
+        auto used = symbol ? ranges::find(names, llvm::StringRef(symbol->name), &UsedName::name)
+                           : names.end();
+        declares = used != names.end() && !ranges::contains(used->entities, hash) &&
+                   ranges::all_of(inputs.query->container_chain(hash, source->file),
+                                  [](const index::SymbolInfo& each) {
+                                      return each.kind == SymbolKind::Namespace;
+                                  });
         return !declares;
     });
     return declares;
 }
 
 /// Where an InsertionRequest's pieces go in `target`, shown and formatted
-/// as `other` says: after the definitions of its container's members, else
+/// as `other` says: after the definitions of its container's members at
+/// file scope or in a block of its namespace, else
 /// at the end of the last block of its namespace past the file's includes,
 /// in a module's purview, else at the end of the file or, for a
 /// declaration, of the purview.
@@ -157,15 +174,6 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
     auto format = [&](std::string text) {
         return format_snippet(other.style_path, text);
     };
-    if(auto after = request.container != 0 ? after_members(*inputs.query, target, request.container)
-                                           : std::nullopt) {
-        // The definition it follows ends in its own line break.
-        return PlacedEdit{
-            .begin = *after,
-            .end = *after,
-            .text = "\n\n" + llvm::StringRef(format(joined(pieces, false))).rtrim('\n').str(),
-        };
-    }
     auto* read = inputs.text(path);
     if(!read) {
         return std::nullopt;
@@ -177,6 +185,30 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
     auto at = [&](std::uint32_t offset) {
         return *index::line_column(positions, offset);
     };
+    auto blocks = action::namespace_blocks(content, lexical);
+    if(auto after = request.container != 0 ? after_members(*inputs.query, target, request.container)
+                                           : std::nullopt) {
+        // The text is spelled for the scope of the definition it follows:
+        // the file's, or a block of the namespace it is spelled for.
+        auto offset =
+            positions.offset(after->position(PositionEncoding::UTF8), PositionEncoding::UTF8);
+        const action::NamespaceBlock* in = nullptr;
+        for(const auto& block: blocks) {
+            if(offset && block.begin < *offset && *offset < block.close &&
+               (!in || in->begin < block.begin)) {
+                in = &block;
+            }
+        }
+        if(offset && (!in || ranges::equal(in->names, request.scope))) {
+            // The definition it follows ends in its own line break.
+            return PlacedEdit{
+                .begin = *after,
+                .end = *after,
+                .text = "\n\n" +
+                        llvm::StringRef(format(joined(pieces, in != nullptr))).rtrim('\n').str(),
+            };
+        }
+    }
     // A block before the file's includes, or out of a module's purview,
     // may not see what the text needs.
     std::uint32_t after = 0;
@@ -193,11 +225,11 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
             after = std::max(after, directive.range.end);
         }
     }
-    std::optional<action::NamespaceBlock> block;
+    const action::NamespaceBlock* block = nullptr;
     if(!request.scope.empty()) {
-        for(auto& each: action::namespace_blocks(content, lexical)) {
+        for(const auto& each: blocks) {
             if(each.begin > after && each.close < end && ranges::equal(each.names, request.scope)) {
-                block = std::move(each);
+                block = &each;
             }
         }
     }
@@ -276,7 +308,7 @@ void insert(ResolvedAction action,
             break;
         }
         if(!reads_all(inputs, target, request.reads) ||
-           declares_other(inputs, target, request.calls)) {
+           declares_other(inputs, target, request.names)) {
             continue;
         }
         auto path = inputs.query->file_table().resolve(target).str();
@@ -466,12 +498,13 @@ auto resolve_actions(std::vector<CodeAction> actions,
                !inputs.module_units(request->opens_fragment_of).empty()) {
                 continue;
             }
-            auto text = request->before + joined(kept, false) + request->after;
-            base.edits.append_range(format_edits(inputs.path,
-                                                 inputs.content,
-                                                 {
-                                                     {request->range, text}
-            }));
+            // Formatted on their own, the text and the edits around it
+            // would each reformat the lines they share.
+            base.edits.push_back({
+                request->range,
+                request->before + joined(kept, false) + request->after,
+            });
+            base.edits = format_edits(inputs.path, inputs.content, std::move(base.edits));
             ranges::sort(base.edits, {}, [](const TextReplacement& edit) {
                 return edit.range.begin;
             });

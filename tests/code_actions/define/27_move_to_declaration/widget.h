@@ -26,4 +26,5 @@ struct Box {
 };
 
 int scale(int value);
+int doubled(int value);
 }

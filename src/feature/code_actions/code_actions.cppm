@@ -82,10 +82,10 @@ struct DefineRequest {
     std::string opens_fragment_of;
 };
 
-/// A function a text names, outside classes, with every entity of that
-/// name the scope declaring it holds in the compile: a file declaring
-/// another one may resolve a call to it.
-struct CalledName {
+/// A name a text finds at namespace scope, with every entity of that name
+/// the namespaces it is found in declare in the compile: a file declaring
+/// another one may make lookup find it.
+struct UsedName {
     std::string name;
     std::vector<std::uint64_t> entities;
 };
@@ -135,9 +135,9 @@ struct InsertionRequest {
     /// CompilationUnit::file_path names them.
     std::vector<std::string> reads;
 
-    /// The functions the text names: a file declaring another function of
-    /// one of their names takes no text.
-    std::vector<CalledName> calls;
+    /// The names the text finds at namespace scope: a file declaring
+    /// another entity of one of them there takes no text.
+    std::vector<UsedName> names;
 };
 
 /// Edits of a file the focus file's compile read other than the focus

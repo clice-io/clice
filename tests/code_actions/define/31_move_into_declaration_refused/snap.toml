@@ -6,3 +6,18 @@ code_actions = []
 
 [answers.measure]
 code_actions = []
+
+[answers.inner_size]
+code_actions = []
+
+[answers.destroyed]
+code_actions = []
+
+[answers.take]
+code_actions = []
+
+[answers.pad]
+code_actions = []
+
+[answers.started]
+code_actions = []

@@ -25,3 +25,12 @@ export int §(uses_header)uses_header(Util util) {
 export int §(uses_purview)uses_purview(Local) {
     return 1;
 }
+
+export void pick(double);
+
+export int §(picks)picks() {
+    pick(1);
+    return 0;
+}
+
+export void pick(int);

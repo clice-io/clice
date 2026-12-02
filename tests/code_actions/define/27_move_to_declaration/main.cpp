@@ -32,6 +32,10 @@ int §(scale)scale(int value) {
     return value * 2;
 }
 
+inline int §(doubled)doubled(int v) {
+    return v * 2;
+}
+
 }
 
 static int offset() {
@@ -45,5 +49,6 @@ int ns::Widget::§(shifted)shifted() const {
 int main() {
     ns::Widget widget;
     widget.resize(2, 3);
-    return widget.id() + widget.shifted() + ns::scale(1) + ns::Box<int>().get();
+    return widget.id() + widget.shifted() + ns::scale(1) + ns::doubled(1) +
+           ns::Box<int>().get();
 }

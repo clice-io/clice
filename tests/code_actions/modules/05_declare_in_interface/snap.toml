@@ -44,8 +44,8 @@ compiles = true
 
 [answers.in_baz.code_actions.edits]
 "foo.cppm" = '''
- export int other();
- }
+     }
+ };
 +
 +namespace baz {
 +export int in_baz();
@@ -59,8 +59,8 @@ compiles = true
 
 [answers.global.code_actions.edits]
 "foo.cppm" = '''
- export int other();
- }
+     }
+ };
 +
 +export int global();
 '''
@@ -72,6 +72,12 @@ code_actions = []
 code_actions = []
 
 [answers.hidden]
+code_actions = []
+
+[answers.boxed]
+code_actions = []
+
+[answers.twice]
 code_actions = []
 
 ["declaration compiles".applied]

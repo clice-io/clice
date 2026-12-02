@@ -51,4 +51,45 @@ int scaled(int factor);
 int §(defaults)scaled(int factor = 2) {
     return factor;
 }
+
+void pick(double);
+
+struct Picker {
+    void §(picks)picks() const {
+        pick(1);
+    }
+};
+
+void pick(int);
+
+int hidden = 1;
+
+namespace inner {
+struct Reader {
+    int §(reads)reads() const {
+        return hidden;
+    }
+};
+
+int hidden = 2;
+}
+
+void started();
+
+[[gnu::cold]] void §(attributed)started() {}
+
+inline namespace v1 {
+void §(versioned)versioned() {}
+}
+
+int §(straddled)straddled()
+#if 1
+{
+    return 1;
+}
+#else
+{
+    return 2;
+}
+#endif
 }

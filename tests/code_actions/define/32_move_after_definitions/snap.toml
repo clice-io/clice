@@ -1,0 +1,109 @@
+[[answers.inspect.size.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::size'"
+compiles = true
+host = [
+    '''
+int ui::Widget::size() const {
+    return 1;
+}
+''',
+]
+
+[answers.inspect.size.code_actions.edits]
+"widget.h" = '''
+     void draw();
+
+-    int size() const {
+-        return 1;
+-    }
++    int size() const;
+
+     ::Helper make() const {
+'''
+
+[[answers.inspect.make.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::make'"
+compiles = true
+host = [
+    '''
+Helper ui::Widget::make() const {
+    return {};
+}
+''',
+]
+
+[answers.inspect.make.code_actions.edits]
+"widget.h" = '''
+     }
+
+-    ::Helper make() const {
+-        return {};
+-    }
++    ::Helper make() const;
+ };
+ }
+'''
+
+[[answers.server.size.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::size' to main.cpp"
+compiles = true
+
+[answers.server.size.code_actions.edits]
+"main.cpp" = '''
+
+ void Widget::draw() {}
++
++int Widget::size() const {
++    return 1;
+ }
++}
+
+ int main() {
+'''
+"widget.h" = '''
+     void draw();
+
+-    int size() const {
+-        return 1;
+-    }
++    int size() const;
+
+     ::Helper make() const {
+'''
+
+[[answers.server.make.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::make' to main.cpp"
+compiles = true
+
+[answers.server.make.code_actions.edits]
+"main.cpp" = '''
+
+ void Widget::draw() {}
++
++::Helper Widget::make() const {
++    return {};
+ }
++}
+
+ int main() {
+'''
+"widget.h" = '''
+     }
+
+-    ::Helper make() const {
+-        return {};
+-    }
++    ::Helper make() const;
+ };
+ }
+'''
+
+["moved body compiles"."widget.h"]
+diagnostics = []
+
+["moved body compiles".errors]
+errors = []

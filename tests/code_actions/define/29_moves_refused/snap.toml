@@ -142,6 +142,21 @@ compiles = true
 [answers.inspect.defaults]
 code_actions = []
 
+[answers.inspect.picks]
+code_actions = []
+
+[answers.inspect.reads]
+code_actions = []
+
+[answers.inspect.attributed]
+code_actions = []
+
+[answers.inspect.versioned]
+code_actions = []
+
+[answers.inspect.straddled]
+code_actions = []
+
 [answers.server.initializer]
 code_actions = []
 
@@ -275,4 +290,19 @@ compiles = true
 '''
 
 [answers.server.defaults]
+code_actions = []
+
+[answers.server.picks]
+code_actions = []
+
+[answers.server.reads]
+code_actions = []
+
+[answers.server.attributed]
+code_actions = []
+
+[answers.server.versioned]
+code_actions = []
+
+[answers.server.straddled]
 code_actions = []

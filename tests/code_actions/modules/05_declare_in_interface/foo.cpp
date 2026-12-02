@@ -43,3 +43,13 @@ int §(uses_local)uses_local(Local) {
 auto §(hidden)hidden() {
     return Local{};
 }
+
+auto §(boxed)boxed() {
+    return Box<Local>{}.self();
+}
+
+auto §(twice)twice() {
+    return 2;
+}
+
+auto twice();

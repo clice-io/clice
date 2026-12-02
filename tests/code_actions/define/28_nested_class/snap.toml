@@ -50,7 +50,7 @@ compiles = true
  namespace ns {
  Widget::Widget() : impl_(nullptr) {}
 +
-+struct ns::Widget::Impl {
++struct Widget::Impl {
 +};
  }
 '''
