@@ -231,3 +231,17 @@ struct Label {
 void array_element() {
     Label label = {§(array_element)⟦"hello"⟧};
 }
+
+int pick_bits(unsigned value);
+int pick_bits(int value);
+
+int unpromoted(Bit bit) {
+    return pick_bits(§(unpromoted)⟦bit.on⟧);
+}
+
+int pick_const(const Reading&& reading);
+int pick_const(Reading&& reading);
+
+int moved_const() {
+    return pick_const(§(moved_const)⟦read_only()⟧);
+}

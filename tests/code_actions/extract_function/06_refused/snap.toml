@@ -72,3 +72,9 @@ code_actions = []
 
 [answers.friend_function]
 code_actions = []
+
+[answers.escaped_address]
+code_actions = []
+
+[answers.constant_capture]
+code_actions = []

@@ -99,6 +99,11 @@ public:
     /// operand of one. A variable or a call holding the value is neither.
     bool constant_needed(clang::ASTContext& context, const clang::Expr* expr) const;
 
+    /// The type the value of the bit-field `expr` is promoted to where it
+    /// is read, null where it is read as its own type (an argument an
+    /// overload is chosen for).
+    clang::QualType promoted_read(clang::ASTContext& context, const clang::Expr* expr) const;
+
     /// Whether what `expr` computes, kept as `kept` past its full
     /// expression, may refer to a temporary `expr` creates, which ends with
     /// it: a reference, a pointer or an object of a class not owning what

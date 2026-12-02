@@ -485,6 +485,10 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
                 return;
             }
             bool variable = llvm::isa<clang::VarDecl, clang::BindingDecl>(decl);
+            // A parameter is no constant.
+            auto* var = llvm::dyn_cast<clang::VarDecl>(decl);
+            constant_use |= var && name && var->isUsableInConstantExpressions(unit.context()) &&
+                            (typed > 0 || !body.evaluated(name));
             if(variable && name && typed > 0) {
                 capture_variable(llvm::cast<clang::ValueDecl>(decl), Use::Read);
                 declared_type.push_back(llvm::cast<clang::ValueDecl>(decl));
@@ -565,6 +569,8 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
     bool labels = false;
     bool suspends = false;
     bool located = false;
+    /// A variable of the function a constant is computed from.
+    bool constant_use = false;
     bool broken = false;
 };
 
@@ -871,7 +877,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         survey.TraverseStmt(const_cast<clang::Stmt*>(stmt));
     }
     if(survey.broken || survey.foreign || survey.leaves || survey.suspends || survey.located ||
-       survey.moves_local ||
+       survey.moves_local || survey.constant_use ||
        !ranges::all_of(taken_code, [&](const clang::Stmt* stmt) { return closed(unit, stmt); })) {
         return;
     }
@@ -897,6 +903,37 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     // they declare may live on past them, holding a number.
     const clang::VarDecl* result = nullptr;
     bool all_return = false;
+    // A pointer or a reference to a variable the statements declare, kept
+    // past them, would outlive the variable in the new function; a call's
+    // reference parameter ends with the call.
+    auto keeps = [&](const clang::DeclRefExpr* use) {
+        if(body.use(use) == Use::Address) {
+            return true;
+        }
+        const auto* holder = body.parent(use);
+        while(true) {
+            auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(holder);
+            if(!llvm::isa_and_present<clang::ParenExpr>(holder) &&
+               !(cast && cast->getCastKind() == clang::CK_NoOp)) {
+                break;
+            }
+            holder = body.parent(holder);
+        }
+        return llvm::isa_and_present<clang::DeclStmt,
+                                     clang::InitListExpr,
+                                     clang::ReturnStmt,
+                                     clang::CXXConstructExpr>(holder);
+    };
+    auto escapes = [&](const clang::VarDecl* var) {
+        bool kept = false;
+        for(const auto* stmt: taken_code) {
+            Body::for_each_expr(stmt, [&](const clang::Expr* node) {
+                auto* use = llvm::dyn_cast<clang::DeclRefExpr>(node);
+                kept |= use && use->getDecl() == var && keeps(use);
+            });
+        }
+        return kept;
+    };
     // A variable the statements declare and nothing names later still
     // lives to the end of the block: destroyed sooner, at the end of the new
     // function, it would run its destructor before what follows. A
@@ -911,7 +948,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             auto* var = llvm::dyn_cast<clang::VarDecl>(decl);
             if(llvm::isa<clang::UsingDirectiveDecl, clang::NamespaceAliasDecl>(decl) ||
                (var &&
-                (var->needsDestruction(context) != clang::QualType::DK_none ||
+                (var->needsDestruction(context) != clang::QualType::DK_none || escapes(var) ||
                  (var->getType()->isReferenceType() && var->getInit() &&
                   llvm::isa<clang::MaterializeTemporaryExpr>(var->getInit()->IgnoreParens()))))) {
                 return;
@@ -942,36 +979,6 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         if(!declared || !(type->isArithmeticType() || type->isEnumeralType()) ||
            type.isVolatileQualified() || result->getStorageDuration() != clang::SD_Automatic ||
            result->isUsableInConstantExpressions(context)) {
-            return;
-        }
-        // A pointer or a reference to it would outlive the new function's
-        // copy; a call's reference parameter ends with the call.
-        auto kept = [&](const clang::DeclRefExpr* use) {
-            if(body.use(use) == Use::Address) {
-                return true;
-            }
-            const auto* holder = body.parent(use);
-            while(true) {
-                auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(holder);
-                if(!llvm::isa_and_present<clang::ParenExpr>(holder) &&
-                   !(cast && cast->getCastKind() == clang::CK_NoOp)) {
-                    break;
-                }
-                holder = body.parent(holder);
-            }
-            return llvm::isa_and_present<clang::DeclStmt,
-                                         clang::InitListExpr,
-                                         clang::ReturnStmt,
-                                         clang::CXXConstructExpr>(holder);
-        };
-        bool escapes = false;
-        for(const auto* stmt: taken_code) {
-            Body::for_each_expr(stmt, [&](const clang::Expr* node) {
-                auto* use = llvm::dyn_cast<clang::DeclRefExpr>(node);
-                escapes |= use && use->getDecl() == result && kept(use);
-            });
-        }
-        if(escapes) {
             return;
         }
     }
@@ -1097,10 +1104,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         if(type->isVoidType()) {
             returned = type;
         } else if(expr->isGLValue()) {
-            // A bit-field's value is promoted where it is read.
-            auto promoted = expr->refersToBitField()
-                                ? context.isPromotableBitField(const_cast<clang::Expr*>(expr))
-                                : clang::QualType();
+            auto promoted = body.promoted_read(context, expr);
             if(read) {
                 returned = promoted.isNull() ? type.getUnqualifiedType() : promoted;
             } else if(expr->refersToBitField() || !options.CPlusPlus) {

@@ -105,10 +105,7 @@ std::optional<Declaration> declaration(CompilationUnit& unit,
     bool read = cast && (cast->getCastKind() == clang::CK_LValueToRValue ||
                          cast->getCastKind() == clang::CK_ArrayToPointerDecay ||
                          cast->getCastKind() == clang::CK_FunctionToPointerDecay);
-    // A bit-field's value is promoted where it is read: so is the copy.
-    auto promoted = expr->refersToBitField()
-                        ? context.isPromotableBitField(const_cast<clang::Expr*>(expr))
-                        : clang::QualType();
+    auto promoted = body.promoted_read(context, expr);
     if(!options.CPlusPlus) {
         if(expr->isGLValue() && !read) {
             return std::nullopt;
@@ -163,11 +160,13 @@ std::optional<Declaration> declaration(CompilationUnit& unit,
             record && ranges::any_of(record->ctors(), [](const clang::CXXConstructorDecl* ctor) {
                 return ctor->isMoveConstructor() && ctor->isDeletedAsWritten();
             });
-        if((!constructs && (moves || !options.CPlusPlus17)) || (moves && deleted_move)) {
+        // A const object moved from is copied.
+        if((!constructs && (moves || !options.CPlusPlus17)) || (moves && deleted_move) ||
+           (moves && type.isConstQualified() && !(record && copy_constructible(record, caller)))) {
             return std::nullopt;
         }
     }
-    bool constant = how == Consumed::Const || (!moves && type.isConstQualified());
+    bool constant = how == Consumed::Const || type.isConstQualified();
     return Declaration{.head = std::format("{}auto {}", constant ? "const " : "", name),
                        .moves = moves};
 }

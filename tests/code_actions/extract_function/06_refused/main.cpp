@@ -222,3 +222,17 @@ class Secret {
 int Helper::reveal(Secret& secret) {
     return §(friend_function)⟦secret.value + 1⟧;
 }
+
+int* pointer;
+
+int escaped_address() {
+    §(escaped_address)⟦int x = 1;
+    pointer = &x;⟧
+    return *pointer;
+}
+
+void constant_capture() {
+    constexpr int n = 1;
+    §(constant_capture)⟦constexpr int m = n;
+    g(m);⟧
+}

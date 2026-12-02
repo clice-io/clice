@@ -580,6 +580,20 @@ bool Body::constant_needed(clang::ASTContext& context, const clang::Expr* expr) 
                         (construct && construct->isListInitialization()));
 }
 
+clang::QualType Body::promoted_read(clang::ASTContext& context, const clang::Expr* expr) const {
+    if(!expr->refersToBitField()) {
+        return {};
+    }
+    auto promoted = context.isPromotableBitField(const_cast<clang::Expr*>(expr));
+    auto* read = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(parent(expr));
+    auto* cast = read ? llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(parent(read)) : nullptr;
+    if(promoted.isNull() || !cast || cast->getCastKind() != clang::CK_IntegralCast ||
+       !context.hasSameType(cast->getType(), promoted)) {
+        return {};
+    }
+    return promoted;
+}
+
 bool Body::dangles(const clang::Expr* expr, clang::QualType kept) const {
     // LIMITATION: a class owning what it holds may still hold views into
     // a temporary (a vector of `std::string_view` into a temporary string),

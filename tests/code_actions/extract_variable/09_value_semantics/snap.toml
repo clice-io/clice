@@ -240,3 +240,33 @@ compiles = true
 
 [answers.array_element]
 code_actions = []
+
+[[answers.unpromoted.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.unpromoted.code_actions.edits]
+"main.cpp" = '''
+
+ int unpromoted(Bit bit) {
+-    return pick_bits(bit.on);
++    auto extracted = bit.on;
++    return pick_bits(extracted);
+ }
+'''
+
+[[answers.moved_const.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.moved_const.code_actions.edits]
+"main.cpp" = '''
+
+ int moved_const() {
+-    return pick_const(read_only());
++    const auto extracted = read_only();
++    return pick_const(std::move(extracted));
+ }
+'''
