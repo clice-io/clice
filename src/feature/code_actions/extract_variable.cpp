@@ -411,9 +411,13 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
     // One declaration stands for each occurrence, none moved from.
     auto how = consumed(body, expr);
-    if(options.CPlusPlus && !expr->isGLValue() &&
-       ranges::any_of(*found, [&](const clang::Expr* occurrence) {
-           return how == Consumed::Moved || consumed(body, occurrence) != how;
+    auto promoted = body.promoted_read(unit.context(), expr);
+    if(ranges::any_of(*found, [&](const clang::Expr* occurrence) {
+           if(expr->isGLValue()) {
+               return body.promoted_read(unit.context(), occurrence) != promoted;
+           }
+           return options.CPlusPlus &&
+                  (how == Consumed::Moved || consumed(body, occurrence) != how);
        })) {
         return;
     }

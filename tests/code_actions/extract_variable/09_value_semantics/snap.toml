@@ -336,3 +336,19 @@ compiles = true
 
 [answers.default_temporary]
 code_actions = []
+
+[[answers.promoted_once.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.promoted_once.code_actions.edits]
+"main.cpp" = '''
+
+ bool promoted_once(Bit bit) {
+-    take_bits(bit.on);
++    auto extracted = bit.on;
++    take_bits(extracted);
+     return bit.on < -1;
+ }
+'''

@@ -78,3 +78,6 @@ compiles = true
 
 [answers.cleaned]
 code_actions = []
+
+[answers.aliased_copy]
+code_actions = []

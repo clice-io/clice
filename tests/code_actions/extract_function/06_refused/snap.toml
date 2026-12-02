@@ -84,3 +84,6 @@ code_actions = []
 
 [answers.partial_result]
 code_actions = []
+
+[answers.returned_name]
+code_actions = []

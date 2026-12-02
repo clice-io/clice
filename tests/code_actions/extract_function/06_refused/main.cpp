@@ -254,3 +254,7 @@ int partial_result(bool flag) {
     }
     return x;
 }
+
+int returned_name(int x) {
+    return §(returned_name)⟦x⟧;
+}

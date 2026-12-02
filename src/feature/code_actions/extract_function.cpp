@@ -224,9 +224,10 @@ std::optional<Selected> select(const Context& ctx, const Body& body) {
         return statements(unit, holder, body.outer_implicit(stmt), body.outer_implicit(stmt));
     }
     const auto* expr = llvm::dyn_cast<clang::Expr>(stmt);
-    // An array initializes an element only as the literal it is written.
-    if(!expr || expr->hasPlaceholderType() || !body.evaluated(expr) ||
-       body.constant_needed(unit.context(), expr) ||
+    // A name stays as written; an array initializes an element only as the
+    // literal it is written.
+    if(!expr || llvm::isa<clang::DeclRefExpr>(expr->IgnoreParens()) || expr->hasPlaceholderType() ||
+       !body.evaluated(expr) || body.constant_needed(unit.context(), expr) ||
        (expr->getType()->isArrayType() &&
         llvm::isa_and_present<clang::InitListExpr, clang::CXXParenListInitExpr>(
             body.parent(expr)))) {

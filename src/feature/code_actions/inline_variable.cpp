@@ -225,6 +225,20 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         if(body.use(use) != Use::Read) {
             return;
         }
+        // A reference kept to the copy would follow the object it copies.
+        const auto* holder = body.parent(use);
+        while(true) {
+            auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(holder);
+            if(!llvm::isa_and_present<clang::ParenExpr>(holder) &&
+               !(cast && cast->getCastKind() == clang::CK_NoOp)) {
+                break;
+            }
+            holder = body.parent(holder);
+        }
+        if(value->isLValue() &&
+           llvm::isa_and_present<clang::DeclStmt, clang::InitListExpr>(holder)) {
+            return;
+        }
         // `return x;` reads `x` as the xvalue it moves from.
         auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(body.parent(use));
         while(cast && cast->getCastKind() == clang::CK_NoOp && cast->isXValue()) {

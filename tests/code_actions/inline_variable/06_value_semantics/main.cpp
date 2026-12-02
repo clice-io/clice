@@ -160,3 +160,11 @@ int cleaned() {
     int §(cleaned)handle __attribute__((cleanup(release))) = 1;
     return handle;
 }
+
+int aliased_copy() {
+    int x = 1;
+    int §(aliased_copy)snapshot = x;
+    const int& kept = snapshot;
+    x = 2;
+    return kept;
+}

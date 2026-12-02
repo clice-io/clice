@@ -277,3 +277,10 @@ const int& fallback(const int& value = 7);
 int default_temporary() {
     return §(default_temporary)⟦fallback()⟧ + 1;
 }
+
+void take_bits(unsigned value);
+
+bool promoted_once(Bit bit) {
+    take_bits(§(promoted_once)⟦bit.on⟧);
+    return bit.on < -1;
+}
