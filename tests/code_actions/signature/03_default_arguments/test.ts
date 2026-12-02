@@ -73,3 +73,14 @@ test("literal operator", (t) =>
         },
         true,
     ));
+
+test("character literal operator", (t) =>
+    change(
+        t,
+        "scale.h",
+        {
+            replace: "int value, int factor = 2",
+            with: "int value, int offset = L'a'_steps, int factor = 2",
+        },
+        true,
+    ));

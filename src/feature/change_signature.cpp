@@ -250,8 +250,7 @@ std::optional<std::uint32_t> default_of(llvm::StringRef text, LocalSourceRange i
 /// `1s`, `"text"sv`), which names the operator.
 bool user_literal(llvm::StringRef literal, TokenKind kind) {
     if(kind != clang::tok::numeric_constant) {
-        return (clang::tok::isStringLiteral(kind) || kind == clang::tok::char_constant) &&
-               !literal.ends_with("\"") && !literal.ends_with("'");
+        return clang::tok::isLiteral(kind) && !literal.ends_with("\"") && !literal.ends_with("'");
     }
     // What a number's own digits, exponent and suffixes spell; `bf16` is the
     // one suffix with a `b`.
@@ -422,6 +421,19 @@ std::vector<Shared> shared_text(llvm::StringRef before, llvm::StringRef after) {
         while(suffix < bound - prefix &&
               old_text[old_text.size() - 1 - suffix] == new_text[new_text.size() - 1 - suffix]) {
             suffix += 1;
+        }
+        // Neither ends within a name or a number the change goes on with.
+        auto continues = [](llvm::StringRef text, std::size_t at) {
+            return at < text.size() && is_identifier_char(text[at]);
+        };
+        while(prefix > 0 && is_identifier_char(old_text[prefix - 1]) &&
+              (continues(old_text, prefix) || continues(new_text, prefix))) {
+            prefix -= 1;
+        }
+        while(suffix > 0 && is_identifier_char(old_text[old_text.size() - suffix]) &&
+              (continues(old_text, old_text.size() - suffix - 1) ||
+               continues(new_text, new_text.size() - suffix - 1))) {
+            suffix -= 1;
         }
         add(old_lines[x], new_lines[y], static_cast<std::uint32_t>(prefix));
         add(old_lines[old_end] - static_cast<std::uint32_t>(suffix),
@@ -936,11 +948,12 @@ bool Planner::body_names(const Declaration& declaration, llvm::StringRef name) {
             end = definition.extent.range.end;
         }
     }
-    // The blocks outside parentheses up to the definition's end: its body,
-    // a function-try-block's handlers, a requires-expression's; a trailing
-    // return type's braces stand in its `decltype(...)`.
+    // From the first block outside parentheses to the definition's end: the
+    // body, a function-try-block's handlers and what they catch, a
+    // requires-expression's; a trailing return type's braces stand in its
+    // `decltype(...)`.
     std::int32_t parens = 0;
-    std::int32_t braces = 0;
+    bool body = false;
     bool named = false;
     for_each_token(text, declaration.list.close + 1, [&](const Token& token, TokenKind kind) {
         if(token.range.begin >= end) {
@@ -951,10 +964,8 @@ bool Planner::body_names(const Declaration& declaration, llvm::StringRef name) {
         } else if(kind == clang::tok::r_paren) {
             parens -= 1;
         } else if(parens == 0 && kind == clang::tok::l_brace) {
-            braces += 1;
-        } else if(parens == 0 && kind == clang::tok::r_brace) {
-            braces -= 1;
-        } else if(braces > 0 && token.is_identifier() && token.text(text) == name) {
+            body = true;
+        } else if(body && token.is_identifier() && token.text(text) == name) {
             named = true;
             return false;
         }
@@ -1119,6 +1130,11 @@ bool Planner::expands_comma(Fid file,
             } else if(depth == 0 && kind == clang::tok::comma) {
                 return true;
             } else if(depth == 0 && kind == clang::tok::identifier) {
+                // What a variadic macro substitutes may hold commas.
+                if(token.text(source->text) == "__VA_ARGS__" ||
+                   token.text(source->text) == "__VA_OPT__") {
+                    return true;
+                }
                 // What a body names, each expansion resolves.
                 auto inner = inputs.query.symbol_at(defined, token.range.begin);
                 if(inner && ranges::any_of(inner->symbols, [&](index::SymbolHash symbol) {
@@ -1368,6 +1384,8 @@ std::optional<SignatureChange> Planner::run() {
             defaulting[symbol] = writing.front();
             continue;
         }
+        // LIMITATION: a source declaring the function itself and calling it
+        // before it includes the header sees no default there.
         auto first = ranges::find_if(indices, [&](std::size_t index) {
             return is_header_path(inputs.files.resolve(declarations[index].site.file));
         });

@@ -48,3 +48,12 @@ code_actions = [
         disabled = "cannot change the signature of `volume`: the declaration at ${WS}/area.cpp:7 would name two parameters `d`; the definition at ${WS}/area.cpp:7 names `d` already",
     },
 ]
+
+[caught.actions]
+code_actions = [
+    {
+        kind = "refactor.rewrite.changeSignature",
+        title = "Apply the new signature of 'volume' everywhere",
+        disabled = "cannot change the signature of `volume`: the definition at ${WS}/area.cpp:7 names `code` already",
+    },
+]
