@@ -726,7 +726,7 @@ std::optional<llvm::SmallVector<const clang::VarDecl*, 4>> local_reads(const cla
                   subscript &&
                   !subscript->getBase()->IgnoreParenImpCasts()->getType()->isArrayType()) {
             stable = false;
-        } else if(llvm::isa<clang::CXXThisExpr>(node)) {
+        } else if(llvm::isa<clang::CXXThisExpr, clang::CallExpr>(node)) {
             stable = false;
         } else if(auto* name = llvm::dyn_cast<clang::DeclRefExpr>(node)) {
             const auto* decl = name->getDecl();

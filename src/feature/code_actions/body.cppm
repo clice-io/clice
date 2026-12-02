@@ -139,7 +139,9 @@ private:
 
 /// The local variables whose values `expr` reads, when it reads nothing
 /// else a call could change: no global, nothing through a pointer, a
-/// reference or `this`; constants, enumerators and functions aside. When
+/// reference or `this`, and no call, which may read them (one clang finds
+/// free of effects, a `pure` one, too); constants, enumerators and
+/// functions aside. When
 /// `designates`, `expr` is an lvalue standing for the object it names
 /// rather than its value: the variable that object belongs to (`a` of
 /// `a.items[i]`) is not read.

@@ -84,3 +84,6 @@ code_actions = []
 
 [answers.constant_initializer]
 code_actions = []
+
+[answers.const_initializer]
+code_actions = []

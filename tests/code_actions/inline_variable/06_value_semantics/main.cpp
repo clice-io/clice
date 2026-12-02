@@ -177,3 +177,8 @@ bool constant_initializer() {
     constexpr bool §(constant_initializer)early = evaluated();
     return early;
 }
+
+bool const_initializer() {
+    const bool §(const_initializer)early = evaluated();
+    return early;
+}

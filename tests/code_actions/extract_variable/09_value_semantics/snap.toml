@@ -367,3 +367,6 @@ compiles = true
 +    return extracted.show();
  }
 '''
+
+[answers.pure_call]
+code_actions = []

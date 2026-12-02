@@ -295,3 +295,11 @@ Shown make_shown();
 int const_ref_member() {
     return §(const_ref_member)⟦make_shown()⟧.show();
 }
+
+int state;
+void set_state();
+__attribute__((pure)) int read_state();
+
+int pure_call() {
+    return (set_state(), §(pure_call)⟦read_state() + 1⟧);
+}
