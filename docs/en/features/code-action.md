@@ -500,7 +500,7 @@ tests/code_actions/scopify/01_scopify
 
 An enum whose values the code converts to an integer stays unscoped: the action says where it is converted
 
-A scoped enum converts to nothing implicitly, so `Read | Write` and `flag == 1` would no longer compile. Uses in other files are found through the project's index, which tells their places but not what they do with the values: an enum other files use is not converted either.
+A scoped enum converts to nothing implicitly, so `Read | Write` and `flag == 1` would no longer compile. Uses in other files are found through the project's index, which tells their places but not what they do with the values: an enum other files use is not converted either, nor one whose values the file passes to a function template another file defines, which may convert them where the editor's compile reads no body.
 
 ```case
 tests/code_actions/scopify/02_conversions
@@ -800,7 +800,7 @@ tests/code_actions/using/01_using_declarations
 
 `using namespace` is removed and each name it brings into its scope is qualified
 
-A directive in a block reaches the rest of that block only. Nothing is offered where qualifying would change what a name means: a call whose arguments' namespaces may find other overloads in a template, an operator only the directive finds, a literal operator, or a name a macro writes.
+A directive in a block reaches the rest of that block only. The removal is not offered where qualifying would change what a name means: a call whose arguments' namespaces may find other overloads in a template, an operator only the directive finds, a literal operator, or a name a macro writes.
 
 ```case
 tests/code_actions/using/02_remove_using_namespace
@@ -989,7 +989,7 @@ A call to a function or a method nothing declares offers its declaration, its ty
 
 A call to a function nothing declares offers its declaration, its parameter types taken from the arguments
 
-The declaration goes before the function holding the call, in the same namespace. A parameter is named after the variable passed to it, and a class is taken by reference to `const`. The return type comes from the use: `void` for a call standing alone, the type of the variable it initializes, `bool` for a condition, the return type of the function returning it. Where the use does not tell, as for `auto made = make();`, nothing is offered.
+The declaration goes before the function holding the call, in the same namespace. A parameter is named after the variable passed to it, and a class is taken by reference to `const`. The return type comes from the use: `void` for a call standing alone, the type of the variable it initializes, `bool` for a condition, the return type of the function returning it. Where the use does not tell, as for `auto made = make();`, nothing is offered; nor where the file declares the function after the call, whose declaration is the one to move up.
 
 ```case
 tests/code_actions/create/01_free_function
