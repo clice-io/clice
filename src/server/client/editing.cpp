@@ -369,6 +369,18 @@ void LSPClient::register_editing() {
             std::optional<feature::IncludeArguments> arguments;
             auto query = project.editing_query();
             vfs::Scope scope(files.dirs);
+            // The other files the actions edit or read, as they are now.
+            std::deque<SourceText> disk_texts;
+            auto text_of = [&](Fid file) -> SourceText* {
+                if(auto open = server.find_session(file)) {
+                    return open->source.get();
+                }
+                auto read = vfs::read_text(files.display(file));
+                return read ? &disk_texts.emplace_back(std::move(*read)) : nullptr;
+            };
+            bool asks_uses = ranges::any_of(actions, [](const feature::CodeAction& action) {
+                return action.index && std::holds_alternative<feature::UsesRequest>(*action.index);
+            });
             auto resolved = feature::resolve_actions(
                 std::move(actions),
                 only,
@@ -401,6 +413,11 @@ void LSPClient::register_editing() {
                             }
                             return arguments->of(header);
                         },
+                    .units_pending =
+                        asks_uses && project.project.units_pending([&](Fid unit) {
+                            return query.serving(unit).has_value();
+                        }),
+                    .text_of = text_of,
                 });
             result = feature::to_protocol(
                 std::move(resolved),
@@ -408,10 +425,32 @@ void LSPClient::register_editing() {
                 encoding,
                 {.uri = feature::to_uri(path), .version = version},
                 {.uri = host.valid() ? feature::to_uri(host_path) : std::string(),
-                 .version = host_session ? std::optional(host_session->version) : std::nullopt});
+                 .version = host_session ? std::optional(host_session->version) : std::nullopt},
+                [&](llvm::StringRef identity) -> std::optional<feature::EditedFile> {
+                    auto file = files.intern(Spelling::absolute(identity));
+                    auto* text = text_of(file);
+                    if(!text) {
+                        return std::nullopt;
+                    }
+                    auto open = server.find_session(file);
+                    return feature::EditedFile{
+                        .document = {.uri = feature::to_uri(files.display(file)),
+                                     .version = open ? std::optional(open->version) : std::nullopt},
+                        .text = text,
+                    };
+                });
+            // A client that cannot show why an action is disabled does not
+            // get it.
+            if(!disabled_actions) {
+                std::erase_if(result, [](const protocol::CodeAction& action) {
+                    return action.disabled.has_value();
+                });
+            }
             if(!versioned_edits) {
                 for(auto& action: result) {
-                    unversion(*action.edit);
+                    if(action.edit) {
+                        unversion(*action.edit);
+                    }
                 }
             }
         }

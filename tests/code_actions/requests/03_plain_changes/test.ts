@@ -12,11 +12,11 @@ test(async (t) => {
         range: { start: position, end: position },
         context: { diagnostics: [] },
     });
-    expect(actions.map((action) => action.edit?.documentChanges)).toEqual([undefined, undefined]);
+    expect(actions.map((action) => action.edit?.documentChanges)).toEqual([undefined, undefined, undefined]);
     expect(
         actions.map((action) =>
             Object.keys(action.edit?.changes ?? {}).map((uri) => s.spelling(uri)),
         ),
-    ).toEqual([["main.cpp"], ["main.cpp"]]);
+    ).toEqual([["main.cpp"], ["main.cpp"], ["main.cpp"]]);
     await t.show("f", s.codeActions(t.marker("f")));
 });

@@ -1,0 +1,42 @@
+[answers.shadowing]
+code_actions = []
+
+[[answers.fresh.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'step' from 'step'"
+compiles = true
+
+[answers.fresh.code_actions.edits]
+"main.cpp" = '''
+
+ struct Counter {
+-    Counter(int count, int step) {}
++    Counter(int count, int step) : step(step) {}
+     Counter(long start) : Counter(0, 1) {}
+
+…
+         return count;
+     }
++    int step;
+ };
+'''
+
+[answers.delegating]
+code_actions = []
+
+[[answers.prefixed.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'm_value' from 'value'"
+compiles = true
+
+[answers.prefixed.code_actions.edits]
+"main.cpp" = '''
+
+ struct Prefixed {
+-    Prefixed(int value) {}
++    Prefixed(int value) : m_value(value) {}
+
+     int m_other = 0;
++    int m_value;
+ };
+'''

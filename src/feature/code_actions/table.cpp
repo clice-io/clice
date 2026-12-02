@@ -54,6 +54,50 @@ constexpr std::array specs = {
          .reach = Reach::Innermost,
          .run = expand_deduced_type,
          .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::FunctionDecl>(),
+         .reach = Reach::Innermost,
+         .run = remove_function,
+         .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::ParmVarDecl>(),
+         .reach = Reach::Innermost,
+         .run = member_from_parameter,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::UsingDirectiveDecl>(),
+         .reach = Reach::Ancestors,
+         .run = using_directive,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::TypeLoc>(),
+         .reach = Reach::Ancestors,
+         .run = add_using,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::DeclRefExpr>(),
+         .reach = Reach::Ancestors,
+         .run = add_using,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::UsingDecl>(),
+         .reach = Reach::Ancestors,
+         .run = drop_qualifiers,
+         .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::TypedefNameDecl>(),
+         .reach = Reach::Ancestors,
+         .run = drop_qualifiers,
+         .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::InitListExpr>(),
+         .reach = Reach::Ancestors,
+         .run = designated_initializers,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::Expr>(),
+         .reach = Reach::Ancestors,
+         .run = argument_comments,
+         .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::EnumDecl>(),
+         .reach = Reach::Innermost,
+         .run = scopify_enum,
+         .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::BinaryOperator>(),
+         .reach = Reach::Ancestors,
+         .run = swap_operands,
+         .format = false},
 };
 
 void format_actions(CompilationUnit& unit, std::vector<CodeAction>& actions, std::size_t from) {
@@ -61,6 +105,11 @@ void format_actions(CompilationUnit& unit, std::vector<CodeAction>& actions, std
     for(auto& action: views::drop(actions, from)) {
         if(!action.edits.empty()) {
             action.edits = format_edits(path, unit.focus_file().content(), std::move(action.edits));
+        }
+        for(auto& file: action.files) {
+            file.edits = format_edits(file.path,
+                                      unit.file_content(unit.file_id(file.path)),
+                                      std::move(file.edits));
         }
     }
 }
@@ -102,6 +151,11 @@ auto code_actions(CompilationUnit& unit, LocalSourceRange selection) -> std::vec
     std::vector<CodeAction> out;
     action::fix_its(unit, selection, out);
     action::add_include(unit, selection, out);
+    action::using_for_correction(unit, selection, out);
+    action::nested_definition(unit, selection, out);
+    auto created = out.size();
+    action::create_from_usage(unit, selection, out);
+    action::format_actions(unit, out, created);
 
     auto path = unit.file_path(unit.focus_file().file());
     bool focus_is_header = is_header_path(path);

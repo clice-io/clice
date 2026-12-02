@@ -6,11 +6,13 @@
 
 module clice:feature.code_actions.action;
 
+import :compile.compilation;
 import :feature.code_actions;
 import :index.query.reach;
 import :semantic.selection;
 import :support.prelude;
 import :support.text;
+import :syntax.lexical_scan;
 
 namespace clice::feature::action {
 
@@ -48,6 +50,15 @@ void special_members(const Context& ctx, std::vector<CodeAction>& out);
 void populate_switch(const Context& ctx, std::vector<CodeAction>& out);
 void expand_deduced_type(const Context& ctx, std::vector<CodeAction>& out);
 void reorder_definitions(const Context& ctx, std::vector<CodeAction>& out);
+void remove_function(const Context& ctx, std::vector<CodeAction>& out);
+void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out);
+void using_directive(const Context& ctx, std::vector<CodeAction>& out);
+void add_using(const Context& ctx, std::vector<CodeAction>& out);
+void drop_qualifiers(const Context& ctx, std::vector<CodeAction>& out);
+void designated_initializers(const Context& ctx, std::vector<CodeAction>& out);
+void argument_comments(const Context& ctx, std::vector<CodeAction>& out);
+void scopify_enum(const Context& ctx, std::vector<CodeAction>& out);
+void swap_operands(const Context& ctx, std::vector<CodeAction>& out);
 
 /// Anchored on the macro expansion under the selection, not on the tree.
 void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out);
@@ -58,6 +69,22 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
 /// The fixes the diagnostics on the selection carry, the compiler's and
 /// clang-tidy's: each diagnostic's own and those of its notes.
 void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out);
+
+/// Anchored on a call the compiler diagnosed as naming no function.
+void create_from_usage(CompilationUnit& unit,
+                       LocalSourceRange selection,
+                       std::vector<CodeAction>& out);
+
+/// Anchored on a function definition the compiler found in another
+/// function's body, which it skipped.
+void nested_definition(CompilationUnit& unit,
+                       LocalSourceRange selection,
+                       std::vector<CodeAction>& out);
+
+/// Anchored on an unresolved name the compiler corrects to a qualified one.
+void using_for_correction(CompilationUnit& unit,
+                          LocalSourceRange selection,
+                          std::vector<CodeAction>& out);
 
 IncludeInsertion include_insertion(CompilationUnit& unit);
 
@@ -85,6 +112,83 @@ std::optional<LocalSourceRange> editable_range(CompilationUnit& unit, clang::Sou
 /// The text a source range spells when neither end is in a macro, in
 /// whichever file it lies but a builtin buffer.
 std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::SourceRange range);
+
+/// editable_range in any file the compile read that the user edits: the
+/// focus file, or one that is no library's (CompilationUnit::in_library).
+std::optional<FileRange> editable_file_range(CompilationUnit& unit, clang::SourceRange range);
+
+/// A replacement in a file the compile read.
+struct Edit {
+    clang::FileID file;
+    TextReplacement replacement;
+};
+
+/// `edits` as `action` carries them: the focus file's in its edits, every
+/// other file's in its file edits, at the text the compile read.
+void add_edits(CompilationUnit& unit, CodeAction& action, std::vector<Edit> edits);
+
+/// The lines a declaration spanning `range` of `content` owns: the
+/// comments directly above it, each on lines of its own, through the end of
+/// its last line.
+LocalSourceRange owned_lines(llvm::StringRef content,
+                             llvm::ArrayRef<LexicalInfo::Comment> comments,
+                             LocalSourceRange range);
+
+/// The range removing whole `lines` of `content` takes: the blank line
+/// after them too where a blank line or the file's start comes before them,
+/// so that no two blank lines are left in a row.
+LocalSourceRange removed_lines(llvm::StringRef content, LocalSourceRange lines);
+
+/// Whether a conditional directive (`#if`, `#else`, `#endif`) stands in
+/// `range` of the text `lexical` scanned: its text is no block to move or
+/// remove whole.
+bool splits_conditional(const LexicalInfo& lexical, LocalSourceRange range);
+
+/// The range removing a declaration spanning `range` of `content` takes,
+/// `lexical` and `comments` the text's: with the `;` ending it, and its
+/// whole lines, with the comments directly above it, when nothing else
+/// stands on them (removed_lines); else its text alone. Nullopt when a
+/// conditional directive splits it.
+std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
+                                                    const LexicalInfo& lexical,
+                                                    llvm::ArrayRef<LexicalInfo::Comment> comments,
+                                                    LocalSourceRange range);
+
+/// The range removing `range` of `content` takes: its whole lines when
+/// nothing else stands on them (removed_lines), else the range itself.
+LocalSourceRange removed_text(llvm::StringRef content, LocalSourceRange range);
+
+/// The text of a declaration in its file, `decl` its outermost written
+/// declaration (written_declaration): from the attribute specifiers before
+/// it, which its range leaves out, through its last token. Nullopt when it
+/// spans a macro or another file.
+std::optional<FileRange> declaration_extent(CompilationUnit& unit, const clang::Decl* decl);
+
+/// The lines a declaration owns in its file, `decl` its outermost written
+/// declaration (written_declaration): the attribute specifiers and the
+/// comments directly above it through the end of its last line. Nullopt
+/// when it spans a macro, another file or a conditional directive, whose
+/// text is no block of lines.
+std::optional<FileRange> declaration_lines(CompilationUnit& unit, const clang::Decl* decl);
+
+/// The lines of the focus file holding `offsets`, as a reason names them:
+/// "line 4", "lines 4, 8", the first three and "and more" past them.
+std::string focus_lines(CompilationUnit& unit, llvm::ArrayRef<std::uint32_t> offsets);
+
+/// Whether `std::move` is declared before `location`.
+bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location);
+
+/// The entity a found declaration denotes: through using-declarations and
+/// namespace aliases, a class template as its pattern and an injected
+/// class name as its class; canonical.
+const clang::Decl* entity_of(const clang::NamedDecl* decl);
+
+/// The entities an unqualified `name` written in `from` may find, each
+/// once (entity_of), declarations later in the file among them: the
+/// innermost scope declaring the name, with what the using-directives of
+/// that scope and those inside it nominate.
+llvm::SmallVector<const clang::Decl*, 2> unqualified_lookup(const clang::DeclContext* from,
+                                                            clang::DeclarationName name);
 
 /// The whitespace opening the line containing `offset`.
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset);
@@ -147,16 +251,20 @@ struct Member {
 /// `members` appended to the class body in their order, on the body's own
 /// indentation, under an access label wherever the access changes from
 /// the one the body ends in; nullopt when the class head or brace is
-/// spelled by a macro.
-std::optional<TextReplacement> insert_members(CompilationUnit& unit,
-                                              const clang::CXXRecordDecl* record,
-                                              llvm::ArrayRef<Member> members);
+/// spelled by a macro, or lies in a file the user does not edit.
+std::optional<Edit> insert_members(CompilationUnit& unit,
+                                   const clang::CXXRecordDecl* record,
+                                   llvm::ArrayRef<Member> members);
 
 /// Visit the focus file's declarations at file scope — the translation
 /// unit's and, descending, those of namespaces, linkage specifications and
 /// export blocks — in source order.
 void for_each_file_scope_decl(CompilationUnit& unit,
                               llvm::function_ref<void(const clang::Decl*)> visit);
+
+/// The declaration at file scope holding `offset` of the focus file
+/// (for_each_file_scope_decl); null outside every one.
+const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offset);
 
 /// The definitions of `record`'s member functions written out of line at
 /// file scope in the focus file, in file order.

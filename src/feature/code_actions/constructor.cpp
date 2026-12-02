@@ -123,19 +123,6 @@ bool move_constructible(const clang::CXXRecordDecl* record, const clang::CXXReco
     return record->hasSimpleMoveConstructor();
 }
 
-/// Whether `std::move` is declared before `location`.
-bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location) {
-    auto& context = unit.context();
-    for(auto* decl: context.getTranslationUnitDecl()->lookup(&context.Idents.get("std"))) {
-        if(auto* ns = llvm::dyn_cast<clang::NamespaceDecl>(decl)) {
-            return ranges::any_of(ns->lookup(&context.Idents.get("move")), [&](const auto* move) {
-                return unit.before(move->getLocation(), location);
-            });
-        }
-    }
-    return false;
-}
-
 }  // namespace
 
 void memberwise_constructor(const Context& ctx, std::vector<CodeAction>& out) {
@@ -224,20 +211,21 @@ void memberwise_constructor(const Context& ctx, std::vector<CodeAction>& out) {
     if(!members) {
         return;
     }
-    std::vector<TextReplacement> edits;
+    std::vector<Edit> edits;
     if(moves_any && !declares_std_move(unit, record->getBeginLoc())) {
         auto insertion = include_insertion(unit);
         edits.push_back({
-            .range = {insertion.offset, insertion.offset},
-            .text = insertion.text("<utility>")
+            unit.focus_file().file(),
+            {{insertion.offset, insertion.offset}, insertion.text("<utility>")}
         });
     }
     edits.push_back(std::move(*members));
-    out.push_back(CodeAction{
+    CodeAction action{
         .title = std::format("Generate a memberwise constructor for '{}'", record->getName()),
         .kind = action_kind::memberwise_constructor,
-        .edits = std::move(edits),
-    });
+    };
+    add_edits(unit, action, std::move(edits));
+    out.push_back(std::move(action));
 }
 
 }  // namespace clice::feature::action

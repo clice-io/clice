@@ -401,6 +401,11 @@ private:
     /// a client refuses to apply them to a buffer that moved on.
     bool versioned_edits = false;
 
+    /// Whether the client shows a code action it cannot apply with the
+    /// reason (textDocument.codeAction.disabledSupport); without, such an
+    /// action is left out.
+    bool disabled_actions = false;
+
     /// What push_output last pushed of each path's compile output.
     struct Pushed {
         /// The document version and the generation (DocumentCompile::

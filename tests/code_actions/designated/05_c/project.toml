@@ -1,0 +1,4 @@
+# A member left out takes `0`, or `{0}` for an aggregate, as C has no empty
+# initializer before C23.
+[units]
+"main.c" = ["-std=c17"]

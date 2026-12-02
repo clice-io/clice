@@ -1,0 +1,58 @@
+[[answers.relation.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '<'"
+compiles = true
+
+[answers.relation.code_actions.edits]
+"main.cpp" = '''
+
+ bool check(int limit, int count, int offset) {
+-    bool below = limit < count;
++    bool below = count > limit;
+     int total = count + offset + limit;
+     Flag<Limit < 3>* flag = nullptr;
+'''
+
+[[answers.sum.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '+'"
+compiles = true
+
+[answers.sum.code_actions.edits]
+"main.cpp" = '''
+ bool check(int limit, int count, int offset) {
+     bool below = limit < count;
+-    int total = count + offset + limit;
++    int total = limit + (count + offset);
+     Flag<Limit < 3>* flag = nullptr;
+     (void)flag;
+'''
+
+[[answers.argument.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '<'"
+compiles = true
+
+[answers.argument.code_actions.edits]
+"main.cpp" = '''
+     bool below = limit < count;
+     int total = count + offset + limit;
+-    Flag<Limit < 3>* flag = nullptr;
++    Flag<(3 > Limit)>* flag = nullptr;
+     (void)flag;
+     return below && total == 0;
+'''
+
+[[answers.equality.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '=='"
+compiles = true
+
+[answers.equality.code_actions.edits]
+"main.cpp" = '''
+     Flag<Limit < 3>* flag = nullptr;
+     (void)flag;
+-    return below && total == 0;
++    return below && 0 == total;
+ }
+'''

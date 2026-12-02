@@ -29,6 +29,17 @@ constexpr inline std::string_view declare_special_members =
 constexpr inline std::string_view populate_switch = "refactor.rewrite.populateSwitch";
 constexpr inline std::string_view expand_deduced_type = "refactor.rewrite.expandDeducedType";
 constexpr inline std::string_view reorder_definitions = "refactor.rewrite.reorderDefinitions";
+constexpr inline std::string_view remove_function = "refactor.rewrite.removeFunction";
+constexpr inline std::string_view member_from_parameter = "refactor.rewrite.memberFromParameter";
+constexpr inline std::string_view using_declarations = "refactor.rewrite.usingDeclarations";
+constexpr inline std::string_view remove_using_namespace = "refactor.rewrite.removeUsingNamespace";
+constexpr inline std::string_view add_using = "refactor.rewrite.addUsing";
+constexpr inline std::string_view drop_qualifiers = "refactor.rewrite.dropQualifiers";
+constexpr inline std::string_view designated_initializers =
+    "refactor.rewrite.designatedInitializers";
+constexpr inline std::string_view argument_comments = "refactor.rewrite.argumentComments";
+constexpr inline std::string_view scopify_enum = "refactor.rewrite.scopifyEnum";
+constexpr inline std::string_view swap_operands = "refactor.rewrite.swapOperands";
 constexpr inline std::string_view expand_macro = "refactor.inline.macro";
 
 }  // namespace action_kind
@@ -46,6 +57,16 @@ constexpr inline std::array code_action_kinds = {
     action_kind::populate_switch,
     action_kind::expand_deduced_type,
     action_kind::reorder_definitions,
+    action_kind::remove_function,
+    action_kind::member_from_parameter,
+    action_kind::using_declarations,
+    action_kind::remove_using_namespace,
+    action_kind::add_using,
+    action_kind::drop_qualifiers,
+    action_kind::designated_initializers,
+    action_kind::argument_comments,
+    action_kind::scopify_enum,
+    action_kind::swap_operands,
     action_kind::expand_macro,
 };
 
@@ -120,14 +141,48 @@ struct UnresolvedNameRequest {
     std::uint32_t import_offset = 0;
 };
 
+/// What an action changes that no file but the focus file may name, which
+/// only the index tells: a name of one of `symbols` anywhere else, but
+/// inside their own definitions, disables the action, saying where. With
+/// `remove`, the declarations and definitions of the symbols in the other
+/// files go with it.
+struct UsesRequest {
+    std::vector<std::uint64_t> symbols;
+
+    /// What the symbols are to the user, as the reason names them ("'f'").
+    std::string subject;
+
+    bool remove = false;
+};
+
 /// What the project decides, by its index and its modules: resolve_actions
 /// resolves it.
-using IndexRequest = std::variant<DefineRequest, DefineInHostRequest, UnresolvedNameRequest>;
+using IndexRequest =
+    std::variant<DefineRequest, DefineInHostRequest, UnresolvedNameRequest, UsesRequest>;
+
+/// Edits of a file the compile read beside the focus file, at bytes of its
+/// text as the compile read it: they apply while the file holds that text,
+/// `hash` its vfs::content_hash.
+struct FileEdits {
+    /// The file's identity (CompilationUnit::file_path).
+    std::string path;
+
+    std::uint64_t hash = 0;
+
+    std::vector<TextReplacement> edits;
+};
 
 struct CodeAction {
     std::string title;
     protocol::CodeActionKind kind;
     std::vector<TextReplacement> edits;
+
+    /// The edits of the other files the compile read.
+    std::vector<FileEdits> files;
+
+    /// Why the action cannot be applied, which leaves it without edits.
+    std::optional<std::string> disabled;
+
     std::optional<IndexRequest> index;
 };
 
@@ -179,6 +234,15 @@ struct ResolveInputs {
     /// The argument an `#include` bringing `header` takes in the focus file
     /// (IncludeArguments); nullopt when none does.
     llvm::function_ref<std::optional<std::string>(Fid header)> include_argument;
+
+    /// Whether some unit of the build has no index record yet: what only it
+    /// names, the index does not know.
+    bool units_pending = false;
+
+    /// A file's text now, its open buffer's, else the disk's; null when it
+    /// cannot be read. Read only for the files a UsesRequest's symbols may
+    /// be named in whose index moved on.
+    llvm::function_ref<SourceText*(Fid file)> text_of;
 };
 
 /// Definitions inserted into the host source at `at`, a point of its text.
@@ -201,6 +265,12 @@ struct ResolvedAction {
     /// The definitions of a DefineInHostRequest the index keeps, when the
     /// file has no host to place them in.
     std::vector<std::string> host_definitions;
+
+    /// The edits of other files: those the compile read, and those a
+    /// UsesRequest's index removes from.
+    std::vector<FileEdits> files;
+
+    std::optional<std::string> disabled;
 };
 
 /// The actions `only` admits, their index requests resolved. A
@@ -208,19 +278,31 @@ struct ResolvedAction {
 /// definitions all are goes; definitions for the host go after the
 /// definitions of their container's members there, else at its end; an
 /// UnresolvedNameRequest becomes one action per module or header reaching
-/// the name.
+/// the name; a UsesRequest disables its action where another file names
+/// its symbols, or where the index may not know all that does.
 auto resolve_actions(std::vector<CodeAction> actions,
                      llvm::ArrayRef<protocol::CodeActionKind> only,
                      const ResolveInputs& inputs) -> std::vector<ResolvedAction>;
 
+/// A file an action edits beside the focus file and the host, as it is now:
+/// the document an edit names and its text.
+struct EditedFile {
+    protocol::OptionalVersionedTextDocumentIdentifier document;
+    SourceText* text;
+};
+
 /// The LSP form of resolved actions: the focus file's edits placed in the
 /// text `positions` maps, each file's edit naming it as `focus` and `host`
-/// do. An action holding definitions no host takes is left out.
+/// do, another file's as `edited` finds it by its identity. An action
+/// holding definitions no host takes is left out, and so is one editing a
+/// file `edited` does not find, or finds holding other text than the edits
+/// were made for.
 auto to_protocol(std::vector<ResolvedAction> actions,
                  const PositionMap& positions,
                  PositionEncoding encoding,
                  const protocol::OptionalVersionedTextDocumentIdentifier& focus,
-                 const protocol::OptionalVersionedTextDocumentIdentifier& host)
+                 const protocol::OptionalVersionedTextDocumentIdentifier& host,
+                 llvm::function_ref<std::optional<EditedFile>(llvm::StringRef path)> edited)
     -> std::vector<protocol::CodeAction>;
 
 }  // namespace clice::feature

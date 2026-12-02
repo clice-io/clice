@@ -26,8 +26,18 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 | Add the missing enum cases to a switch                | `refactor.rewrite.populateSwitch`                |
 | Expand a deduced type                                 | `refactor.rewrite.expandDeducedType`             |
 | Reorder definitions by declaration order              | `refactor.rewrite.reorderDefinitions`            |
+| Remove an unused function | `refactor.rewrite.removeFunction` |
+| Initialize a member from a constructor parameter | `refactor.rewrite.memberFromParameter` |
+| Replace `using namespace` with using-declarations | `refactor.rewrite.usingDeclarations` |
+| Remove `using namespace`, qualifying the names it brings | `refactor.rewrite.removeUsingNamespace` |
+| Add a using-declaration for a qualified name | `refactor.rewrite.addUsing` |
+| Drop the qualifiers a using-declaration or an alias makes redundant | `refactor.rewrite.dropQualifiers` |
+| Use designated initializers | `refactor.rewrite.designatedInitializers` |
+| Add argument name comments | `refactor.rewrite.argumentComments` |
+| Convert an enum to a scoped enum | `refactor.rewrite.scopifyEnum` |
+| Swap the operands of a binary operator | `refactor.rewrite.swapOperands` |
 | Expand a macro                                        | `refactor.inline.macro`                          |
-| Add an include or an import, apply a diagnostic's fix | `quickfix`                                       |
+| Add an include, an import or a using-declaration, declare a called function, move a nested definition, fix an argument comment, apply a diagnostic's fix | `quickfix`                                       |
 
 The VS Code extension has a command for each refactoring, named `clice.` followed by its kind and titled after the action in the Command Palette ("clice: Add Missing Enum Cases to Switch"). It applies the action at once when it is the only one offered, and lets you pick otherwise. Bind a key to it in `keybindings.json`:
 
@@ -51,6 +61,8 @@ A kind also covers the kinds below it: given `refactor.rewrite.define`, VS Code'
 ```
 
 In Neovim, `:LspCliceRefactor {kind}` does the same.
+
+An action that cannot be applied — a function still used, an enum whose values the code converts to integers — is offered disabled, with the reason, to an editor that shows such actions: VS Code lists it faded in the refactoring menu, and shows the reason when a key bound to the action asks for it.
 
 ## Defining Functions
 
@@ -276,6 +288,14 @@ tests/code_actions/constructor/07_move_only_fields
 
 <!-- END GENERATED ITEMS -->
 
+## Parameters into Members
+
+A constructor's parameter becomes a member of the class, initialized from it.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/member -->
+
+<!-- END GENERATED ITEMS -->
+
 ## Special Members
 
 A class receives explicit declarations of the default constructor and the copy and move operations the compiler declares for it implicitly: `= default`, or `= delete` where the compiler deletes one; a move the compiler suppresses or deletes is left undeclared.
@@ -440,6 +460,14 @@ tests/code_actions/switch_cases/04_complete_switch
 
 <!-- END GENERATED ITEMS -->
 
+## Scoped Enums
+
+An unscoped `enum` becomes an `enum class`, its enumerators' uses qualified with its name.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/scopify -->
+
+<!-- END GENERATED ITEMS -->
+
 ## Deduced Types
 
 An `auto` or a `decltype` is replaced by the type it stands for, spelled so that it names that type where it is written.
@@ -528,6 +556,30 @@ tests/code_actions/deduced_type/07_standard_names
 
 <!-- END GENERATED ITEMS -->
 
+## Designated Initializers
+
+A braced initializer of an aggregate names the member each element initializes, and lists the members it leaves out.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/designated -->
+
+<!-- END GENERATED ITEMS -->
+
+## Argument Comments
+
+A call's arguments are labeled with the names of the parameters they pass, and a label naming the wrong parameter is fixed.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/arguments -->
+
+<!-- END GENERATED ITEMS -->
+
+## Swapping Operands
+
+The operands of a binary operator trade places where the swap keeps the meaning.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/swap -->
+
+<!-- END GENERATED ITEMS -->
+
 ## Reordering Definitions
 
 Out-of-line definitions are reordered to follow the order of their declarations.
@@ -571,6 +623,22 @@ tests/code_actions/reorder/05_dependencies
 ```
 
 <!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## Removing Functions
+
+A function nothing uses is removed with all its declarations, in every file of the project.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/remove -->
+
+<!-- END GENERATED ITEMS -->
+
+## Using-Declarations
+
+A `using namespace` gives way to using-declarations or to qualified names, a qualified name gets a using-declaration, and a using-declaration or a type alias takes over the spellings it makes redundant.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/using -->
 
 <!-- END GENERATED ITEMS -->
 
@@ -685,6 +753,22 @@ tests/code_actions/include/25_module_imports
 
 <!-- END GENERATED ITEMS -->
 
+## Declaring from Usage
+
+A call to a function or a method nothing declares offers its declaration, its types taken from the call.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/create -->
+
+<!-- END GENERATED ITEMS -->
+
+## Nested Definitions
+
+A function defined inside another function's body moves out of it, or becomes a lambda.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/nested -->
+
+<!-- END GENERATED ITEMS -->
+
 ## Diagnostic Fixes
 
 A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike. A fix that would edit inside a macro definition or another file is not offered.
@@ -761,3 +845,6 @@ tests/code_actions/formatting/01_project_style
 - Members already defined in another source file are left out of a "define missing members" action only when the project index knows that definition; while the index does not hold the file defining them, every undefined member is offered.
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
+- Removing a function and scoping an enum learn of the uses in other files from the project index: while it does not hold every file of the build yet, or a file changed since it was indexed names them, the actions are offered disabled. A use a library's template makes inside its own code is seen only where the file's own compile instantiates that template.
+- An enum that other files use is not scoped: the index tells where they use it, not whether they convert its values to integers.
+- The using-declarations replacing a `using namespace` cover the names the file itself writes after the directive; a header the file includes after the directive is not read.

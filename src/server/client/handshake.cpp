@@ -166,6 +166,8 @@ void LSPClient::register_lifecycle() {
                            params.capabilities.text_document->diagnostic.has_value();
 
         if(auto& text_document = params.capabilities.text_document) {
+            disabled_actions =
+                text_document->code_action.has_value() && text_document->code_action->disabled_support;
             auto& pushed = text_document->publish_diagnostics;
             auto& pulled = text_document->diagnostic;
             related_information =

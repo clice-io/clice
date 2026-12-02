@@ -10,6 +10,8 @@ import :semantic.symbol;
 import :support.text;
 import :syntax.lexer;
 import :syntax.source_text;
+import :syntax.lexical_scan;
+import :vfs.file_system;
 import :vfs.file_table;
 import :vfs.path;
 
@@ -109,29 +111,18 @@ std::string record_component(const clang::RecordDecl* record) {
     return name;
 }
 
-/// The entity a found declaration denotes: through using-declarations and
-/// namespace aliases, a class template as its pattern and an injected
-/// class name as its class.
-const clang::Decl* entity_of(const clang::NamedDecl* decl) {
-    decl = decl->getUnderlyingDecl();
-    if(auto* alias = llvm::dyn_cast<clang::NamespaceAliasDecl>(decl)) {
-        decl = alias->getNamespace();
-    } else if(auto* described = llvm::dyn_cast<clang::ClassTemplateDecl>(decl)) {
-        decl = described->getTemplatedDecl();
-    } else if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
-              record && record->isInjectedClassName()) {
-        decl = llvm::cast<clang::CXXRecordDecl>(record->getDeclContext());
-    }
-    return decl->getCanonicalDecl();
-}
-
 /// The entities a lookup found; normalized, sorted and unique, they
 /// compare as sets.
 using Entities = llvm::SmallVector<const clang::Decl*, 2>;
 
+/// What a lookup finds of `found`: a using-declaration's shadows, never the
+/// using-declaration itself, which sits in the scope's table under the name
+/// it brings.
 void add_found(Entities& entities, clang::DeclContext::lookup_result found) {
     for(const auto* decl: found) {
-        entities.push_back(entity_of(decl));
+        if(!llvm::isa<clang::BaseUsingDecl>(decl)) {
+            entities.push_back(entity_of(decl));
+        }
     }
 }
 
@@ -181,7 +172,7 @@ void add_members(Entities& entities, const clang::DeclContext* scope, clang::Dec
     if(const auto* function = llvm::dyn_cast<clang::FunctionDecl>(scope)) {
         for(const auto* decl: function->decls()) {
             auto* named = llvm::dyn_cast<clang::NamedDecl>(decl);
-            if(named && named->getDeclName() == name) {
+            if(named && named->getDeclName() == name && !llvm::isa<clang::BaseUsingDecl>(named)) {
                 entities.push_back(entity_of(named));
             }
         }
@@ -702,6 +693,24 @@ clang::AccessSpecifier trailing_access(const clang::CXXRecordDecl* record) {
 
 }  // namespace
 
+const clang::Decl* entity_of(const clang::NamedDecl* decl) {
+    decl = decl->getUnderlyingDecl();
+    if(auto* alias = llvm::dyn_cast<clang::NamespaceAliasDecl>(decl)) {
+        decl = alias->getNamespace();
+    } else if(auto* described = llvm::dyn_cast<clang::ClassTemplateDecl>(decl)) {
+        decl = described->getTemplatedDecl();
+    } else if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
+              record && record->isInjectedClassName()) {
+        decl = llvm::cast<clang::CXXRecordDecl>(record->getDeclContext());
+    }
+    return decl->getCanonicalDecl();
+}
+
+llvm::SmallVector<const clang::Decl*, 2> unqualified_lookup(const clang::DeclContext* from,
+                                                            clang::DeclarationName name) {
+    return lookup_unqualified(from, name);
+}
+
 std::vector<PrintedName> printed_names(llvm::StringRef text, const clang::LangOptions& dialect) {
     // A copy: the lexer reads up to a NUL terminator, which a slice lacks.
     auto copy = text.str();
@@ -742,6 +751,227 @@ std::optional<LocalSourceRange> editable_range(CompilationUnit& unit, clang::Sou
         return std::nullopt;
     }
     return unit.focus_file().written_range(range);
+}
+
+std::optional<FileRange> editable_file_range(CompilationUnit& unit, clang::SourceRange range) {
+    if(range.getBegin().isMacroID() || range.getEnd().isMacroID()) {
+        return std::nullopt;
+    }
+    if(auto focus = unit.focus_file().written_range(range)) {
+        return FileRange{unit.focus_file().file(), *focus};
+    }
+    auto written = unit.written_range(range);
+    if(!written || unit.is_builtin_file(written->file) || unit.in_library(range.getBegin()) ||
+       unit.from_context(written->file)) {
+        return std::nullopt;
+    }
+    return written;
+}
+
+void add_edits(CompilationUnit& unit, CodeAction& action, std::vector<Edit> edits) {
+    auto focus = unit.focus_file().file();
+    for(auto& edit: edits) {
+        if(edit.file == focus) {
+            action.edits.push_back(std::move(edit.replacement));
+            continue;
+        }
+        auto path = unit.file_path(edit.file);
+        auto file = ranges::find(action.files, path, &FileEdits::path);
+        if(file == action.files.end()) {
+            file = action.files.insert(action.files.end(),
+                                       FileEdits{
+                                           .path = path.str(),
+                                           .hash = vfs::content_hash(unit.file_content(edit.file)),
+                                       });
+        }
+        file->edits.push_back(std::move(edit.replacement));
+    }
+    auto by_offset = [](const TextReplacement& edit) {
+        return std::pair(edit.range.begin, edit.range.end);
+    };
+    ranges::stable_sort(action.edits, {}, by_offset);
+    for(auto& file: action.files) {
+        ranges::stable_sort(file.edits, {}, by_offset);
+    }
+}
+
+LocalSourceRange owned_lines(llvm::StringRef content,
+                             llvm::ArrayRef<LexicalInfo::Comment> comments,
+                             LocalSourceRange range) {
+    auto begin = range.begin;
+    // Comments directly above the declaration go with it: each on lines of
+    // its own, separated from what follows by nothing but whitespace
+    // holding a single line break. A comment trailing the previous
+    // declaration's line belongs to that line.
+    auto it = ranges::lower_bound(comments, begin, {}, [](const LexicalInfo::Comment& comment) {
+        return comment.range.begin;
+    });
+    while(it != comments.begin()) {
+        --it;
+        auto [comment_begin, comment_end] = it->range;
+        auto gap = content.substr(comment_end, begin - comment_end);
+        if(comment_end > begin || !gap.trim().empty() || gap.count('\n') != 1 ||
+           !begins_line(content, comment_begin)) {
+            break;
+        }
+        begin = comment_begin;
+    }
+    if(begins_line(content, begin)) {
+        begin = line_begin(content, begin);
+    }
+    return {begin, line_end(content, range.end - 1)};
+}
+
+LocalSourceRange removed_lines(llvm::StringRef content, LocalSourceRange lines) {
+    auto before = lines.begin == 0
+                      ? llvm::StringRef()
+                      : content.slice(line_begin(content, lines.begin - 1), lines.begin);
+    auto after = content.slice(lines.end, line_end(content, lines.end));
+    if(before.trim().empty() && !after.empty() && after.trim().empty()) {
+        lines.end += after.size();
+    }
+    return lines;
+}
+
+bool splits_conditional(const LexicalInfo& lexical, LocalSourceRange range) {
+    using enum LexicalInfo::Directive::Kind;
+    return ranges::any_of(lexical.directives, [&](const auto& directive) {
+        return ranges::contains(std::array{If, Else, EndIf}, directive.kind) &&
+               directive.range.begin >= range.begin && directive.range.begin < range.end;
+    });
+}
+
+std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
+                                                    const LexicalInfo& lexical,
+                                                    llvm::ArrayRef<LexicalInfo::Comment> comments,
+                                                    LocalSourceRange range) {
+    auto end = range.end;
+    auto after = lexical.code_from(end);
+    if(after.begin() != after.end() && after.begin()->kind == clang::tok::semi) {
+        end = after.begin()->range.end;
+    }
+    LocalSourceRange removed{range.begin, end};
+    if(auto lines = owned_lines(content, comments, removed);
+       lines.begin == line_begin(content, lines.begin) &&
+       content.slice(end, line_end(content, end)).trim().empty()) {
+        removed = removed_lines(content, {lines.begin, line_end(content, end)});
+    }
+    if(splits_conditional(lexical, removed)) {
+        return std::nullopt;
+    }
+    return removed;
+}
+
+LocalSourceRange removed_text(llvm::StringRef content, LocalSourceRange range) {
+    if(begins_line(content, range.begin) &&
+       content.slice(range.end, line_end(content, range.end)).trim().empty()) {
+        return removed_lines(content, {line_begin(content, range.begin), line_end(content, range.end)});
+    }
+    return range;
+}
+
+std::optional<FileRange> declaration_extent(CompilationUnit& unit, const clang::Decl* decl) {
+    auto range = editable_file_range(unit, decl->getSourceRange());
+    if(!range) {
+        return std::nullopt;
+    }
+    const auto& lexical = unit.lexical(range->file);
+    auto& tokens = lexical.tokens;
+    auto begin = range->range.begin;
+    // Attribute specifiers right before the declaration (`[[deprecated]]`
+    // on a line of its own, or a macro spelling one) lie outside its
+    // range.
+    auto code_index = [&](std::uint32_t offset) {
+        return static_cast<std::size_t>(lexical.token_at(offset));
+    };
+    std::size_t first = code_index(begin);
+    const auto* attributed = decl->getAsFunction() ? decl->getAsFunction() : decl;
+    while(auto previous = code_before(tokens, first)) {
+        if(auto second = code_before(tokens, *previous);
+           second && tokens[*previous].kind == clang::tok::r_square &&
+           tokens[*second].kind == clang::tok::r_square) {
+            std::uint32_t depth = 0;
+            auto open = *previous;
+            while(true) {
+                if(tokens[open].kind == clang::tok::r_square) {
+                    depth += 1;
+                } else if(tokens[open].kind == clang::tok::l_square) {
+                    depth -= 1;
+                }
+                auto earlier = depth == 0 ? std::nullopt : code_before(tokens, open);
+                if(!earlier) {
+                    break;
+                }
+                open = *earlier;
+            }
+            auto inner = code_after(tokens, open);
+            if(depth != 0 || !inner || tokens[*inner].kind != clang::tok::l_square) {
+                break;
+            }
+            first = open;
+            continue;
+        }
+        std::optional<clang::SourceLocation> invocation;
+        for(const auto* attr: attributed->attrs()) {
+            if(attr->getLocation().isMacroID()) {
+                auto expansion = unit.produced_bounds(attr->getLocation());
+                auto end = unit.seen_at(expansion.getEnd());
+                if(end.file == range->file && end.offset == tokens[*previous].range.begin) {
+                    invocation = expansion.getBegin();
+                }
+            }
+        }
+        if(!invocation) {
+            break;
+        }
+        first = code_index(unit.seen_at(*invocation).offset);
+    }
+    return FileRange{
+        range->file, {tokens[first].range.begin, range->range.end}
+    };
+}
+
+std::optional<FileRange> declaration_lines(CompilationUnit& unit, const clang::Decl* decl) {
+    auto extent = declaration_extent(unit, decl);
+    if(!extent) {
+        return std::nullopt;
+    }
+    auto lines =
+        owned_lines(unit.file_content(extent->file), unit.comments(extent->file), extent->range);
+    if(splits_conditional(unit.lexical(extent->file), lines)) {
+        return std::nullopt;
+    }
+    return FileRange{extent->file, lines};
+}
+
+std::string focus_lines(CompilationUnit& unit, llvm::ArrayRef<std::uint32_t> offsets) {
+    auto positions = unit.focus_file().positions();
+    llvm::SmallVector<std::uint32_t, 4> lines;
+    for(auto offset: offsets) {
+        lines.push_back(positions.position(offset, PositionEncoding::UTF8)->line + 1);
+    }
+    ranges::sort(lines);
+    lines.erase(ranges::unique(lines).begin(), lines.end());
+    constexpr std::size_t shown = 3;
+    auto listed = llvm::join(views::transform(llvm::ArrayRef(lines).take_front(shown),
+                                              [](std::uint32_t line) { return std::to_string(line); }),
+                             ", ");
+    return std::format("line{} {}{}",
+                       lines.size() == 1 ? "" : "s",
+                       listed,
+                       lines.size() > shown ? " and more" : "");
+}
+
+bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location) {
+    auto& context = unit.context();
+    for(auto* decl: context.getTranslationUnitDecl()->lookup(&context.Idents.get("std"))) {
+        if(auto* ns = llvm::dyn_cast<clang::NamespaceDecl>(decl)) {
+            return ranges::any_of(ns->lookup(&context.Idents.get("move")), [&](const auto* move) {
+                return unit.before(move->getLocation(), location);
+            });
+        }
+    }
+    return false;
 }
 
 std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::SourceRange range) {
@@ -875,15 +1105,18 @@ std::string template_heads(CompilationUnit& unit,
     return heads;
 }
 
-std::optional<TextReplacement> insert_members(CompilationUnit& unit,
-                                              const clang::CXXRecordDecl* record,
-                                              llvm::ArrayRef<Member> members) {
-    auto brace = editable_range(unit, record->getBraceRange().getEnd());
-    auto head = editable_range(unit, record->getBeginLoc());
-    if(!brace || !head) {
+std::optional<Edit> insert_members(CompilationUnit& unit,
+                                   const clang::CXXRecordDecl* record,
+                                   llvm::ArrayRef<Member> members) {
+    auto brace_range = editable_file_range(unit, record->getBraceRange().getEnd());
+    auto head_range = editable_file_range(unit, record->getBeginLoc());
+    if(!brace_range || !head_range || head_range->file != brace_range->file) {
         return std::nullopt;
     }
-    auto content = unit.focus_file().content();
+    auto file = brace_range->file;
+    auto* brace = &brace_range->range;
+    auto* head = &head_range->range;
+    auto content = unit.file_content(file);
     auto record_indent = line_indent(content, head->begin);
     bool own_line = begins_line(content, brace->begin);
 
@@ -892,8 +1125,9 @@ std::optional<TextReplacement> insert_members(CompilationUnit& unit,
         if(member->isImplicit()) {
             continue;
         }
-        if(auto range = editable_range(unit, member->getBeginLoc())) {
-            indent = line_indent(content, range->begin).str();
+        if(auto range = editable_file_range(unit, member->getBeginLoc());
+           range && range->file == file) {
+            indent = line_indent(content, range->range.begin).str();
             break;
         }
     }
@@ -921,9 +1155,9 @@ std::optional<TextReplacement> insert_members(CompilationUnit& unit,
         text += record_indent;
     }
     auto offset = own_line ? line_begin(content, brace->begin) : brace->begin;
-    return TextReplacement{
-        {offset, offset},
-        std::move(text)
+    return Edit{
+        file,
+        {{offset, offset}, std::move(text)}
     };
 }
 
@@ -947,6 +1181,17 @@ void for_each_file_scope_decl(CompilationUnit& unit,
         visit(decl);
         i = node.subtree_end;
     }
+}
+
+const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offset) {
+    const clang::Decl* found = nullptr;
+    for_each_file_scope_decl(unit, [&](const clang::Decl* decl) {
+        auto range = editable_range(unit, decl->getSourceRange());
+        if(!found && range && range->begin <= offset && offset < range->end) {
+            found = decl;
+        }
+    });
+    return found;
 }
 
 const clang::Decl* written_declaration(const clang::FunctionDecl* decl) {

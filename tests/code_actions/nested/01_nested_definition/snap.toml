@@ -1,0 +1,37 @@
+[[answers.nested.code_actions]]
+kind = "quickfix"
+title = "Move 'combine' out of 'evaluate'"
+compiles = true
+
+[answers.nested.code_actions.edits]
+"main.cpp" = '''
++int combine(int value) {
++    return value * 2;
++}
++
+ int evaluate(int input) {
+     int result = input;
+-    int combine(int value) {
+-        return value * 2;
+-    }
+     return combine(result);
+ }
+'''
+
+[[answers.nested.code_actions]]
+kind = "quickfix"
+title = "Turn 'combine' into a lambda"
+compiles = true
+
+[answers.nested.code_actions.edits]
+"main.cpp" = '''
+ int evaluate(int input) {
+     int result = input;
+-    int combine(int value) {
++    auto combine = [&](int value) -> int {
+         return value * 2;
+-    }
++    };
+     return combine(result);
+ }
+'''
