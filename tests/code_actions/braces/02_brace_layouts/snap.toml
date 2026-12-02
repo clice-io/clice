@@ -89,90 +89,37 @@ compiles = true
  }
 '''
 
-[[answers.splice.code_actions]]
+[answers.splice]
+code_actions = []
+
+[answers.lonely_splice]
+code_actions = []
+
+[answers.spliced_else]
+code_actions = []
+
+[answers.spliced_indented]
+code_actions = []
+
+[answers.spliced_twice]
+code_actions = []
+
+[[answers.digraph.code_actions]]
 kind = "refactor.rewrite.removeBraces"
 title = "Remove braces"
 compiles = true
 
-[answers.splice.code_actions.edits]
+[answers.digraph.code_actions.edits]
 "main.cpp" = '''
- int spliced(bool ready) {
-     if (ready) return 1;
--    else\
--{ return 2; }
-+    else return 2;
- }
-'''
 
-[[answers.lonely_splice.code_actions]]
-kind = "refactor.rewrite.removeBraces"
-title = "Remove braces"
-compiles = true
-
-[answers.lonely_splice.code_actions.edits]
-"main.cpp" = '''
- void lonely(bool ready) {
-     if (ready)
--    \
--{
+ void digraphs(bool ready) {
+-    if (ready) <%
++    if (ready)
          step();
--    }
- }
+-    %>
+     if (ready)
+     <\
 '''
 
-[[answers.spliced_else.code_actions]]
-kind = "refactor.rewrite.removeBraces"
-title = "Remove braces"
-compiles = true
-
-[answers.spliced_else.code_actions.edits]
-"main.cpp" = '''
- int labeled(bool ready) {
-     if (ready) goto done;
--    else\
--{
--done:
-+    else done:
-     return 1;
- }
--}
-
- int indented(bool ready) {
-'''
-
-[[answers.spliced_indented.code_actions]]
-kind = "refactor.rewrite.removeBraces"
-title = "Remove braces"
-compiles = true
-
-[answers.spliced_indented.code_actions.edits]
-"main.cpp" = '''
- int indented(bool ready) {
-     if (ready) goto done;
--    else\
--    {
--done:
-+    else done:
-         return 1;
--    }
- }
-'''
-
-[[answers.spliced_twice.code_actions]]
-kind = "refactor.rewrite.removeBraces"
-title = "Remove braces"
-compiles = true
-
-[answers.spliced_twice.code_actions.edits]
-"main.cpp" = '''
- int twice(bool ready) {
-     if (ready) goto done;
--    else\
--\
--{
--done:
-+    else done:
-     return 1;
- }
--}
-'''
+[answers.split_digraph]
+code_actions = []

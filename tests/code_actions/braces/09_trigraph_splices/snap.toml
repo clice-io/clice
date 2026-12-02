@@ -15,20 +15,5 @@ compiles = true
  }
 '''
 
-[[answers.spliced_else.code_actions]]
-kind = "refactor.rewrite.removeBraces"
-title = "Remove braces"
-compiles = true
-
-[answers.spliced_else.code_actions.edits]
-"main.cpp" = '''
- int labeled(bool ready) {
-     if (ready) goto done;
--    else??/
--{
--done:
-+    else done:
-     return 1;
- }
--}
-'''
+[answers.spliced_else]
+code_actions = []
