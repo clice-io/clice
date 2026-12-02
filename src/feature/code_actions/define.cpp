@@ -2168,8 +2168,11 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
     if(target->getNumParams() != decl->getNumParams()) {
         return std::nullopt;
     }
+    // A parameter the definition declares `const` where the declaration does
+    // not, or the other way round, is another object for the body.
     for(auto [declared, defined]: views::zip(target->parameters(), decl->parameters())) {
-        if(!rename(declared, defined)) {
+        if(!unit.context().hasSameType(declared->getType(), defined->getType()) ||
+           !rename(declared, defined)) {
             return std::nullopt;
         }
     }
@@ -2316,7 +2319,17 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
         }
     }
 
+    // Every file including a header has its own copy of what has internal
+    // linkage there: a body moved there would change copies with the file.
     auto path = unit.file_path(file);
+    if(is_header_path(path) && ranges::any_of(uses.decls, [](const clang::NamedDecl* used) {
+           const auto* variable = llvm::dyn_cast<clang::VarDecl>(used);
+           return (variable ? !variable->getType().isConstQualified()
+                            : llvm::isa<clang::FunctionDecl>(used)) &&
+                  used->getFormalLinkage() == clang::Linkage::Internal;
+       })) {
+        return std::nullopt;
+    }
     std::vector<TextReplacement> edits;
     for(auto& patch: renamed) {
         edits.push_back({
@@ -2631,6 +2644,16 @@ void declare_member(const Context& ctx,
     if(!record || !decl->getTemplateParameterLists().empty() || decl->isTemplated() ||
        decl->getFriendObjectKind() != clang::Decl::FOK_None || !decl->getFunctionTypeLoc()) {
         return;
+    }
+    // A return type written before the name is looked up outside the class:
+    // an expression `decltype` takes would find its members in it.
+    if(const auto* prototype = decl->getType()->getAs<clang::FunctionProtoType>();
+       prototype && !prototype->hasTrailingReturn()) {
+        for(auto loc = decl->getFunctionTypeLoc().getReturnLoc(); loc; loc = loc.getNextTypeLoc()) {
+            if(loc.getAs<clang::DecltypeTypeLoc>()) {
+                return;
+            }
+        }
     }
     auto declared = declaration_of(unit, decl, record);
     auto written = definition_range(unit, decl);

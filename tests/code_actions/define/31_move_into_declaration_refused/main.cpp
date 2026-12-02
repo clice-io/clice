@@ -10,8 +10,10 @@
 // names or declares a variable; a call taking a default argument only a later
 // declaration gives; a class the body defines, packed otherwise in the
 // class; an attribute or a default template argument only the definition
-// writes; a name a macro the declaration sees would replace, in the body or
-// in a macro it expands, or one found through a using-directive the header
+// writes; a parameter `const` in one of them alone; a variable or a
+// function the header gives internal linkage, of which every file has its
+// own; a name a macro the declaration sees would replace, in the body or in
+// a macro it expands, or one found through a using-directive the header
 // writes after it.
 
 #include "widget.h"
@@ -119,6 +121,14 @@ DEFINE_CONSTANT(answer, 42)
 
 int §(answered)answered() {
     return k_answer;
+}
+
+void §(bumped)bumped(int count) {
+    ++count;
+}
+
+int §(next_count)next_count() {
+    return ++counter_state;
 }
 
 struct Item {

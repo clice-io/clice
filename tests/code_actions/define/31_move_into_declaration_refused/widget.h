@@ -90,6 +90,11 @@ struct Packet {
 
 int answered();
 
+void bumped(const int count);
+
+static int counter_state;
+int next_count();
+
 struct Item;
 void fail_with(Item* item);
 
