@@ -352,3 +352,18 @@ compiles = true
      return bit.on < -1;
  }
 '''
+
+[[answers.const_ref_member.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.const_ref_member.code_actions.edits]
+"main.cpp" = '''
+
+ int const_ref_member() {
+-    return make_shown().show();
++    const auto extracted = make_shown();
++    return extracted.show();
+ }
+'''

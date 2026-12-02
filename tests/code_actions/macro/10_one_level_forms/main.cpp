@@ -20,6 +20,7 @@
 #define LIST(...) #__VA_ARGS__
 #define COMMA(x, ...) LIST(x, ##__VA_ARGS__)
 #define BANG(x) STR(+ x!)
+#define INNER(x, ...) QUOTE((x)__VA_OPT__( + 1))
 
 int foobar = 1;
 int get_size();
@@ -38,6 +39,7 @@ void f(int a) {
     const char* p = §(optional_spacing)PLUS(0, 1);
     const char* e = §(empty_variadic)COMMA(1,);
     const char* b = §(empty_argument)BANG();
+    const char* i = §(inner_spacing)INNER(0, 1);
 }
 
 #define ID(x) x

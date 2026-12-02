@@ -446,6 +446,16 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
         return true;
     }
 
+    /// Memory `alloca` gives lives as long as the function calling it.
+    bool VisitCallExpr(clang::CallExpr* call) {
+        auto* callee = call->getDirectCallee();
+        auto* name = callee ? callee->getIdentifier() : nullptr;
+        allocates |= nested == 0 && lambdas == 0 && name &&
+                     (name->getName() == "alloca" || name->getName() == "_alloca" ||
+                      name->getName().starts_with("__builtin_alloca"));
+        return true;
+    }
+
     bool VisitCoreturnStmt(clang::CoreturnStmt*) {
         suspends |= lambdas == 0 && nested == 0;
         return true;
@@ -605,6 +615,7 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
     bool labels = false;
     bool suspends = false;
     bool located = false;
+    bool allocates = false;
     /// A variable of the function a constant is computed from.
     bool constant_use = false;
     bool broken = false;
@@ -913,7 +924,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         survey.TraverseStmt(const_cast<clang::Stmt*>(stmt));
     }
     if(survey.broken || survey.foreign || survey.leaves || survey.suspends || survey.located ||
-       survey.moves_local || survey.constant_use ||
+       survey.moves_local || survey.constant_use || survey.allocates ||
        !ranges::all_of(taken_code, [&](const clang::Stmt* stmt) { return closed(unit, stmt); })) {
         return;
     }
@@ -1015,7 +1026,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
                    declaration->getSingleDecl() == result;
         });
         // It has its value on every path the code takes: an initializer, or
-        // a statement of the code assigning it.
+        // a statement of the code assigning it no jump passes.
         bool assigned =
             result->hasInit() || ranges::any_of(taken_code, [&](const clang::Stmt* stmt) {
                 auto* op = llvm::dyn_cast<clang::BinaryOperator>(stmt);
@@ -1024,8 +1035,9 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
                                  : nullptr;
                 return name && name->getDecl() == result;
             });
-        if(!declared || !assigned || !(type->isArithmeticType() || type->isEnumeralType()) ||
-           type.isVolatileQualified() || result->getStorageDuration() != clang::SD_Automatic ||
+        if(!declared || !assigned || survey.labels ||
+           !(type->isArithmeticType() || type->isEnumeralType()) || type.isVolatileQualified() ||
+           result->getStorageDuration() != clang::SD_Automatic ||
            result->isUsableInConstantExpressions(context)) {
             return;
         }

@@ -275,11 +275,13 @@ private:
                 return std::nullopt;
             }
             if(!arguments.back().empty() && !content.empty()) {
-                // The tokens stand where `__VA_OPT__` did, spaced as it was.
+                // The tokens stand where `__VA_OPT__` did: blanks before it
+                // part them too.
                 auto first = body.size();
                 body.append(content.begin(), content.end());
-                body[first].setFlagValue(clang::Token::LeadingSpace,
-                                         tokens[index].hasLeadingSpace());
+                if(tokens[index].hasLeadingSpace()) {
+                    body[first].setFlagValue(clang::Token::LeadingSpace, true);
+                }
             }
             index = close;
         }

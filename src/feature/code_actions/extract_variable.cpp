@@ -73,9 +73,12 @@ Consumed consumed(const Body& body, const clang::Expr* expr) {
             if(!member || llvm::isa<clang::FieldDecl>(member->getMemberDecl())) {
                 return Consumed::Moved;
             }
+            // A prvalue calls a `&` member only through `const&`.
             auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(member->getMemberDecl());
-            return method && method->getRefQualifier() == clang::RQ_RValue ? Consumed::Moved
-                                                                           : Consumed::Plain;
+            auto qualifier = method ? method->getRefQualifier() : clang::RQ_None;
+            return qualifier == clang::RQ_RValue   ? Consumed::Moved
+                   : qualifier == clang::RQ_LValue ? Consumed::Const
+                                                   : Consumed::Plain;
         }
         if(!llvm::isa_and_present<clang::ImplicitCastExpr,
                                   clang::FullExpr,

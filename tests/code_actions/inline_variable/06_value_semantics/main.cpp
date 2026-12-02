@@ -168,3 +168,12 @@ int aliased_copy() {
     x = 2;
     return kept;
 }
+
+constexpr bool evaluated() {
+    return __builtin_is_constant_evaluated();
+}
+
+bool constant_initializer() {
+    constexpr bool §(constant_initializer)early = evaluated();
+    return early;
+}

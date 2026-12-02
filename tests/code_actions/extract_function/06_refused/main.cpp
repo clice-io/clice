@@ -258,3 +258,17 @@ int partial_result(bool flag) {
 int returned_name(int x) {
     return §(returned_name)⟦x⟧;
 }
+
+int jumped_result() {
+    §(jumped_result)⟦int x;
+    goto ready;
+    x = 1;
+ready:
+    x = 2;⟧
+    return x;
+}
+
+void* stack_memory(unsigned long size) {
+    void* p = §(stack_memory)⟦__builtin_alloca(size)⟧;
+    return p;
+}

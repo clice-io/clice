@@ -50,3 +50,11 @@ int macro_argument() {
     int §(macro_argument)total = add<1, 2>();
     return ID(total);
 }
+
+int later_macro() {
+    int value = 1;
+    int §(later_macro)copy = value;
+#define value 99
+    return copy;
+#undef value
+}

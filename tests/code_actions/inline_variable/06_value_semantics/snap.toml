@@ -81,3 +81,6 @@ code_actions = []
 
 [answers.aliased_copy]
 code_actions = []
+
+[answers.constant_initializer]
+code_actions = []

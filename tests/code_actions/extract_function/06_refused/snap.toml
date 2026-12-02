@@ -87,3 +87,9 @@ code_actions = []
 
 [answers.returned_name]
 code_actions = []
+
+[answers.jumped_result]
+code_actions = []
+
+[answers.stack_memory]
+code_actions = []

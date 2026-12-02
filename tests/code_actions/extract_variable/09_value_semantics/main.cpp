@@ -284,3 +284,14 @@ bool promoted_once(Bit bit) {
     take_bits(§(promoted_once)⟦bit.on⟧);
     return bit.on < -1;
 }
+
+struct Shown {
+    int show() const&;
+    int show() &;
+};
+
+Shown make_shown();
+
+int const_ref_member() {
+    return §(const_ref_member)⟦make_shown()⟧.show();
+}

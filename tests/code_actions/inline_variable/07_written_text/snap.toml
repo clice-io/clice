@@ -48,3 +48,6 @@ compiles = true
 +    return ID((add<1, 2>()));
  }
 '''
+
+[answers.later_macro]
+code_actions = []

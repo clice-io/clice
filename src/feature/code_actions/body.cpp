@@ -870,6 +870,15 @@ bool same_macros(CompilationUnit& unit, LocalSourceRange moved, std::uint32_t to
             invoked.insert(unit.token_spelling(reference.loc));
         }
     }
+    auto content = focus.content();
+    for(const auto& token: focus.lexical().code_from(moved.begin)) {
+        if(token.range.begin >= moved.end) {
+            break;
+        }
+        if(token.is_identifier()) {
+            invoked.insert(token.text(content));
+        }
+    }
     return ranges::none_of(macros, [&](const MacroRef& reference) {
         auto at = unit.produced_at(reference.loc);
         return reference.kind != MacroRef::Ref && at.file == focus.file() &&

@@ -172,12 +172,16 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     if(!value || !function || !function->getBody()) {
         return;
     }
+    // A call a constexpr initializer makes is evaluated as a constant,
+    // which `std::is_constant_evaluated()` tells apart.
     bool recursive = false;
+    bool calls = false;
     Body::for_each_expr(value, [&](const clang::Expr* node) {
         auto* name = llvm::dyn_cast<clang::DeclRefExpr>(node);
         recursive |= name && name->getDecl() == var;
+        calls |= llvm::isa<clang::CallExpr>(node);
     });
-    if(recursive) {
+    if(recursive || (var->isConstexpr() && calls)) {
         return;
     }
     Body body(function->getBody());
