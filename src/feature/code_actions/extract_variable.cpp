@@ -9,22 +9,6 @@ namespace clice::feature::action {
 
 namespace {
 
-/// The outermost of the nodes clang wraps an operand in — conversions,
-/// temporaries, the cleanups of a full expression — `expr` itself when
-/// none does.
-const clang::Expr* outer_implicit(const Body& body, const clang::Expr* expr) {
-    while(auto* parent = llvm::dyn_cast_or_null<clang::Expr>(body.parent(expr))) {
-        if(!llvm::isa<clang::ImplicitCastExpr,
-                      clang::FullExpr,
-                      clang::MaterializeTemporaryExpr,
-                      clang::CXXBindTemporaryExpr>(parent)) {
-            break;
-        }
-        expr = parent;
-    }
-    return expr;
-}
-
 /// Whether a variable holding `expr` says more than `expr`: a name, an
 /// assignment, a braced list or what a variable or a statement takes
 /// whole stays as written.
@@ -48,7 +32,7 @@ bool worth_extracting(const Body& body, const clang::Expr* expr) {
        call && clang::CXXOperatorCallExpr::isAssignmentOp(call->getOperator())) {
         return false;
     }
-    const auto* parent = body.parent(outer_implicit(body, expr));
+    const auto* parent = body.parent(body.outer_implicit(expr));
     return parent && !llvm::isa<clang::CompoundStmt, clang::DeclStmt>(parent);
 }
 
@@ -59,19 +43,21 @@ struct Declaration {
     bool moves = false;
 };
 
-/// Whether the prvalue `expr` of class type is consumed as an rvalue: it
-/// initializes an object, binds a reference to an rvalue, or calls a
-/// member function only an rvalue calls. A named variable in its place
-/// is then moved from.
+/// Whether a variable in place of the prvalue `expr` must be moved from to
+/// be consumed as `expr` was: a prvalue bound to an rvalue reference, a
+/// class prvalue initializing an object or calling a member function
+/// only an rvalue calls. A named variable is an lvalue, which would bind
+/// elsewhere or be copied.
 bool consumed_as_rvalue(const Body& body, const clang::Expr* expr) {
-    for(const auto* node = expr; node;) {
+    bool record = expr->getType()->getAsCXXRecordDecl() != nullptr;
+    for(const clang::Stmt* node = expr;;) {
         const auto* parent = body.parent(node);
         if(auto* temporary = llvm::dyn_cast_or_null<clang::MaterializeTemporaryExpr>(parent)) {
             if(temporary->isBoundToLvalueReference()) {
                 return false;
             }
-            auto* member = llvm::dyn_cast_or_null<clang::MemberExpr>(
-                body.parent(outer_implicit(body, temporary)));
+            auto* member =
+                llvm::dyn_cast_or_null<clang::MemberExpr>(body.parent(body.outer_implicit(temporary)));
             if(!member) {
                 return true;
             }
@@ -82,22 +68,48 @@ bool consumed_as_rvalue(const Body& body, const clang::Expr* expr) {
                                   clang::FullExpr,
                                   clang::CXXBindTemporaryExpr,
                                   clang::ParenExpr>(parent)) {
-            return true;
+            return record;
         }
-        node = llvm::cast<clang::Expr>(parent);
+        node = parent;
     }
-    return true;
+}
+
+/// Whether `expr` counts as written, not only as the value it computes: a
+/// null pointer constant, a constant a braced list narrows. A variable
+/// holding the value is neither.
+bool constant_needed(const Body& body, const clang::Expr* expr) {
+    bool converted = false;
+    const clang::Stmt* node = expr;
+    while(auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(body.parent(node))) {
+        switch(cast->getCastKind()) {
+            case clang::CK_NullToPointer:
+            case clang::CK_NullToMemberPointer: return true;
+            case clang::CK_IntegralCast:
+            case clang::CK_FloatingCast:
+            case clang::CK_IntegralToFloating:
+            case clang::CK_FloatingToIntegral:
+            case clang::CK_IntegralToBoolean:
+            case clang::CK_FloatingToBoolean: converted = true; break;
+            default: break;
+        }
+        node = cast;
+    }
+    const auto* parent = body.parent(node);
+    auto* construct = llvm::dyn_cast_or_null<clang::CXXConstructExpr>(parent);
+    return converted && (llvm::isa_and_present<clang::InitListExpr>(parent) ||
+                         (construct && construct->isListInitialization()));
 }
 
 /// The declaration of a variable `name` holding `expr` that each use of
 /// it can replace `expr` with: in C++, a reference to what an lvalue
 /// designates and a copy of a prvalue, moved from where the prvalue was
 /// consumed as an rvalue; in C, which has no references, a copy of what
-/// is only read.
+/// is only read. `caller` is the class whose code it is, null for none.
 std::optional<Declaration> declaration(CompilationUnit& unit,
                                        const Body& body,
                                        const clang::Expr* expr,
                                        const clang::DeclContext* from,
+                                       const clang::CXXRecordDecl* caller,
                                        clang::SourceLocation at,
                                        llvm::StringRef name) {
     auto& context = unit.context();
@@ -131,19 +143,21 @@ std::optional<Declaration> declaration(CompilationUnit& unit,
     if(type->isArrayType()) {
         return std::nullopt;
     }
-    auto* record = type->getAsCXXRecordDecl();
-    if(!record) {
-        return Declaration{.head = std::format("auto {}", name)};
+    // LIMITATION: the variable lives to the end of its block, where the
+    // temporary ended with its statement: a destructor with effects of its
+    // own (a lock's) runs later.
+    bool moves = consumed_as_rvalue(body, expr);
+    if(auto* record = type->getAsCXXRecordDecl()) {
+        // Before C++17 the copy into the variable needs a constructor, and
+        // a move out of it always does.
+        record = record->getDefinition();
+        bool constructs = record && (move_constructible(record, caller) ||
+                                     copy_constructible(record, caller));
+        if(!constructs && (moves || !options.CPlusPlus17)) {
+            return std::nullopt;
+        }
     }
-    // Before C++17 the copy into the variable needs a constructor.
-    if(!options.CPlusPlus17 && !type.isTriviallyCopyableType(context)) {
-        return std::nullopt;
-    }
-    // A copy of what copies trivially is as good as a move.
-    return Declaration{
-        .head = std::format("auto {}", name),
-        .moves = !type.isTriviallyCopyableType(context) && consumed_as_rvalue(body, expr),
-    };
+    return Declaration{.head = std::format("auto {}", name), .moves = moves};
 }
 
 /// Whether a declaration placed right before `statement` of `block` is
@@ -218,16 +232,17 @@ std::optional<TextReplacement> placed_before(CompilationUnit& unit,
 
 /// Each expression under `block` equal to `expr`, in source order, outside
 /// the lambdas there; nullopt when one lies where a variable cannot stand
-/// in for it: in an operand that is not evaluated, or one a macro writes.
+/// in for it: in an operand that is not evaluated or a constant one, or
+/// in text a macro writes.
 std::optional<std::vector<const clang::Expr*>> occurrences(CompilationUnit& unit,
+                                                           const Body& body,
                                                            const clang::CompoundStmt* block,
                                                            const clang::Expr* expr) {
     auto& context = unit.context();
     llvm::FoldingSetNodeID profile;
     expr->Profile(profile, context, true);
     std::vector<const clang::Expr*> found;
-    bool replaceable = true;
-    auto search = [&](this auto& self, const clang::Stmt* stmt, bool evaluated) -> void {
+    auto search = [&](this auto& self, const clang::Stmt* stmt) -> void {
         if(llvm::isa<clang::LambdaExpr>(stmt)) {
             return;
         }
@@ -236,28 +251,21 @@ std::optional<std::vector<const clang::Expr*>> occurrences(CompilationUnit& unit
             llvm::FoldingSetNodeID id;
             other->Profile(id, context, true);
             if(id == profile) {
-                replaceable &= evaluated;
                 found.push_back(other);
                 return;
             }
         }
-        evaluated &= !llvm::isa<clang::UnaryExprOrTypeTraitExpr,
-                                clang::CXXNoexceptExpr,
-                                clang::CXXTypeidExpr,
-                                clang::RequiresExpr,
-                                clang::GenericSelectionExpr,
-                                clang::ConstantExpr>(stmt);
         for(const auto* child: stmt->children()) {
             if(child) {
-                self(child, evaluated);
+                self(child);
             }
         }
     };
-    search(block, true);
-    for(const auto* other: found) {
-        replaceable &= replaceable_range(unit, other, block).has_value();
-    }
-    if(!replaceable) {
+    search(block);
+    if(!ranges::all_of(found, [&](const clang::Expr* other) {
+           return body.evaluated(other) && !constant_needed(body, other) &&
+                  replaceable_range(unit, other, block);
+       })) {
         return std::nullopt;
     }
     return found;
@@ -280,7 +288,7 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
     Body body(function->getBody());
-    if(!worth_extracting(body, expr)) {
+    if(!worth_extracting(body, expr) || constant_needed(body, expr)) {
         return;
     }
     auto hoisting = body.hoisting(unit.context(), expr);
@@ -319,7 +327,13 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
     auto name = fresh_name(unit, "extracted", *scope);
     auto at = hoisting->statement->getBeginLoc();
-    auto declared = declaration(unit, body, expr, context_decl, at, name);
+    auto declared = declaration(unit,
+                                body,
+                                expr,
+                                context_decl,
+                                llvm::dyn_cast<clang::CXXRecordDecl>(function->getDeclContext()),
+                                at,
+                                name);
     if(!declared) {
         return;
     }
@@ -365,7 +379,7 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
     auto locals =
         local_reads(expr, options.CPlusPlus && expr->isLValue() && !expr->refersToBitField());
-    auto found = locals ? occurrences(unit, hoisting->block, expr) : std::nullopt;
+    auto found = locals ? occurrences(unit, body, hoisting->block, expr) : std::nullopt;
     if(!found || found->size() < 2) {
         return;
     }
@@ -373,7 +387,7 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     if(!first || first->block != hoisting->block) {
         return;
     }
-    if(!options.CPlusPlus && ranges::any_of(*found, [&](const clang::Expr* occurrence) {
+    if(!options.CPlusPlus && expr->isGLValue() && ranges::any_of(*found, [&](const clang::Expr* occurrence) {
            auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(body.parent(occurrence));
            return !cast || cast->getCastKind() != clang::CK_LValueToRValue;
        })) {

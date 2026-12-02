@@ -66,20 +66,6 @@ std::optional<LocalSourceRange> statement_core(CompilationUnit& unit, const clan
     return range;
 }
 
-/// The outermost of the nodes clang wraps an operand in.
-const clang::Stmt* outer_implicit(const Body& body, const clang::Stmt* stmt) {
-    while(auto* parent = body.parent(stmt)) {
-        if(!llvm::isa<clang::ImplicitCastExpr,
-                      clang::FullExpr,
-                      clang::MaterializeTemporaryExpr,
-                      clang::CXXBindTemporaryExpr>(parent)) {
-            break;
-        }
-        stmt = parent;
-    }
-    return stmt;
-}
-
 /// Statements `first` through `last` of `block`, when no macro writing
 /// them writes a statement around them too.
 std::optional<Selected> statements(CompilationUnit& unit,
@@ -162,13 +148,13 @@ std::optional<Selected> select(const Context& ctx, const Body& body) {
         return std::nullopt;
     }
     auto* holder =
-        llvm::dyn_cast_or_null<clang::CompoundStmt>(body.parent(outer_implicit(body, stmt)));
+        llvm::dyn_cast_or_null<clang::CompoundStmt>(body.parent(body.outer_implicit(stmt)));
     if(holder) {
         auto core = statement_core(unit, stmt);
         if(!core || !selection.contains(*core)) {
             return std::nullopt;
         }
-        return statements(unit, holder, outer_implicit(body, stmt), outer_implicit(body, stmt));
+        return statements(unit, holder, body.outer_implicit(stmt), body.outer_implicit(stmt));
     }
     const auto* expr = llvm::dyn_cast<clang::Expr>(stmt);
     if(!expr || !body.evaluated(expr)) {
@@ -513,23 +499,46 @@ struct Outside : clang::RecursiveASTVisitor<Outside> {
     explicit Outside(const Survey& survey) : survey(survey) {}
 
     bool VisitGotoStmt(clang::GotoStmt* jump) {
-        blocks |= survey.inside(jump->getLabel()) && !survey.within(jump->getGotoLoc());
+        interferes |= survey.inside(jump->getLabel()) && !survey.within(jump->getGotoLoc());
         return true;
     }
 
     bool VisitUsingDirectiveDecl(clang::UsingDirectiveDecl* directive) {
-        blocks |= !survey.inside(directive);
+        interferes |= !survey.inside(directive);
         return true;
     }
 
     bool VisitNamespaceAliasDecl(clang::NamespaceAliasDecl* alias) {
-        blocks |= !survey.inside(alias);
+        interferes |= !survey.inside(alias);
         return true;
     }
 
     const Survey& survey;
-    bool blocks = false;
+    bool interferes = false;
 };
+
+/// Whether every block under `stmt` ends in a brace of its own: one the
+/// file leaves open ends where the parser gave up, and moving its text
+/// would close it elsewhere.
+bool closed(CompilationUnit& unit, const clang::Stmt* stmt) {
+    auto content = unit.focus_file().content();
+    llvm::SmallVector<const clang::Stmt*, 16> pending{stmt};
+    while(!pending.empty()) {
+        const auto* next = pending.pop_back_val();
+        if(auto* block = llvm::dyn_cast<clang::CompoundStmt>(next)) {
+            auto brace = editable_range(unit, block->getRBracLoc());
+            if(!brace || brace->begin >= content.size() || content[brace->begin] != '}') {
+                return false;
+            }
+        }
+        for(const auto* child: next->children()) {
+            if(child) {
+                pending.push_back(child);
+            }
+        }
+    }
+    return true;
+}
 
 /// Whether running `stmt` may go on to what follows it; a `return`, a
 /// `throw` and a call that does not return end it, and so does a block,
@@ -684,7 +693,9 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     if(!outer || !outer->getBody() || outer->getFriendObjectKind() != clang::Decl::FOK_None) {
         return;
     }
-    // A template's own parameters would have to become the new function's.
+    // LIMITATION: code of a function template or a generic lambda is not
+    // extracted: the template's own parameters would have to become the
+    // new function's.
     for(const clang::DeclContext* context = inner; context; context = context->getLexicalParent()) {
         auto* function = llvm::dyn_cast<clang::FunctionDecl>(context);
         if(!function) {
@@ -724,7 +735,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     for(const auto* stmt: taken_code) {
         survey.TraverseStmt(const_cast<clang::Stmt*>(stmt));
     }
-    if(survey.broken || survey.foreign || survey.leaves || survey.suspends || survey.located) {
+    if(survey.broken || survey.foreign || survey.leaves || survey.suspends || survey.located ||
+       !ranges::all_of(taken_code, [&](const clang::Stmt* stmt) { return closed(unit, stmt); })) {
         return;
     }
 
@@ -741,7 +753,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     }
     Outside outside(survey);
     outside.TraverseStmt(const_cast<clang::Stmt*>(body.root()));
-    if(outside.blocks) {
+    if(outside.interferes) {
         return;
     }
 
@@ -749,6 +761,25 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     // they declare may live on past them, holding a number.
     const clang::VarDecl* result = nullptr;
     bool all_return = false;
+    // A variable the statements declare and nothing names later still
+    // lives to the end of the block: destroyed sooner, at the end of the new
+    // function, it would run its destructor before what follows.
+    bool last = selected->expr || selected->last == selected->block->body_back();
+    for(const auto* stmt: taken_code) {
+        auto* declaration = llvm::dyn_cast<clang::DeclStmt>(stmt);
+        if(!declaration || last) {
+            continue;
+        }
+        for(const auto* decl: declaration->decls()) {
+            auto* var = llvm::dyn_cast<clang::VarDecl>(decl);
+            if(var && (var->needsDestruction(context) != clang::QualType::DK_none ||
+                       (var->getType()->isReferenceType() && var->getInit() &&
+                        llvm::isa<clang::MaterializeTemporaryExpr>(var->getInit()->IgnoreParens())))) {
+                return;
+            }
+        }
+    }
+
     if(survey.returns) {
         if(selected->expr || survey.labels || !later.used.empty()) {
             return;
@@ -809,6 +840,9 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     if(method && (needs_class || !outer->isOutOfLine())) {
         placement = outer->isOutOfLine() ? Placement::OutOfLine : Placement::InClass;
     }
+    // LIMITATION: code of a function template, or of a member of a class
+    // template defined out of its class, needing nothing of the class, is
+    // not extracted: the new function would have to be a template itself.
     if(placement == Placement::Free && outer->isTemplated()) {
         return;
     }
@@ -1013,7 +1047,6 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         specifiers += outer->isConsteval() ? "consteval " : "constexpr ";
     }
 
-    // The body.
     auto indent = line_indent(content, *insertion);
     auto inner_indent =
         placement == Placement::InClass ? std::string("    ") : indent.str() + "    ";
@@ -1034,6 +1067,14 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         return std::format("{}{} {{\n{}\n{}}}", head, qualifiers, code, base);
     };
     if(placement == Placement::InClass) {
+        // The class body's indentation would go into a raw string's lines.
+        const auto& raw = focus.lexical().raw_strings;
+        if(ranges::any_of(raw, [&](LocalSourceRange string) {
+               return overlaps(string, selected->range) &&
+                      content.slice(string.begin, string.end).contains('\n');
+           })) {
+            return;
+        }
         auto head = declarator("", record);
         if(!head) {
             return;
@@ -1072,6 +1113,9 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             if(!declared) {
                 return;
             }
+            // LIMITATION: the declaration goes into the class body, which
+            // must be in this file: a source defining the functions of a
+            // class a header defines extracts no code needing the class.
             auto member =
                 insert_members(unit,
                                record,
@@ -1088,7 +1132,6 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         });
     }
 
-    // The call.
     std::string replacement;
     if(selected->expr) {
         replacement = separated(content, selected->range, call);

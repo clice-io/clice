@@ -1,8 +1,3 @@
-// An expression written in a macro argument is extracted when the macro
-// expands the argument once and neither stringizes nor pastes it: the
-// variable then stands for the one expression. A macro invocation that is
-// a whole expression is extracted with its parentheses.
-
 struct Point {
     int x();
     int y();

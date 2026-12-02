@@ -1,5 +1,6 @@
-// A macro whose expansion runs a `_Pragma` operator offers no expansion: the
-// pragma leaves no tokens behind to write in its place.
+// A macro whose expansion runs a `_Pragma` operator offers no full
+// expansion: the pragma leaves no tokens behind to write in its place. One
+// level writes the operator itself, which runs the pragma again.
 
 #define PACKED_BEGIN _Pragma("pack(push, 1)")
 #define PACKED_END _Pragma("pack(pop)")

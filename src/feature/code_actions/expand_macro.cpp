@@ -84,10 +84,10 @@ struct Word {
 /// with each argument as written rather than macro-expanded first.
 class OneLevel {
 public:
-    OneLevel(CompilationUnit& unit,
-             const MacroExpansion& expansion,
-             const clang::MacroInfo& macro) :
-        unit(unit), focus(unit.focus_file()), expansion(expansion), macro(macro) {}
+    /// `invocation` is the macro's own: its name through the `)` closing
+    /// its arguments.
+    OneLevel(CompilationUnit& unit, llvm::ArrayRef<Token> invocation, const clang::MacroInfo& macro) :
+        unit(unit), focus(unit.focus_file()), invocation(invocation), macro(macro) {}
 
     /// Nullopt where an argument as written could expand otherwise than
     /// the argument the preprocessor substituted, or where the text would
@@ -141,6 +141,9 @@ public:
                     }
                     continue;
                 }
+                if(!operand) {
+                    uses[param] += 1;
+                }
                 for(const auto& word: argument) {
                     if(!emit(spelling(word),
                              operand
@@ -168,10 +171,11 @@ private:
     /// inside the invocation.
     bool split_arguments() {
         arguments.resize(macro.getNumParams());
+        uses.resize(macro.getNumParams());
         if(arguments.empty()) {
             return true;
         }
-        auto inside = expansion.spelled.drop_front().drop_while(
+        auto inside = invocation.drop_front().drop_while(
             [](const Token& token) { return token.kind != clang::tok::l_paren; });
         std::size_t current = 0;
         std::uint32_t depth = 0;
@@ -222,8 +226,11 @@ private:
             for(std::uint32_t depth = 1; close < tokens.size(); close += 1) {
                 if(tokens[close].is(clang::tok::l_paren)) {
                     depth += 1;
-                } else if(tokens[close].is(clang::tok::r_paren) && (depth -= 1) == 0) {
-                    break;
+                } else if(tokens[close].is(clang::tok::r_paren)) {
+                    depth -= 1;
+                    if(depth == 0) {
+                        break;
+                    }
                 }
             }
             if(close + 1 < tokens.size() && operators(tokens[close + 1])) {
@@ -291,19 +298,44 @@ private:
         return true;
     }
 
+    /// Whether expanding `name` may read `__COUNTER__`, which each
+    /// expansion advances.
+    bool counts(llvm::StringRef name, llvm::StringSet<>& seen) {
+        if(name == "__COUNTER__") {
+            return true;
+        }
+        if(!seen.insert(name).second) {
+            return false;
+        }
+        return ranges::any_of(unit.macro_definitions(name), [&](const clang::MacroInfo* definition) {
+            return ranges::any_of(definition->tokens(), [&](const clang::Token& token) {
+                auto* identifier = token.getIdentifierInfo();
+                return identifier && counts(identifier->getName(), seen);
+            });
+        });
+    }
+
     /// Whether the text, compiled in place of the invocation, expands to
     /// what the invocation did. An argument the preprocessor substituted
     /// macro-expanded, within the parentheses of a nested invocation,
     /// would reach that invocation as written, its commas and a `#` of it
-    /// seeing other tokens. `__LINE__` is the line of the invocation's
-    /// end, here its start.
+    /// seeing other tokens; put in twice, it would be expanded twice, and
+    /// a `__COUNTER__` in it advance twice. `__LINE__` is the line of the
+    /// invocation's end, here its start.
     bool stable() {
+        for(auto [argument, count]: views::zip(arguments, uses)) {
+            llvm::StringSet<> seen;
+            if(count > 1 && ranges::any_of(argument, [&](const Token& token) {
+                   return token.is_identifier() && counts(spelling(token), seen);
+               })) {
+                return false;
+            }
+        }
         llvm::SmallVector<bool, 1> invocations;
         llvm::DenseMap<std::size_t, bool> holds_macro;
         auto content = focus.content();
         bool spans_lines =
-            content.slice(expansion.spelled.front().range.begin, expansion.spelled.back().range.end)
-                .contains('\n');
+            content.slice(invocation.front().range.begin, invocation.back().range.end).contains('\n');
         for(auto [index, word]: views::enumerate(words)) {
             if(word.text == "__LINE__" && spans_lines) {
                 return false;
@@ -329,12 +361,19 @@ private:
         return true;
     }
 
+private:
     CompilationUnit& unit;
+
     FocusFile focus;
-    const MacroExpansion& expansion;
+
+    llvm::ArrayRef<Token> invocation;
+
     const clang::MacroInfo& macro;
 
     std::vector<std::vector<Token>> arguments;
+
+    /// How many times the body puts each argument in plainly.
+    std::vector<std::uint32_t> uses;
 
     std::vector<Word> words;
 
@@ -344,6 +383,27 @@ private:
     /// The last operand produced nothing: a `##` after it pastes nothing.
     bool placemarker = false;
 };
+
+/// The tokens of the invocation itself, its name through the `)` closing
+/// its arguments: the expansion takes in the tokens after it a rescan of
+/// its replacement consumed too (`ALIAS(1)` of `#define ALIAS ID`).
+llvm::ArrayRef<Token> own_invocation(llvm::ArrayRef<Token> spelled, const clang::MacroInfo& macro) {
+    if(!macro.isFunctionLike()) {
+        return spelled.take_front(1);
+    }
+    std::uint32_t depth = 0;
+    for(auto [index, token]: views::enumerate(spelled)) {
+        if(token.kind == clang::tok::l_paren) {
+            depth += 1;
+        } else if(token.kind == clang::tok::r_paren) {
+            depth -= 1;
+            if(depth == 0) {
+                return spelled.take_front(static_cast<std::size_t>(index) + 1);
+            }
+        }
+    }
+    return spelled;
+}
 
 /// The definition the invocation whose name is at `name` expands.
 const clang::MacroInfo* invoked_macro(CompilationUnit& unit, clang::SourceLocation name) {
@@ -376,7 +436,6 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
         auto begin = name.range.begin;
         auto end = expansion.spelled.back().range.end;
         auto first = static_cast<std::size_t>(expansion.spelled.begin() - spelled.begin());
-        auto last = first + expansion.spelled.size();
         auto gap = [&](std::size_t index) {
             return content.slice(spelled[index - 1].range.end, spelled[index].range.begin);
         };
@@ -386,19 +445,21 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
             continue;
         }
 
-        // The text lands between the tokens written flush against the
-        // invocation, which must not run into it either; the end of a
-        // directive on the line before is its line break, not one of them.
+        // The text replacing the tokens up to `last` lands between the
+        // tokens written flush against them, which must not run into it
+        // either; the end of a directive on the line before is its line
+        // break, not one of them.
         std::optional<llvm::StringRef> preceding;
         if(first > 0 && gap(first).empty() && !spelled[first - 1].is_eod()) {
             preceding = spelled[first - 1].text(content);
         }
-        std::optional<llvm::StringRef> following;
-        if(last < spelled.size() && gap(last).empty()) {
-            following = spelled[last].text(content);
-        }
-        auto replacement = [&](llvm::ArrayRef<std::string> words) {
-            auto text = spaced(content, {begin, end}, llvm::join(words, " "));
+        auto replacement = [&](llvm::ArrayRef<std::string> words, std::size_t last) {
+            LocalSourceRange range{begin, spelled[last - 1].range.end};
+            std::optional<llvm::StringRef> following;
+            if(last < spelled.size() && gap(last).empty()) {
+                following = spelled[last].text(content);
+            }
+            auto text = spaced(content, range, llvm::join(words, " "));
             auto head = words.empty() ? following : std::optional<llvm::StringRef>(words.front());
             if(preceding && head && glues(*preceding, *head, options)) {
                 text.insert(text.begin(), ' ');
@@ -406,10 +467,7 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
             if(following && !words.empty() && glues(words.back(), *following, options)) {
                 text += ' ';
             }
-            return TextReplacement{
-                {begin, end},
-                std::move(text)
-            };
+            return TextReplacement{range, std::move(text)};
         };
         auto macro_name = unit.token_spelling(focus.location(name.range.begin));
 
@@ -436,7 +494,7 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
             out.push_back(CodeAction{
                 .title = std::format("Expand macro '{}'", macro_name),
                 .kind = action_kind::expand_macro,
-                .edits = {replacement(words)},
+                .edits = {replacement(words, first + expansion.spelled.size())},
             });
         }
 
@@ -444,18 +502,19 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
         if(!macro) {
             return;
         }
-        auto level = OneLevel(unit, expansion, *macro).run();
+        auto invocation = own_invocation(expansion.spelled, *macro);
+        auto level = OneLevel(unit, invocation, *macro).run();
         if(!level) {
             return;
         }
         auto texts = *level | views::transform(&Word::text) | ranges::to<std::vector>();
-        if(ranges::equal(texts, words)) {
+        if(invocation.size() == expansion.spelled.size() && ranges::equal(texts, words)) {
             return;
         }
         out.push_back(CodeAction{
             .title = std::format("Expand macro '{}' one level", macro_name),
             .kind = action_kind::expand_macro_one_level,
-            .edits = {replacement(texts)},
+            .edits = {replacement(texts, first + invocation.size())},
         });
         return;
     }

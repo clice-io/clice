@@ -1,0 +1,26 @@
+[answers.undeclared]
+code_actions = []
+
+[[answers.sound.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'twice'"
+compiles = false
+errors = [
+    "expected ';' after return statement",
+    "expected '}'",
+    "expected expression",
+    "use of undeclared identifier 'missing'",
+]
+
+[answers.sound.code_actions.edits]
+"main.cpp" = '''
+ int f(int x) {
+     int value = missing(x);
+-    int twice = x * 2;
+-    return value + twice + ;
++    return value + (x * 2) + ;
+ }
+'''
+
+[answers.unclosed]
+code_actions = []

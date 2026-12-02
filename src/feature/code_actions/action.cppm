@@ -67,6 +67,26 @@ void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<Code
 
 IncludeInsertion include_insertion(CompilationUnit& unit);
 
+/// Whether code in `caller` may call `ctor`: a public one, or any its
+/// class grants `caller` friendship to, as a class or as a class template
+/// (`template <class> friend struct Holder;`); null is code outside any
+/// class.
+bool callable(const clang::CXXConstructorDecl* ctor, const clang::CXXRecordDecl* caller);
+
+/// Whether a `const T&` argument copy-constructs the class. One not yet
+/// declared is the implicit copy constructor, deleted per the class's
+/// flags or by a user-declared move operation; one whose constraints fail
+/// is no candidate.
+bool copy_constructible(const clang::CXXRecordDecl* record, const clang::CXXRecordDecl* caller);
+
+/// Whether an rvalue of the class constructs it through a constructor
+/// `caller` may call: its move constructor, or a constructor template
+/// taking the class by rvalue reference, as MSVC's standard library writes
+/// a constrained one. A template counts when nothing keeps it out of
+/// overload resolution that can be told without instantiating it: a
+/// constraint, or a parameter with neither a default nor a deduction.
+bool move_constructible(const clang::CXXRecordDecl* record, const clang::CXXRecordDecl* caller);
+
 /// Whether `std::move` is declared before `location`.
 bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location);
 
@@ -151,7 +171,7 @@ std::string template_heads(CompilationUnit& unit,
 /// indented as within the class body, which adds its own indentation.
 struct Member {
     clang::AccessSpecifier access;
-    std::string line;
+    std::string text;
 };
 
 /// `members` appended to the class body in their order, each line on the

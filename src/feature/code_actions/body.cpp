@@ -2,7 +2,6 @@ module clice;
 
 import :compile.compilation;
 import :feature.code_actions.body;
-import :support.text;
 
 namespace clice::feature::action {
 
@@ -278,25 +277,29 @@ Body::Body(const clang::Stmt* body) : body(body) {
     }
 }
 
-std::optional<Hoisting> Body::hoisting(clang::ASTContext& context, const clang::Expr* expr) const {
-    return hoisting(context, expr, effects(context, expr));
-}
-
 std::optional<Hoisting> Body::hoisting(clang::ASTContext& context,
-                                       const clang::Expr* expr,
-                                       Effects own) const {
+                                       const clang::Expr* at,
+                                       const clang::Expr* computed) const {
+    auto own = effects(context, computed);
     llvm::SmallVector<const clang::Stmt*, 4> before;
-    const clang::Stmt* child = expr;
+    const clang::Stmt* child = at;
     for(const auto* holder = parent(child); holder; child = holder, holder = parent(holder)) {
         if(auto* block = llvm::dyn_cast<clang::CompoundStmt>(holder)) {
-            // Moved before them, `expr` sees nothing they change, and they
-            // see what it changes; what it calls cannot run before what
-            // they call any more.
+            // Moved before them, the expression sees nothing they write,
+            // they see nothing it writes, and what it calls cannot run before
+            // what they call any more; past a call, it may read only what
+            // no call reaches.
             for(const auto* earlier: before) {
                 auto theirs = effects(context, earlier);
                 if(own == Effects::Definite || theirs == Effects::Definite ||
                    (theirs == Effects::Possible && own == Effects::Possible)) {
                     return std::nullopt;
+                }
+                if(theirs == Effects::Possible) {
+                    auto locals = local_reads(computed, false);
+                    if(!locals || !unchanged(*locals, {})) {
+                        return std::nullopt;
+                    }
                 }
             }
             return Hoisting{block, child};
@@ -451,6 +454,19 @@ Use Body::use(const clang::DeclRefExpr* name) const {
         // initializes, a function returning one.
         return Use::Bind;
     }
+}
+
+const clang::Stmt* Body::outer_implicit(const clang::Stmt* stmt) const {
+    while(auto* holder = parent(stmt)) {
+        if(!llvm::isa<clang::ImplicitCastExpr,
+                      clang::FullExpr,
+                      clang::MaterializeTemporaryExpr,
+                      clang::CXXBindTemporaryExpr>(holder)) {
+            break;
+        }
+        stmt = holder;
+    }
+    return stmt;
 }
 
 bool Body::evaluated(const clang::Expr* expr) const {

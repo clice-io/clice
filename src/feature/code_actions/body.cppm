@@ -63,19 +63,26 @@ public:
         return parents.lookup(stmt);
     }
 
+    /// The outermost of the nodes clang wraps an operand in — conversions,
+    /// temporaries, the cleanups of a full expression — `stmt` itself when
+    /// none does.
+    const clang::Stmt* outer_implicit(const clang::Stmt* stmt) const;
+
     /// The statement of the innermost block holding `expr`, when computing
     /// `expr` right before that statement means what computing it in place
     /// does: the statement evaluates it exactly once each time it runs —
     /// not under `&&`, `||` or `?:`, not in a loop's condition, not in an
     /// unevaluated or constant operand — and nothing it evaluates first
     /// could change what `expr` computes or see what `expr` changes.
-    std::optional<Hoisting> hoisting(clang::ASTContext& context, const clang::Expr* expr) const;
+    std::optional<Hoisting> hoisting(clang::ASTContext& context, const clang::Expr* expr) const {
+        return hoisting(context, expr, expr);
+    }
 
-    /// The same for an expression with `effects` computed in place of
-    /// `expr`, as inlining a variable puts its initializer there.
+    /// The same for `computed` computed in place of `at`, as inlining a
+    /// variable puts its initializer at a use.
     std::optional<Hoisting> hoisting(clang::ASTContext& context,
-                                     const clang::Expr* expr,
-                                     Effects effects) const;
+                                     const clang::Expr* at,
+                                     const clang::Expr* computed) const;
 
     /// Whether `expr` is computed at run time where it stands: under the
     /// body's statements, outside the operands of `sizeof`, `decltype` and

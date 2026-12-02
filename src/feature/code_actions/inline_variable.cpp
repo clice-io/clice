@@ -110,6 +110,37 @@ bool takes_whole(const Body& body, const clang::Expr* use) {
     return false;
 }
 
+/// Whether a prvalue of class type, in place of the lvalue `use`, reaches
+/// what the lvalue does: the object of a field's access or of a member
+/// function called alike on both, a copy the prvalue makes elided, or the
+/// argument of a function with no overload an rvalue could choose.
+bool same_function(const Body& body, const clang::DeclRefExpr* use) {
+    const clang::Stmt* node = use;
+    auto* parent = body.parent(node);
+    while(auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(parent)) {
+        if(cast->getCastKind() != clang::CK_NoOp) {
+            return false;
+        }
+        node = cast;
+        parent = body.parent(node);
+    }
+    if(auto* member = llvm::dyn_cast_or_null<clang::MemberExpr>(parent)) {
+        auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(member->getMemberDecl());
+        return !method || method->getRefQualifier() == clang::RQ_None;
+    }
+    if(llvm::isa_and_present<clang::CXXConstructExpr>(parent)) {
+        return true;
+    }
+    auto* call = llvm::dyn_cast_or_null<clang::CallExpr>(parent);
+    auto* callee = call ? call->getDirectCallee() : nullptr;
+    if(!callee || llvm::isa<clang::CXXOperatorCallExpr>(call) || callee->isTemplated() ||
+       call->getCallee() == node) {
+        return false;
+    }
+    auto found = callee->getDeclContext()->getRedeclContext()->lookup(callee->getDeclName());
+    return ranges::distance(found) == 1;
+}
+
 }  // namespace
 
 void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
@@ -165,9 +196,9 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
     // Each name is read where the value can stand, but what a reference
-    // designates is written through it as through the value. A copy's
-    // reads by an lvalue of other qualifiers, or bound where a prvalue
-    // would choose another overload, change what they call.
+    // designates is written through it as through the value. A copy read
+    // through an lvalue of other qualifiers, or through a prvalue where an
+    // overload for rvalues may be chosen, would call something else.
     bool same_qualifiers = value->getType().getQualifiers() == var->getType().getQualifiers();
     for(const auto* use: names.found) {
         bool in_lambda = false;
@@ -184,9 +215,11 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
             return;
         }
         auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(body.parent(use));
-        bool converted = cast && cast->getCastKind() == clang::CK_LValueToRValue;
-        if(!converted &&
-           (value->isLValue() ? !same_qualifiers : !value->getType()->getAsCXXRecordDecl())) {
+        if(cast && cast->getCastKind() == clang::CK_LValueToRValue) {
+            continue;
+        }
+        if(value->isLValue() ? !same_qualifiers
+                             : !value->getType()->getAsCXXRecordDecl() || !same_function(body, use)) {
             return;
         }
     }
@@ -220,7 +253,7 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         if(names.found.size() != 1 || at + 1 == statements.end()) {
             return;
         }
-        auto hoisting = body.hoisting(context, names.found.front(), own);
+        auto hoisting = body.hoisting(context, names.found.front(), value);
         if(!hoisting || hoisting->block != block || hoisting->statement != *(at + 1) ||
            (!reference && record && !record->hasTrivialDestructor() &&
             at + 2 != statements.end())) {

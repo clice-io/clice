@@ -914,7 +914,7 @@ std::optional<TextReplacement> insert_members(CompilationUnit& unit,
             text += clang::getAccessSpelling(access);
             text += ":\n";
         }
-        for(auto line: llvm::split(member.line, '\n')) {
+        for(auto line: llvm::split(member.text, '\n')) {
             if(!line.empty()) {
                 text += indent;
             }
@@ -952,6 +952,64 @@ void for_each_file_scope_decl(CompilationUnit& unit,
         visit(decl);
         i = node.subtree_end;
     }
+}
+
+bool callable(const clang::CXXConstructorDecl* ctor, const clang::CXXRecordDecl* caller) {
+    if(ctor->isDeleted()) {
+        return false;
+    }
+    if(ctor->getAccess() == clang::AS_public) {
+        return true;
+    }
+    return ranges::any_of(ctor->getParent()->friends(), [&](const clang::FriendDecl* friend_decl) {
+        const clang::CXXRecordDecl* befriended = nullptr;
+        if(const auto* type = friend_decl->getFriendType()) {
+            befriended = type->getType()->getAsCXXRecordDecl();
+        } else if(const auto* pattern = llvm::dyn_cast_if_present<clang::ClassTemplateDecl>(
+                      friend_decl->getFriendDecl())) {
+            befriended = pattern->getTemplatedDecl();
+        }
+        return befriended && caller && befriended->getCanonicalDecl() == caller->getCanonicalDecl();
+    });
+}
+
+bool copy_constructible(const clang::CXXRecordDecl* record, const clang::CXXRecordDecl* caller) {
+    for(const auto* ctor: record->ctors()) {
+        unsigned qualifiers = 0;
+        if(!ctor->isIneligibleOrNotSelected() && ctor->isCopyConstructor(qualifiers) &&
+           (qualifiers & clang::Qualifiers::Const)) {
+            return callable(ctor, caller);
+        }
+    }
+    return record->hasSimpleCopyConstructor() && !record->hasUserDeclaredMoveOperation();
+}
+
+bool move_constructible(const clang::CXXRecordDecl* record, const clang::CXXRecordDecl* caller) {
+    for(const auto* ctor: record->ctors()) {
+        if(!ctor->isIneligibleOrNotSelected() && ctor->isMoveConstructor()) {
+            return callable(ctor, caller);
+        }
+    }
+    auto& context = record->getASTContext();
+    auto self = context.getCanonicalTagType(record);
+    for(const auto* decl: record->decls()) {
+        const auto* pattern = llvm::dyn_cast<clang::FunctionTemplateDecl>(decl);
+        const auto* ctor =
+            pattern ? llvm::dyn_cast<clang::CXXConstructorDecl>(pattern->getTemplatedDecl())
+                    : nullptr;
+        if(!ctor || ctor->getNumParams() == 0 || ctor->getMinRequiredArguments() > 1) {
+            continue;
+        }
+        auto parameter = ctor->getParamDecl(0)->getType();
+        const auto* parameters = pattern->getTemplateParameters();
+        if(parameter->isRValueReferenceType() &&
+           context.hasSameUnqualifiedType(parameter.getNonReferenceType(), self) &&
+           !parameters->getRequiresClause() && !ctor->getTrailingRequiresClause() &&
+           parameters->getMinRequiredArguments() == 0) {
+            return callable(ctor, caller);
+        }
+    }
+    return record->hasSimpleMoveConstructor();
 }
 
 bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location) {
