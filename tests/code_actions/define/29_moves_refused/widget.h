@@ -82,6 +82,22 @@ inline namespace v1 {
 void §(versioned)versioned() {}
 }
 
+constexpr int level = 1;
+
+int §(leveled)leveled() {
+    return level;
+}
+
+#define level 3
+
+inline namespace v2 {
+struct Outer {
+    struct §(versioned_class)Hidden;
+};
+}
+
+struct Outer {};
+
 int §(straddled)straddled()
 #if 1
 {

@@ -10,6 +10,9 @@ code_actions = []
 [answers.inner_size]
 code_actions = []
 
+[answers.inners_size]
+code_actions = []
+
 [answers.destroyed]
 code_actions = []
 
@@ -20,4 +23,10 @@ code_actions = []
 code_actions = []
 
 [answers.started]
+code_actions = []
+
+[answers.bounded]
+code_actions = []
+
+[answers.scaled_by]
 code_actions = []

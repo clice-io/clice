@@ -154,6 +154,25 @@ code_actions = []
 [answers.inspect.versioned]
 code_actions = []
 
+[answers.inspect.leveled]
+code_actions = []
+
+[[answers.inspect.versioned_class.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'Outer::Hidden' out of line"
+compiles = true
+
+[answers.inspect.versioned_class.code_actions.edits]
+"widget.h" = '''
+     struct Hidden;
+ };
++
++struct Outer::Hidden {
++};
++
+ }
+'''
+
 [answers.inspect.straddled]
 code_actions = []
 
@@ -303,6 +322,25 @@ code_actions = []
 
 [answers.server.versioned]
 code_actions = []
+
+[answers.server.leveled]
+code_actions = []
+
+[[answers.server.versioned_class.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'Outer::Hidden' out of line"
+compiles = true
+
+[answers.server.versioned_class.code_actions.edits]
+"widget.h" = '''
+     struct Hidden;
+ };
++
++struct Outer::Hidden {
++};
++
+ }
+'''
 
 [answers.server.straddled]
 code_actions = []

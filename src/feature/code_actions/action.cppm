@@ -176,7 +176,7 @@ const clang::Decl* written_declaration(const clang::FunctionDecl* decl);
 /// declaration, and its definition when the use may need what only the
 /// definition says — a complete type, a deduced return type, a value for
 /// constant evaluation — along with the definitions of the class types
-/// it passes by value.
+/// it passes or holds by value, in arrays too.
 llvm::SmallVector<const clang::Decl*, 4> requirements(clang::ASTContext& context,
                                                       const clang::NamedDecl* decl);
 

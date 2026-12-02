@@ -974,7 +974,7 @@ llvm::SmallVector<const clang::Decl*, 4> requirements(clang::ASTContext& context
         }
     };
     auto complete = [&](clang::QualType type) {
-        if(auto* tag = type->getAsTagDecl()) {
+        if(auto* tag = type->getBaseElementTypeUnsafe()->getAsTagDecl()) {
             add(tag->getDefinition());
         }
     };

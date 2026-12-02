@@ -3,7 +3,9 @@
 // one, by name, by value or through what a member destroys; a function a
 // friend declaration alone would declare; a parameter renamed that the
 // declaration names again, or named as a default argument names a
-// variable; an attribute only the definition writes.
+// variable, or one the definition leaves unnamed that the declaration
+// names as the body names a variable; an attribute only the definition
+// writes; a name a macro the declaration sees would replace.
 
 #include "widget.h"
 
@@ -32,6 +34,10 @@ int Outer::§(inner_size)inner_size() const {
     return sizeof(Inner);
 }
 
+int Outer::§(inners_size)inners_size() const {
+    return sizeof inners;
+}
+
 struct Pimpl::Impl {
     int value;
 };
@@ -49,4 +55,12 @@ int §(pad)pad(int fallback, int n) {
 }
 
 [[gnu::cold]] void §(started)started() {}
+
+int §(bounded)bounded(int) {
+    return limit;
+}
+
+int §(scaled_by)scaled_by() {
+    return factor;
+}
 }

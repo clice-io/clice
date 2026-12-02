@@ -910,15 +910,17 @@ std::optional<const clang::TagDecl*> last_needed_definition(CompilationUnit& uni
 /// Whether a definition spelled at `from` defines `decl`. `from` must
 /// enclose it, past namespaces its qualifier names: one the qualifier
 /// skips, unnamed or inline, would leave the definition declaring a new
-/// function, or naming the class of a member ambiguously beside a class
-/// of that name outside it. Inside `extern "C"`, the definition would
+/// entity, or naming the class of a member ambiguously beside a class of
+/// that name outside it. Inside `extern "C"`, the definition would
 /// give a C++ function C linkage.
-bool defines_from(const clang::FunctionDecl* decl, const clang::DeclContext* from) {
+bool defines_from(const clang::NamedDecl* decl, const clang::DeclContext* from) {
     auto* scope = from->getRedeclContext();
     if(!scope->Encloses(decl->getDeclContext())) {
         return false;
     }
-    if(!llvm::isa<clang::CXXMethodDecl>(decl) && from->isExternCContext() && !decl->isExternC()) {
+    if(auto* function = llvm::dyn_cast<clang::FunctionDecl>(decl);
+       function && !llvm::isa<clang::CXXMethodDecl>(function) && from->isExternCContext() &&
+       !function->isExternC()) {
         return false;
     }
     for(auto* context = decl->getDeclContext()->getRedeclContext(); !context->Equals(scope);
@@ -1073,15 +1075,34 @@ Uses uses_in(CompilationUnit& unit, LocalSourceRange span, LocalSourceRange own)
     return uses;
 }
 
-/// Whether each macro `uses` expands is still defined as it was at the
-/// end of the compile: text moved past it, or into a file reading it,
-/// expands the same.
-bool still_defined(CompilationUnit& unit, const Uses& uses) {
+/// Whether each identifier the focus file's text in `span` spells names at
+/// `point` the macro it names where it is written, or none as there: text
+/// moved there expands the same. At the end of the compile for no point,
+/// what text moved past everything, or into a file reading the focus file,
+/// meets.
+bool expands_alike(CompilationUnit& unit, LocalSourceRange span, clang::SourceLocation point) {
+    auto focus = unit.focus_file();
     auto& preprocessor = unit.sema().getPreprocessor();
-    return ranges::all_of(uses.macros, [&](const auto& macro) {
-        return preprocessor.getMacroInfo(preprocessor.getIdentifierInfo(macro.first)) ==
-               macro.second;
-    });
+    for(const auto& token: focus.lexical().code_from(span.begin)) {
+        if(token.range.begin >= span.end) {
+            break;
+        }
+        if(!token.is_identifier()) {
+            continue;
+        }
+        auto* identifier = preprocessor.getIdentifierInfo(token.text(focus.content()));
+        if(!identifier->hadMacroDefinition()) {
+            continue;
+        }
+        auto there = point.isValid()
+                         ? preprocessor.getMacroDefinitionAtLoc(identifier, point).getMacroInfo()
+                         : preprocessor.getMacroInfo(identifier);
+        if(preprocessor.getMacroDefinitionAtLoc(identifier, focus.location(token.range.begin))
+               .getMacroInfo() != there) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /// Whether the file the compile read at `location` is `file` or one it
@@ -1218,7 +1239,7 @@ Uses deduced_names(const clang::FunctionDecl* decl) {
 
 /// The classes and enumerations a definition of `decl` needs complete
 /// beyond what its names need (requirements): its return type and the
-/// variables it declares held by value, what its body computes, measures
+/// variables it declares held by value, in arrays too, what its body computes, measures
 /// or deletes, and for a constructor or a destructor the members it
 /// initializes and destroys; with the types a specialization among them
 /// takes, which a member of it instantiated there may need complete.
@@ -1228,7 +1249,7 @@ Uses completed_types(const clang::FunctionDecl* decl) {
             if(type.isNull() || type->isDependentType()) {
                 return;
             }
-            const auto* tag = type->getAsTagDecl();
+            const auto* tag = type->getBaseElementTypeUnsafe()->getAsTagDecl();
             if(!tag || tag->getParentFunctionOrMethod() || ranges::contains(uses.decls, tag)) {
                 return;
             }
@@ -1718,7 +1739,7 @@ void define_in_module(CompilationUnit& unit,
     }
     // An inline function is defined where it is declared, and a private
     // module fragment is another definition domain ([basic.def.odr]).
-    if(in_primary_interface(decl) && still_defined(unit, uses)) {
+    if(in_primary_interface(decl) && expands_alike(unit, *written, {})) {
         if(auto piece = piece_of(unit, decl, entity, !scope.empty(), options)) {
             out.push_back(CodeAction{
                 .title = moved ? std::format("Move the body of '{}' to the private module fragment",
@@ -1792,8 +1813,12 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
     std::vector<Patch> renamed;
     llvm::SmallVector<llvm::StringRef> replaced;
     llvm::SmallVector<llvm::StringRef> introduced;
+    llvm::SmallVector<llvm::StringRef> kept;
     auto rename = [&](const clang::NamedDecl* declared, const clang::NamedDecl* defined) {
         auto name = defined->getName();
+        if(name.empty() && !declared->getName().empty()) {
+            kept.push_back(declared->getName());
+        }
         if(name.empty() || declared->getName() == name) {
             return true;
         }
@@ -1903,16 +1928,29 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
         return std::nullopt;
     }
 
+    // A name the declaration keeps for a parameter the definition leaves
+    // unnamed would be what the body finds by it.
+    LocalSourceRange moved_range{body_start->begin, written->end};
+    for(const auto& token: focus.lexical().code_from(moved_range.begin)) {
+        if(token.range.begin >= moved_range.end) {
+            break;
+        }
+        if(token.is_identifier() && ranges::contains(kept, token.text(content))) {
+            return std::nullopt;
+        }
+    }
+
     // The names the body uses, and what lookup there may find through the
     // using-declarations written before it.
-    auto uses = uses_in(unit, {body_start->begin, written->end}, *written);
+    auto uses = uses_in(unit, moved_range, *written);
     add_usings(unit, uses, decl->getBeginLoc());
     auto completed = completed_types(decl);
     uses.decls.append(completed.decls.begin(), completed.decls.end());
     if(!seen_at(unit,
                 uses,
                 point,
-                llvm::dyn_cast<clang::CXXRecordDecl>(target->getDeclContext()))) {
+                llvm::dyn_cast<clang::CXXRecordDecl>(target->getDeclContext())) ||
+       !expands_alike(unit, moved_range, point)) {
         return std::nullopt;
     }
 
@@ -2016,8 +2054,9 @@ void define_class(const Context& ctx,
         });
     }
     auto part = module_part(record);
-    // Another file names a class only with linkage beyond this one.
-    bool shared = record->isExternallyVisible();
+    // Another file names a class only with linkage beyond this one, and
+    // from file scope.
+    bool shared = record->isExternallyVisible() && defines_from(record, unit.tu());
     if(ctx.focus_is_header && part == ModulePart::None && shared) {
         out.push_back(CodeAction{
             .title = std::format("Define '{}'", name),
@@ -2039,7 +2078,7 @@ void define_class(const Context& ctx,
                                       .pieces = {piece}},
         });
     }
-    if(in_primary_interface(record)) {
+    if(in_primary_interface(record) && defines_from(record, unit.tu())) {
         out.push_back(CodeAction{
             .title = std::format("Define '{}' in the private module fragment", name),
             .kind = action_kind::define_out_of_line,
@@ -2158,7 +2197,7 @@ void move_body(const Context& ctx, const clang::FunctionDecl* decl, std::vector<
         auto deduced = deduced_names(decl);
         uses.decls.append(deduced.decls.begin(), deduced.decls.end());
         auto piece =
-            still_defined(unit, uses) &&
+            expands_alike(unit, *written, {}) &&
                     !declared_later(unit, uses, decl->getDeclContext(), decl->getEndLoc())
                 ? piece_of(unit, decl, 0, !scope.empty(), {.spell_deduced = true, .tail = tail})
                 : std::nullopt;

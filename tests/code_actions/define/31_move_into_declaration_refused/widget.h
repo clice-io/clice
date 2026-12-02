@@ -12,7 +12,9 @@ auto measure(int x) -> decltype(x);
 
 struct Outer {
     struct Inner;
+    static Inner inners[1];
     int inner_size() const;
+    int inners_size() const;
 };
 
 template <class T>
@@ -38,4 +40,12 @@ constexpr int fallback = 1;
 int pad(int, int n = fallback);
 
 void started();
+
+constexpr int limit = 1;
+int bounded(int limit);
+
+constexpr int factor = 2;
+#define factor 1
+int scaled_by();
+#undef factor
 }
