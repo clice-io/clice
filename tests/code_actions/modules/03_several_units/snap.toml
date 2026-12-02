@@ -32,9 +32,35 @@ compiles = true
 [answers.helper.code_actions.edits]
 "math_bar.cppm" = '''
 
- export int bar();
+ export struct Thing {};
 +
 +export int helper();
+'''
+
+[[answers.uses_thing.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'uses_thing' in math.cppm"
+compiles = true
+
+[answers.uses_thing.code_actions.edits]
+"math.cppm" = '''
+ export import :foo;
+ export import :bar;
++
++export int uses_thing(Thing);
+'''
+
+[[answers.uses_thing.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'uses_thing' in math_bar.cppm"
+compiles = true
+
+[answers.uses_thing.code_actions.edits]
+"math_bar.cppm" = '''
+
+ export struct Thing {};
++
++export int uses_thing(Thing);
 '''
 
 [[answers.foo.code_actions]]
@@ -58,7 +84,7 @@ compiles = true
 
 [answers.foo.code_actions.edits]
 "math_foo.cpp" = '''
-     return 2;
+     return 3;
  }
 +
 +int foo() {

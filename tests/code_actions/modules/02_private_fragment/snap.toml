@@ -13,7 +13,7 @@ compiles = true
 
 +}
 +
- module :private;
+ export int global();
 '''
 
 [[answers.into_block.code_actions]]
@@ -28,6 +28,35 @@ compiles = true
 +
 +int into_block() {
  }
++}
+'''
+
+[[answers.global.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'global' out of line"
+compiles = true
+
+[answers.global.code_actions.edits]
+"framed.cppm" = '''
+ export int global();
+
++int global() {
++}
++
+ module :private;
+'''
+
+[[answers.global.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'global' in the private module fragment"
+compiles = true
+
+[answers.global.code_actions.edits]
+"framed.cppm" = '''
+ }
+ }
++
++int global() {
 +}
 '''
 
@@ -54,7 +83,7 @@ compiles = true
 
 [answers.declared.code_actions.edits]
 "solo.cppm" = '''
- }
+ };
  }
 +
 +module :private;
@@ -73,13 +102,91 @@ compiles = true
  export int declared();
 
 -export int defined() {
+-    return 1;
+-}
 +export int defined();
-+}
+
+ export int redeclared();
+…
+ };
+ }
 +
 +module :private;
 +
 +int solo::defined() {
-     return 1;
++    return 1;
++}
+'''
+
+[[answers.redeclared.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'solo::redeclared' to its declaration"
+compiles = true
+
+[answers.redeclared.code_actions.edits]
+"solo.cppm" = '''
  }
+
+-export int redeclared();
+-
+ export int redeclared() {
+     return 2;
+'''
+
+[[answers.redeclared.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'solo::redeclared' to the private module fragment"
+compiles = true
+
+[answers.redeclared.code_actions.edits]
+"solo.cppm" = '''
+ export int redeclared();
+
+-export int redeclared() {
+-    return 2;
 -}
+-
+ export struct Holder {
+     struct Impl;
+…
+ };
+ }
++
++module :private;
++
++int solo::redeclared() {
++    return 2;
++}
+'''
+
+[[answers.impl.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'Holder::Impl' out of line"
+compiles = true
+
+[answers.impl.code_actions.edits]
+"solo.cppm" = '''
+     Impl* impl = nullptr;
+ };
++
++struct Holder::Impl {
++};
++
+ }
+'''
+
+[[answers.impl.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'solo::Holder::Impl' in the private module fragment"
+compiles = true
+
+[answers.impl.code_actions.edits]
+"solo.cppm" = '''
+ };
+ }
++
++module :private;
++
++struct solo::Holder::Impl {
++};
 '''

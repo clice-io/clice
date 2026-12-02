@@ -1,3 +1,6 @@
+[answers.defined]
+wrong = "ill-formed, no diagnostic required: a module with a private module fragment has no other unit, and foo.cpp is one; the actions are what moving out of the fragment takes, until foo.cppm drops it"
+
 [[answers.defined.code_actions]]
 kind = "refactor.rewrite.define.inline"
 title = "Move the body of 'declared' to its declaration"
@@ -11,12 +14,16 @@ compiles = true
 +export int declared() {
 +    return 1;
 +}
+ export int uses_helper();
 
  module :private;
 
 -int declared() {
 -    return 1;
 -}
+-
+ int helper() {
+     return 2;
 '''
 
 [[answers.defined.code_actions]]
@@ -38,4 +45,11 @@ compiles = true
 -int declared() {
 -    return 1;
 -}
+-
+ int helper() {
+     return 2;
 '''
+
+[answers.uses_helper]
+wrong = "ill-formed, no diagnostic required, as for defined; the body calls a function only the fragment declares, which foo.cpp does not see"
+code_actions = []

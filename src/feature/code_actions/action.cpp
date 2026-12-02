@@ -965,6 +965,42 @@ const clang::Decl* written_declaration(const clang::FunctionDecl* decl) {
     return decl;
 }
 
+llvm::SmallVector<const clang::Decl*, 4> requirements(clang::ASTContext& context,
+                                                      const clang::NamedDecl* decl) {
+    llvm::SmallVector<const clang::Decl*, 4> out{decl->getCanonicalDecl()};
+    auto add = [&](const clang::Decl* definition) {
+        if(definition) {
+            out.push_back(definition);
+        }
+    };
+    auto complete = [&](clang::QualType type) {
+        if(auto* tag = type->getAsTagDecl()) {
+            add(tag->getDefinition());
+        }
+    };
+    if(auto* described = llvm::dyn_cast<clang::RedeclarableTemplateDecl>(decl)) {
+        decl = described->getTemplatedDecl();
+    }
+    if(auto* tag = llvm::dyn_cast<clang::TagDecl>(decl)) {
+        add(tag->getDefinition());
+    } else if(auto* function = llvm::dyn_cast<clang::FunctionDecl>(decl)) {
+        if(function->isConstexpr() ||
+           function->getDeclaredReturnType()->getContainedDeducedType()) {
+            add(function->getDefinition());
+        }
+        complete(function->getReturnType());
+        for(const auto* parameter: function->parameters()) {
+            complete(parameter->getType());
+        }
+    } else if(auto* variable = llvm::dyn_cast<clang::VarDecl>(decl)) {
+        if(variable->isUsableInConstantExpressions(context)) {
+            add(variable->getInitializingDeclaration());
+        }
+        complete(variable->getType());
+    }
+    return out;
+}
+
 std::vector<NamespaceBlock> namespace_blocks(llvm::StringRef content, const LexicalInfo& lexical) {
     /// A brace open around the tokens read.
     struct Frame {

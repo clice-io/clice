@@ -3,6 +3,8 @@ export module foo;
 export namespace foo {
 int §(declared)declared(int x = 42);
 
+int §(vetted)vetted();
+
 int §(defined)defined(int x = 1) {
     return x + 1;
 }

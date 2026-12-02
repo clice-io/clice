@@ -1,0 +1,278 @@
+[answers.inspect.initializer]
+code_actions = []
+
+[answers.inspect.lambda]
+code_actions = []
+
+[[answers.inspect.guarded.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::guarded'"
+compiles = true
+host = [
+    '''
+int ns::Widget::guarded() try {
+    return id_;
+} catch(...) {
+    return 0;
+}
+''',
+]
+
+[answers.inspect.guarded.code_actions.edits]
+"widget.h" = '''
+     }
+
+-    int guarded() try {
+-        return id_;
+-    } catch(...) {
+-        return 0;
+-    }
++    int guarded();
+
+     int calls() const {
+'''
+
+[[answers.inspect.calls.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::calls'"
+compiles = true
+host = [
+    '''
+int ns::Widget::calls() const {
+    return helper(0);
+}
+''',
+]
+
+[answers.inspect.calls.code_actions.edits]
+"widget.h" = '''
+     }
+
+-    int calls() const {
+-        return helper(0);
+-    }
++    int calls() const;
+
+     int commented() const // the id
+'''
+
+[[answers.inspect.commented.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::commented'"
+compiles = true
+host = [
+    '''
+int ns::Widget::commented() const {
+    return id_;
+}
+''',
+]
+
+[answers.inspect.commented.code_actions.edits]
+"widget.h" = '''
+     }
+
+-    int commented() const // the id
+-    {
+-        return id_;
+-    }
++    int commented() const; // the id
+
+     friend int befriended(Widget widget);
+'''
+
+[[answers.inspect.befriended.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::befriended'"
+compiles = true
+host = [
+    '''
+int ns::befriended(Widget widget) {
+    return widget.id_;
+}
+''',
+]
+
+[answers.inspect.befriended.code_actions.edits]
+"widget.h" = '''
+ };
+
+-int befriended(Widget widget) {
+-    return widget.id_;
+-}
++int befriended(Widget widget);
+
+ inline int early();
+'''
+
+[[answers.inspect.early.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::early' to its declaration"
+compiles = true
+
+[answers.inspect.early.code_actions.edits]
+"widget.h" = '''
+ }
+
+-inline int early();
+-
+-int early() {
++inline int early() {
+     return 1;
+ }
+'''
+
+[[answers.inspect.redeclared.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::redeclared' to its declaration"
+compiles = true
+
+[answers.inspect.redeclared.code_actions.edits]
+"widget.h" = '''
+ }
+
+-auto redeclared();
+-
+-auto redeclared() {
++inline auto redeclared() {
+     return 1;
+ }
+'''
+
+[answers.inspect.defaults]
+code_actions = []
+
+[answers.server.initializer]
+code_actions = []
+
+[answers.server.lambda]
+code_actions = []
+
+[[answers.server.guarded.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::guarded' to main.cpp"
+compiles = true
+
+[answers.server.guarded.code_actions.edits]
+"main.cpp" = '''
+     return 2;
+ }
++
++int Widget::guarded() try {
++    return id_;
++} catch(...) {
++    return 0;
+ }
++}
+
+ int main() {
+'''
+"widget.h" = '''
+     }
+
+-    int guarded() try {
+-        return id_;
+-    } catch(...) {
+-        return 0;
+-    }
++    int guarded();
+
+     int calls() const {
+'''
+
+[answers.server.calls]
+code_actions = []
+
+[[answers.server.commented.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::commented' to main.cpp"
+compiles = true
+
+[answers.server.commented.code_actions.edits]
+"main.cpp" = '''
+     return 2;
+ }
++
++int Widget::commented() const {
++    return id_;
+ }
++}
+
+ int main() {
+'''
+"widget.h" = '''
+     }
+
+-    int commented() const // the id
+-    {
+-        return id_;
+-    }
++    int commented() const; // the id
+
+     friend int befriended(Widget widget);
+'''
+
+[[answers.server.befriended.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::befriended' to main.cpp"
+compiles = true
+
+[answers.server.befriended.code_actions.edits]
+"main.cpp" = '''
+     return 2;
+ }
++
++int befriended(Widget widget) {
++    return widget.id_;
+ }
++}
+
+ int main() {
+'''
+"widget.h" = '''
+ };
+
+-int befriended(Widget widget) {
+-    return widget.id_;
+-}
++int befriended(Widget widget);
+
+ inline int early();
+'''
+
+[[answers.server.early.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::early' to its declaration"
+compiles = true
+
+[answers.server.early.code_actions.edits]
+"widget.h" = '''
+ }
+
+-inline int early();
+-
+-int early() {
++inline int early() {
+     return 1;
+ }
+'''
+
+[[answers.server.redeclared.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::redeclared' to its declaration"
+compiles = true
+
+[answers.server.redeclared.code_actions.edits]
+"widget.h" = '''
+ }
+
+-auto redeclared();
+-
+-auto redeclared() {
++inline auto redeclared() {
+     return 1;
+ }
+'''
+
+[answers.server.defaults]
+code_actions = []

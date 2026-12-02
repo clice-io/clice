@@ -82,6 +82,14 @@ struct DefineRequest {
     std::string opens_fragment_of;
 };
 
+/// A function a text names, outside classes, with every entity of that
+/// name the scope declaring it holds in the compile: a file declaring
+/// another one may resolve a call to it.
+struct CalledName {
+    std::string name;
+    std::vector<std::uint64_t> entities;
+};
+
 /// The files of the project an InsertionRequest's text goes to, which
 /// resolve_actions picks.
 enum class Destination : std::uint8_t {
@@ -126,6 +134,10 @@ struct InsertionRequest {
     /// include, a module unit it must be or import. By identity, as
     /// CompilationUnit::file_path names them.
     std::vector<std::string> reads;
+
+    /// The functions the text names: a file declaring another function of
+    /// one of their names takes no text.
+    std::vector<CalledName> calls;
 };
 
 /// Edits of a file the focus file's compile read other than the focus
@@ -229,8 +241,8 @@ struct OtherFile {
 /// project's index and modules, the focus file, and the other files their
 /// edits go to.
 struct ResolveInputs {
-    /// Null resolves as an empty index would: every definition is kept and
-    /// no header declares a name.
+    /// Null resolves as an empty index would: every definition is kept, no
+    /// header declares a name, and no other file of the project is known.
     const index::IndexQuery* query = nullptr;
 
     /// The project's modules; null resolves as a project building none.

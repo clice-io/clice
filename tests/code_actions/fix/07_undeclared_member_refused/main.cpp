@@ -1,0 +1,22 @@
+// The return type of a definition no declaration matches is never deduced:
+// a declaration could only spell `auto`, which other files cannot call. A
+// type found through a using-directive after the class, or declared after
+// it, is not seen in the class: no declaration is offered for either.
+
+#include "widget.h"
+
+auto Widget::§(deduced)deduced() {
+    return id_;
+}
+
+namespace other {
+struct Token {};
+}
+
+using namespace other;
+
+void Widget::§(after_using)after_using(Token) {}
+
+struct Later {};
+
+void Widget::§(names_later)names_later(Later) {}

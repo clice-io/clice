@@ -22,7 +22,7 @@ struct Context {
     /// The innermost node the selection covers, `node` or one below it.
     const SelectionTree::Node& innermost;
     /// Whether the focus file is a header: a definition then belongs in the
-    /// host source (the DefineInHostRequest) as much as in the header.
+    /// host source (Destination::Host) as much as in the header.
     bool focus_is_header;
 };
 
@@ -172,13 +172,22 @@ std::vector<const clang::FunctionDecl*> out_of_line_definitions(CompilationUnit&
 /// when it is one.
 const clang::Decl* written_declaration(const clang::FunctionDecl* decl);
 
+/// The declarations a use of `decl` needs ahead of it: its first
+/// declaration, and its definition when the use may need what only the
+/// definition says — a complete type, a deduced return type, a value for
+/// constant evaluation — along with the definitions of the class types
+/// it passes by value.
+llvm::SmallVector<const clang::Decl*, 4> requirements(clang::ASTContext& context,
+                                                      const clang::NamedDecl* decl);
+
 /// A namespace's block written at file scope: `namespace a::b {`, or the
 /// innermost of nested blocks `namespace a { namespace b {`.
 struct NamespaceBlock {
     /// The names of the namespaces it is in from file scope, its own last.
     llvm::SmallVector<llvm::StringRef, 2> names;
 
-    /// The offsets of its `namespace` keyword and of its closing brace.
+    /// The offsets of its `namespace` keyword, or of the `export` before
+    /// it, and of its closing brace.
     std::uint32_t begin = 0;
     std::uint32_t close = 0;
 

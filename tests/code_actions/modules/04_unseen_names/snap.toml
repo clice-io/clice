@@ -1,3 +1,9 @@
+[answers.uses_internal]
+code_actions = []
+
+[answers.uses_local_macro]
+code_actions = []
+
 [[answers.uses_header.code_actions]]
 kind = "refactor.rewrite.define.outOfLine"
 title = "Move the body of 'uses_header' to including.cpp"
@@ -5,7 +11,7 @@ compiles = true
 
 [answers.uses_header.code_actions.edits]
 "foo.cppm" = '''
- struct Local {};
+ }
 
 -export int uses_header(Util util) {
 -    return TWICE(util.value);

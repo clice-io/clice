@@ -14,9 +14,24 @@ void Widget::§(visit)visit(T& visitor) {
     visitor(id_);
 }
 
+void Widget::§(draw)draw() {
+    id_ = 1;
+}
+
+template <class T>
+T Box<T>::§(get)get() const {
+    return value;
+}
+
+template <class U>
+U Box<U>::§(peek)peek() const {
+    return value;
+}
+
 int §(scale)scale(int value) {
     return value * 2;
 }
+
 }
 
 static int offset() {
@@ -30,5 +45,5 @@ int ns::Widget::§(shifted)shifted() const {
 int main() {
     ns::Widget widget;
     widget.resize(2, 3);
-    return widget.id() + widget.shifted() + ns::scale(1);
+    return widget.id() + widget.shifted() + ns::scale(1) + ns::Box<int>().get();
 }

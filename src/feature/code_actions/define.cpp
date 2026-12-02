@@ -7,6 +7,7 @@ import :compile.directive;
 import :feature.code_actions;
 import :feature.code_actions.action;
 import :feature.formatting;
+import :semantic.decls;
 import :semantic.display;
 import :semantic.identity;
 import :semantic.semantics;
@@ -59,8 +60,11 @@ bool qualifiable(const clang::FunctionDecl* decl) {
 /// every TU that declares it. Written in a header, that one definition
 /// needs `inline`.
 bool defined_once(const clang::FunctionDecl* decl) {
-    return !decl->isTemplated() && !decl->isInlineSpecified() && !decl->isConstexpr() &&
-           !decl->isConsteval() && decl->isExternallyVisible();
+    return !decl->isTemplated() &&
+           ranges::none_of(
+               decl->redecls(),
+               [](const clang::FunctionDecl* each) { return each->isInlineSpecified(); }) &&
+           !decl->isConstexpr() && !decl->isConsteval() && decl->isExternallyVisible();
 }
 
 /// The name a definition spells: a constructor or destructor is named
@@ -268,13 +272,6 @@ private:
         fid = begin.file;
         base = begin.offset;
         source = *text;
-        if(decl->doesThisDeclarationHaveABody()) {
-            auto body = offset_of(body_begin(unit, decl));
-            if(!body) {
-                return std::nullopt;
-            }
-            source = source.take_front(*body).rtrim();
-        }
         auto content = unit.file_content(fid);
         for(const auto& token: unit.lexical(fid).code_from(base)) {
             if(token.range.begin >= base + source.size()) {
@@ -286,6 +283,16 @@ private:
             auto& added = tokens.emplace_back(token);
             added.kind = lexed_kind(token, content, unit.keywords());
             added.range = {token.range.begin - base, token.range.end - base};
+        }
+        // A definition's head ends at its last token before the body: a
+        // comment between them would hold what follows the head.
+        if(decl->doesThisDeclarationHaveABody()) {
+            auto body = offset_of(body_begin(unit, decl));
+            if(!body) {
+                return std::nullopt;
+            }
+            std::erase_if(tokens, [&](const Token& token) { return token.range.begin >= *body; });
+            source = source.take_front(tokens.back().range.end);
         }
         return offset_of(decl->getNameInfo().getBeginLoc());
     }
@@ -1104,7 +1111,8 @@ bool seen_from(CompilationUnit& unit, clang::SourceLocation location, clang::Sou
 }
 
 /// Whether every name and macro `uses` holds is seen at `point`
-/// (seen_from): a text moved there finds what it found where it was. In
+/// (seen_from), with the definitions its uses need: a text moved there
+/// finds what it found where it was. In
 /// the body of a member of `record`, which completes the class, so are its
 /// members and its enclosing classes', wherever they are declared.
 bool seen_at(CompilationUnit& unit,
@@ -1121,15 +1129,119 @@ bool seen_at(CompilationUnit& unit,
         }
         return false;
     };
+    // A name is seen through any of its declarations; what a use needs
+    // only a definition gives (requirements) through that one.
     for(const auto* decl: uses.decls) {
-        if(!member(decl) && ranges::none_of(decl->redecls(), [&](const clang::Decl* redecl) {
-               return seen_from(unit, redecl->getLocation(), point);
+        if(member(decl)) {
+            continue;
+        }
+        auto needed = requirements(unit.context(), decl);
+        if(ranges::none_of(needed.front()->redecls(),
+                           [&](const clang::Decl* redecl) {
+                               return seen_from(unit, redecl->getLocation(), point);
+                           }) ||
+           !ranges::all_of(views::drop(needed, 1), [&](const clang::Decl* required) {
+               return seen_from(unit, required->getLocation(), point);
            })) {
             return false;
         }
     }
     return ranges::all_of(uses.macros, [&](const auto& macro) {
         return seen_from(unit, macro.second->getDefinitionLoc(), point);
+    });
+}
+
+/// Add the using-directives, using-declarations and namespace aliases the
+/// focus file writes at file scope before `location`: what lookup in text
+/// written after them may find through them.
+void add_usings(CompilationUnit& unit, Uses& uses, clang::SourceLocation location) {
+    for_each_file_scope_decl(unit, [&](const clang::Decl* decl) {
+        if(llvm::isa<clang::UsingDirectiveDecl,
+                     clang::UsingDecl,
+                     clang::UsingEnumDecl,
+                     clang::NamespaceAliasDecl>(decl) &&
+           unit.before(decl->getLocation(), location)) {
+            uses.decls.push_back(llvm::cast<clang::NamedDecl>(decl));
+        }
+    });
+}
+
+/// The declarations the type a deduced return type of `decl` deduces
+/// names, which a text spelling that type names too.
+Uses deduced_names(const clang::FunctionDecl* decl) {
+    struct Finder : clang::RecursiveASTVisitor<Finder> {
+        bool VisitTagType(clang::TagType* type) {
+            const clang::NamedDecl* named = type->getDecl();
+            if(auto* specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(named);
+               specialization && !specialization->isExplicitSpecialization()) {
+                named = specialization->getSpecializedTemplate();
+            }
+            uses.decls.push_back(named);
+            return true;
+        }
+
+        bool VisitTypedefType(clang::TypedefType* type) {
+            uses.decls.push_back(type->getDecl());
+            return true;
+        }
+
+        bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* type) {
+            if(auto* named = type->getTemplateName().getAsTemplateDecl()) {
+                uses.decls.push_back(named);
+            }
+            return true;
+        }
+
+        Uses uses;
+    };
+
+    Finder finder;
+    if(decl->getDeclaredReturnType()->getContainedAutoType()) {
+        finder.TraverseType(decl->getReturnType());
+    }
+    return std::move(finder.uses);
+}
+
+/// The functions outside classes `uses` names, each with every entity of
+/// that name its scope declares in the compile: a file declaring another
+/// one may resolve a call otherwise.
+std::vector<CalledName> called_names(CompilationUnit& unit, const Uses& uses) {
+    std::vector<CalledName> called;
+    for(const auto* decl: uses.decls) {
+        const auto* function = decl->getAsFunction();
+        if(!function || llvm::isa<clang::CXXMethodDecl>(function) ||
+           ranges::contains(called, decl->getDeclName().getAsString(), &CalledName::name)) {
+            continue;
+        }
+        CalledName name{.name = decl->getDeclName().getAsString()};
+        for(const auto* found:
+            decl->getDeclContext()->getRedeclContext()->lookup(decl->getDeclName())) {
+            name.entities.push_back(unit.get<EntityTable>().entity(found));
+        }
+        called.push_back(std::move(name));
+    }
+    return called;
+}
+
+/// Whether the compile declares a function of a name `uses` names after
+/// `location`: a call moved past it may resolve to it.
+bool overloaded_later(CompilationUnit& unit, const Uses& uses, clang::SourceLocation location) {
+    return ranges::any_of(uses.decls, [&](const clang::NamedDecl* decl) {
+        const auto* function = decl->getAsFunction();
+        if(!function || llvm::isa<clang::CXXMethodDecl>(function)) {
+            return false;
+        }
+        return ranges::any_of(
+            decl->getDeclContext()->getRedeclContext()->lookup(decl->getDeclName()),
+            [&](const clang::NamedDecl* found) {
+                return ranges::any_of(found->redecls(),
+                                      [&](const clang::Decl* redecl) {
+                                          return unit.before(location, redecl->getLocation());
+                                      }) &&
+                       ranges::none_of(found->redecls(), [&](const clang::Decl* redecl) {
+                           return unit.before(redecl->getLocation(), location);
+                       });
+            });
     });
 }
 
@@ -1163,13 +1275,21 @@ std::optional<std::vector<std::string>> reads_of(CompilationUnit& unit,
         }
         return true;
     };
+    // What a use needs, its first declaration and the definitions it
+    // needs (requirements). A name the focus file gives internal linkage
+    // stays in it: another unit's lookup does not find it.
     for(const auto* decl: uses.decls) {
-        auto part = module_part(decl);
-        bool in_module = part == ModulePart::Interface ||
-                         (decl->isInNamedModule() && !decl->isInCurrentModuleUnit());
-        if(part == ModulePart::Private || part == ModulePart::Implementation ||
-           !read(decl->getCanonicalDecl()->getLocation(), in_module)) {
-            return std::nullopt;
+        for(const auto* required: requirements(unit.context(), decl)) {
+            auto part = module_part(required);
+            const auto* named = llvm::dyn_cast<clang::NamedDecl>(required);
+            bool in_module = part == ModulePart::Interface ||
+                             (required->isInNamedModule() && !required->isInCurrentModuleUnit());
+            if(part == ModulePart::Private || part == ModulePart::Implementation ||
+               (named && named->getFormalLinkage() == clang::Linkage::Internal &&
+                focus.contains(unit.written_at(required->getLocation()).file)) ||
+               !read(required->getLocation(), in_module)) {
+                return std::nullopt;
+            }
         }
     }
     for(const auto& macro: uses.macros) {
@@ -1205,10 +1325,28 @@ bool own_default_arguments(const clang::FunctionDecl* decl) {
     });
 }
 
+/// The text a definition takes up in the focus file: its own template
+/// head and its classes', its leading attributes, and the `export` or
+/// `extern "C"` written for it alone; nullopt when a macro spells an end.
+std::optional<LocalSourceRange> definition_range(CompilationUnit& unit,
+                                                 const clang::FunctionDecl* decl) {
+    const auto* written = written_declaration(decl);
+    auto range = decls::written_range(decl);
+    const auto* parent = written->getLexicalDeclContext();
+    if(auto* exported = llvm::dyn_cast<clang::ExportDecl>(parent);
+       exported && !exported->hasBraces()) {
+        range = exported->getSourceRange();
+    } else if(auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(parent);
+              linkage && !linkage->hasBraces()) {
+        range = linkage->getSourceRange();
+    }
+    return editable_range(unit, range);
+}
+
 /// Whether the selection lies in the function's body: an action on the
 /// function as a whole stays off what is written inside it.
 bool in_body(const Context& ctx, const clang::FunctionDecl* decl) {
-    for(const auto* node = &ctx.innermost; node && node != &ctx.node; node = node->parent) {
+    for(const auto* node = &ctx.innermost; node != &ctx.node; node = node->parent) {
         if(node->get<clang::Stmt>() == decl->getBody() || node->get<clang::CXXCtorInitializer>()) {
             return true;
         }
@@ -1219,12 +1357,25 @@ bool in_body(const Context& ctx, const clang::FunctionDecl* decl) {
 /// Whether a body can move away from the definition: one the user wrote,
 /// of a function a definition elsewhere can name.
 bool movable(const clang::FunctionDecl* decl) {
-    return decl->doesThisDeclarationHaveABody() && !decl->isImplicit() && !decl->isInvalidDecl() &&
-           !decl->isDefaulted() && !decl->isDeleted() &&
+    return decl->doesThisDeclarationHaveABody() && !decl->isLateTemplateParsed() &&
+           !decl->isImplicit() && !decl->isInvalidDecl() && !decl->isDefaulted() &&
            decl->getFriendObjectKind() == clang::Decl::FOK_None &&
            decl->getTemplateSpecializationKind() != clang::TSK_ExplicitSpecialization &&
            !llvm::isa<clang::CXXDeductionGuideDecl>(decl) && decl->getFunctionTypeLoc() &&
            !shares_declaration(decl) && qualifiable(decl);
+}
+
+/// Whether an earlier declaration of the function is one ordinary lookup
+/// finds: a friend declaration or one at block scope is none.
+bool redeclares(const clang::FunctionDecl* decl) {
+    for(const auto* previous = decl->getPreviousDecl(); previous;
+        previous = previous->getPreviousDecl()) {
+        if(previous->getFriendObjectKind() == clang::Decl::FOK_None &&
+           !previous->getLexicalDeclContext()->isFunctionOrMethod()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The edits leaving the definition a declaration where it is written: its
@@ -1235,13 +1386,13 @@ bool movable(const clang::FunctionDecl* decl) {
 std::optional<std::vector<TextReplacement>> body_removal(CompilationUnit& unit,
                                                          const clang::FunctionDecl* decl) {
     auto content = unit.focus_file().content();
-    auto written = editable_range(unit, written_declaration(decl)->getSourceRange());
+    auto written = definition_range(unit, decl);
     auto body = editable_range(unit, {body_begin(unit, decl), decl->getEndLoc()});
     if(!written || !body) {
         return std::nullopt;
     }
     bool deduced = decl->getDeclaredReturnType()->getContainedDeducedType();
-    if(decl->getPreviousDecl()) {
+    if(redeclares(decl)) {
         if(deduced || own_default_arguments(decl)) {
             return std::nullopt;
         }
@@ -1251,6 +1402,9 @@ std::optional<std::vector<TextReplacement>> body_removal(CompilationUnit& unit,
     }
     std::vector<TextReplacement> edits;
     if(deduced) {
+        if(!seen_at(unit, deduced_names(decl), decl->getBeginLoc())) {
+            return std::nullopt;
+        }
         auto spelled = Transform(unit,
                                  decl,
                                  decl->getLexicalDeclContext(),
@@ -1261,14 +1415,33 @@ std::optional<std::vector<TextReplacement>> body_removal(CompilationUnit& unit,
         }
         edits = std::move(spelled->second);
     }
-    auto begin = body->begin;
-    while(begin > 0 && llvm::isSpace(content[begin - 1])) {
-        begin -= 1;
+    // The `;` follows the head's last token; comments after it stay.
+    const auto& tokens = unit.focus_file().lexical().tokens;
+    auto last = code_before(tokens, unit.focus_file().lexical().token_at(body->begin));
+    if(!last) {
+        return std::nullopt;
     }
-    edits.push_back({
-        {begin, body->end},
-        ";"
-    });
+    auto head_end = tokens[*last].range.end;
+    auto removed = head_end;
+    for(auto index = *last + 1; index < tokens.size() && tokens[index].range.end <= body->begin;
+        index += 1) {
+        removed = tokens[index].range.end;
+    }
+    if(removed == head_end) {
+        edits.push_back({
+            {head_end, body->end},
+            ";"
+        });
+    } else {
+        edits.push_back({
+            {head_end, head_end},
+            ";"
+        });
+        edits.push_back({
+            {removed, body->end},
+            ""
+        });
+    }
     return edits;
 }
 
@@ -1303,7 +1476,7 @@ std::optional<DefinitionPiece> piece_of(CompilationUnit& unit,
 /// Where text placed in the focus file's private module fragment goes: at
 /// the end of the last block of `scope` there, as the pieces' scoped text,
 /// else at the end of the file, which opens the fragment when it has
-/// none. The pieces' texts are as `scoped` says.
+/// none.
 DefineRequest in_private_fragment(CompilationUnit& unit,
                                   llvm::ArrayRef<std::string> scope,
                                   std::vector<DefinitionPiece> pieces) {
@@ -1355,7 +1528,7 @@ void define_in_module(CompilationUnit& unit,
                       std::optional<llvm::StringRef> moved,
                       const std::vector<TextReplacement>& removal,
                       std::vector<CodeAction>& out) {
-    auto written = editable_range(unit, written_declaration(decl)->getSourceRange());
+    auto written = definition_range(unit, decl);
     if(!written) {
         return;
     }
@@ -1366,6 +1539,11 @@ void define_in_module(CompilationUnit& unit,
     std::string tail = moved ? " " + moved->str() : std::string(" {\n}");
     Options options{.spell_deduced = moved.has_value(), .tail = tail};
     auto uses = uses_in(unit, *written, *written);
+    add_usings(unit, uses, decl->getBeginLoc());
+    if(moved) {
+        auto deduced = deduced_names(decl);
+        uses.decls.append(deduced.decls.begin(), deduced.decls.end());
+    }
 
     // A definition in the private module fragment moves out of it when the
     // purview declares the function.
@@ -1387,13 +1565,15 @@ void define_in_module(CompilationUnit& unit,
                                           .container = container_entity(unit, decl),
                                           .scope = scope,
                                           .pieces = {std::move(*piece)},
-                                          .reads = std::move(*reads)},
+                                          .reads = std::move(*reads),
+                                          .calls = called_names(unit, uses)},
             });
         }
     }
     // An inline function is defined where it is declared, and a private
     // module fragment is another definition domain ([basic.def.odr]).
-    if(part == ModulePart::Interface && in_primary_interface(decl) && still_defined(unit, uses)) {
+    if(in_primary_interface(decl) && still_defined(unit, uses) &&
+       !overloaded_later(unit, uses, decl->getEndLoc())) {
         if(auto piece = piece_of(unit, decl, entity, !scope.empty(), options)) {
             out.push_back(CodeAction{
                 .title = moved ? std::format("Move the body of '{}' to the private module fragment",
@@ -1430,11 +1610,10 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
                      const clang::FunctionDecl* target) {
     auto focus = unit.focus_file();
     auto content = focus.content();
-    auto written = editable_range(unit, written_declaration(decl)->getSourceRange());
-    auto outer = editable_range(unit, decl->getSourceRange());
+    auto written = definition_range(unit, decl);
     auto body = body_text(unit, decl);
     auto body_start = editable_range(unit, body_begin(unit, decl));
-    if(!written || !outer || !body || !body_start || own_default_arguments(decl)) {
+    if(!written || !body || !body_start || own_default_arguments(decl)) {
         return std::nullopt;
     }
     // The `;` ending the declaration, past its virt-specifiers.
@@ -1466,6 +1645,7 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
     // The body uses the names the definition gives the parameters, its own
     // and its templates'.
     std::vector<Patch> renamed;
+    llvm::SmallVector<llvm::StringRef> replaced;
     auto rename = [&](const clang::NamedDecl* declared, const clang::NamedDecl* defined) {
         auto name = defined->getName();
         if(name.empty() || declared->getName() == name) {
@@ -1486,7 +1666,9 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
                 }
             }
             auto type_end = info->getTypeLoc().getEndLoc();
-            if(!type_end.isFileID() || unit.written_at(type_end).file != file) {
+            auto next = type_end.isFileID() ? unit.next_token(type_end) : std::nullopt;
+            if(!next || !next->isOneOf(clang::tok::comma, clang::tok::r_paren, clang::tok::equal) ||
+               unit.written_at(type_end).file != file) {
                 return false;
             }
             auto offset = unit.written_at(type_end).offset + unit.token_length(type_end);
@@ -1503,6 +1685,7 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
         }
         renamed.push_back(
             {spelled.offset, spelled.offset + unit.token_length(location), name.str()});
+        replaced.push_back(declared->getName());
         return true;
     };
     auto same_parameters = [](const clang::TemplateParameterList* declared,
@@ -1519,6 +1702,28 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
     }
     for(auto [declared, defined]: views::zip(target->parameters(), decl->parameters())) {
         if(!rename(declared, defined)) {
+            return std::nullopt;
+        }
+    }
+    // A name the declaration uses elsewhere, `decltype(x)` in a trailing
+    // return type or a later parameter's type, would lose what it names.
+    if(!replaced.empty()) {
+        auto begin = unit.written_at(written_declaration(target)->getBeginLoc());
+        if(begin.file != file) {
+            return std::nullopt;
+        }
+        auto target_content = unit.file_content(file);
+        llvm::StringMap<std::uint32_t> spelled;
+        for(const auto& token: unit.lexical(file).code_from(begin.offset)) {
+            if(token.range.begin >= at) {
+                break;
+            }
+            if(token.is_identifier()) {
+                spelled[token.text(target_content)] += 1;
+            }
+        }
+        if(ranges::any_of(replaced,
+                          [&](llvm::StringRef name) { return spelled.lookup(name) > 1; })) {
             return std::nullopt;
         }
     }
@@ -1549,16 +1754,8 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
 
     // The names the body uses, and what lookup there may find through the
     // using-declarations written before it.
-    auto uses = uses_in(unit, {body_start->begin, written->end}, *outer);
-    for_each_file_scope_decl(unit, [&](const clang::Decl* each) {
-        if(llvm::isa<clang::UsingDirectiveDecl,
-                     clang::UsingDecl,
-                     clang::UsingEnumDecl,
-                     clang::NamespaceAliasDecl>(each) &&
-           unit.before(each->getLocation(), decl->getBeginLoc())) {
-            uses.decls.push_back(llvm::cast<clang::NamedDecl>(each));
-        }
-    });
+    auto uses = uses_in(unit, {body_start->begin, written->end}, *written);
+    add_usings(unit, uses, decl->getBeginLoc());
     if(!seen_at(unit,
                 uses,
                 point,
@@ -1605,7 +1802,7 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
         std::move(moved)
     });
     std::vector<TextReplacement> removal{
-        {whole_lines(content, *outer), ""}
+        {whole_lines(content, *written), ""}
     };
     if(focus.contains(file)) {
         removal.append_range(std::move(edits));
@@ -1662,7 +1859,9 @@ void define_class(const Context& ctx,
         });
     }
     auto part = module_part(record);
-    if(ctx.focus_is_header && part == ModulePart::None) {
+    // Another file names a class only with linkage beyond this one.
+    bool shared = record->isExternallyVisible();
+    if(ctx.focus_is_header && part == ModulePart::None && shared) {
         out.push_back(CodeAction{
             .title = std::format("Define '{}'", name),
             .kind = action_kind::define_out_of_line,
@@ -1672,7 +1871,7 @@ void define_class(const Context& ctx,
                                       .pieces = {piece}},
         });
     }
-    if(part == ModulePart::Interface) {
+    if(part == ModulePart::Interface && shared) {
         out.push_back(CodeAction{
             .title = std::format("Define '{}'", name),
             .kind = action_kind::define_out_of_line,
@@ -1682,13 +1881,13 @@ void define_class(const Context& ctx,
                                       .scope = scope,
                                       .pieces = {piece}},
         });
-        if(in_primary_interface(record)) {
-            out.push_back(CodeAction{
-                .title = std::format("Define '{}' in the private module fragment", name),
-                .kind = action_kind::define_out_of_line,
-                .index = in_private_fragment(unit, scope, {piece}),
-            });
-        }
+    }
+    if(in_primary_interface(record)) {
+        out.push_back(CodeAction{
+            .title = std::format("Define '{}' in the private module fragment", name),
+            .kind = action_kind::define_out_of_line,
+            .index = in_private_fragment(unit, scope, {piece}),
+        });
     }
 }
 
@@ -1768,8 +1967,11 @@ void move_body(const Context& ctx, const clang::FunctionDecl* decl, std::vector<
     auto& unit = ctx.unit;
     auto name = qualifier_at(decl->getDeclContext(), unit.tu()) + function_name(decl);
     const auto* target = decl->getCanonicalDecl();
-    if(target != decl && !target->isPureVirtual() && !target->isDeleted() &&
-       !shares_declaration(target)) {
+    // The body joins a declaration ordinary lookup finds, which declares
+    // the function in its class or namespace.
+    if(target != decl && !target->isPureVirtual() && !shares_declaration(target) &&
+       target->getFriendObjectKind() == clang::Decl::FOK_None &&
+       !target->getLexicalDeclContext()->isFunctionOrMethod()) {
         if(auto moved = into_declaration(unit, decl, target)) {
             CodeAction action{
                 .title = std::format("Move the body of '{}' to its declaration", name),
@@ -1792,11 +1994,12 @@ void move_body(const Context& ctx, const clang::FunctionDecl* decl, std::vector<
         return;
     }
     if(ctx.focus_is_header && module_part(decl) == ModulePart::None) {
-        auto written = editable_range(unit, written_declaration(decl)->getSourceRange());
+        auto written = definition_range(unit, decl);
         auto scope = namespace_scope(decl->getDeclContext());
         std::string tail = " " + body->str();
+        auto uses = written ? uses_in(unit, *written, *written) : Uses();
         auto piece =
-            written && still_defined(unit, uses_in(unit, *written, *written))
+            written && still_defined(unit, uses)
                 ? piece_of(unit, decl, 0, !scope.empty(), {.spell_deduced = true, .tail = tail})
                 : std::nullopt;
         if(piece) {
@@ -1808,7 +2011,8 @@ void move_body(const Context& ctx, const clang::FunctionDecl* decl, std::vector<
                                           .moves = true,
                                           .container = container_entity(unit, decl),
                                           .scope = scope,
-                                          .pieces = {std::move(*piece)}},
+                                          .pieces = {std::move(*piece)},
+                                          .calls = called_names(unit, uses)},
             });
         }
     }
@@ -1835,8 +2039,8 @@ std::optional<std::pair<std::string, std::vector<TextReplacement>>>
     return std::pair(std::move(*text), std::move(edits->second));
 }
 
-/// The diagnostics of an out-of-line member definition declared nowhere in
-/// its class.
+/// Whether the compiler reports `decl`, an out-of-line member definition,
+/// as declared nowhere in its class.
 bool undeclared_member(CompilationUnit& unit, const clang::FunctionDecl* decl) {
     auto name = editable_range(unit, decl->getLocation());
     auto focus = unit.focus_file();
@@ -1865,12 +2069,13 @@ void declare_member(const Context& ctx,
        unit.imported(unit.written_at(brace).file)) {
         return;
     }
-    auto head = written_declaration(decl)->getSourceRange();
-    auto head_end = editable_range(unit,
-                                   decl->doesThisDeclarationHaveABody() ? body_begin(unit, decl)
-                                                                        : head.getEnd());
-    if(!head_end ||
-       !seen_at(unit, uses_in(unit, {written->begin, head_end->begin}, *written), brace)) {
+    auto head_end = editable_range(unit, body_begin(unit, decl));
+    if(!head_end) {
+        return;
+    }
+    auto uses = uses_in(unit, {written->begin, head_end->begin}, *written);
+    add_usings(unit, uses, decl->getBeginLoc());
+    if(!seen_at(unit, uses, brace)) {
         return;
     }
     auto line = llvm::StringRef(declared->first).rtrim('\n').str();
@@ -1923,7 +2128,11 @@ void declare_in_interface(const Context& ctx,
     if(!declared || !written || !head_end) {
         return;
     }
-    auto reads = reads_of(unit, uses_in(unit, {written->begin, head_end->begin}, *written), true);
+    auto uses = uses_in(unit, {written->begin, head_end->begin}, *written);
+    add_usings(unit, uses, decl->getBeginLoc());
+    auto deduced = deduced_names(decl);
+    uses.decls.append(deduced.decls.begin(), deduced.decls.end());
+    auto reads = reads_of(unit, uses, true);
     if(!reads) {
         return;
     }
@@ -1965,7 +2174,7 @@ void define(const Context& ctx, std::vector<CodeAction>& out) {
 
 void declare(const Context& ctx, std::vector<CodeAction>& out) {
     const auto* decl = ctx.node.get<clang::FunctionDecl>();
-    if(!decl || !decl->isThisDeclarationADefinition() || !decl->doesThisDeclarationHaveABody() ||
+    if(!decl || !decl->doesThisDeclarationHaveABody() || decl->isLateTemplateParsed() ||
        in_body(ctx, decl)) {
         return;
     }
@@ -2020,26 +2229,17 @@ void define_missing(const Context& ctx, std::vector<CodeAction>& out) {
         placed.push_back(function);
     }
 
-    auto pieces = [&](llvm::ArrayRef<const clang::FunctionDecl*> functions,
-                      const clang::DeclContext* from,
-                      bool host) {
-        std::vector<DefinitionPiece> pieces;
-        for(const auto* function: functions) {
-            bool header_once = ctx.focus_is_header && defined_once(function);
-            if(host && !header_once) {
-                continue;
-            }
-            if(auto text =
-                   definition_text(unit, function, from, {.mark_inline = !host && header_once})) {
-                pieces.push_back({unit.get<EntityTable>().entity(function), std::move(*text)});
-            }
-        }
-        return pieces;
-    };
-
     auto title = std::format("Define missing members of '{}'", record->getName());
     if(placement) {
-        if(auto same_file = pieces(placed, placement->from, false); !same_file.empty()) {
+        std::vector<DefinitionPiece> same_file;
+        for(const auto* function: placed) {
+            bool header_once = ctx.focus_is_header && defined_once(function);
+            if(auto text =
+                   definition_text(unit, function, placement->from, {.mark_inline = header_once})) {
+                same_file.push_back({unit.get<EntityTable>().entity(function), std::move(*text)});
+            }
+        }
+        if(!same_file.empty()) {
             out.push_back(CodeAction{
                 .title = title,
                 .kind = action_kind::define_missing,
@@ -2048,13 +2248,28 @@ void define_missing(const Context& ctx, std::vector<CodeAction>& out) {
         }
     }
     if(ctx.focus_is_header) {
-        if(auto host = pieces(missing, unit.tu(), true); !host.empty()) {
+        auto scope = namespace_scope(record->getDeclContext());
+        std::vector<DefinitionPiece> host;
+        for(const auto* function: missing) {
+            if(!defined_once(function)) {
+                continue;
+            }
+            if(auto piece = piece_of(unit,
+                                     function,
+                                     unit.get<EntityTable>().entity(function),
+                                     !scope.empty(),
+                                     {})) {
+                host.push_back(std::move(*piece));
+            }
+        }
+        if(!host.empty()) {
             out.push_back(CodeAction{
                 .title = title,
                 .kind = action_kind::define_missing,
                 .index = InsertionRequest{.destination = Destination::Host,
                                           .container = unit.get<EntityTable>().entity(
                                               outermost_record(record)),
+                                          .scope = std::move(scope),
                                           .pieces = std::move(host)},
             });
         }

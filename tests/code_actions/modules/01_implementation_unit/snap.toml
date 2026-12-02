@@ -10,8 +10,7 @@ compiles = true
 +int declared(int x) {
 +}
 +
- int defined(int x = 1) {
-     return x + 1;
+ int vetted();
 '''
 
 [[answers.declared.code_actions]]
@@ -21,13 +20,16 @@ compiles = true
 
 [answers.declared.code_actions.edits]
 "foo.cpp" = '''
-     return 0;
+     return 1;
  }
 +
 +int declared(int x) {
  }
 +}
 '''
+
+[answers.vetted]
+code_actions = []
 
 [[answers.defined.code_actions]]
 kind = "refactor.rewrite.define.outOfLine"
@@ -36,7 +38,7 @@ compiles = true
 
 [answers.defined.code_actions.edits]
 "foo.cpp" = '''
-     return 0;
+     return 1;
  }
 +
 +int defined(int x) {
@@ -45,7 +47,7 @@ compiles = true
 +}
 '''
 "foo.cppm" = '''
- int declared(int x = 42);
+ int vetted();
 
 -int defined(int x = 1) {
 -    return x + 1;
@@ -62,7 +64,7 @@ compiles = true
 
 [answers.deduced.code_actions.edits]
 "foo.cpp" = '''
-     return 0;
+     return 1;
  }
 +
 +int deduced() {
@@ -88,7 +90,7 @@ compiles = true
 
 [answers.method.code_actions.edits]
 "foo.cpp" = '''
-     return 0;
+     return 1;
  }
 +
 +int Widget::method() const {
@@ -130,7 +132,7 @@ compiles = true
 
 [answers.impl.code_actions.edits]
 "foo.cpp" = '''
-     return 0;
+     return 1;
  }
 +
 +struct Widget::Impl {

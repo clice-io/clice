@@ -556,8 +556,9 @@ export interface Action {
     kind: string;
     title: string;
     edits: Map<string, TextEdit[]>;
-    /// What a request to define into the host source would place, where the
-    /// client has no host to resolve it in.
+    /// What a request to define into another file of the project would
+    /// place — the host source, a unit of the module — where the client
+    /// knows no project to resolve it in.
     host: string[];
     /// The errors the file compiles with once the edits apply, for an action
     /// checked so.
