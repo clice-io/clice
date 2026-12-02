@@ -1,6 +1,6 @@
 // Each brace takes its line along when nothing else is on it, else the
 // blanks next to it; a keyword it parted from the statement keeps a space,
-// a line splice alone parting nothing.
+// also when a line splice before the brace goes with it.
 
 #define STEP step();
 

@@ -778,20 +778,14 @@ std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string
     const auto& lexical = focus.lexical();
     const auto& tokens = lexical.tokens;
     const auto& options = unit.lang_options();
-    // Line splices alone part no tokens.
-    auto flush = [&](std::uint32_t begin, std::uint32_t end) {
-        return unspliced(content.slice(begin, end)).empty();
-    };
-    // The end of a directive on the line before is its line break.
     std::optional<llvm::StringRef> left;
     if(auto before = lexical.token_at(range.begin);
-       before > 0 && !tokens[before - 1].is_eod() &&
-       flush(tokens[before - 1].range.end, range.begin)) {
+       before > 0 && tokens[before - 1].range.end == range.begin) {
         left = tokens[before - 1].text(content);
     }
     std::optional<llvm::StringRef> right;
     if(auto after = lexical.token_at(range.end);
-       after < tokens.size() && flush(range.end, tokens[after].range.begin)) {
+       after < tokens.size() && tokens[after].range.begin == range.end) {
         right = tokens[after].text(content);
     }
     if(text.empty()) {

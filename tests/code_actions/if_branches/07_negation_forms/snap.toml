@@ -25,7 +25,7 @@ compiles = true
 -    if (a != b) yes(); else no();
 +    if (!(a != b)) no(); else yes();
      if (bound<int><count) yes(); else no();
- }
+     if (!(Slot(count) = 2)) yes(); else no();
 '''
 
 [[answers.template_close.code_actions]]
@@ -39,5 +39,20 @@ compiles = true
      if (a != b) yes(); else no();
 -    if (bound<int><count) yes(); else no();
 +    if (bound<int> >=count) no(); else yes();
+     if (!(Slot(count) = 2)) yes(); else no();
+ }
+'''
+
+[[answers.assigned.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.assigned.code_actions.edits]
+"main.cpp" = '''
+     if (a != b) yes(); else no();
+     if (bound<int><count) yes(); else no();
+-    if (!(Slot(count) = 2)) yes(); else no();
++    if ((Slot(count) = 2)) no(); else yes();
  }
 '''

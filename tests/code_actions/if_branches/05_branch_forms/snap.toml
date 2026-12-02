@@ -149,7 +149,7 @@ compiles = true
 +    if (value // why
 +) fail(); else step();
      if (value) { step(); }else STEP_STATEMENT
- #ifdef FAST
+     if (value) return 1;
 '''
 
 [[answers.macro_flush.code_actions]]
@@ -163,6 +163,24 @@ compiles = true
          )) step(); else fail();
 -    if (value) { step(); }else STEP_STATEMENT
 +    if (!value) STEP_STATEMENT else { step(); }
+     if (value) return 1;
+     else\
+'''
+
+[[answers.splice.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.splice.code_actions.edits]
+"main.cpp" = '''
+         )) step(); else fail();
+     if (value) { step(); }else STEP_STATEMENT
+-    if (value) return 1;
+-    else\
++    if (!value) \
+ { return 2; }
++    else return 1;
  #ifdef FAST
      if (value > 1) {
 '''

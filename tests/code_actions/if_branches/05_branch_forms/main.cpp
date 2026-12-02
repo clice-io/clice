@@ -5,8 +5,8 @@
 // condition after an init statement is the one negated; a branch moved
 // flush against `else` keeps a space after it; a line comment inside the
 // parentheses a `!` loses keeps its line break; a dependent `!x` stays, as
-// an instantiation may call its own `operator!`; a line splice alone parts
-// nothing from the branch moved next to it.
+// an instantiation may call its own `operator!`; a line splice before a
+// block moves with it.
 
 #define CHECK(x) do { if (!(x)) fail(); } while (0);
 #define READY(x) x == 1

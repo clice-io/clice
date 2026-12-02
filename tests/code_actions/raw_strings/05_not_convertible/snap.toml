@@ -10,6 +10,9 @@ code_actions = []
 [answers.splice]
 code_actions = []
 
+[answers.backslash_splice]
+code_actions = []
+
 [answers.spliced_prefix]
 code_actions = []
 

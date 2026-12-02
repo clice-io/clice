@@ -88,3 +88,18 @@ compiles = true
 +    if (ready) STEP else rest();
  }
 '''
+
+[[answers.splice.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.splice.code_actions.edits]
+"main.cpp" = '''
+ int spliced(bool ready) {
+     if (ready) return 1;
+-    else\
+-{ return 2; }
++    else return 2;
+ }
+'''

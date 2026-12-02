@@ -16,6 +16,12 @@ code_actions = []
 [answers.label]
 code_actions = []
 
+[answers.loop_label]
+code_actions = []
+
+[answers.labeled_declaration]
+code_actions = []
+
 [answers.null]
 code_actions = []
 

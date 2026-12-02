@@ -5,11 +5,12 @@ compiles = true
 
 [answers.flush.code_actions.edits]
 "main.cpp" = '''
- // literal before it, which would read it as its suffix, is set apart.
+ // so is one only a line splice parts from a keyword.
 
 -const char* path(){return"a\\b";}
 +const char* path(){return R"(a\b)";}
  const char* joined = "a""b\n";
+ const char* spliced() {
 '''
 
 [[answers.joined.code_actions]]
@@ -24,4 +25,9 @@ compiles = true
 -const char* joined = "a""b\n";
 +const char* joined = "a" R"(b
 +)";
+ const char* spliced() {
+     return\
 '''
+
+[answers.splice]
+code_actions = []
