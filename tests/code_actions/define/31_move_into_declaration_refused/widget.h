@@ -88,6 +88,16 @@ struct Packet {
 };
 #pragma pack(pop)
 
+int answered();
+
+struct Item;
+void fail_with(Item* item);
+
+#define MAKE_LOCAL                                                                                 \
+    int shadow = 42;                                                                               \
+    return shadow;
+int shadowing(int shadow);
+
 constexpr int stored = 2;
 #define ALIASED stored
 #define stored 1

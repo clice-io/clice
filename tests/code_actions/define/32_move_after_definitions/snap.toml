@@ -1,3 +1,13 @@
+[[answers.inspect.part.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'ui::Widget::part'"
+host = [
+    '''
+ui::Part ui::Widget::part() const {
+}
+''',
+]
+
 [[answers.inspect.size.code_actions]]
 kind = "refactor.rewrite.define.outOfLine"
 title = "Move the body of 'ui::Widget::size'"
@@ -12,7 +22,7 @@ int ui::Widget::size() const {
 
 [answers.inspect.size.code_actions.edits]
 "widget.h" = '''
-     void draw();
+     Part part() const;
 
 -    int size() const {
 -        return 1;
@@ -70,6 +80,20 @@ int ui::Widget::padded() const {
  }
 '''
 
+[[answers.server.part.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'ui::Widget::part' in main.cpp"
+compiles = true
+
+[answers.server.part.code_actions.edits]
+"main.cpp" = '''
+     return widget.size() + widget.padded();
+ }
++
++ui::Part ui::Widget::part() const {
++}
+'''
+
 [[answers.server.size.code_actions]]
 kind = "refactor.rewrite.define.outOfLine"
 title = "Move the body of 'ui::Widget::size' to main.cpp"
@@ -84,10 +108,9 @@ compiles = true
 +}
 +
  Widget::~Widget() = default;
- }
 '''
 "widget.h" = '''
-     void draw();
+     Part part() const;
 
 -    int size() const {
 -        return 1;
@@ -111,7 +134,6 @@ compiles = true
 +}
 +
  Widget::~Widget() = default;
- }
 '''
 "widget.h" = '''
      }
@@ -138,7 +160,6 @@ compiles = true
 +}
 +
  Widget::~Widget() = default;
- }
 '''
 "widget.h" = '''
      }

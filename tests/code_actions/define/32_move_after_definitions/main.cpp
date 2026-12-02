@@ -8,6 +8,8 @@ struct Widget::Impl {
 void Widget::draw() {}
 
 Widget::~Widget() = default;
+
+struct Part {};
 }
 
 int main() {

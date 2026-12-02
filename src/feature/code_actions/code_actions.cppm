@@ -150,8 +150,12 @@ struct InsertionRequest {
     /// it may go to, the last of them in each: the text goes past it there.
     std::vector<PathOffset> after;
 
-    /// The classes the text needs complete that its compile defines
-    /// nowhere: a file it goes to defines each, as its index knows.
+    /// The classes the text needs complete: in a file it goes to, it goes
+    /// past their definitions there, as its index knows.
+    std::vector<std::uint64_t> complete;
+
+    /// Those of them its compile defines nowhere: a file it goes to
+    /// defines each.
     std::vector<std::uint64_t> defines;
 };
 

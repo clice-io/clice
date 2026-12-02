@@ -49,6 +49,15 @@ code_actions = []
 [answers.calls_default]
 code_actions = []
 
+[answers.answered]
+code_actions = []
+
+[answers.fail_with]
+code_actions = []
+
+[answers.shadowing]
+code_actions = []
+
 [answers.meta_size]
 code_actions = []
 

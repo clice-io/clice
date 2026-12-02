@@ -1,12 +1,13 @@
 // What the header's declarations would not compile with stays out of them:
 // a body needing a class the header only declares, its own or a nested
-// one, by name or an alias, by value, by stepping a pointer, casting or
-// catching, or through what a member or a base destroys; a function a
+// one, by name or an alias, by value, by stepping a pointer, casting,
+// throwing or catching, or through what a member or a base destroys; a
+// name a macro of the source file pastes; a function a
 // friend declaration alone would declare; a parameter renamed that the
 // declaration names again, or named as a default argument names a
 // variable, directly or through a macro, or one the definition leaves
 // unnamed that the declaration names as the body, or a macro it expands,
-// names a variable; a call taking a default argument only a later
+// names or declares a variable; a call taking a default argument only a later
 // declaration gives; a class the body defines, packed otherwise in the
 // class; an attribute or a default template argument only the definition
 // writes; a name a macro the declaration sees would replace, in the body or
@@ -111,6 +112,25 @@ int defaulting(int n = 42);
 
 int §(calls_default)calls_default() {
     return defaulting();
+}
+
+#define DEFINE_CONSTANT(name, value) constexpr int k_##name = value;
+DEFINE_CONSTANT(answer, 42)
+
+int §(answered)answered() {
+    return k_answer;
+}
+
+struct Item {
+    int value;
+};
+
+void §(fail_with)fail_with(Item* item) {
+    throw item;
+}
+
+int §(shadowing)shadowing(int) {
+    MAKE_LOCAL
 }
 
 int Packet::§(meta_size)meta_size() {

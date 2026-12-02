@@ -174,6 +174,30 @@ bool defines_all(const ResolveInputs& inputs, Fid target, llvm::ArrayRef<std::ui
     return defined.size() == entities.size();
 }
 
+/// Where the last definition of one of `entities` in `target`'s serving
+/// index ends.
+std::optional<index::LineColumn> last_definition(const ResolveInputs& inputs,
+                                                 Fid target,
+                                                 llvm::ArrayRef<std::uint64_t> entities) {
+    auto source = entities.empty() ? std::nullopt : inputs.query->serving(target);
+    if(!source) {
+        return std::nullopt;
+    }
+    std::optional<index::LineColumn> last;
+    source->shard->for_each_relation([&](index::SymbolHash hash, const index::Relation& relation) {
+        if(relation.kind != RelationKind::Definition || !ranges::contains(entities, hash)) {
+            return true;
+        }
+        if(auto extent = index::extent_of(*source, relation);
+           extent && (!last || std::pair(extent->end.line, extent->end.column) >
+                                   std::pair(last->line, last->column))) {
+            last = extent->end;
+        }
+        return true;
+    });
+    return last;
+}
+
 /// Where an InsertionRequest's pieces go in `target`, shown and formatted
 /// as `other` says: after the last definition of a member of its
 /// container with a body, at file scope or in a block of its namespace,
@@ -204,13 +228,19 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
     auto blocks = action::namespace_blocks(content, lexical);
     auto members = request.container != 0 ? member_ends(*inputs.query, target, request.container)
                                           : std::vector<index::LineColumn>();
+    // Past where the file defines the classes the text needs complete.
+    std::uint32_t past = 0;
+    if(auto defined = last_definition(inputs, target, request.complete)) {
+        past = positions.offset(defined->position(PositionEncoding::UTF8), PositionEncoding::UTF8)
+                   .value_or(static_cast<std::uint32_t>(content.size()));
+    }
     // After the last definition with a body: one `= default` ends before
     // its `;`. The text is spelled for the scope there, the file's or a
     // block of the namespace it is spelled for.
     for(const auto& end: views::reverse(members)) {
         auto offset =
             positions.offset(end.position(PositionEncoding::UTF8), PositionEncoding::UTF8);
-        if(!offset || *offset == 0 || content[*offset - 1] != '}') {
+        if(!offset || *offset == 0 || *offset < past || content[*offset - 1] != '}') {
             continue;
         }
         const action::NamespaceBlock* in = nullptr;
@@ -257,6 +287,7 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
             after = std::max(after, each.offset);
         }
     }
+    after = std::max(after, past);
     const action::NamespaceBlock* block = nullptr;
     if(!request.scope.empty() && blocks) {
         for(const auto& each: *blocks) {

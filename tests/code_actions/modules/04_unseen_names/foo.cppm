@@ -34,3 +34,7 @@ export int §(picks)picks() {
 }
 
 export void pick(int);
+
+export auto §(measured)measured() {
+    return sizeof(int);
+}

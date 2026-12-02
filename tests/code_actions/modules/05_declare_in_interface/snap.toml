@@ -112,6 +112,19 @@ code_actions = []
 [answers.hidden]
 code_actions = []
 
+[[answers.fails.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'fails' in foo.cppm"
+compiles = true
+
+[answers.fails.code_actions.edits]
+"foo.cppm" = '''
+     int value;
+ };
++
++export [[noreturn]] void fails();
+'''
+
 [answers.boxed]
 code_actions = []
 

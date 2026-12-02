@@ -1079,10 +1079,10 @@ bool expands_alike(CompilationUnit& unit, LocalSourceRange span, clang::SourceLo
     return true;
 }
 
-/// Whether the file the compile read at `location` is `file` or one it
-/// includes, directly or not.
+/// Whether the file the compile read at `location`, a macro's invocation
+/// for what it produces, is `file` or one it includes, directly or not.
 bool reaches(CompilationUnit& unit, clang::FileID file, clang::SourceLocation location) {
-    for(auto at = unit.written_at(location).file; at.isValid();) {
+    for(auto at = unit.produced_at(location).file; at.isValid();) {
         if(at == file) {
             return true;
         }
@@ -1099,10 +1099,10 @@ bool reaches(CompilationUnit& unit, clang::FileID file, clang::SourceLocation lo
 /// file holding the point is read: declared before it, in that file or in
 /// one it includes. The compiler declares its own names everywhere.
 bool seen_from(CompilationUnit& unit, clang::SourceLocation location, clang::SourceLocation point) {
-    if(location.isInvalid() || unit.is_builtin_file(unit.written_at(location).file)) {
+    if(location.isInvalid() || unit.is_builtin_file(unit.produced_at(location).file)) {
         return true;
     }
-    return unit.before(location, point) && reaches(unit, unit.written_at(point).file, location);
+    return unit.before(location, point) && reaches(unit, unit.produced_at(point).file, location);
 }
 
 /// Whether every name and macro `uses` holds is seen at `point`
@@ -1243,125 +1243,170 @@ Uses deduced_names(const clang::FunctionDecl* decl) {
             return true;
         }
 
+        /// `size_t`, `ptrdiff_t` and `nullptr_t`, which the compiler names
+        /// itself, are spelled by the standard names declaring them
+        /// (standard_spellings): `std`'s, else the global namespace's.
+        void add_standard(llvm::StringRef name) {
+            auto* translation_unit = context->getTranslationUnitDecl();
+            auto* member = &context->Idents.get(name);
+            for(const auto* found: translation_unit->lookup(&context->Idents.get("std"))) {
+                if(const auto* standard = llvm::dyn_cast<clang::NamespaceDecl>(found)) {
+                    if(auto declared = standard->lookup(member); !declared.empty()) {
+                        uses.decls.append(declared.begin(), declared.end());
+                        return;
+                    }
+                }
+            }
+            auto declared = translation_unit->lookup(member);
+            uses.decls.append(declared.begin(), declared.end());
+        }
+
+        bool VisitPredefinedSugarType(clang::PredefinedSugarType* type) {
+            switch(type->getKind()) {
+                case clang::PredefinedSugarType::Kind::SizeT: add_standard("size_t"); break;
+                case clang::PredefinedSugarType::Kind::PtrdiffT: add_standard("ptrdiff_t"); break;
+                case clang::PredefinedSugarType::Kind::SignedSizeT: break;
+            }
+            return true;
+        }
+
+        bool VisitBuiltinType(clang::BuiltinType* type) {
+            if(type->getKind() == clang::BuiltinType::NullPtr) {
+                add_standard("nullptr_t");
+            }
+            return true;
+        }
+
+        clang::ASTContext* context = nullptr;
+
         Uses uses;
     };
 
     Finder finder;
+    finder.context = &decl->getASTContext();
     if(decl->getDeclaredReturnType()->getContainedAutoType()) {
         finder.TraverseType(decl->getReturnType());
     }
     return std::move(finder.uses);
 }
 
-/// The classes and enumerations a definition of `decl` needs complete
-/// beyond what its names need (requirements): its return type and the
-/// variables it declares held by value, in arrays too, what its body
-/// computes, measures, deletes, casts dynamically or between a class and
-/// its base, steps a pointer over, names in `typeid` or catches, and for a
-/// constructor or a destructor the bases
-/// and members it initializes and destroys; with the types a
-/// specialization among them takes, which a member of it instantiated
-/// there may need complete.
-Uses completed_types(const clang::FunctionDecl* decl) {
-    struct Finder : clang::RecursiveASTVisitor<Finder> {
-        void add(clang::QualType type) {
-            if(type.isNull() || type->isDependentType()) {
-                return;
-            }
-            const auto* tag = type->getBaseElementTypeUnsafe()->getAsTagDecl();
-            if(!tag || tag->getParentFunctionOrMethod() || ranges::contains(uses.decls, tag)) {
-                return;
-            }
-            uses.decls.push_back(tag);
-            if(auto* specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(tag)) {
-                add_types(specialization->getTemplateArgs().asArray());
+/// The classes and enumerations what it visits needs complete beyond what
+/// its names need (requirements): the variables it declares held by value,
+/// in arrays too, what it computes, measures, deletes, throws, casts
+/// dynamically or between a class and its base, steps a pointer over,
+/// names in `typeid` or catches; with the types a specialization among
+/// them takes, which a member of it instantiated there may need complete.
+struct CompletedTypeFinder : clang::RecursiveASTVisitor<CompletedTypeFinder> {
+    void add(clang::QualType type) {
+        if(type.isNull() || type->isDependentType()) {
+            return;
+        }
+        const auto* tag = type->getBaseElementTypeUnsafe()->getAsTagDecl();
+        if(!tag || tag->getParentFunctionOrMethod() || ranges::contains(uses.decls, tag)) {
+            return;
+        }
+        uses.decls.push_back(tag);
+        if(auto* specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(tag)) {
+            add_types(specialization->getTemplateArgs().asArray());
+        }
+    }
+
+    void add_types(llvm::ArrayRef<clang::TemplateArgument> arguments) {
+        for(const auto& argument: arguments) {
+            if(argument.getKind() == clang::TemplateArgument::Type) {
+                add(argument.getAsType());
+            } else if(argument.getKind() == clang::TemplateArgument::Pack) {
+                add_types(argument.getPackAsArray());
             }
         }
+    }
 
-        void add_types(llvm::ArrayRef<clang::TemplateArgument> arguments) {
-            for(const auto& argument: arguments) {
-                if(argument.getKind() == clang::TemplateArgument::Type) {
-                    add(argument.getAsType());
-                } else if(argument.getKind() == clang::TemplateArgument::Pack) {
-                    add_types(argument.getPackAsArray());
-                }
-            }
+    void add_pointee(const clang::Expr* expr) {
+        if(auto pointee = expr->getType()->getPointeeType(); !pointee.isNull()) {
+            add(pointee);
         }
+    }
 
-        void add_pointee(const clang::Expr* expr) {
-            if(auto pointee = expr->getType()->getPointeeType(); !pointee.isNull()) {
+    bool VisitExpr(clang::Expr* expr) {
+        add(expr->getType());
+        return true;
+    }
+
+    bool VisitBinaryOperator(clang::BinaryOperator* op) {
+        if(op->isAdditiveOp() || op->getOpcode() == clang::BO_AddAssign ||
+           op->getOpcode() == clang::BO_SubAssign) {
+            add_pointee(op->getLHS());
+            add_pointee(op->getRHS());
+        }
+        return true;
+    }
+
+    bool VisitUnaryOperator(clang::UnaryOperator* op) {
+        if(op->isIncrementDecrementOp()) {
+            add_pointee(op->getSubExpr());
+        }
+        return true;
+    }
+
+    bool VisitCXXThrowExpr(clang::CXXThrowExpr* expr) {
+        if(const auto* thrown = expr->getSubExpr()) {
+            add_pointee(thrown);
+        }
+        return true;
+    }
+
+    bool VisitCastExpr(clang::CastExpr* cast) {
+        auto kind = cast->getCastKind();
+        if(kind == clang::CK_DerivedToBase || kind == clang::CK_UncheckedDerivedToBase ||
+           kind == clang::CK_BaseToDerived || kind == clang::CK_Dynamic) {
+            add_pointee(cast->getSubExpr());
+            add_pointee(cast);
+        }
+        return true;
+    }
+
+    bool VisitUnaryExprOrTypeTraitExpr(clang::UnaryExprOrTypeTraitExpr* expr) {
+        add(expr->getTypeOfArgument());
+        return true;
+    }
+
+    bool VisitCXXDeleteExpr(clang::CXXDeleteExpr* expr) {
+        add(expr->getDestroyedType());
+        return true;
+    }
+
+    bool VisitCXXTypeidExpr(clang::CXXTypeidExpr* expr) {
+        if(expr->isTypeOperand()) {
+            add(expr->getTypeOperandSourceInfo()->getType().getNonReferenceType());
+        }
+        return true;
+    }
+
+    bool VisitCXXCatchStmt(clang::CXXCatchStmt* handler) {
+        if(auto* caught = handler->getExceptionDecl()) {
+            auto type = caught->getType().getNonReferenceType();
+            add(type);
+            if(auto pointee = type->getPointeeType(); !pointee.isNull()) {
                 add(pointee);
             }
         }
+        return true;
+    }
 
-        bool VisitExpr(clang::Expr* expr) {
-            add(expr->getType());
-            return true;
-        }
+    bool VisitVarDecl(clang::VarDecl* variable) {
+        add(variable->getType());
+        return true;
+    }
 
-        bool VisitBinaryOperator(clang::BinaryOperator* op) {
-            if(op->isAdditiveOp() || op->getOpcode() == clang::BO_AddAssign ||
-               op->getOpcode() == clang::BO_SubAssign) {
-                add_pointee(op->getLHS());
-                add_pointee(op->getRHS());
-            }
-            return true;
-        }
+    Uses uses;
+};
 
-        bool VisitUnaryOperator(clang::UnaryOperator* op) {
-            if(op->isIncrementDecrementOp()) {
-                add_pointee(op->getSubExpr());
-            }
-            return true;
-        }
-
-        bool VisitCastExpr(clang::CastExpr* cast) {
-            auto kind = cast->getCastKind();
-            if(kind == clang::CK_DerivedToBase || kind == clang::CK_UncheckedDerivedToBase ||
-               kind == clang::CK_BaseToDerived || kind == clang::CK_Dynamic) {
-                add_pointee(cast->getSubExpr());
-                add_pointee(cast);
-            }
-            return true;
-        }
-
-        bool VisitUnaryExprOrTypeTraitExpr(clang::UnaryExprOrTypeTraitExpr* expr) {
-            add(expr->getTypeOfArgument());
-            return true;
-        }
-
-        bool VisitCXXDeleteExpr(clang::CXXDeleteExpr* expr) {
-            add(expr->getDestroyedType());
-            return true;
-        }
-
-        bool VisitCXXTypeidExpr(clang::CXXTypeidExpr* expr) {
-            if(expr->isTypeOperand()) {
-                add(expr->getTypeOperandSourceInfo()->getType().getNonReferenceType());
-            }
-            return true;
-        }
-
-        bool VisitCXXCatchStmt(clang::CXXCatchStmt* handler) {
-            if(auto* caught = handler->getExceptionDecl()) {
-                auto type = caught->getType().getNonReferenceType();
-                add(type);
-                if(auto pointee = type->getPointeeType(); !pointee.isNull()) {
-                    add(pointee);
-                }
-            }
-            return true;
-        }
-
-        bool VisitVarDecl(clang::VarDecl* variable) {
-            add(variable->getType());
-            return true;
-        }
-
-        Uses uses;
-    };
-
-    Finder finder;
+/// The classes and enumerations a definition of `decl` needs complete
+/// (CompletedTypeFinder): its return type held by value, what its
+/// parameters and body need, and for a constructor or a destructor the
+/// bases and members it initializes and destroys.
+Uses completed_types(const clang::FunctionDecl* decl) {
+    CompletedTypeFinder finder;
     finder.add(decl->getReturnType());
     if(llvm::isa<clang::CXXConstructorDecl, clang::CXXDestructorDecl>(decl)) {
         const auto* record = llvm::cast<clang::CXXMethodDecl>(decl)->getParent();
@@ -1373,6 +1418,32 @@ Uses completed_types(const clang::FunctionDecl* decl) {
         }
     }
     finder.TraverseDecl(const_cast<clang::FunctionDecl*>(decl));
+    return std::move(finder.uses);
+}
+
+/// The entities of the classes a definition of `decl` needs complete
+/// (completed_types).
+std::vector<std::uint64_t> completed_entities(CompilationUnit& unit,
+                                              const clang::FunctionDecl* decl) {
+    std::vector<std::uint64_t> entities;
+    for(const auto* named: completed_types(decl).decls) {
+        if(llvm::isa<clang::CXXRecordDecl>(named)) {
+            entities.push_back(unit.get<EntityTable>().entity(named));
+        }
+    }
+    return entities;
+}
+
+/// The classes and enumerations the default arguments of `decl` need
+/// complete where it is declared (CompletedTypeFinder).
+Uses default_argument_types(const clang::FunctionDecl* decl) {
+    CompletedTypeFinder finder;
+    for(const auto* param: decl->parameters()) {
+        if(param->hasDefaultArg() && !param->hasUnparsedDefaultArg() &&
+           !param->hasUninstantiatedDefaultArg()) {
+            finder.TraverseStmt(const_cast<clang::Expr*>(param->getDefaultArg()));
+        }
+    }
     return std::move(finder.uses);
 }
 
@@ -1557,7 +1628,7 @@ std::optional<std::vector<std::string>> reads_of(CompilationUnit& unit,
         if(location.isInvalid()) {
             return true;
         }
-        auto file = unit.written_at(location).file;
+        auto file = unit.produced_at(location).file;
         if(unit.is_builtin_file(file)) {
             return true;
         }
@@ -1580,7 +1651,7 @@ std::optional<std::vector<std::string>> reads_of(CompilationUnit& unit,
                              (required->isInNamedModule() && !required->isInCurrentModuleUnit());
             if(part == ModulePart::Private || part == ModulePart::Implementation ||
                (named && named->getFormalLinkage() == clang::Linkage::Internal &&
-                focus.contains(unit.written_at(required->getLocation()).file)) ||
+                focus.contains(unit.produced_at(required->getLocation()).file)) ||
                !read(required->getLocation(), in_module)) {
                 return std::nullopt;
             }
@@ -1912,7 +1983,7 @@ void define_in_module(CompilationUnit& unit,
     }
     std::uint32_t after = 0;
     if(needed && *needed) {
-        auto [file, offset] = unit.written_at((*needed)->getEndLoc());
+        auto [file, offset] = unit.produced_at((*needed)->getEndLoc());
         if(unit.focus_file().contains(file)) {
             after = offset;
         }
@@ -1956,6 +2027,8 @@ void define_in_module(CompilationUnit& unit,
                                           .pieces = {std::move(*piece)},
                                           .reads = std::move(*reads),
                                           .names = used_names(unit, uses),
+                                          .complete = moved ? std::vector<std::uint64_t>()
+                                                            : completed_entities(unit, decl),
                                           .defines = std::move(defines)},
             });
         }
@@ -2179,7 +2252,7 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
 
     // A name the declaration keeps for a parameter the definition leaves
     // unnamed would be what the body finds by it, spelled there or by a
-    // macro it expands.
+    // macro it expands, or would be declared again there.
     for(const auto& token: focus.lexical().code_from(moved_range.begin)) {
         if(token.range.begin >= moved_range.end) {
             break;
@@ -2188,9 +2261,21 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
             return std::nullopt;
         }
     }
-    if(ranges::any_of(uses.decls, [&](const clang::NamedDecl* used) {
-           return used->getDeclName().isIdentifier() && ranges::contains(kept, used->getName());
-       })) {
+    struct Finder : clang::RecursiveASTVisitor<Finder> {
+        bool VisitNamedDecl(clang::NamedDecl* declared) {
+            names.push_back(declared);
+            return true;
+        }
+
+        llvm::SmallVector<const clang::NamedDecl*, 4> names;
+    };
+
+    Finder locals;
+    locals.TraverseStmt(decl->getBody());
+    auto kept_name = [&](const clang::NamedDecl* named) {
+        return named->getDeclName().isIdentifier() && ranges::contains(kept, named->getName());
+    };
+    if(ranges::any_of(uses.decls, kept_name) || ranges::any_of(locals.names, kept_name)) {
         return std::nullopt;
     }
 
@@ -2423,7 +2508,8 @@ void define_declared(const Context& ctx,
                 .index = InsertionRequest{.destination = Destination::Host,
                                           .container = container_entity(unit, decl),
                                           .scope = scope,
-                                          .pieces = {std::move(*piece)}},
+                                          .pieces = {std::move(*piece)},
+                                          .complete = completed_entities(unit, decl)},
             });
         }
     }
@@ -2509,8 +2595,16 @@ std::optional<std::pair<std::string, std::vector<TextReplacement>>>
                                 {.spell_deduced = true, .keep_defaults = true, .tail = ";"});
     auto edits = Transform(unit, decl, decl->getLexicalDeclContext(), {.spell_deduced = true})
                      .edits_in_place();
-    if(!text || !edits) {
+    auto written = definition_range(unit, decl);
+    auto head = editable_range(unit, written_declaration(decl)->getBeginLoc());
+    if(!text || !edits || !written || !head) {
         return std::nullopt;
+    }
+    // The attributes leading the definition lead the declaration too, which
+    // is the first: `[[noreturn]]` must be there.
+    auto attributes = unit.focus_file().content().slice(written->begin, head->begin).trim();
+    if(!attributes.empty()) {
+        *text = attributes.str() + " " + *text;
     }
     return std::pair(std::move(*text), std::move(edits->second));
 }
@@ -2552,6 +2646,8 @@ void declare_member(const Context& ctx,
     LocalSourceRange head{written->begin, head_end->begin};
     auto uses = uses_in(unit, head, *written);
     add_usings(unit, uses, decl);
+    auto completed = default_argument_types(decl);
+    uses.decls.append(completed.decls.begin(), completed.decls.end());
     if(!seen_at(unit, uses, brace) || !expands_alike(unit, head, brace)) {
         return;
     }
@@ -2609,6 +2705,8 @@ void declare_in_interface(const Context& ctx,
     add_usings(unit, uses, decl);
     auto deduced = deduced_names(decl);
     uses.decls.append(deduced.decls.begin(), deduced.decls.end());
+    auto completed = default_argument_types(decl);
+    uses.decls.append(completed.decls.begin(), completed.decls.end());
     auto reads = reads_of(unit, uses, true);
     if(!reads) {
         return;

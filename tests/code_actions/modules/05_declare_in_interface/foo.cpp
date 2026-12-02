@@ -52,6 +52,10 @@ auto §(hidden)hidden() {
     return Local{};
 }
 
+[[noreturn]] void §(fails)fails() {
+    __builtin_trap();
+}
+
 auto §(boxed)boxed() {
     return Box<Local>{}.self();
 }

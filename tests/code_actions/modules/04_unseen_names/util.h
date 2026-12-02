@@ -1,5 +1,10 @@
 #pragma once
 
+// What <cstddef> declares, which the case compiles without.
+namespace std {
+using size_t = decltype(sizeof(0));
+}
+
 struct Util {
     int value = 0;
 };

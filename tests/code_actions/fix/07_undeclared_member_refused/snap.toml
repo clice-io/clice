@@ -9,3 +9,6 @@ code_actions = []
 
 [answers.macro_named]
 code_actions = []
+
+[answers.converts]
+code_actions = []

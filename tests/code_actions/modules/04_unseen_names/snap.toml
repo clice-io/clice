@@ -81,6 +81,29 @@ compiles = true
 [answers.picks]
 code_actions = []
 
+[[answers.measured.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'measured' to including.cpp"
+compiles = true
+
+[answers.measured.code_actions.edits]
+"foo.cppm" = '''
+ export void pick(int);
+
+-export auto measured() {
+-    return sizeof(int);
+-}
++export std::size_t measured();
+'''
+"including.cpp" = '''
+     return 0;
+ }
++
++std::size_t measured() {
++    return sizeof(int);
++}
+'''
+
 [[answers.pasted.code_actions]]
 kind = "refactor.rewrite.declare"
 title = "Declare 'uses_pasted' in foo.cppm"
@@ -88,8 +111,8 @@ compiles = true
 
 [answers.pasted.code_actions.edits]
 "foo.cppm" = '''
-
- export void pick(int);
+     return sizeof(int);
+ }
 +
 +export int uses_pasted(pasted_type);
 '''
