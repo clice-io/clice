@@ -182,3 +182,16 @@ bool const_initializer() {
     const bool §(const_initializer)early = evaluated();
     return early;
 }
+
+struct Holder {
+    int n;
+    const int* ptr() const;
+};
+
+Holder make_holder();
+
+int pointer_into() {
+    Holder §(pointer_into)holder = make_holder();
+    const int* p = holder.ptr();
+    return *p;
+}

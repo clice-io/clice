@@ -102,7 +102,9 @@ bool takes_whole(const Body& body, const clang::Expr* use) {
 
 /// Whether a prvalue of class type, in place of the lvalue `use`, reaches
 /// what the lvalue does: the object of a member function called alike on
-/// both, of a field whose value is read or used alike in turn, a copy the
+/// both whose result cannot refer into the object, which no longer lives
+/// past the statement, of a field whose value is read or used alike in
+/// turn, a copy the
 /// prvalue makes elided, or the argument of a function with no overload
 /// an rvalue could choose. A field of the prvalue is an xvalue, which a
 /// constructor moves from.
@@ -131,7 +133,8 @@ bool same_function(const Body& body, const clang::DeclRefExpr* use) {
     }
     if(auto* member = llvm::dyn_cast_or_null<clang::MemberExpr>(parent)) {
         auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(member->getMemberDecl());
-        return !method || method->getRefQualifier() == clang::RQ_None;
+        return !method ||
+               (method->getRefQualifier() == clang::RQ_None && !may_refer(method->getReturnType()));
     }
     if(auto* construct = llvm::dyn_cast_or_null<clang::CXXConstructExpr>(parent)) {
         return !field && construct->getConstructor()->isCopyOrMoveConstructor();

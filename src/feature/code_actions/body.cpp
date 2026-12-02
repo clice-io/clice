@@ -594,14 +594,19 @@ clang::QualType Body::promoted_read(clang::ASTContext& context, const clang::Exp
     return promoted;
 }
 
-bool Body::dangles(const clang::Expr* expr, clang::QualType kept) const {
+bool may_refer(clang::QualType type) {
     // LIMITATION: a class owning what it holds may still hold views into
-    // a temporary (a vector of `std::string_view` into a temporary string),
-    // which then dangle the same.
-    const auto* record = kept->getAsCXXRecordDecl();
+    // another object (a vector of `std::string_view` into a string), which
+    // then dangle with it.
+    const auto* record = type->getAsCXXRecordDecl();
     record = record ? record->getDefinition() : nullptr;
-    if(record ? !record->hasTrivialDestructor() && !record->hasAttr<clang::PointerAttr>()
-              : kept->isArithmeticType() || kept->isEnumeralType() || kept->isNullPtrType()) {
+    return record ? record->hasTrivialDestructor() || record->hasAttr<clang::PointerAttr>()
+                  : !type->isVoidType() && !type->isArithmeticType() && !type->isEnumeralType() &&
+                        !type->isNullPtrType();
+}
+
+bool Body::dangles(const clang::Expr* expr, clang::QualType kept) const {
+    if(!may_refer(kept)) {
         return false;
     }
     // A default argument's temporary is created where the call is.

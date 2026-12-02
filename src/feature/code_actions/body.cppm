@@ -106,8 +106,7 @@ public:
 
     /// Whether what `expr` computes, kept as `kept` past its full
     /// expression, may refer to a temporary `expr` creates, which ends with
-    /// it: a reference, a pointer or an object of a class not owning what
-    /// it holds (trivially destroyed, or a pointer type: `std::string_view`).
+    /// it (may_refer).
     bool dangles(const clang::Expr* expr, clang::QualType kept) const;
 
     /// What `name` does to the variable it names.
@@ -147,6 +146,11 @@ private:
 /// `a.items[i]`) is not read.
 std::optional<llvm::SmallVector<const clang::VarDecl*, 4>> local_reads(const clang::Expr* expr,
                                                                        bool designates);
+
+/// Whether a value of `type` may refer to another object: a reference, a
+/// pointer or an object of a class not owning what it holds (trivially
+/// destroyed, or a pointer type: `std::string_view`).
+bool may_refer(clang::QualType type);
 
 /// The names declared under the statements visited, those a macro's
 /// expansion declares included.
