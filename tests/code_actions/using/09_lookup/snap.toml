@@ -102,3 +102,19 @@ compiles = true
 +    return outer::version::deep::depth;
  }
 '''
+
+[[answers.local_clash.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace settings' and qualify the names it brings"
+compiles = true
+
+[answers.local_clash.code_actions.edits]
+"main.cpp" = '''
+
+ int configure() {
+-    using namespace settings;
+-    int read = level;
++    int read = settings::level;
+     int level = 0;
+     return read + level;
+'''

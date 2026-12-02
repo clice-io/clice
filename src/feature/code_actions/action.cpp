@@ -1282,6 +1282,12 @@ const static clang::Decl* with_unbraced_wrapper(const clang::Decl* decl) {
     }
 }
 
+bool shares_statement(const clang::Decl* decl) {
+    return ranges::any_of(decl->getLexicalDeclContext()->decls(), [&](const clang::Decl* other) {
+        return other != decl && !other->isImplicit() && other->getBeginLoc() == decl->getBeginLoc();
+    });
+}
+
 const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offset) {
     const clang::Decl* found = nullptr;
     for_each_file_scope_decl(unit, [&](const clang::Decl* decl) {

@@ -99,6 +99,10 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
     // reads it, which the move would leave empty.
     bool moves = false;
     if(!type->isLValueReferenceType() || type.getNonReferenceType().isConstQualified()) {
+        // No copy constructor takes a volatile object.
+        if(type.getNonReferenceType().isVolatileQualified()) {
+            return;
+        }
         bool owned =
             !type->isLValueReferenceType() && !type.getNonReferenceType().isConstQualified();
         type = type.getNonReferenceType().getUnqualifiedType();

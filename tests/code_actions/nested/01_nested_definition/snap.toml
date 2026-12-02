@@ -28,7 +28,7 @@ compiles = true
  int evaluate(int input) {
      int result = input;
 -    int combine(int value) {
-+    auto combine = [&](int value) -> int {
++    auto combine = [](int value) -> int {
          return value * 2;
 -    }
 +    };

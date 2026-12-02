@@ -15,7 +15,9 @@ errors = [
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
     "use of undeclared identifier 'label'",
+    "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'route'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -39,8 +41,10 @@ errors = [
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
     "use of undeclared identifier 'label'",
+    "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'route'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -69,8 +73,10 @@ errors = [
     "no member named 'refresh' in 'Sensor'",
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'label'",
+    "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'route'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -97,8 +103,10 @@ errors = [
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
     "use of undeclared identifier 'label'",
+    "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'route'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -120,8 +128,10 @@ errors = [
     "no member named 'refresh' in 'Sensor'",
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'route'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -134,3 +144,9 @@ errors = [
  void shadow(Name name) {
      int Name = 1;
 '''
+
+[answers.constant]
+code_actions = []
+
+[answers.overload_set]
+code_actions = []

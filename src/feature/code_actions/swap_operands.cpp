@@ -101,9 +101,10 @@ struct Effects : clang::RecursiveASTVisitor<Effects> {
         return true;
     }
 
-    bool VisitMemberExpr(clang::MemberExpr* expr) {
-        may_fail |= expr->isArrow();
-        return true;
+    /// A member may be one a flag beside it says is set (`r.valid &&
+    /// r.value`).
+    bool VisitMemberExpr(clang::MemberExpr*) {
+        return may_fail = true;
     }
 
     bool VisitDeclRefExpr(clang::DeclRefExpr* expr) {

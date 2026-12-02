@@ -65,3 +65,6 @@ code_actions = []
 
 [answers.defaulted_assignment]
 code_actions = []
+
+[answers.volatile_copy]
+code_actions = []

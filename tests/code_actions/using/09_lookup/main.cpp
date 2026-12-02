@@ -90,3 +90,14 @@ int dive() {
     §(inline_namespace)using namespace outer::version::deep;
     return depth;
 }
+
+namespace settings {
+int level = 1;
+}  // namespace settings
+
+int configure() {
+    §(local_clash)using namespace settings;
+    int read = level;
+    int level = 0;
+    return read + level;
+}

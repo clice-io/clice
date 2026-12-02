@@ -76,3 +76,15 @@ void shadow(Name name) {
     int Name = 1;
     §(shadowed_type)label(Name, name);
 }
+
+int folded() {
+    constexpr int size = §(constant)measure();
+    return size;
+}
+
+void handle(int);
+void handle(double);
+
+void dispatch() {
+    §(overload_set)route(handle);
+}

@@ -39,3 +39,6 @@ code_actions = []
 
 [answers.reference]
 code_actions = []
+
+[answers.member_guard]
+code_actions = []

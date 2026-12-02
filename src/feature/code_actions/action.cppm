@@ -294,6 +294,10 @@ std::optional<Edit> insert_members(CompilationUnit& unit,
 void for_each_file_scope_decl(CompilationUnit& unit,
                               llvm::function_ref<void(const clang::Decl*)> visit);
 
+/// Whether the declaration shares its statement with another declarator
+/// (`int* a, b;`, `int a = 1 < 2, f();`).
+bool shares_statement(const clang::Decl* decl);
+
 /// The declaration at file scope holding `offset` of the focus file
 /// (for_each_file_scope_decl), with its unbraced wrapper; null outside
 /// every one.

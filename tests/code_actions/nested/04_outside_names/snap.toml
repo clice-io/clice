@@ -10,7 +10,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
+    "use of undeclared identifier 'answer'",
 ]
 
 [answers.self.code_actions.edits]
@@ -34,7 +36,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
+    "use of undeclared identifier 'answer'",
 ]
 
 [answers.operator.code_actions.edits]
@@ -60,7 +64,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
+    "use of undeclared identifier 'answer'",
 ]
 
 [answers.operator.code_actions.edits]
@@ -68,7 +74,7 @@ errors = [
 
  void Counter::operator()() {
 -    void inner() {}
-+    auto inner = [&]() -> void {};
++    auto inner = []() -> void {};
  }
 '''
 
@@ -84,7 +90,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
+    "use of undeclared identifier 'answer'",
 ]
 
 [answers.macro.code_actions.edits]
@@ -121,7 +129,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
+    "use of undeclared identifier 'answer'",
 ]
 
 [answers.local_directive.code_actions.edits]
@@ -130,5 +140,59 @@ errors = [
      using namespace tools;
 -    int turn(Wrench wrench) { return 0; }
 +    auto turn = [&](Wrench wrench) -> int { return 0; };
+ }
+'''
+
+[[answers.callback.code_actions]]
+kind = "quickfix"
+title = "Move 'answer' out of 'callbacks'"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'again'",
+]
+
+[answers.callback.code_actions.edits]
+"main.cpp" = '''
+ void consume(int (*)());
+
++int answer() { return 42; }
++
+ void callbacks() {
+-    int answer() { return 42; }
+     consume(answer);
+ }
+'''
+
+[[answers.callback.code_actions]]
+kind = "quickfix"
+title = "Turn 'answer' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'again'",
+]
+
+[answers.callback.code_actions.edits]
+"main.cpp" = '''
+
+ void callbacks() {
+-    int answer() { return 42; }
++    auto answer = []() -> int { return 42; };
+     consume(answer);
  }
 '''

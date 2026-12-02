@@ -35,3 +35,10 @@ template <bool B>
 struct Flag {};
 
 Flag<0 < 1> §(template_argument)kept_flag(), dropped_flag();
+
+int limit = 1;
+int compared = limit < 2, §(comparison)unused_after();
+
+int read_compared() {
+    return compared;
+}

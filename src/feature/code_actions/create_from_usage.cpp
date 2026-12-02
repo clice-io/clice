@@ -220,7 +220,7 @@ std::optional<std::string> parameter_list(CompilationUnit& unit,
     llvm::StringSet<> taken{function};
     for(const auto* argument: arguments) {
         if(argument->containsErrors() || argument->isTypeDependent() ||
-           argument->getType()->isVoidType()) {
+           argument->getType()->isVoidType() || argument->getType()->isPlaceholderType()) {
             return std::nullopt;
         }
         auto spelled = type_name(context, parameter_type(context, argument), from, at);
@@ -273,6 +273,26 @@ std::string qualifiers(clang::QualType type) {
     return qualifiers;
 }
 
+/// Whether the call is evaluated as the program compiles, which a
+/// function only declared cannot be: in a `constexpr` or `constinit`
+/// variable's initializer, a `constexpr` function, a static assertion, a
+/// template argument.
+bool constant_evaluated(const SelectionTree::Node& node) {
+    for(const auto* current = &node; current; current = current->parent) {
+        if(const auto* var = current->get<clang::VarDecl>();
+           var && (var->isConstexpr() || var->hasAttr<clang::ConstInitAttr>())) {
+            return true;
+        }
+        if(const auto* function = current->get<clang::FunctionDecl>()) {
+            return function->isConstexpr();
+        }
+        if(current->get<clang::StaticAssertDecl>() || current->get<clang::TemplateArgumentLoc>()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 void create_from_usage(CompilationUnit& unit,
@@ -307,7 +327,7 @@ void create_from_usage(CompilationUnit& unit,
             continue;
         }
         auto result = result_type(unit, *usage->node);
-        if(!result) {
+        if(!result || constant_evaluated(*usage->node)) {
             continue;
         }
 

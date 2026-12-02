@@ -50,3 +50,12 @@ bool referenced(bool ready) {
     int& alias = value;
     return ready §(reference)&& alias;
 }
+
+struct Reading {
+    bool valid = false;
+    int value;
+};
+
+bool usable(const Reading& reading) {
+    return reading.valid §(member_guard)&& reading.value;
+}

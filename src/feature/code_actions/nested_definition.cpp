@@ -148,11 +148,12 @@ bool plain_trailing(CompilationUnit& unit, const Skipped& skipped) {
 }
 
 /// The definition as a lambda bound to a variable of its name, capturing
-/// by reference what it names of the scope it stands in: `static int
-/// f(int x) noexcept { ... }` is `auto f = [&](int x) noexcept -> int {
-/// ... };`. None for a specifier no lambda takes (`virtual`, an
-/// attribute).
-std::optional<std::string> as_lambda(CompilationUnit& unit, const Skipped& skipped) {
+/// by reference what it names of the scope it stands in when it names any
+/// (a lambda capturing nothing converts to a function pointer, as the
+/// function did): `static int f(int x) noexcept { ... }` is `auto f =
+/// [&](int x) noexcept -> int { ... };`. None for a specifier no lambda
+/// takes (`virtual`, an attribute).
+std::optional<std::string> as_lambda(CompilationUnit& unit, const Skipped& skipped, bool captures) {
     auto focus = unit.focus_file();
     auto content = focus.content();
     llvm::ArrayRef<Token> tokens = focus.lexical().tokens;
@@ -201,8 +202,9 @@ std::optional<std::string> as_lambda(CompilationUnit& unit, const Skipped& skipp
     auto trailing = skipped.close + 1 < skipped.body
                         ? text(skipped.close + 1, *code_before(tokens, skipped.body)).str()
                         : std::string();
-    std::string result = std::format("auto {} = [&]{}{}",
+    std::string result = std::format("auto {} = {}{}{}",
                                      tokens[name].text(content),
+                                     captures ? "[&]" : "[]",
                                      text(skipped.open, skipped.close),
                                      specifiers);
     if(!trailing.empty()) {
@@ -322,12 +324,13 @@ void nested_definition(CompilationUnit& unit,
         const auto* destination = outer->getLexicalDeclContext();
         auto moved_to = unit.create_location(focus.file(), lines->range.begin);
         auto& context = unit.context();
-        bool movable = inside && !names_this &&
-                       unqualified_lookup(destination, &context.Idents.get(name)).empty() &&
-                       ranges::none_of(names, [&](llvm::StringRef used) {
-                           return context.Idents.get(used).hadMacroDefinition() ||
-                                  names_local(unit, inside, destination, used, moved_to);
-                       });
+        bool names_scope =
+            names_this || (inside && ranges::any_of(names, [&](llvm::StringRef used) {
+                               return context.Idents.get(used).hadMacroDefinition() ||
+                                      names_local(unit, inside, destination, used, moved_to);
+                           }));
+        bool movable = inside && !names_scope &&
+                       unqualified_lookup(destination, &context.Idents.get(name)).empty();
         if(movable) {
             auto indent = line_indent(content, lines->range.begin);
             auto moved = indent.str() + reindented(text, old_indent, indent) + "\n\n";
@@ -357,7 +360,7 @@ void nested_definition(CompilationUnit& unit,
         if(!unit.lang_options().CPlusPlus11 || !inside || calls_itself || declared_inside) {
             continue;
         }
-        if(auto lambda = as_lambda(unit, *skipped)) {
+        if(auto lambda = as_lambda(unit, *skipped, names_scope)) {
             out.push_back(CodeAction{
                 .title = std::format("Turn '{}' into a lambda", name),
                 .kind = protocol::CodeActionKind::QuickFix,

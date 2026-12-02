@@ -264,14 +264,6 @@ std::optional<TextReplacement> using_insertion(const Context* ctx,
     };
 }
 
-/// Whether the declaration shares its statement with another declarator
-/// (`int* a, b;`).
-bool shares_statement(const clang::Decl* decl) {
-    return ranges::any_of(decl->getLexicalDeclContext()->decls(), [&](const clang::Decl* other) {
-        return other != decl && !other->isImplicit() && other->getBeginLoc() == decl->getBeginLoc();
-    });
-}
-
 /// The written name of the namespace a using-directive nominates, its
 /// qualifier included (`std`, `::a::b`), and where the directive's text
 /// ends, past its `;`.
@@ -465,6 +457,27 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
     // directive's names count as declared in the namespace enclosing both.
     // Between the two, a function's overloads from outside the namespace
     // would no longer be found.
+    // A declaration of one of the names in the directive's own scope, which
+    // a using-declaration there would conflict with (`using N::value; int
+    // value;`).
+    auto conflicts = [&](const clang::NamedDecl* decl) {
+        return decl->getIdentifier() && brought.contains(decl->getName()) &&
+               !llvm::isa<clang::BaseUsingDecl,
+                          clang::UsingShadowDecl,
+                          clang::FunctionDecl,
+                          clang::FunctionTemplateDecl>(decl);
+    };
+    bool declared_there = false;
+    if(scope->isFunctionOrMethod()) {
+        declared_there = ranges::any_of(scope->decls(), [&](const clang::Decl* decl) {
+            const auto* named = llvm::dyn_cast<clang::NamedDecl>(decl);
+            return named && conflicts(named);
+        });
+    } else {
+        declared_there = llvm::any_of(brought.keys(), [&](llvm::StringRef name) {
+            return ranges::any_of(scope->lookup(&context.Idents.get(name)), conflicts);
+        });
+    }
     // Names the namespace declares past the directive, which it finds.
     bool reopened = ranges::any_of(ns->redecls(), [&](const clang::NamespaceDecl* redecl) {
         return unit.before(directive->getLocation(), redecl->getLocation());
@@ -478,7 +491,7 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
         });
 
     auto removed = removed_text(content, text->range);
-    if(!brought.empty() && !hides_overloads && !reopened) {
+    if(!brought.empty() && !hides_overloads && !reopened && !declared_there) {
         auto indent = line_indent(content, text->range.begin);
         std::vector<std::string> lines;
         for(auto& entry: brought) {

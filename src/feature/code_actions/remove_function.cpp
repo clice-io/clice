@@ -134,6 +134,9 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
         if(!focus.offset(redecl->getLocation())) {
             continue;
         }
+        if(shares_statement(written_declaration(redecl))) {
+            return;
+        }
         auto extent = declaration_extent(unit, written_declaration(redecl));
         auto name = editable_range(unit, redecl->getLocation());
         auto range = extent && name && extent->file == focus.file()

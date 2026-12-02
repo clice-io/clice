@@ -46,3 +46,10 @@ void workshop() {
     using namespace tools;
     int §(local_directive)turn(Wrench wrench) { return 0; }
 }
+
+void consume(int (*)());
+
+void callbacks() {
+    int §(callback)answer() { return 42; }
+    consume(answer);
+}

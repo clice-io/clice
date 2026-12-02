@@ -119,3 +119,11 @@ struct Assignable {
 
     Assignable& operator=(const Assignable&) = default;
 };
+
+struct Register {
+    Register(const Register&) = default;
+};
+
+struct Device {
+    Device(const volatile Register& §(volatile_copy)port) {}
+};

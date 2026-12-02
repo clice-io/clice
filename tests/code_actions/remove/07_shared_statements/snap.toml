@@ -33,3 +33,6 @@ code_actions = []
 
 [answers.template_argument]
 code_actions = []
+
+[answers.comparison]
+code_actions = []
