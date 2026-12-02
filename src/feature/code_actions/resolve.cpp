@@ -174,6 +174,21 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
     auto format = [&](std::string text) {
         return format_snippet(other.style_path, text);
     };
+    auto members = request.container != 0 ? after_members(*inputs.query, target, request.container)
+                                          : std::nullopt;
+    auto placed_after = [&](bool scoped) {
+        // The definition it follows ends in its own line break.
+        return PlacedEdit{
+            .begin = *members,
+            .end = *members,
+            .text = "\n\n" + llvm::StringRef(format(joined(pieces, scoped))).rtrim('\n').str(),
+        };
+    };
+    // The members of a class in the global namespace are defined at file
+    // scope, which needs no text read.
+    if(members && request.scope.empty()) {
+        return placed_after(false);
+    }
     auto* read = inputs.text(path);
     if(!read) {
         return std::nullopt;
@@ -186,12 +201,11 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
         return *index::line_column(positions, offset);
     };
     auto blocks = action::namespace_blocks(content, lexical);
-    if(auto after = request.container != 0 ? after_members(*inputs.query, target, request.container)
-                                           : std::nullopt) {
+    if(members) {
         // The text is spelled for the scope of the definition it follows:
         // the file's, or a block of the namespace it is spelled for.
         auto offset =
-            positions.offset(after->position(PositionEncoding::UTF8), PositionEncoding::UTF8);
+            positions.offset(members->position(PositionEncoding::UTF8), PositionEncoding::UTF8);
         const action::NamespaceBlock* in = nullptr;
         for(const auto& block: blocks) {
             if(offset && block.begin < *offset && *offset < block.close &&
@@ -200,13 +214,7 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
             }
         }
         if(offset && (!in || ranges::equal(in->names, request.scope))) {
-            // The definition it follows ends in its own line break.
-            return PlacedEdit{
-                .begin = *after,
-                .end = *after,
-                .text = "\n\n" +
-                        llvm::StringRef(format(joined(pieces, in != nullptr))).rtrim('\n').str(),
-            };
+            return placed_after(in != nullptr);
         }
     }
     // A block before the file's includes, or out of a module's purview,

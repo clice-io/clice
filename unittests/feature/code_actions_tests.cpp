@@ -17,9 +17,9 @@ namespace {
 
 ZEST_SUITE(resolve_actions, IndexQueryTester) {
 
-/// A definition the index places in the host goes after the host's other
-/// definitions without the host's text being read again, which no reply
-/// shows.
+/// A definition of a member of a class in the global namespace the index
+/// places in the host goes after the host's other definitions without the
+/// host's text being read again, which no reply shows.
 ZEST_CASE(HostPlacement) {
     TempDir dir;
     auto file = [&](llvm::StringRef name) {
