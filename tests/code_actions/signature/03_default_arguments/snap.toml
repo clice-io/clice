@@ -48,8 +48,8 @@ title = "Apply the new signature of 'scale' everywhere"
 +int scale(int value, int factor, int offset) { return value * factor; }
 '''
 "scale.h" = '''
- #pragma once
  constexpr int base = 0;
+ constexpr int operator""_steps(unsigned long long steps) { return static_cast<int>(steps); }
 -int scale(int value, int factor = 2);
 +int scale(int value, int factor = 2, int offset = 0);
 '''
@@ -75,5 +75,14 @@ code_actions = [
         kind = "refactor.rewrite.changeSignature",
         title = "Apply the new signature of 'scale' everywhere",
         disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 would pass `base`, the default argument of `offset`, which may name something else there",
+    },
+]
+
+["literal operator".actions]
+code_actions = [
+    {
+        kind = "refactor.rewrite.changeSignature",
+        title = "Apply the new signature of 'scale' everywhere",
+        disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 would pass `1_steps`, the default argument of `offset`, which may name something else there",
     },
 ]

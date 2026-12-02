@@ -1,5 +1,6 @@
 module clice;
 
+import :command.file_kind;
 import :feature.change_signature;
 import :feature.formatting;
 import :feature.rename;
@@ -245,13 +246,38 @@ std::optional<std::uint32_t> default_of(llvm::StringRef text, LocalSourceRange i
     return std::nullopt;
 }
 
+/// Whether a literal ends in a suffix a literal operator reads (`1_km`,
+/// `1s`, `"text"sv`), which names the operator.
+bool user_literal(llvm::StringRef literal, TokenKind kind) {
+    if(kind != clang::tok::numeric_constant) {
+        return (clang::tok::isStringLiteral(kind) || kind == clang::tok::char_constant) &&
+               !literal.ends_with("\"") && !literal.ends_with("'");
+    }
+    // What a number's own digits, exponent and suffixes spell; `bf16` is the
+    // one suffix with a `b`.
+    auto lower = literal.lower();
+    if(lower.starts_with("0x")) {
+        return lower.find_first_not_of("0123456789abcdefpx.'+-ulz") != std::string::npos;
+    }
+    if(lower.starts_with("0b")) {
+        return lower.find_first_not_of("01b'ulz") != std::string::npos;
+    }
+    if(auto at = lower.find("bf16"); at != std::string::npos) {
+        lower.erase(at, 4);
+    }
+    return lower.find_first_not_of("0123456789.'+-eulzf") != std::string::npos;
+}
+
 /// Whether text written at one place means the same at another: it names
-/// nothing, only literals, keywords and punctuation.
+/// nothing, only literals the language reads, keywords and punctuation.
 bool names_nothing(llvm::StringRef text) {
     std::string owned = text.str();
-    return ranges::none_of(
-        tokens_of(owned, {0, static_cast<std::uint32_t>(owned.size())}),
-        [](const auto& token) { return token.second == clang::tok::identifier; });
+    return ranges::none_of(tokens_of(owned, {0, static_cast<std::uint32_t>(owned.size())}),
+                           [&](const auto& token) {
+                               auto& [lexed, kind] = token;
+                               return kind == clang::tok::identifier ||
+                                      user_literal(lexed.text(owned), kind);
+                           });
 }
 
 /// The tokens of `text` one space apart, for telling whether a
@@ -399,6 +425,13 @@ private:
     void rewrite_list(Fid file, const List& list, llvm::ArrayRef<std::string> items);
 
     void rewrite_declaration(const Declaration& declaration);
+
+    /// The symbol of a parameter a declaration names.
+    index::IndexQuery::Located parameter_symbol(Fid file, const OldParameter& parameter);
+
+    /// Whether `macro`, or a macro its body expands, passes a comma no
+    /// parentheses hold.
+    bool expands_comma(Fid file, index::SymbolHash macro, llvm::DenseSet<index::SymbolHash>& seen);
 
     /// The uses of `parameter` in the body of the definition `declaration`
     /// follow its new name.
@@ -777,6 +810,13 @@ bool Planner::body_names(const Declaration& declaration, llvm::StringRef name) {
     return named;
 }
 
+index::IndexQuery::Located Planner::parameter_symbol(Fid file, const OldParameter& parameter) {
+    auto named = query.resolve_at(*query.symbol_at(file, parameter.name->begin));
+    return *ranges::find_if(named, [](const index::IndexQuery::Located& located) {
+        return located.symbol.kind == SymbolKind::Parameter;
+    });
+}
+
 void Planner::rename_uses(const Declaration& declaration,
                           const OldParameter& parameter,
                           llvm::StringRef name) {
@@ -787,14 +827,9 @@ void Planner::rename_uses(const Declaration& declaration,
                            name));
         return;
     }
-    for(auto& located: query.resolve_at(*query.symbol_at(file, parameter.name->begin))) {
-        if(located.symbol.kind != SymbolKind::Parameter) {
-            continue;
-        }
-        if(auto target = rename_target(query, located)) {
-            renamings.push_back({.target = std::move(*target), .new_name = name.str()});
-            renames_edited.push_back(declaration.edited);
-        }
+    if(auto target = rename_target(query, parameter_symbol(file, parameter))) {
+        renamings.push_back({.target = std::move(*target), .new_name = name.str()});
+        renames_edited.push_back(declaration.edited);
     }
 }
 
@@ -806,14 +841,18 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
     auto at = where(file, declaration.site.range.begin);
     bool writes_defaults = &declarations[defaulting.at(symbol)] == &declaration;
 
-    // A parameter its body still uses cannot go.
+    // A parameter its body still uses cannot go, a macro's expansion
+    // using it included.
     for(auto [i, mine]: views::enumerate(declaration.parameters)) {
-        auto name = name_of(file, mine);
-        if(declaration.defines && !name.empty() &&
-           !ranges::contains(from, std::optional(static_cast<std::size_t>(i))) &&
-           body_names(declaration, name)) {
-            refuse(
-                std::format("the definition at {} uses `{}`, which the change removes", at, name));
+        if(!declaration.defines || !mine.name ||
+           ranges::contains(from, std::optional(static_cast<std::size_t>(i)))) {
+            continue;
+        }
+        auto parameter = parameter_symbol(file, mine);
+        if(!inputs.query.sites(parameter.symbol.hash, file, RelationKind::Reference).empty()) {
+            refuse(std::format("the definition at {} uses `{}`, which the change removes",
+                               at,
+                               name_of(file, mine)));
         }
     }
 
@@ -891,6 +930,47 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
     rewrite_list(file, declaration.list, items);
 }
 
+bool Planner::expands_comma(Fid file,
+                            index::SymbolHash macro,
+                            llvm::DenseSet<index::SymbolHash>& seen) {
+    auto info = query.symbol_info(macro, file);
+    if(!info || info->kind != SymbolKind::Macro || !seen.insert(macro).second) {
+        return false;
+    }
+    // LIMITATION: a macro the command line defines (`-DPAIR=1,2`) is taken
+    // for one argument: its value is in no file.
+    for(auto& definition: query.definitions(macro, file)) {
+        auto defined = definition.extent.file;
+        auto* source = text_of(defined);
+        if(!source) {
+            continue;
+        }
+        auto parameters = list_at(defined, definition.site.range.end);
+        auto body = parameters ? parameters->close + 1 : definition.site.range.end;
+        std::int32_t depth = 0;
+        for(auto& [token, kind]: tokens_of(source->text, {body, definition.extent.range.end})) {
+            if(kind == clang::tok::l_paren || kind == clang::tok::l_square ||
+               kind == clang::tok::l_brace) {
+                depth += 1;
+            } else if(kind == clang::tok::r_paren || kind == clang::tok::r_square ||
+                      kind == clang::tok::r_brace) {
+                depth -= 1;
+            } else if(depth == 0 && kind == clang::tok::comma) {
+                return true;
+            } else if(depth == 0 && kind == clang::tok::identifier) {
+                // What a body names, each expansion resolves.
+                auto inner = inputs.query.symbol_at(defined, token.range.begin);
+                if(inner && ranges::any_of(inner->symbols, [&](index::SymbolHash symbol) {
+                       return expands_comma(defined, symbol, seen);
+                   })) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
     auto file = use.site.file;
     auto at = where(file, use.site.range.begin);
@@ -923,35 +1003,12 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
             continue;
         }
         for(auto symbol: cursor->symbols) {
-            auto info = query.symbol_info(symbol, file);
-            if(!info || info->kind != SymbolKind::Macro) {
-                continue;
-            }
-            for(auto& definition: query.definitions(symbol, file)) {
-                auto* defined = text_of(definition.extent.file);
-                if(!defined) {
-                    continue;
-                }
-                auto body = list_at(definition.extent.file, definition.site.range.end);
-                std::uint32_t from_offset = body ? body->close + 1 : definition.site.range.end;
-                // LIMITATION: a macro the command line defines (`-DPAIR=1,2`) is
-                // taken for one argument: its value is in no file.
-                std::int32_t depth = 0;
-                for(auto& [token, kind]:
-                    tokens_of(defined->text, {from_offset, definition.extent.range.end})) {
-                    if(kind == clang::tok::l_paren || kind == clang::tok::l_square ||
-                       kind == clang::tok::l_brace) {
-                        depth += 1;
-                    } else if(kind == clang::tok::r_paren || kind == clang::tok::r_square ||
-                              kind == clang::tok::r_brace) {
-                        depth -= 1;
-                    } else if(kind == clang::tok::comma && depth == 0) {
-                        refuse(std::format("the call at {} passes arguments through the macro `{}`",
-                                           at,
-                                           info->name));
-                        return;
-                    }
-                }
+            llvm::DenseSet<index::SymbolHash> seen;
+            if(expands_comma(file, symbol, seen)) {
+                refuse(std::format("the call at {} passes arguments through the macro `{}`",
+                                   at,
+                                   text.slice(name.begin, name.end)));
+                return;
             }
         }
     }
@@ -1144,7 +1201,8 @@ std::optional<SignatureChange> Planner::run() {
         });
     }
     // Each function's default arguments live on one declaration: the one
-    // writing them, else the first one, which every call sees.
+    // writing them, else the first one the calls see: in a header, which
+    // other files include, else the first in its file.
     llvm::DenseMap<index::SymbolHash, llvm::SmallVector<std::size_t, 2>> by_function;
     for(auto [index, declaration]: views::enumerate(declarations)) {
         by_function[declaration.symbol].push_back(static_cast<std::size_t>(index));
@@ -1168,7 +1226,7 @@ std::optional<SignatureChange> Planner::run() {
             continue;
         }
         auto first = ranges::find_if(indices, [&](std::size_t index) {
-            return !declarations[index].defines;
+            return is_header_path(inputs.files.resolve(declarations[index].site.file));
         });
         defaulting[symbol] = first != indices.end() ? *first : indices.front();
     }
@@ -1297,7 +1355,13 @@ SignatureChange Planner::finish() {
                 {*begin, *end},
                 std::move(replacement.text)
             });
+            continue;
         }
+        notes.emplace_back(std::string(inputs.path),
+                           line_of(inputs.file, replacement.range.begin),
+                           std::format("a use of the parameter now named `{}`, in what the file "
+                                       "changed since it was indexed, is left as it is",
+                                       replacement.text));
     }
     for(auto& [file, replacements]: edits) {
         if(file != inputs.file) {

@@ -50,8 +50,8 @@ test("no value", (t) =>
         true,
     ));
 
-// A default that names something is not written at the calls, whose scope
-// may see another.
+// A default that names something — a variable, a literal's operator — is not
+// written at the calls, whose scope may see another.
 test("named default", (t) =>
     change(
         t,
@@ -60,5 +60,13 @@ test("named default", (t) =>
             replace: "int value, int factor = 2",
             with: "int value, int offset = base, int factor = 2",
         },
+        true,
+    ));
+
+test("literal operator", (t) =>
+    change(
+        t,
+        "scale.h",
+        { replace: "int value, int factor = 2", with: "int value, int offset = 1_steps, int factor = 2" },
         true,
     ));

@@ -1,13 +1,31 @@
-[[test.actions.code_actions]]
+[[declaration.actions.code_actions]]
 kind = "refactor.rewrite.changeSignature"
 title = "Apply the new signature of 'shift' everywhere"
 compiles = true
 
-[test.actions.code_actions.edits]
+[declaration.actions.code_actions.edits]
 "main.cpp" = '''
 -void shift(int by);
 -void move() { shift(1); }
  void shift(int by, int times = 1);
 +void move() { shift(1); }
 +void shift(int by, int times);
+
+ void turn(int by) {}
+'''
+
+[[definition.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'turn' everywhere"
+compiles = true
+
+[definition.actions.code_actions.edits]
+"main.cpp" = '''
+ void shift(int by);
+
+-void turn(int by) {}
++void turn(int by, int times = 1) {}
+ void spin() { turn(1); }
+-void turn(int by, int times = 1);
++void turn(int by, int times);
 '''

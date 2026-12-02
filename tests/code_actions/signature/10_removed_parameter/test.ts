@@ -29,3 +29,11 @@ test("unused", (t) =>
         { replace: "int scaled(int value, int factor)", with: "int scaled(int value)" },
         "int |scaled(",
     ));
+
+// The body uses `limit` through a macro's expansion.
+test("through a macro", (t) =>
+    removed(
+        t,
+        { replace: "int capped(int value, int limit)", with: "int capped(int value)" },
+        "int |capped(",
+    ));
