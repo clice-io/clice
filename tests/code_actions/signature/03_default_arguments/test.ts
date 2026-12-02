@@ -67,6 +67,9 @@ test("literal operator", (t) =>
     change(
         t,
         "scale.h",
-        { replace: "int value, int factor = 2", with: "int value, int offset = 1_steps, int factor = 2" },
+        {
+            replace: "int value, int factor = 2",
+            with: "int value, int offset = 1_steps, int factor = 2",
+        },
         true,
     ));

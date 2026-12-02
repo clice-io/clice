@@ -3,7 +3,6 @@ kind = "refactor.rewrite.changeSignature"
 title = "Apply the new signature of 'area' everywhere"
 notice = '''
 Uses of `area` left alone:
-  ${WS}/main.cpp:4: a use of the parameter now named `side`, in what the file changed since it was indexed, is left as it is
   ${WS}/main.cpp:5: a use of the parameter now named `side`, in what the file changed since it was indexed, is left as it is
 '''
 
@@ -13,4 +12,8 @@ Uses of `area` left alone:
 +int area(int side, int height);
 
  int area(int side, int height) {
+-    int doubled = width * 2;
++    int doubled = side * 2;
+     return doubled * side * height;
+ }
 '''
