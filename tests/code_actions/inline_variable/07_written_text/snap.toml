@@ -1,0 +1,32 @@
+[[answers.converted_operand.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'sum'"
+compiles = true
+
+[answers.converted_operand.code_actions.edits]
+"main.cpp" = '''
+
+ Box converted_operand(int a, int b) {
+-    int sum = a + b;
+-    return Box(2) * sum;
++    return Box(2) * (a + b);
+ }
+'''
+
+[[answers.size_of.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'n'"
+compiles = true
+
+[answers.size_of.code_actions.edits]
+"main.cpp" = '''
+
+ int size_of(int* p, int a) {
+-    auto n = sizeof a;
+-    return n[p];
++    return (sizeof a)[p];
+ }
+'''
+
+[answers.macro_shadowed]
+code_actions = []

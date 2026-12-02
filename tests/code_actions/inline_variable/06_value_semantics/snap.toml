@@ -1,0 +1,47 @@
+[answers.through_pointer]
+code_actions = []
+
+[answers.ref_qualified]
+code_actions = []
+
+[[answers.member.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'token'"
+compiles = true
+
+[answers.member.code_actions.edits]
+"main.cpp" = '''
+
+ int member() {
+-    Token token = make_token();
+-    return token.size();
++    return make_token().size();
+ }
+'''
+
+[[answers.argument.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'token'"
+compiles = true
+
+[answers.argument.code_actions.edits]
+"main.cpp" = '''
+
+ int argument() {
+-    Token token = make_token();
+-    return measure(token);
++    return measure(make_token());
+ }
+'''
+
+[answers.static_local]
+code_actions = []
+
+[answers.bit_reference]
+code_actions = []
+
+[answers.jumped_back]
+code_actions = []
+
+[answers.destroyed]
+code_actions = []

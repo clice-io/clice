@@ -1,6 +1,9 @@
 // One level puts the arguments in as written, performs the body's
 // stringizing and pasting, and resolves its variadic forms; where nothing
-// nested is left, it is the full expansion and offered only as that.
+// nested is left, it is the full expansion and offered only as that. An
+// object-like macro naming a function-like one leaves the arguments after
+// it to that one. The text keeps the spaces of the definition and the
+// arguments, which a nested `#` puts in its string.
 
 #define TWICE(x) ((x) + (x))
 #define WRAP(x) TWICE(x)
@@ -12,6 +15,7 @@
 #define CAT(a, b) a##b
 #define NAME CAT(foo, bar)
 #define STR(x) #x
+#define QUOTE(x) STR(x)
 
 int foobar = 1;
 int get_size();
@@ -26,4 +30,14 @@ void f(int a) {
     §(getter)CALL_GETTER(size);
     int n = §(object)NAME;
     const char* s = §(stringized)STR(TWICE(a));
+    const char* q = §(spacing)QUOTE(a+1);
+}
+
+#define ID(x) x
+#define ALIAS ID
+
+int g() {
+    §(gnu_args)GNU_LOG("%d", 1);
+    §(quoted)SHOW("quoted");
+    return §(alias)ALIAS(1);
 }

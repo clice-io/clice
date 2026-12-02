@@ -33,6 +33,39 @@ bool overlaps(LocalSourceRange a, LocalSourceRange b) {
     return a.begin < b.end && b.begin < a.end;
 }
 
+/// Whether `stmt` ends with a `;` its range leaves out: an expression, a
+/// jump, a `do` loop, or a statement ending in one of them.
+bool leaves_out_semi(const clang::Stmt* stmt) {
+    while(true) {
+        if(auto* branch = llvm::dyn_cast<clang::IfStmt>(stmt)) {
+            stmt = branch->getElse() ? branch->getElse() : branch->getThen();
+        } else if(auto* loop = llvm::dyn_cast<clang::WhileStmt>(stmt)) {
+            stmt = loop->getBody();
+        } else if(auto* loop = llvm::dyn_cast<clang::ForStmt>(stmt)) {
+            stmt = loop->getBody();
+        } else if(auto* loop = llvm::dyn_cast<clang::CXXForRangeStmt>(stmt)) {
+            stmt = loop->getBody();
+        } else if(auto* branch = llvm::dyn_cast<clang::SwitchStmt>(stmt)) {
+            stmt = branch->getBody();
+        } else if(auto* label = llvm::dyn_cast<clang::LabelStmt>(stmt)) {
+            stmt = label->getSubStmt();
+        } else if(auto* label = llvm::dyn_cast<clang::SwitchCase>(stmt)) {
+            stmt = label->getSubStmt();
+        } else if(auto* attributed = llvm::dyn_cast<clang::AttributedStmt>(stmt)) {
+            stmt = attributed->getSubStmt();
+        } else {
+            return llvm::isa<clang::Expr,
+                             clang::ReturnStmt,
+                             clang::CoreturnStmt,
+                             clang::BreakStmt,
+                             clang::ContinueStmt,
+                             clang::GotoStmt,
+                             clang::IndirectGotoStmt,
+                             clang::DoStmt>(stmt);
+        }
+    }
+}
+
 /// The text of a statement of a block: what the macros writing it span,
 /// through the `;` ending it when its range stops short of that.
 std::optional<LocalSourceRange> statement_text(CompilationUnit& unit, const clang::Stmt* stmt) {
@@ -48,9 +81,8 @@ std::optional<LocalSourceRange> statement_text(CompilationUnit& unit, const clan
     auto after = next < spelled.size() && spelled[next].kind == clang::tok::comment
                      ? code_after(spelled, next)
                      : std::optional<std::size_t>(next);
-    if(last && spelled[*last].kind != clang::tok::semi &&
-       spelled[*last].kind != clang::tok::r_brace && after && *after < spelled.size() &&
-       spelled[*after].kind == clang::tok::semi) {
+    if(last && spelled[*last].kind != clang::tok::semi && leaves_out_semi(stmt) && after &&
+       *after < spelled.size() && spelled[*after].kind == clang::tok::semi) {
         range->end = spelled[*after].range.end;
     }
     return range;
@@ -157,14 +189,10 @@ std::optional<Selected> select(const Context& ctx, const Body& body) {
         return statements(unit, holder, body.outer_implicit(stmt), body.outer_implicit(stmt));
     }
     const auto* expr = llvm::dyn_cast<clang::Expr>(stmt);
-    if(!expr || !body.evaluated(expr)) {
+    if(!expr || expr->hasPlaceholderType() || !body.evaluated(expr) || body.constant_needed(expr)) {
         return std::nullopt;
     }
-    const clang::Stmt* scope = expr;
-    while(body.parent(scope) && !llvm::isa<clang::CompoundStmt>(body.parent(scope))) {
-        scope = body.parent(scope);
-    }
-    auto range = replaceable_range(unit, expr, scope);
+    auto range = replaceable_range(unit, body, expr);
     if(!range || !selection.contains(*range)) {
         return std::nullopt;
     }
@@ -296,8 +324,27 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
         return true;
     }
 
-    bool VisitReturnStmt(clang::ReturnStmt*) {
-        returns |= nested == 0 && lambdas == 0;
+    /// `return x;` moves from a local object `x`, not from the parameter
+    /// referring to it that the new function would return.
+    bool VisitReturnStmt(clang::ReturnStmt* ret) {
+        if(nested > 0 || lambdas > 0) {
+            return true;
+        }
+        returns = true;
+        const auto* value = ret->getRetValue();
+        while(auto* construct = llvm::dyn_cast_or_null<clang::CXXConstructExpr>(value)) {
+            if(llvm::isa<clang::CXXTemporaryObjectExpr>(construct) ||
+               construct->getNumArgs() != 1) {
+                break;
+            }
+            value = construct->getArg(0);
+        }
+        auto* name =
+            value ? llvm::dyn_cast<clang::DeclRefExpr>(value->IgnoreImplicit()->IgnoreParens())
+                  : nullptr;
+        auto* var = name ? llvm::dyn_cast<clang::VarDecl>(name->getDecl()) : nullptr;
+        moves_local |= var && !inside(var) && var->getDeclContext()->isFunctionOrMethod() &&
+                       !var->getType()->isReferenceType() && var->getType()->isRecordType();
         return true;
     }
 
@@ -360,6 +407,22 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
 
     bool VisitSourceLocExpr(clang::SourceLocExpr* expr) {
         located |= lambdas == 0 && nested == 0 && expr->getLocation().isFileID();
+        return true;
+    }
+
+    /// A default argument of `std::source_location::current()` says where
+    /// the call is.
+    bool VisitCXXDefaultArgExpr(clang::CXXDefaultArgExpr* argument) {
+        Body::for_each_expr(argument->getExpr(), [&](const clang::Expr* node) {
+            located |= lambdas == 0 && nested == 0 && llvm::isa<clang::SourceLocExpr>(node);
+        });
+        return true;
+    }
+
+    bool VisitCXXDefaultInitExpr(clang::CXXDefaultInitExpr* initializer) {
+        Body::for_each_expr(initializer->getExpr(), [&](const clang::Expr* node) {
+            located |= lambdas == 0 && nested == 0 && llvm::isa<clang::SourceLocExpr>(node);
+        });
         return true;
     }
 
@@ -450,6 +513,7 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
     /// an enumerator, a using-declaration.
     bool foreign = false;
     bool returns = false;
+    bool moves_local = false;
     bool leaves = false;
     bool labels = false;
     bool suspends = false;
@@ -463,6 +527,7 @@ struct Later : clang::RecursiveASTVisitor<Later> {
 
     bool VisitDeclRefExpr(clang::DeclRefExpr* name) {
         note(name->getDecl());
+        note(name->getFoundDecl());
         return true;
     }
 
@@ -472,6 +537,11 @@ struct Later : clang::RecursiveASTVisitor<Later> {
     }
 
     bool VisitTypedefTypeLoc(clang::TypedefTypeLoc loc) {
+        note(loc.getDecl());
+        return true;
+    }
+
+    bool VisitUsingTypeLoc(clang::UsingTypeLoc loc) {
         note(loc.getDecl());
         return true;
     }
@@ -631,40 +701,44 @@ enum class Placement : std::uint8_t {
     OutOfLine,
 };
 
-/// The variables an lvalue designates an object of: through `.`, the
-/// subscripts of an array, `?:`, a comma and an assignment, the variable
-/// itself; not what a pointer it reads points to.
-void designated(const clang::Expr* expr, llvm::SmallVectorImpl<const clang::ValueDecl*>& out) {
-    expr = expr->IgnoreParens();
-    if(auto* name = llvm::dyn_cast<clang::DeclRefExpr>(expr)) {
-        out.push_back(name->getDecl());
-    } else if(auto* member = llvm::dyn_cast<clang::MemberExpr>(expr);
-              member && !member->isArrow()) {
-        designated(member->getBase(), out);
-    } else if(auto* subscript = llvm::dyn_cast<clang::ArraySubscriptExpr>(expr)) {
-        auto* base = subscript->getBase()->IgnoreParenImpCasts();
-        if(base->getType()->isArrayType()) {
-            designated(base, out);
-        }
-    } else if(auto* cast = llvm::dyn_cast<clang::ImplicitCastExpr>(expr);
-              cast && (cast->getCastKind() == clang::CK_NoOp ||
-                       cast->getCastKind() == clang::CK_DerivedToBase ||
-                       cast->getCastKind() == clang::CK_UncheckedDerivedToBase)) {
-        designated(cast->getSubExpr(), out);
-    } else if(auto* conditional = llvm::dyn_cast<clang::ConditionalOperator>(expr)) {
-        designated(conditional->getTrueExpr(), out);
-        designated(conditional->getFalseExpr(), out);
-    } else if(auto* op = llvm::dyn_cast<clang::BinaryOperator>(expr)) {
-        if(op->getOpcode() == clang::BO_Comma) {
-            designated(op->getRHS(), out);
-        } else if(op->isAssignmentOp()) {
-            designated(op->getLHS(), out);
-        }
-    } else if(auto* op = llvm::dyn_cast<clang::UnaryOperator>(expr);
-              op && op->isPrefix() && op->isIncrementDecrementOp()) {
-        designated(op->getSubExpr(), out);
-    }
+/// Whether `decl` is declared before `at`, or by the compiler itself.
+bool declared_before(CompilationUnit& unit, const clang::Decl* decl, clang::SourceLocation at) {
+    return ranges::any_of(decl->redecls(), [&](const clang::Decl* redecl) {
+        return redecl->getLocation().isInvalid() || unit.before(redecl->getLocation(), at);
+    });
 }
+
+/// Whether every class, enumeration, alias and template a type names is
+/// declared before `at`.
+struct NamedBefore : clang::RecursiveASTVisitor<NamedBefore> {
+    NamedBefore(CompilationUnit& unit, clang::SourceLocation at) : unit(unit), at(at) {}
+
+    bool VisitTagType(clang::TagType* type) {
+        return check(type->getDecl());
+    }
+
+    bool VisitTypedefType(clang::TypedefType* type) {
+        return check(type->getDecl());
+    }
+
+    bool VisitUsingType(clang::UsingType* type) {
+        return check(type->getDecl());
+    }
+
+    bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* type) {
+        auto* decl = type->getTemplateName().getAsTemplateDecl();
+        return !decl || check(decl);
+    }
+
+    bool check(const clang::Decl* decl) {
+        declared &= declared_before(unit, decl, at);
+        return declared;
+    }
+
+    CompilationUnit& unit;
+    clang::SourceLocation at;
+    bool declared = true;
+};
 
 /// Whether a class or one of its bases declares `name`.
 bool declares(const clang::CXXRecordDecl* record, clang::DeclarationName name) {
@@ -736,6 +810,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         survey.TraverseStmt(const_cast<clang::Stmt*>(stmt));
     }
     if(survey.broken || survey.foreign || survey.leaves || survey.suspends || survey.located ||
+       survey.moves_local ||
        !ranges::all_of(taken_code, [&](const clang::Stmt* stmt) { return closed(unit, stmt); })) {
         return;
     }
@@ -763,7 +838,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     bool all_return = false;
     // A variable the statements declare and nothing names later still
     // lives to the end of the block: destroyed sooner, at the end of the new
-    // function, it would run its destructor before what follows.
+    // function, it would run its destructor before what follows. A
+    // using-directive or a namespace alias still serves the names there.
     bool last = selected->expr || selected->last == selected->block->body_back();
     for(const auto* stmt: taken_code) {
         auto* declaration = llvm::dyn_cast<clang::DeclStmt>(stmt);
@@ -772,9 +848,11 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         }
         for(const auto* decl: declaration->decls()) {
             auto* var = llvm::dyn_cast<clang::VarDecl>(decl);
-            if(var && (var->needsDestruction(context) != clang::QualType::DK_none ||
-                       (var->getType()->isReferenceType() && var->getInit() &&
-                        llvm::isa<clang::MaterializeTemporaryExpr>(var->getInit()->IgnoreParens())))) {
+            if(llvm::isa<clang::UsingDirectiveDecl, clang::NamespaceAliasDecl>(decl) ||
+               (var &&
+                (var->needsDestruction(context) != clang::QualType::DK_none ||
+                 (var->getType()->isReferenceType() && var->getInit() &&
+                  llvm::isa<clang::MaterializeTemporaryExpr>(var->getInit()->IgnoreParens()))))) {
                 return;
             }
         }
@@ -802,15 +880,34 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         });
         if(!declared || !(type->isArithmeticType() || type->isEnumeralType()) ||
            type.isVolatileQualified() || result->getStorageDuration() != clang::SD_Automatic ||
-           result->isConstexpr()) {
+           result->isUsableInConstantExpressions(context)) {
             return;
         }
-        // A pointer to it would outlive the new function's copy.
+        // A pointer or a reference to it would outlive the new function's
+        // copy; a call's reference parameter ends with the call.
+        auto kept = [&](const clang::DeclRefExpr* use) {
+            if(body.use(use) == Use::Address) {
+                return true;
+            }
+            const auto* holder = body.parent(use);
+            while(true) {
+                auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(holder);
+                if(!llvm::isa_and_present<clang::ParenExpr>(holder) &&
+                   !(cast && cast->getCastKind() == clang::CK_NoOp)) {
+                    break;
+                }
+                holder = body.parent(holder);
+            }
+            return llvm::isa_and_present<clang::DeclStmt,
+                                         clang::InitListExpr,
+                                         clang::ReturnStmt,
+                                         clang::CXXConstructExpr>(holder);
+        };
         bool escapes = false;
         for(const auto* stmt: taken_code) {
             Body::for_each_expr(stmt, [&](const clang::Expr* node) {
                 auto* use = llvm::dyn_cast<clang::DeclRefExpr>(node);
-                escapes |= use && use->getDecl() == result && body.use(use) == Use::Address;
+                escapes |= use && use->getDecl() == result && kept(use);
             });
         }
         if(escapes) {
@@ -851,22 +948,42 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     auto focus = unit.focus_file();
     auto content = focus.content();
     const clang::DeclContext* scope = outer->getLexicalDeclContext();
-    if(auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
-       exported && exported->hasBraces()) {
-        return;
-    }
     auto insertion = declaration_start(unit, outer);
     if(!insertion) {
         return;
     }
-    if(auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope)) {
-        auto keyword = editable_range(unit, exported->getBeginLoc());
+    // The function goes before the `export` or `extern "C"` that begins
+    // the declaration; an export block would export it.
+    while(true) {
+        auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
+        auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(scope);
+        if(exported && exported->hasBraces()) {
+            return;
+        }
+        if(!exported && !(linkage && !linkage->hasBraces())) {
+            break;
+        }
+        auto keyword = editable_range(unit, llvm::cast<clang::Decl>(scope)->getBeginLoc());
         if(!keyword) {
             return;
         }
         insertion = begins_line(content, keyword->begin) ? line_begin(content, keyword->begin)
                                                          : keyword->begin;
         scope = scope->getLexicalParent();
+    }
+    // A definition naming its namespace (`int geo::area()`) finds the
+    // names declared there: so must the new function, put in it too.
+    std::vector<const clang::NamespaceDecl*> opened;
+    if(placement == Placement::Free) {
+        const auto* home = outer->getDeclContext();
+        while(llvm::isa<clang::RecordDecl>(home)) {
+            home = home->getParent();
+        }
+        const auto* lexical = scope->getRedeclContext();
+        for(home = home->getRedeclContext(); lexical->Encloses(home) && !home->Equals(lexical);
+            home = home->getParent()->getRedeclContext()) {
+            opened.push_back(llvm::cast<clang::NamespaceDecl>(home));
+        }
     }
     auto at = written_declaration(outer)->getBeginLoc();
 
@@ -890,19 +1007,14 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         fresh_name(unit, "extracted", {0, static_cast<std::uint32_t>(content.size())}, taken);
 
     // What the code names at file scope must be declared before it.
-    if(placement != Placement::InClass) {
-        for(const auto* decl: survey.file_scope) {
-            if(ranges::none_of(decl->redecls(), [&](const clang::Decl* redecl) {
-                   return redecl->getLocation().isInvalid() ||
-                          unit.before(redecl->getLocation(), at);
-               })) {
-                return;
-            }
-        }
+    if(placement != Placement::InClass &&
+       !ranges::all_of(survey.file_scope,
+                       [&](const clang::Decl* decl) { return declared_before(unit, decl, at); })) {
+        return;
     }
 
     // A reference returned designates the caller's own objects: the
-    // variables it names are passed by reference.
+    // variables it names as lvalues are passed by reference.
     clang::QualType returned = context.VoidTy;
     bool auto_return = false;
     llvm::SmallVector<const clang::ValueDecl*, 2> referenced;
@@ -923,15 +1035,27 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
                 return;
             } else {
                 returned = context.getLValueReferenceType(type);
-                designated(expr, referenced);
             }
         } else if(expr->isXValue()) {
             returned = context.getRValueReferenceType(type);
-            designated(expr, referenced);
         } else if(type->isArrayType()) {
             return;
         } else {
             returned = type.getUnqualifiedType();
+        }
+        if(!returned->isVoidType() && body.dangles(expr, returned)) {
+            return;
+        }
+        if(returned->isReferenceType()) {
+            Body::for_each_expr(expr, [&](const clang::Expr* node) {
+                auto* name = llvm::dyn_cast<clang::DeclRefExpr>(node);
+                auto* cast =
+                    name ? llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(body.parent(name))
+                         : nullptr;
+                if(name && !(cast && cast->getCastKind() == clang::CK_LValueToRValue)) {
+                    referenced.push_back(name->getDecl());
+                }
+            });
         }
     } else if(all_return) {
         auto declared = inner->getDeclaredReturnType();
@@ -1097,12 +1221,20 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             prefix += outer->isConsteval() ? "consteval " : "constexpr ";
         }
         auto qualifier = placement == Placement::OutOfLine ? qualifier_at(record, scope) : "";
-        auto head = declarator(qualifier, scope);
+        auto head = declarator(qualifier, opened.empty() ? scope : opened.front());
         if(!head) {
             return;
         }
         auto heads = placement == Placement::OutOfLine ? template_heads(unit, outer, scope) : "";
         auto definition = define(heads + prefix + *head, indent);
+        for(const auto* ns: opened) {
+            definition = std::format("{}namespace{} {{\n{}{}\n{}}}",
+                                     ns->isInline() ? "inline " : "",
+                                     ns->isAnonymousNamespace() ? "" : " " + ns->getName().str(),
+                                     indent,
+                                     definition,
+                                     indent);
+        }
         if(begins_line(content, *insertion)) {
             definition = std::format("{}{}\n\n", indent, definition);
         } else {
@@ -1116,6 +1248,15 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             // LIMITATION: the declaration goes into the class body, which
             // must be in this file: a source defining the functions of a
             // class a header defines extracts no code needing the class.
+            // What its types name must be declared before it.
+            NamedBefore named(unit, record->getBraceRange().getEnd());
+            for(auto type: types) {
+                named.TraverseType(type);
+            }
+            named.TraverseType(returned);
+            if(!named.declared) {
+                return;
+            }
             auto member =
                 insert_members(unit,
                                record,

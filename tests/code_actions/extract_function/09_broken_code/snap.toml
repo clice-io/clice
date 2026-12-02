@@ -24,27 +24,5 @@ errors = ["expected '}'", "expected '}'", "expected expression", "use of undecla
  }
 '''
 
-[[answers.unclosed.code_actions]]
-kind = "refactor.extract.function"
-title = "Extract into function 'extracted'"
-compiles = false
-errors = [
-    "expected '}'",
-    "expected expression",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'missing'",
-]
-
-[answers.unclosed.code_actions.edits]
-"main.cpp" = '''
- }
-
--void h(int x) {
-+static void extracted(int x) {
-     if(x) {
-         g(x);
-+}
-+
-+void h(int x) {
-+    extracted(x);
-'''
+[answers.unclosed]
+code_actions = []

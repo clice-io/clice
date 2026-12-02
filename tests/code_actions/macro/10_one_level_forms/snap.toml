@@ -221,3 +221,91 @@ compiles = true
 +    const char* s = "TWICE(a)";
  }
 '''
+
+[[answers.gnu_args.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'GNU_LOG'"
+compiles = true
+
+[answers.gnu_args.code_actions.edits]
+"main.cpp" = '''
+
+ int g() {
+-    GNU_LOG("%d", 1);
++    log_line("%d", 1);
+     SHOW("quoted");
+     return ALIAS(1);
+'''
+
+[[answers.gnu_args.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'GNU_LOG' one level"
+compiles = true
+
+[answers.gnu_args.code_actions.edits]
+"main.cpp" = '''
+
+ int g() {
+-    GNU_LOG("%d", 1);
++    EMIT("%d",1);
+     SHOW("quoted");
+     return ALIAS(1);
+'''
+
+[[answers.quoted.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'SHOW'"
+compiles = true
+
+[answers.quoted.code_actions.edits]
+"main.cpp" = '''
+ int g() {
+     GNU_LOG("%d", 1);
+-    SHOW("quoted");
++    log_line("\"quoted\"", "quoted");
+     return ALIAS(1);
+ }
+'''
+
+[[answers.quoted.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'SHOW' one level"
+compiles = true
+
+[answers.quoted.code_actions.edits]
+"main.cpp" = '''
+ int g() {
+     GNU_LOG("%d", 1);
+-    SHOW("quoted");
++    EMIT("\"quoted\"", "quoted");
+     return ALIAS(1);
+ }
+'''
+
+[[answers.alias.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'ALIAS'"
+compiles = true
+
+[answers.alias.code_actions.edits]
+"main.cpp" = '''
+     GNU_LOG("%d", 1);
+     SHOW("quoted");
+-    return ALIAS(1);
++    return 1;
+ }
+'''
+
+[[answers.alias.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'ALIAS' one level"
+compiles = true
+
+[answers.alias.code_actions.edits]
+"main.cpp" = '''
+     GNU_LOG("%d", 1);
+     SHOW("quoted");
+-    return ALIAS(1);
++    return ID(1);
+ }
+'''

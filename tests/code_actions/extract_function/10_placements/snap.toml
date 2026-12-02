@@ -1,0 +1,172 @@
+[[answers.static_member.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.static_member.code_actions.edits]
+"main.cpp" = '''
+ public:
+     int square(int x) const {
++        return extracted(x);
++    }
++private:
++    static int extracted(int x) {
+         return x * x;
+     }
+'''
+
+[[answers.void_tail.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.void_tail.code_actions.edits]
+"main.cpp" = '''
+ };
+
+-void early(int x) {
++static void extracted(int x) {
+     if(x > 0) {
+         report(x);
+…
+ }
+
++void early(int x) {
++    extracted(x);
++}
++
+ void middle(int x) {
+     if(x) {
+'''
+
+[[answers.void_middle.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.void_middle.code_actions.edits]
+"main.cpp" = '''
+ }
+
++static void extracted(int x) {
++    report(x);
++    return;
++}
++
+ void middle(int x) {
+     if(x) {
+-        report(x);
++        extracted(x);
+         return;
+     }
+'''
+
+[[answers.raw_free.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.raw_free.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-const char* text() {
++static const char* extracted() {
+     return R"(a
+ b)";
+ }
+
++const char* text() {
++    return extracted();
++}
++
+ struct Point {
+     int x;
+'''
+
+[[answers.braced_return.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.braced_return.code_actions.edits]
+"main.cpp" = '''
+ };
+
+-Point braced(int a) {
++static Point extracted(int a) {
+     return {a};
+ }
+
++Point braced(int a) {
++    return extracted(a);
++}
++
+ extern "C" int linked(int x) {
+     return x + 1;
+'''
+
+[[answers.unbraced_linkage.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.unbraced_linkage.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-extern "C" int linked(int x) {
++static int extracted(int x) {
+     return x + 1;
+ }
+
++extern "C" int linked(int x) {
++    return extracted(x);
++}
++
+ namespace geo {
+ int area(int width, int height);
+'''
+
+[[answers.qualified_definition.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.qualified_definition.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace geo
+
+-int geo::report(int width, int height) {
++namespace geo {
++static int extracted(int width, int height) {
+     return area(width, height) + 1;
+ }
++}
+
++int geo::report(int width, int height) {
++    return extracted(width, height);
++}
++
+ const int& larger(const int& a, const int& b);
+ int keep(const int& value);
+'''
+
+[[answers.reference_result.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.reference_result.code_actions.edits]
+"main.cpp" = '''
+ int keep(const int& value);
+
++static const int& extracted(int& a, int& b) {
++    return larger(a, b);
++}
++
+ int bigger(int a, int b) {
+-    return keep(larger(a, b));
++    return keep(extracted(a, b));
+ }
+'''

@@ -25,23 +25,28 @@ bool writes(const clang::Stmt* stmt) {
     if(llvm::isa<clang::CXXNewExpr, clang::CXXDeleteExpr, clang::CXXThrowExpr>(stmt)) {
         return true;
     }
-    // A lambda's body runs when it is called, not where it is written.
-    if(llvm::isa<clang::LambdaExpr>(stmt)) {
-        return false;
+    // A lambda's body runs when it is called, its captures where it is
+    // written.
+    if(auto* lambda = llvm::dyn_cast<clang::LambdaExpr>(stmt)) {
+        return ranges::any_of(lambda->capture_inits(),
+                              [](const clang::Expr* init) { return init && writes(init); });
     }
     return ranges::any_of(stmt->children(),
                           [](const clang::Stmt* child) { return child && writes(child); });
 }
 
-/// Whether `parent` evaluates its operand `child` exactly once each time
-/// it is evaluated itself, adding to `before` what it evaluates ahead of
-/// `child` by the language's sequencing rules (C++17's, which order the
-/// operands of `<<`, `=`, `[]` and a call's callee). An overloaded
+/// The operands of `parent` evaluated around its operand `child`, by the
+/// language's sequencing rules (C++17's, which order the operands of
+/// `<<`, `=`, `[]` and a call's callee before the rest): those it
+/// evaluates first, and those in no order with `child`. An overloaded
 /// operator is sequenced as the built-in one it spells.
-bool evaluates_once(const clang::Stmt* parent,
-                    const clang::Stmt* child,
-                    llvm::SmallVectorImpl<const clang::Stmt*>& before) {
-    auto earlier = [&](auto&& operands) {
+struct Around {
+    llvm::SmallVector<const clang::Stmt*, 4> before;
+    llvm::SmallVector<const clang::Stmt*, 4> unordered;
+
+    /// `operands` in their order: those ahead of `child` before it.
+    template <typename Range>
+    void ordered(const Range& operands, const clang::Stmt* child) {
         for(const auto* operand: operands) {
             if(operand == child) {
                 break;
@@ -50,8 +55,23 @@ bool evaluates_once(const clang::Stmt* parent,
                 before.push_back(operand);
             }
         }
-    };
+    }
 
+    /// `operands` in no order with `child`.
+    template <typename Range>
+    void alongside(const Range& operands, const clang::Stmt* child) {
+        for(const auto* operand: operands) {
+            if(operand && operand != child) {
+                unordered.push_back(operand);
+            }
+        }
+    }
+};
+
+/// Whether `parent` evaluates its operand `child` exactly once each time
+/// it is evaluated itself, noting in `around` what it evaluates around it.
+bool evaluates_once(const clang::Stmt* parent, const clang::Stmt* child, Around& around) {
+    auto& before = around.before;
     if(auto* op = llvm::dyn_cast<clang::BinaryOperator>(parent)) {
         if(op->isLogicalOp()) {
             return child == op->getLHS();
@@ -66,6 +86,8 @@ bool evaluates_once(const clang::Stmt* parent,
             if(child == op->getRHS()) {
                 before.push_back(op->getLHS());
             }
+        } else {
+            around.alongside(std::array<const clang::Stmt*, 2>{op->getLHS(), op->getRHS()}, child);
         }
         return true;
     }
@@ -87,9 +109,14 @@ bool evaluates_once(const clang::Stmt* parent,
                                               clang::OO_ArrowStar,
                                               clang::OO_Subscript},
                                    kind)) {
-            earlier(arguments);
-        } else if(kind == clang::OO_Call && !arguments.empty() && child != arguments.front()) {
-            before.push_back(arguments.front());
+            around.ordered(arguments, child);
+        } else if(kind == clang::OO_Call && !arguments.empty()) {
+            if(child != arguments.front()) {
+                before.push_back(arguments.front());
+                around.alongside(arguments.drop_front(), child);
+            }
+        } else {
+            around.alongside(arguments, child);
         }
         return true;
     }
@@ -102,6 +129,7 @@ bool evaluates_once(const clang::Stmt* parent,
         }
         if(child != call->getCallee()) {
             before.push_back(call->getCallee());
+            around.alongside(llvm::ArrayRef(call->getArgs(), call->getNumArgs()), child);
         }
         return true;
     }
@@ -118,21 +146,23 @@ bool evaluates_once(const clang::Stmt* parent,
         return child == conditional->getCommon();
     }
     if(auto* list = llvm::dyn_cast<clang::InitListExpr>(parent)) {
-        earlier(list->inits());
+        around.ordered(list->inits(), child);
         return true;
     }
     if(auto* construct = llvm::dyn_cast<clang::CXXConstructExpr>(parent)) {
         if(construct->isListInitialization()) {
-            earlier(construct->arguments());
+            around.ordered(construct->arguments(), child);
+        } else {
+            around.alongside(construct->arguments(), child);
         }
         return true;
     }
     if(auto* list = llvm::dyn_cast<clang::CXXParenListInitExpr>(parent)) {
-        earlier(list->getInitExprs());
+        around.ordered(list->getInitExprs(), child);
         return true;
     }
     if(auto* lambda = llvm::dyn_cast<clang::LambdaExpr>(parent)) {
-        earlier(lambda->capture_inits());
+        around.ordered(lambda->capture_inits(), child);
         return true;
     }
     // Operands evaluated never, only at compile time, more than once or
@@ -153,6 +183,7 @@ bool evaluates_once(const clang::Stmt* parent,
         return false;
     }
     if(llvm::isa<clang::Expr>(parent)) {
+        around.alongside(parent->children(), child);
         return true;
     }
 
@@ -222,7 +253,8 @@ bool evaluates_once(const clang::Stmt* parent,
 }
 
 /// Whether the function type of `callee` takes argument `index` by
-/// reference to non-const.
+/// reference to non-const, or may: a call through no prototype, a
+/// template's call not resolved yet.
 bool binds_mutable(clang::QualType callee, std::size_t index) {
     if(auto* pointer = callee->getAs<clang::PointerType>()) {
         callee = pointer->getPointeeType();
@@ -230,11 +262,22 @@ bool binds_mutable(clang::QualType callee, std::size_t index) {
         callee = reference->getPointeeType();
     }
     auto* prototype = callee->getAs<clang::FunctionProtoType>();
-    if(!prototype || index >= prototype->getNumParams()) {
+    if(!prototype) {
+        return true;
+    }
+    if(index >= prototype->getNumParams()) {
         return false;
     }
     auto parameter = prototype->getParamType(static_cast<unsigned>(index));
     return parameter->isReferenceType() && !parameter.getNonReferenceType().isConstQualified();
+}
+
+/// Whether a const member function or a reference to const may still
+/// write an object of `type`: its class has mutable fields.
+bool mutable_fields(clang::QualType type) {
+    const auto* record = type->getAsCXXRecordDecl();
+    record = record ? record->getDefinition() : nullptr;
+    return record && record->hasMutableFields();
 }
 
 }  // namespace
@@ -279,32 +322,47 @@ Body::Body(const clang::Stmt* body) : body(body) {
 
 std::optional<Hoisting> Body::hoisting(clang::ASTContext& context,
                                        const clang::Expr* at,
-                                       const clang::Expr* computed) const {
+                                       const clang::Expr* computed,
+                                       bool sinking) const {
+    // Moved past them, the expression sees nothing they write, they see
+    // nothing it writes, and what it calls cannot run on the other side of
+    // what they call; past a call, either may read only what no call
+    // reaches. Computed in place of `at` rather than before its statement,
+    // it meets also what the statement evaluates in no order with `at`.
     auto own = effects(context, computed);
-    llvm::SmallVector<const clang::Stmt*, 4> before;
+    // An lvalue naming a variable reads nothing of it (`std::cout` of
+    // `std::cout << f()`).
+    auto stable = [&](const clang::Expr* expr) {
+        if(expr->isGLValue() &&
+           llvm::isa<clang::DeclRefExpr>(expr->IgnoreParenNoopCasts(context))) {
+            return true;
+        }
+        auto locals = local_reads(expr, false);
+        return locals && unchanged(*locals, {});
+    };
+    auto apart = [&](const clang::Stmt* other) {
+        auto theirs = effects(context, other);
+        if(own == Effects::Definite || theirs == Effects::Definite ||
+           (own == Effects::Possible && theirs == Effects::Possible)) {
+            return false;
+        }
+        auto* expr = llvm::dyn_cast<clang::Expr>(other);
+        if(own == Effects::Possible) {
+            return expr && stable(expr);
+        }
+        return theirs == Effects::None || stable(computed);
+    };
+    Around around;
     const clang::Stmt* child = at;
     for(const auto* holder = parent(child); holder; child = holder, holder = parent(holder)) {
         if(auto* block = llvm::dyn_cast<clang::CompoundStmt>(holder)) {
-            // Moved before them, the expression sees nothing they write,
-            // they see nothing it writes, and what it calls cannot run before
-            // what they call any more; past a call, it may read only what
-            // no call reaches.
-            for(const auto* earlier: before) {
-                auto theirs = effects(context, earlier);
-                if(own == Effects::Definite || theirs == Effects::Definite ||
-                   (theirs == Effects::Possible && own == Effects::Possible)) {
-                    return std::nullopt;
-                }
-                if(theirs == Effects::Possible) {
-                    auto locals = local_reads(computed, false);
-                    if(!locals || !unchanged(*locals, {})) {
-                        return std::nullopt;
-                    }
-                }
+            if(!ranges::all_of(around.before, apart) ||
+               (sinking && !ranges::all_of(around.unordered, apart))) {
+                return std::nullopt;
             }
             return Hoisting{block, child};
         }
-        if(!evaluates_once(holder, child, before)) {
+        if(!evaluates_once(holder, child, around)) {
             return std::nullopt;
         }
     }
@@ -328,7 +386,7 @@ Use Body::use(const clang::DeclRefExpr* name) const {
                 case clang::CK_ToVoid: return Use::Read;
                 case clang::CK_NoOp:
                     if(cast->getType().isConstQualified()) {
-                        return Use::Read;
+                        return mutable_fields(cast->getType()) ? Use::Bind : Use::Read;
                     }
                     break;
                 case clang::CK_DerivedToBase:
@@ -350,7 +408,12 @@ Use Body::use(const clang::DeclRefExpr* name) const {
         }
         if(auto* member = llvm::dyn_cast<clang::MemberExpr>(holder)) {
             if(auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(member->getMemberDecl())) {
-                return method->isStatic() || method->isConst() ? Use::Read : Use::Bind;
+                if(method->isStatic()) {
+                    return Use::Read;
+                }
+                return method->isConst() && !mutable_fields(member->getBase()->getType())
+                           ? Use::Read
+                           : Use::Bind;
             }
             expr = member;
             continue;
@@ -407,12 +470,13 @@ Use Body::use(const clang::DeclRefExpr* name) const {
             if(auto* method =
                    llvm::dyn_cast_or_null<clang::CXXMethodDecl>(call->getDirectCallee())) {
                 if(index == 0) {
-                    return method->isConst() ? Use::Read : Use::Bind;
+                    return method->isConst() && !mutable_fields(expr->getType()) ? Use::Read
+                                                                                 : Use::Bind;
                 }
                 index -= 1;
             }
             auto* callee = call->getDirectCallee();
-            return callee && binds_mutable(callee->getType(), index) ? Use::Bind : Use::Read;
+            return !callee || binds_mutable(callee->getType(), index) ? Use::Bind : Use::Read;
         }
         if(auto* call = llvm::dyn_cast<clang::CallExpr>(holder)) {
             auto arguments = llvm::ArrayRef(call->getArgs(), call->getNumArgs());
@@ -467,6 +531,54 @@ const clang::Stmt* Body::outer_implicit(const clang::Stmt* stmt) const {
         stmt = holder;
     }
     return stmt;
+}
+
+bool Body::constant_needed(const clang::Expr* expr) const {
+    bool converted = false;
+    const clang::Stmt* node = expr;
+    while(auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(parent(node))) {
+        switch(cast->getCastKind()) {
+            case clang::CK_NullToPointer:
+            case clang::CK_NullToMemberPointer: return true;
+            case clang::CK_IntegralCast:
+            case clang::CK_FloatingCast:
+            case clang::CK_IntegralToFloating:
+            case clang::CK_FloatingToIntegral:
+            case clang::CK_IntegralToBoolean:
+            case clang::CK_FloatingToBoolean: converted = true; break;
+            default: break;
+        }
+        node = cast;
+    }
+    const auto* holder = parent(node);
+    auto* construct = llvm::dyn_cast_or_null<clang::CXXConstructExpr>(holder);
+    return converted && (llvm::isa_and_present<clang::InitListExpr>(holder) ||
+                         (construct && construct->isListInitialization()));
+}
+
+bool Body::dangles(const clang::Expr* expr, clang::QualType kept) const {
+    // LIMITATION: a class owning what it holds may still hold views into
+    // a temporary (a vector of `std::string_view` into a temporary string),
+    // which then dangle the same.
+    const auto* record = kept->getAsCXXRecordDecl();
+    record = record ? record->getDefinition() : nullptr;
+    if(record ? !record->hasTrivialDestructor() && !record->hasAttr<clang::PointerAttr>()
+              : kept->isArithmeticType() || kept->isEnumeralType() || kept->isNullPtrType()) {
+        return false;
+    }
+    bool found = false;
+    for_each_expr(expr, [&](const clang::Expr* node) {
+        if(!llvm::isa<clang::MaterializeTemporaryExpr>(node)) {
+            return;
+        }
+        for(const clang::Stmt* up = node; up != expr; up = parent(up)) {
+            if(llvm::isa<clang::LambdaExpr>(up)) {
+                return;
+            }
+        }
+        found = true;
+    });
+    return found;
 }
 
 bool Body::evaluated(const clang::Expr* expr) const {
@@ -597,6 +709,23 @@ std::optional<llvm::SmallVector<const clang::VarDecl*, 4>> local_reads(const cla
     return locals;
 }
 
+bool entered_by_jump(llvm::ArrayRef<const clang::Stmt*> statements) {
+    bool entered = false;
+    auto find = [&](this auto& self, const clang::Stmt* stmt, bool own_switch) -> void {
+        entered |= llvm::isa<clang::LabelStmt>(stmt) ||
+                   (!own_switch && llvm::isa<clang::SwitchCase>(stmt));
+        for(const auto* child: stmt->children()) {
+            if(child && !llvm::isa<clang::LambdaExpr>(child)) {
+                self(child, own_switch || llvm::isa<clang::SwitchStmt>(stmt));
+            }
+        }
+    };
+    for(const auto* statement: statements) {
+        find(statement, false);
+    }
+    return entered;
+}
+
 const clang::FunctionDecl* outermost_function(const clang::DeclContext* context) {
     const clang::FunctionDecl* function = nullptr;
     for(; context; context = context->getLexicalParent()) {
@@ -613,8 +742,8 @@ const clang::FunctionDecl* outermost_function(const clang::DeclContext* context)
 }
 
 std::optional<LocalSourceRange> replaceable_range(CompilationUnit& unit,
-                                                  const clang::Expr* expr,
-                                                  const clang::Stmt* scope) {
+                                                  const Body& body,
+                                                  const clang::Expr* expr) {
     auto focus = unit.focus_file();
     auto source = expr->getSourceRange();
     auto written = focus.written_range(source);
@@ -646,7 +775,7 @@ std::optional<LocalSourceRange> replaceable_range(CompilationUnit& unit,
     auto begin = expr->getBeginLoc();
     auto at = unit.written_location(begin);
     bool again = false;
-    Body::for_each_expr(scope, [&](const clang::Expr* other) {
+    Body::for_each_expr(body.root(), [&](const clang::Expr* other) {
         again |= other->getBeginLoc() != begin && other->getBeginLoc().isMacroID() &&
                  unit.written_location(other->getBeginLoc()) == at;
     });

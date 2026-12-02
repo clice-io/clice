@@ -21,3 +21,45 @@ code_actions = []
 
 [answers.directive]
 code_actions = []
+
+[answers.jumped_into]
+code_actions = []
+
+[answers.alias]
+code_actions = []
+
+[answers.local_type]
+code_actions = []
+
+[answers.guard]
+code_actions = []
+
+[answers.raw_in_class]
+code_actions = []
+
+[answers.returns_local]
+code_actions = []
+
+[answers.constant_result]
+code_actions = []
+
+[answers.reference_escapes]
+code_actions = []
+
+[answers.using_used_after]
+code_actions = []
+
+[answers.directive_used_after]
+code_actions = []
+
+[answers.default_location]
+code_actions = []
+
+[answers.temporary_pointer]
+code_actions = []
+
+[answers.temporary_member]
+code_actions = []
+
+[answers.declared_after_class]
+code_actions = []

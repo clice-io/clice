@@ -84,7 +84,6 @@ bool self_contained(const clang::Expr* value) {
                      clang::CXXFunctionalCastExpr,
                      clang::CXXTemporaryObjectExpr,
                      clang::CXXScalarValueInitExpr,
-                     clang::UnaryExprOrTypeTraitExpr,
                      clang::PredefinedExpr>(value);
 }
 
@@ -93,7 +92,11 @@ bool self_contained(const clang::Expr* value) {
 bool takes_whole(const Body& body, const clang::Expr* use) {
     const clang::Stmt* node = use;
     while(auto* parent = body.parent(node)) {
-        if(!llvm::isa<clang::ImplicitCastExpr, clang::FullExpr, clang::MaterializeTemporaryExpr>(
+        auto* construct = llvm::dyn_cast<clang::CXXConstructExpr>(parent);
+        bool converts = construct && !llvm::isa<clang::CXXTemporaryObjectExpr>(construct) &&
+                        construct->getParenOrBraceRange().isInvalid();
+        if(!converts &&
+           !llvm::isa<clang::ImplicitCastExpr, clang::FullExpr, clang::MaterializeTemporaryExpr>(
                parent)) {
             if(auto* call = llvm::dyn_cast<clang::CallExpr>(parent)) {
                 return node != call->getCallee() && !llvm::isa<clang::CXXOperatorCallExpr>(call);
@@ -138,7 +141,8 @@ bool same_function(const Body& body, const clang::DeclRefExpr* use) {
         return false;
     }
     auto found = callee->getDeclContext()->getRedeclContext()->lookup(callee->getDeclName());
-    return ranges::distance(found) == 1;
+    auto it = found.begin();
+    return it != found.end() && ++it == found.end();
 }
 
 }  // namespace
@@ -183,9 +187,14 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
     bool reference = var->getType()->isReferenceType();
-    // A reference stands for what an lvalue of its very type designates.
+    // A reference stands for what an lvalue of its very type designates,
+    // not for a temporary holding its value (a bit-field's).
+    const auto* bound = var->getInit();
+    if(auto* full = llvm::dyn_cast<clang::FullExpr>(bound)) {
+        bound = full->getSubExpr();
+    }
     if(reference &&
-       (!value->isLValue() ||
+       (!value->isLValue() || llvm::isa<clang::MaterializeTemporaryExpr>(bound->IgnoreParens()) ||
         value->getType().getQualifiers() != var->getType().getNonReferenceType().getQualifiers())) {
         return;
     }
@@ -205,7 +214,7 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         for(const auto* node = body.parent(use); node && node != block; node = body.parent(node)) {
             in_lambda |= llvm::isa_and_present<clang::LambdaExpr>(node);
         }
-        if(in_lambda || !body.evaluated(use) || !replaceable_range(unit, use, block)) {
+        if(in_lambda || !body.evaluated(use) || !replaceable_range(unit, body, use)) {
             return;
         }
         if(reference) {
@@ -218,8 +227,9 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         if(cast && cast->getCastKind() == clang::CK_LValueToRValue) {
             continue;
         }
-        if(value->isLValue() ? !same_qualifiers
-                             : !value->getType()->getAsCXXRecordDecl() || !same_function(body, use)) {
+        if(value->isLValue()
+               ? !same_qualifiers
+               : !value->getType()->getAsCXXRecordDecl() || !same_function(body, use)) {
             return;
         }
     }
@@ -240,6 +250,14 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
             break;
         }
     }
+    // A jump back runs a use again, after what it reads may have changed;
+    // an object destroyed at the end of the block would be destroyed at
+    // the end of its one use, which must end the block.
+    auto* record = var->getType()->getAsCXXRecordDecl();
+    if(entered_by_jump(region) || (!reference && record && !record->hasTrivialDestructor() &&
+                                   (names.found.size() != 1 || at + 2 != statements.end()))) {
+        return;
+    }
 
     // A value computed by itself reads the same wherever it is computed,
     // as long as what it reads keeps its value; anything else is computed
@@ -249,14 +267,11 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     auto own = effects(context, value);
     auto locals = own == Effects::None ? local_reads(value, reference) : std::nullopt;
     if(!locals || !body.unchanged(*locals, region)) {
-        auto* record = var->getType()->getAsCXXRecordDecl();
         if(names.found.size() != 1 || at + 1 == statements.end()) {
             return;
         }
-        auto hoisting = body.hoisting(context, names.found.front(), value);
-        if(!hoisting || hoisting->block != block || hoisting->statement != *(at + 1) ||
-           (!reference && record && !record->hasTrivialDestructor() &&
-            at + 2 != statements.end())) {
+        auto hoisting = body.sinking(context, names.found.front(), value);
+        if(!hoisting || hoisting->block != block || hoisting->statement != *(at + 1)) {
             return;
         }
     }
@@ -264,23 +279,31 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     auto focus = unit.focus_file();
     auto content = focus.content();
     auto removed = editable_range(unit, declaration->getSourceRange());
-    auto written = replaceable_range(unit, value, declaration);
+    auto written = replaceable_range(unit, body, value);
     if(!removed || !written) {
         return;
     }
-    // What the value names must find the same where it goes.
+    // What the value names must find the same where it goes, a macro's
+    // expansion included.
     Declared declared;
     for(const auto* statement: region) {
         declared.TraverseStmt(const_cast<clang::Stmt*>(statement));
     }
+    bool hidden = false;
+    Body::for_each_expr(value, [&](const clang::Expr* node) {
+        auto* name = llvm::dyn_cast<clang::DeclRefExpr>(node);
+        auto* identifier = name ? name->getDecl()->getIdentifier() : nullptr;
+        hidden |= identifier && declared.names.contains(identifier->getName());
+    });
     auto text = content.substr(written->begin, written->length());
     for(const auto& token: focus.lexical().code_from(written->begin)) {
         if(token.range.begin >= written->end) {
             break;
         }
-        if(token.is_identifier() && declared.names.contains(token.text(content))) {
-            return;
-        }
+        hidden |= token.is_identifier() && declared.names.contains(token.text(content));
+    }
+    if(hidden) {
+        return;
     }
 
     std::vector<TextReplacement> edits;
@@ -304,7 +327,7 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     auto comma = llvm::isa<clang::BinaryOperator>(value) &&
                  llvm::cast<clang::BinaryOperator>(value)->getOpcode() == clang::BO_Comma;
     for(const auto* use: names.found) {
-        auto range = *replaceable_range(unit, use, block);
+        auto range = *replaceable_range(unit, body, use);
         bool bare = self_contained(value) || (!comma && takes_whole(body, use));
         edits.push_back(
             {range, separated(content, range, bare ? text.str() : std::format("({})", text))});

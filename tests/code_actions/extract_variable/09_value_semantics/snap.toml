@@ -1,0 +1,150 @@
+[answers.after_call]
+code_actions = []
+
+[answers.pinned]
+code_actions = []
+
+[[answers.overloaded.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.overloaded.code_actions.edits]
+"main.cpp" = '''
+
+ int overloaded() {
+-    return pick(make_empty());
++    auto extracted = make_empty();
++    return pick(std::move(extracted));
+ }
+'''
+
+[answers.null]
+code_actions = []
+
+[answers.narrowed]
+code_actions = []
+
+[[answers.constant_occurrence.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.constant_occurrence.code_actions.edits]
+"main.cpp" = '''
+
+ void constant() {
+-    use(1 + 2);
++    auto extracted = 1 + 2;
++    use(extracted);
+     constexpr int k = 1 + 2;
+     use(k);
+'''
+
+[[answers.calls.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.calls.code_actions.edits]
+"main.cpp" = '''
+
+ int repeated_call(int x) {
+-    int a = scale(x) * 2;
++    auto extracted = scale(x);
++    int a = extracted * 2;
+     int b = scale(x) + 1;
+     return a + b;
+'''
+
+[[answers.pointer.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.pointer.code_actions.edits]
+"main.cpp" = '''
+
+ int through_pointer(Node* node) {
+-    int a = (node->value + 1) * 2;
++    auto& extracted = node->value;
++    int a = (extracted + 1) * 2;
+     int b = node->value;
+     return a + b;
+'''
+
+[[answers.read_bits.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.read_bits.code_actions.edits]
+"main.cpp" = '''
+
+ int bits(Flags& flags) {
+-    int total = flags.count + 1;
++    auto extracted = flags.count;
++    int total = extracted + 1;
+     flags.ready = 1;
+     return total;
+'''
+
+[answers.written_bits]
+code_actions = []
+
+[answers.static_init]
+code_actions = []
+
+[answers.temporary_reference]
+code_actions = []
+
+[answers.temporary_pointer]
+code_actions = []
+
+[[answers.owned_temporary.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.owned_temporary.code_actions.edits]
+"main.cpp" = '''
+
+ int owned_temporary() {
+-    return length(join(name(), "!"));
++    auto extracted = join(name(), "!");
++    return length(extracted);
+ }
+'''
+
+[[answers.field_of_temporary.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.field_of_temporary.code_actions.edits]
+"main.cpp" = '''
+
+ void field_of_temporary() {
+-    consume(wrap().text);
++    auto extracted = wrap();
++    consume(std::move(extracted).text);
+ }
+'''
+
+[[answers.comma.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.comma.code_actions.edits]
+"main.cpp" = '''
+
+ int comma(int a, int b) {
+-    return (a + 1, b + 2) * 3;
++    auto extracted = (a + 1, b + 2);
++    return (extracted) * 3;
+ }
+'''
+
+[answers.bound_member]
+code_actions = []

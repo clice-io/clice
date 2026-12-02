@@ -760,7 +760,7 @@ tests/code_actions/fix/03_note_fixes
 
 ## Formatting
 
-Generated text is formatted with the project's clang-format style when one applies to the file, so a definition or a block of `case` labels lands in the surrounding code's layout.
+Generated text is formatted with the project's clang-format style when one applies to the file, so a definition or a block of `case` labels lands in the surrounding code's layout; a macro expanded one level stays on its line.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/formatting -->
 

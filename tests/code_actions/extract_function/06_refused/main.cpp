@@ -1,7 +1,11 @@
 // The action is not offered where the code would leave the new function
-// by a jump, return on some paths only, declare what the code after it
-// needs, depend on where it is written, find names through the
-// function's own using-directive, or use a template's parameters.
+// by a jump or be jumped into, return on some paths only, declare what
+// the code after it needs or destroy sooner what it declares, depend on
+// where it is written, name the function's own types, find names through
+// its using-directive or namespace alias, use a template's parameters,
+// put the class body's indentation into a raw string, return a local
+// object it would no longer move from, keep a reference to its result
+// variable or return what refers to a temporary.
 
 namespace tools {
 int helper(int value);
@@ -53,4 +57,134 @@ again:
 void directed(int x) {
     using namespace tools;
     §(directive)⟦helper(x);⟧
+}
+
+void jump_into(int x) {
+    if(x > 0) {
+        goto again;
+    }
+    §(jumped_into)⟦g(x);
+again:
+    g(x);⟧
+}
+
+void aliased(int x) {
+    namespace t = tools;
+    §(alias)⟦t::helper(x);⟧
+}
+
+void local_type(int x) {
+    struct Point {
+        int x;
+    };
+
+    §(local_type)⟦Point p{x};
+    g(p.x);⟧
+}
+
+struct Guard {
+    Guard();
+    ~Guard();
+};
+
+void guarded(int x) {
+    §(guard)⟦Guard guard;⟧
+    g(x);
+}
+
+struct Text {
+    const char* f() {
+        §(raw_in_class)⟦return R"(a
+b)";⟧
+    }
+};
+
+struct Owner {
+    Owner();
+    Owner(Owner&&);
+    Owner(const Owner&) = delete;
+};
+
+Owner build(bool flag) {
+    Owner owner;
+    §(returns_local)⟦if(flag) {
+        return owner;
+    }
+    return Owner();⟧
+}
+
+int constant_result(int x) {
+    §(constant_result)⟦const int limit = 4;⟧
+    switch(x) {
+        case limit: return 1;
+        default: return 0;
+    }
+}
+
+int* kept;
+
+int reference_escapes() {
+    §(reference_escapes)⟦int n = 1;
+    int& alias = n;
+    kept = &alias;⟧
+    return n + *kept;
+}
+
+namespace io {
+int print(int value);
+}
+
+int using_used_after(int x) {
+    §(using_used_after)⟦using io::print;
+    print(x);⟧
+    return print(x + 1);
+}
+
+int directive_used_after(int x) {
+    §(directive_used_after)⟦using namespace tools;
+    g(x);⟧
+    return helper(x);
+}
+
+void trace(int line = __builtin_LINE());
+
+void default_location() {
+    §(default_location)⟦trace();⟧
+}
+
+struct Name {
+    Name();
+    ~Name();
+    const char* data() const;
+};
+
+struct Holder {
+    Name text;
+};
+
+Name name();
+Holder hold();
+int show(const char* text);
+void consume(Name text);
+
+int temporary_pointer() {
+    return show(§(temporary_pointer)⟦name().data()⟧);
+}
+
+void temporary_member() {
+    consume(§(temporary_member)⟦hold().text⟧);
+}
+
+struct Widget {
+    void run();
+    int total = 0;
+};
+
+struct Config {
+    int depth;
+};
+
+void Widget::run() {
+    Config config{3};
+    §(declared_after_class)⟦total += config.depth;⟧
 }

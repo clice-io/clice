@@ -75,19 +75,35 @@ public:
     /// unevaluated or constant operand — and nothing it evaluates first
     /// could change what `expr` computes or see what `expr` changes.
     std::optional<Hoisting> hoisting(clang::ASTContext& context, const clang::Expr* expr) const {
-        return hoisting(context, expr, expr);
+        return hoisting(context, expr, expr, false);
     }
 
-    /// The same for `computed` computed in place of `at`, as inlining a
-    /// variable puts its initializer at a use.
-    std::optional<Hoisting> hoisting(clang::ASTContext& context,
-                                     const clang::Expr* at,
-                                     const clang::Expr* computed) const;
+    /// The statement of the innermost block holding `at`, when computing
+    /// `computed` in place of `at` means what computing it right before
+    /// that statement does, as inlining a variable puts its initializer at
+    /// a use: the same conditions, and nothing the statement evaluates in
+    /// no order with `at` could interfere with it either.
+    std::optional<Hoisting> sinking(clang::ASTContext& context,
+                                    const clang::Expr* at,
+                                    const clang::Expr* computed) const {
+        return hoisting(context, at, computed, true);
+    }
 
     /// Whether `expr` is computed at run time where it stands: under the
     /// body's statements, outside the operands of `sizeof`, `decltype` and
     /// the like, and outside constant expressions.
     bool evaluated(const clang::Expr* expr) const;
+
+    /// Whether `expr` counts as written, not only as the value it computes:
+    /// a null pointer constant, a constant a braced list narrows. A variable
+    /// or a call holding the value is neither.
+    bool constant_needed(const clang::Expr* expr) const;
+
+    /// Whether what `expr` computes, kept as `kept` past its full
+    /// expression, may refer to a temporary `expr` creates, which ends with
+    /// it: a reference, a pointer or an object of a class not owning what
+    /// it holds (trivially destroyed, or a pointer type: `std::string_view`).
+    bool dangles(const clang::Expr* expr, clang::QualType kept) const;
 
     /// What `name` does to the variable it names.
     Use use(const clang::DeclRefExpr* name) const;
@@ -106,6 +122,11 @@ public:
                               llvm::function_ref<void(const clang::Expr*)> visit);
 
 private:
+    std::optional<Hoisting> hoisting(clang::ASTContext& context,
+                                     const clang::Expr* at,
+                                     const clang::Expr* computed,
+                                     bool sinking) const;
+
     const clang::Stmt* body;
 
     llvm::DenseMap<const clang::Stmt*, const clang::Stmt*> parents;
@@ -120,18 +141,22 @@ private:
 std::optional<llvm::SmallVector<const clang::VarDecl*, 4>> local_reads(const clang::Expr* expr,
                                                                        bool designates);
 
+/// Whether a jump from elsewhere may land among `statements`, outside the
+/// lambdas there: at a label, or a `case` of a switch around them.
+bool entered_by_jump(llvm::ArrayRef<const clang::Stmt*> statements);
+
 /// The function the code at `context` runs in, past the lambdas holding
 /// it: the one declared at namespace or class scope, or the member of a
 /// local class.
 const clang::FunctionDecl* outermost_function(const clang::DeclContext* context);
 
-/// The focus-file text of `expr` an edit may replace: written outside
-/// macros, or a macro's whole expansion when `expr` is all of it, or
-/// written in one argument of a macro whose expansion neither stringizes
-/// nor pastes and holds that argument once within `scope`.
+/// The focus-file text of `expr`, in `body`, an edit may replace: written
+/// outside macros, or a macro's whole expansion when `expr` is all of it,
+/// or written in one argument of a macro whose expansion neither
+/// stringizes nor pastes and holds that argument once.
 std::optional<LocalSourceRange> replaceable_range(CompilationUnit& unit,
-                                                  const clang::Expr* expr,
-                                                  const clang::Stmt* scope);
+                                                  const Body& body,
+                                                  const clang::Expr* expr);
 
 /// `base`, else `base2`, `base3`…: the first name no identifier of the
 /// focus file's text in `within` spells, no macro was ever defined as and

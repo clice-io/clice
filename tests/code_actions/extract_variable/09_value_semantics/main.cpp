@@ -1,0 +1,156 @@
+// A variable stands for the expression only where the code needs nothing
+// of it but its value: not past a call that may change what it reads, not
+// where a constant is needed, not where only a temporary binds or moves,
+// not when it would refer to a temporary the expression creates. A
+// bit-field is copied where only read, and every occurrence is replaced
+// only when nothing between them changes the value.
+
+namespace std {
+
+template <class T>
+struct remove_reference {
+    using type = T;
+};
+
+template <class T>
+struct remove_reference<T&> {
+    using type = T;
+};
+
+template <class T>
+constexpr typename remove_reference<T>::type&& move(T&& value) noexcept {
+    return static_cast<typename remove_reference<T>::type&&>(value);
+}
+
+}  // namespace std
+
+int global;
+int set();
+int scale(int value);
+int counter();
+void use(int value);
+
+int after_call() {
+    global = 0;
+    return (set(), §(after_call)⟦global + 1⟧);
+}
+
+struct Pinned {
+    Pinned();
+    Pinned(Pinned&&) = delete;
+    Pinned(const Pinned&) = delete;
+    ~Pinned();
+};
+
+Pinned make_pinned();
+void take(Pinned pinned);
+
+void pinned() {
+    take(§(pinned)⟦make_pinned()⟧);
+}
+
+struct Empty {};
+
+Empty make_empty();
+int pick(const Empty& value);
+int pick(Empty&& value);
+
+int overloaded() {
+    return pick(§(overloaded)⟦make_empty()⟧);
+}
+
+bool null_check(int* p) {
+    return p == §(null)⟦0⟧;
+}
+
+char narrowed() {
+    char c{§(narrowed)⟦100 + 1⟧};
+    return c;
+}
+
+void constant() {
+    use(§(constant_occurrence)⟦1 + 2⟧);
+    constexpr int k = 1 + 2;
+    use(k);
+}
+
+int repeated_call(int x) {
+    int a = §(calls)⟦scale(x)⟧ * 2;
+    int b = scale(x) + 1;
+    return a + b;
+}
+
+struct Node {
+    Node* link;
+    int value;
+};
+
+int through_pointer(Node* node) {
+    int a = (§(pointer)⟦node->value⟧ + 1) * 2;
+    int b = node->value;
+    return a + b;
+}
+
+struct Flags {
+    unsigned ready : 1;
+    unsigned count : 3;
+};
+
+int bits(Flags& flags) {
+    int total = §(read_bits)⟦flags.count⟧ + 1;
+    §(written_bits)⟦flags.ready⟧ = 1;
+    return total;
+}
+
+int once() {
+    static int first = §(static_init)⟦counter() + 1⟧;
+    return first;
+}
+
+const int& larger(const int& a, const int& b);
+
+int temporary_reference(int x) {
+    return §(temporary_reference)⟦larger(x, 0)⟧ + 1;
+}
+
+struct Text {
+    Text();
+    ~Text();
+    const char* data() const;
+};
+
+Text name();
+Text join(const Text& text, const char* suffix);
+int print(const char* text);
+int length(const Text& text);
+
+int temporary_pointer() {
+    return print(§(temporary_pointer)⟦name().data()⟧);
+}
+
+int owned_temporary() {
+    return length(§(owned_temporary)⟦join(name(), "!")⟧);
+}
+
+struct Wrapper {
+    Text text;
+};
+
+Wrapper wrap();
+void consume(Text text);
+
+void field_of_temporary() {
+    consume(§(field_of_temporary)⟦wrap()⟧.text);
+}
+
+int comma(int a, int b) {
+    return (§(comma)⟦a + 1, b + 2⟧) * 3;
+}
+
+struct Stepper {
+    int step(int by);
+};
+
+int bound_member(Stepper& stepper) {
+    return §(bound_member)⟦stepper.step⟧(1);
+}
