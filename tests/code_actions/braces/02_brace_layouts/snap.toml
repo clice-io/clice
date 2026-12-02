@@ -157,3 +157,22 @@ compiles = true
 -    }
  }
 '''
+
+[[answers.spliced_twice.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.spliced_twice.code_actions.edits]
+"main.cpp" = '''
+ int twice(bool ready) {
+     if (ready) goto done;
+-    else\
+-\
+-{
+-done:
++    else done:
+     return 1;
+ }
+-}
+'''
