@@ -43,6 +43,9 @@ code_actions = []
 [answers.try]
 code_actions = []
 
+[answers.other_else]
+code_actions = []
+
 [answers.macro]
 code_actions = []
 
