@@ -50,19 +50,19 @@ std::string joined(llvm::ArrayRef<DefinitionPiece> pieces,
     return text;
 }
 
-/// The end of the last function definition of a member of `container` in
-/// the serving index of `file`, in the coordinates that source guarantees: the
-/// relations are read directly, as an open file's own index knows its
-/// definitions before the background index merges them into the project
-/// index. A class's or a variable's definition ends before its `;`, and
-/// a definition in the body of a class or a function there ends where text
-/// at file scope cannot go.
-std::optional<index::LineColumn> after_members(const index::IndexQuery& query,
-                                               Fid file,
-                                               std::uint64_t container) {
+/// The ends of the function definitions of the members of `container` in
+/// the serving index of `file`, in order, in the coordinates that source
+/// guarantees: the relations are read directly, as an open file's own
+/// index knows its definitions before the background index merges them
+/// into the project index. A class's or a variable's definition ends
+/// before its `;`, and a definition in the body of a class or a function
+/// there ends where text at file scope cannot go.
+std::vector<index::LineColumn> member_ends(const index::IndexQuery& query,
+                                           Fid file,
+                                           std::uint64_t container) {
     auto source = query.serving(file);
     if(!source) {
-        return std::nullopt;
+        return {};
     }
     std::vector<LocalSourceRange> bodies;
     std::vector<index::Site> members;
@@ -89,18 +89,14 @@ std::optional<index::LineColumn> after_members(const index::IndexQuery& query,
         }
         return true;
     });
-    std::optional<index::LineColumn> after;
-    for(const auto& member: members) {
-        auto nested = ranges::any_of(bodies, [&](LocalSourceRange body) {
+    std::erase_if(members, [&](const index::Site& member) {
+        return ranges::any_of(bodies, [&](LocalSourceRange body) {
             return body.begin <= member.range.begin && member.range.end <= body.end &&
                    (body.begin != member.range.begin || body.end != member.range.end);
         });
-        if(!nested && (!after || std::pair(member.end.line, member.end.column) >
-                                     std::pair(after->line, after->column))) {
-            after = member.end;
-        }
-    }
-    return after;
+    });
+    ranges::sort(members, {}, [](const index::Site& member) { return member.range.begin; });
+    return ranges::to<std::vector>(members | views::transform(&index::Site::end));
 }
 
 /// Whether `target`'s compile reads each file of `reads`: includes a
@@ -160,8 +156,9 @@ bool declares_other(const ResolveInputs& inputs, Fid target, llvm::ArrayRef<Used
 }
 
 /// Where an InsertionRequest's pieces go in `target`, shown and formatted
-/// as `other` says: after the definitions of its container's members at
-/// file scope or in a block of its namespace, else
+/// as `other` says: after the last definition of a member of its
+/// container with a body, at file scope or in a block of its namespace,
+/// past what the text uses there, else
 /// at the end of the last block of its namespace past the file's includes,
 /// in a module's purview, else at the end of the file or, for a
 /// declaration, of the purview.
@@ -174,21 +171,6 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
     auto format = [&](std::string text) {
         return format_snippet(other.style_path, text);
     };
-    auto members = request.container != 0 ? after_members(*inputs.query, target, request.container)
-                                          : std::nullopt;
-    auto placed_after = [&](bool scoped) {
-        // The definition it follows ends in its own line break.
-        return PlacedEdit{
-            .begin = *members,
-            .end = *members,
-            .text = "\n\n" + llvm::StringRef(format(joined(pieces, scoped))).rtrim('\n').str(),
-        };
-    };
-    // The members of a class in the global namespace are defined at file
-    // scope, which needs no text read.
-    if(members && request.scope.empty()) {
-        return placed_after(false);
-    }
     auto* read = inputs.text(path);
     if(!read) {
         return std::nullopt;
@@ -201,21 +183,39 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
         return *index::line_column(positions, offset);
     };
     auto blocks = action::namespace_blocks(content, lexical);
-    if(members) {
-        // The text is spelled for the scope of the definition it follows:
-        // the file's, or a block of the namespace it is spelled for.
+    auto members = request.container != 0 ? member_ends(*inputs.query, target, request.container)
+                                          : std::vector<index::LineColumn>();
+    // After the last definition with a body: one `= default` ends before
+    // its `;`. The text is spelled for the scope there, the file's or a
+    // block of the namespace it is spelled for.
+    for(const auto& end: views::reverse(members)) {
         auto offset =
-            positions.offset(members->position(PositionEncoding::UTF8), PositionEncoding::UTF8);
+            positions.offset(end.position(PositionEncoding::UTF8), PositionEncoding::UTF8);
+        if(!offset || *offset == 0 || content[*offset - 1] != '}') {
+            continue;
+        }
         const action::NamespaceBlock* in = nullptr;
-        for(const auto& block: blocks) {
-            if(offset && block.begin < *offset && *offset < block.close &&
-               (!in || in->begin < block.begin)) {
-                in = &block;
+        if(!request.scope.empty()) {
+            if(!blocks) {
+                break;
+            }
+            for(const auto& block: *blocks) {
+                if(block.begin < *offset && *offset < block.close &&
+                   (!in || in->begin < block.begin)) {
+                    in = &block;
+                }
+            }
+            if(in && !ranges::equal(in->names, request.scope)) {
+                continue;
             }
         }
-        if(offset && (!in || ranges::equal(in->names, request.scope))) {
-            return placed_after(in != nullptr);
-        }
+        // The definition it follows ends in its own line break.
+        return PlacedEdit{
+            .begin = end,
+            .end = end,
+            .text =
+                "\n\n" + llvm::StringRef(format(joined(pieces, in != nullptr))).rtrim('\n').str(),
+        };
     }
     // A block before the file's includes, or out of a module's purview,
     // may not see what the text needs.
@@ -233,9 +233,14 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
             after = std::max(after, directive.range.end);
         }
     }
+    for(const auto& each: request.after) {
+        if(inputs.query->file_table().intern(Spelling::absolute(each.path)) == target) {
+            after = std::max(after, each.offset);
+        }
+    }
     const action::NamespaceBlock* block = nullptr;
-    if(!request.scope.empty()) {
-        for(const auto& each: blocks) {
+    if(!request.scope.empty() && blocks) {
+        for(const auto& each: *blocks) {
             if(each.begin > after && each.close < end && ranges::equal(each.names, request.scope)) {
                 block = &each;
             }

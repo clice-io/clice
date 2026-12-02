@@ -6,11 +6,13 @@ struct Widget::Impl {
 };
 
 void Widget::draw() {}
+
+Widget::~Widget() = default;
 }
 
 int main() {
     ui::Widget widget;
     widget.draw();
     widget.make();
-    return widget.size();
+    return widget.size() + widget.padded();
 }

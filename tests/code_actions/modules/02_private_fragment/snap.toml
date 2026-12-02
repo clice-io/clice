@@ -83,8 +83,8 @@ compiles = true
 
 [answers.declared.code_actions.edits]
 "solo.cppm" = '''
- export auto again();
- }
+
+ using namespace extra;
 +
 +module :private;
 +
@@ -108,8 +108,8 @@ compiles = true
 
  export int redeclared();
 …
- export auto again();
- }
+
+ using namespace extra;
 +
 +module :private;
 +
@@ -149,8 +149,8 @@ compiles = true
  export struct Holder {
      struct Impl;
 …
- export auto again();
- }
+
+ using namespace extra;
 +
 +module :private;
 +
@@ -182,8 +182,8 @@ compiles = true
 
 [answers.impl.code_actions.edits]
 "solo.cppm" = '''
- export auto again();
- }
+
+ using namespace extra;
 +
 +module :private;
 +
@@ -213,4 +213,10 @@ compiles = true
 code_actions = []
 
 [answers.again]
+code_actions = []
+
+[answers.versioned]
+code_actions = []
+
+[answers.counts]
 code_actions = []

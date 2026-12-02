@@ -1001,7 +1001,8 @@ llvm::SmallVector<const clang::Decl*, 4> requirements(clang::ASTContext& context
     return out;
 }
 
-std::vector<NamespaceBlock> namespace_blocks(llvm::StringRef content, const LexicalInfo& lexical) {
+std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef content,
+                                                            const LexicalInfo& lexical) {
     /// A brace open around the tokens read.
     struct Frame {
         /// A namespace block's, of the names it opens; else another's.
@@ -1047,7 +1048,7 @@ std::vector<NamespaceBlock> namespace_blocks(llvm::StringRef content, const Lexi
         auto text = token.text(content);
         bool brace = token.kind == clang::tok::l_brace || token.kind == clang::tok::r_brace;
         if(brace && depth > 0) {
-            return {};
+            return std::nullopt;
         }
         bool enclosing_exported = !frames.empty() && frames.back().exported;
         if(head) {
@@ -1097,7 +1098,7 @@ std::vector<NamespaceBlock> namespace_blocks(llvm::StringRef content, const Lexi
             });
         } else if(token.kind == clang::tok::r_brace) {
             if(frames.empty()) {
-                return {};
+                return std::nullopt;
             }
             auto frame = frames.pop_back_val();
             bool at_file_scope = ranges::all_of(frames, [](const Frame& outer) {
@@ -1120,7 +1121,7 @@ std::vector<NamespaceBlock> namespace_blocks(llvm::StringRef content, const Lexi
         exported_at.reset();
     }
     if(!frames.empty()) {
-        return {};
+        return std::nullopt;
     }
     return blocks;
 }

@@ -173,6 +173,15 @@ compiles = true
  }
 '''
 
+[answers.inspect.split]
+code_actions = []
+
+[answers.inspect.made]
+code_actions = []
+
+[answers.inspect.pointing]
+code_actions = []
+
 [answers.inspect.straddled]
 code_actions = []
 
@@ -341,6 +350,15 @@ compiles = true
 +
  }
 '''
+
+[answers.server.split]
+code_actions = []
+
+[answers.server.made]
+code_actions = []
+
+[answers.server.pointing]
+code_actions = []
 
 [answers.server.straddled]
 code_actions = []

@@ -16,6 +16,15 @@ code_actions = []
 [answers.destroyed]
 code_actions = []
 
+[answers.packed]
+code_actions = []
+
+[answers.based]
+code_actions = []
+
+[answers.next]
+code_actions = []
+
 [answers.take]
 code_actions = []
 
@@ -29,4 +38,7 @@ code_actions = []
 code_actions = []
 
 [answers.scaled_by]
+code_actions = []
+
+[answers.with_bonus]
 code_actions = []

@@ -42,6 +42,30 @@ Helper ui::Widget::make() const {
 -        return {};
 -    }
 +    ::Helper make() const;
+
+     int padded() const {
+'''
+
+[[answers.inspect.padded.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::padded'"
+compiles = true
+host = [
+    '''
+int ui::Widget::padded() const {
+    return ui::padding;
+}
+''',
+]
+
+[answers.inspect.padded.code_actions.edits]
+"widget.h" = '''
+     }
+
+-    int padded() const {
+-        return ui::padding;
+-    }
++    int padded() const;
  };
  }
 '''
@@ -53,15 +77,14 @@ compiles = true
 
 [answers.server.size.code_actions.edits]
 "main.cpp" = '''
-
  void Widget::draw() {}
-+
+
 +int Widget::size() const {
 +    return 1;
- }
 +}
-
- int main() {
++
+ Widget::~Widget() = default;
+ }
 '''
 "widget.h" = '''
      void draw();
@@ -81,15 +104,14 @@ compiles = true
 
 [answers.server.make.code_actions.edits]
 "main.cpp" = '''
-
  void Widget::draw() {}
-+
+
 +::Helper Widget::make() const {
 +    return {};
- }
 +}
-
- int main() {
++
+ Widget::~Widget() = default;
+ }
 '''
 "widget.h" = '''
      }
@@ -98,6 +120,33 @@ compiles = true
 -        return {};
 -    }
 +    ::Helper make() const;
+
+     int padded() const {
+'''
+
+[[answers.server.padded.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::padded' to main.cpp"
+compiles = true
+
+[answers.server.padded.code_actions.edits]
+"main.cpp" = '''
+ void Widget::draw() {}
+
++int Widget::padded() const {
++    return ui::padding;
++}
++
+ Widget::~Widget() = default;
+ }
+'''
+"widget.h" = '''
+     }
+
+-    int padded() const {
+-        return ui::padding;
+-    }
++    int padded() const;
  };
  }
 '''

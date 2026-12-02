@@ -33,6 +33,28 @@ struct Pimpl {
     Owner<Impl> impl;
 };
 
+template <class... Ts>
+struct Many {
+    ~Many() {
+        static_assert((sizeof(Ts) + ...) > 0);
+    }
+};
+
+struct Packed {
+    struct Impl;
+    ~Packed();
+    Many<Impl> impls;
+};
+
+struct Detail;
+
+struct Based : Owner<Detail> {
+    ~Based();
+};
+
+struct Node;
+Node* next(Node* node);
+
 struct Opaque;
 void take(Opaque opaque);
 
@@ -48,4 +70,13 @@ constexpr int factor = 2;
 #define factor 1
 int scaled_by();
 #undef factor
+}
+
+namespace extra {
+constexpr int bonus = 3;
+}
+
+namespace ns {
+int with_bonus();
+using namespace extra;
 }

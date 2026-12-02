@@ -1,0 +1,27 @@
+[[answers.take.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'solo::take' out of line"
+compiles = true
+
+[answers.take.code_actions.edits]
+"solo.cppm" = '''
+
+ struct solo::Opaque {};
++
++void solo::take(Opaque opaque) {
++}
+'''
+
+[[answers.take.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'solo::take' in the private module fragment"
+compiles = true
+
+[answers.take.code_actions.edits]
+"solo.cppm" = '''
+
+ struct solo::Opaque {};
++
++void solo::take(Opaque opaque) {
++}
+'''

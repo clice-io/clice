@@ -14,3 +14,5 @@ struct Box {
         return *this;
     }
 };
+
+export struct Gadget {};

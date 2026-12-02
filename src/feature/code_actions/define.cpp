@@ -1174,19 +1174,44 @@ bool seen_at(CompilationUnit& unit,
     });
 }
 
-/// Add the using-directives, using-declarations and namespace aliases the
-/// focus file writes at file scope before `location`: what lookup in text
-/// written after them may find through them.
-void add_usings(CompilationUnit& unit, Uses& uses, clang::SourceLocation location) {
-    for_each_file_scope_decl(unit, [&](const clang::Decl* decl) {
+/// Add what lookup in the text of `decl`, which `uses` holds the names of,
+/// may find through them, written before it: the using-directives,
+/// using-declarations and namespace aliases the focus file writes at file
+/// scope, and in the namespaces enclosing `decl` the using-directives and
+/// the using-declarations of those names, wherever written.
+void add_usings(CompilationUnit& unit, Uses& uses, const clang::FunctionDecl* decl) {
+    auto location = decl->getBeginLoc();
+    auto before = [&](const clang::Decl* each) {
+        return unit.before(each->getLocation(), location);
+    };
+    auto names = uses.decls.size();
+    for_each_file_scope_decl(unit, [&](const clang::Decl* each) {
         if(llvm::isa<clang::UsingDirectiveDecl,
                      clang::UsingDecl,
                      clang::UsingEnumDecl,
-                     clang::NamespaceAliasDecl>(decl) &&
-           unit.before(decl->getLocation(), location)) {
-            uses.decls.push_back(llvm::cast<clang::NamedDecl>(decl));
+                     clang::NamespaceAliasDecl>(each) &&
+           before(each)) {
+            uses.decls.push_back(llvm::cast<clang::NamedDecl>(each));
         }
     });
+    for(const auto* context = decl->getDeclContext()->getEnclosingNamespaceContext();;
+        context = context->getParent()->getEnclosingNamespaceContext()) {
+        for(const auto* directive: context->using_directives()) {
+            if(before(directive)) {
+                uses.decls.push_back(directive);
+            }
+        }
+        for(std::size_t index = 0; index < names; index += 1) {
+            for(const auto* found: context->lookup(uses.decls[index]->getDeclName())) {
+                if(llvm::isa<clang::UsingShadowDecl>(found) && before(found)) {
+                    uses.decls.push_back(found);
+                }
+            }
+        }
+        if(context->isTranslationUnit()) {
+            break;
+        }
+    }
 }
 
 /// The declarations the type a deduced return type of `decl` deduces
@@ -1220,6 +1245,17 @@ Uses deduced_names(const clang::FunctionDecl* decl) {
             return true;
         }
 
+        /// A value an argument names is spelled by its name, an enumerator
+        /// by its type's.
+        bool TraverseTemplateArgument(const clang::TemplateArgument& argument) {
+            if(argument.getKind() == clang::TemplateArgument::Declaration) {
+                uses.decls.push_back(argument.getAsDecl());
+            } else if(argument.getKind() == clang::TemplateArgument::Integral) {
+                TraverseType(argument.getIntegralType());
+            }
+            return RecursiveASTVisitor::TraverseTemplateArgument(argument);
+        }
+
         bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* type) {
             if(auto* named = type->getTemplateName().getAsTemplateDecl()) {
                 uses.decls.push_back(named);
@@ -1239,10 +1275,12 @@ Uses deduced_names(const clang::FunctionDecl* decl) {
 
 /// The classes and enumerations a definition of `decl` needs complete
 /// beyond what its names need (requirements): its return type and the
-/// variables it declares held by value, in arrays too, what its body computes, measures
-/// or deletes, and for a constructor or a destructor the members it
-/// initializes and destroys; with the types a specialization among them
-/// takes, which a member of it instantiated there may need complete.
+/// variables it declares held by value, in arrays too, what its body
+/// computes, measures, deletes, converts between a class and its base or
+/// steps a pointer over, and for a constructor or a destructor the bases
+/// and members it initializes and destroys; with the types a
+/// specialization among them takes, which a member of it instantiated
+/// there may need complete.
 Uses completed_types(const clang::FunctionDecl* decl) {
     struct Finder : clang::RecursiveASTVisitor<Finder> {
         void add(clang::QualType type) {
@@ -1255,16 +1293,54 @@ Uses completed_types(const clang::FunctionDecl* decl) {
             }
             uses.decls.push_back(tag);
             if(auto* specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(tag)) {
-                for(const auto& argument: specialization->getTemplateArgs().asArray()) {
-                    if(argument.getKind() == clang::TemplateArgument::Type) {
-                        add(argument.getAsType());
-                    }
+                add_types(specialization->getTemplateArgs().asArray());
+            }
+        }
+
+        void add_types(llvm::ArrayRef<clang::TemplateArgument> arguments) {
+            for(const auto& argument: arguments) {
+                if(argument.getKind() == clang::TemplateArgument::Type) {
+                    add(argument.getAsType());
+                } else if(argument.getKind() == clang::TemplateArgument::Pack) {
+                    add_types(argument.getPackAsArray());
                 }
+            }
+        }
+
+        void add_pointee(const clang::Expr* expr) {
+            if(auto pointee = expr->getType()->getPointeeType(); !pointee.isNull()) {
+                add(pointee);
             }
         }
 
         bool VisitExpr(clang::Expr* expr) {
             add(expr->getType());
+            return true;
+        }
+
+        bool VisitBinaryOperator(clang::BinaryOperator* op) {
+            if(op->isAdditiveOp() || op->getOpcode() == clang::BO_AddAssign ||
+               op->getOpcode() == clang::BO_SubAssign) {
+                add_pointee(op->getLHS());
+                add_pointee(op->getRHS());
+            }
+            return true;
+        }
+
+        bool VisitUnaryOperator(clang::UnaryOperator* op) {
+            if(op->isIncrementDecrementOp()) {
+                add_pointee(op->getSubExpr());
+            }
+            return true;
+        }
+
+        bool VisitCastExpr(clang::CastExpr* cast) {
+            auto kind = cast->getCastKind();
+            if(kind == clang::CK_DerivedToBase || kind == clang::CK_UncheckedDerivedToBase ||
+               kind == clang::CK_BaseToDerived) {
+                add_pointee(cast->getSubExpr());
+                add_pointee(cast);
+            }
             return true;
         }
 
@@ -1289,7 +1365,11 @@ Uses completed_types(const clang::FunctionDecl* decl) {
     Finder finder;
     finder.add(decl->getReturnType());
     if(llvm::isa<clang::CXXConstructorDecl, clang::CXXDestructorDecl>(decl)) {
-        for(const auto* field: llvm::cast<clang::CXXMethodDecl>(decl)->getParent()->fields()) {
+        const auto* record = llvm::cast<clang::CXXMethodDecl>(decl)->getParent();
+        for(const auto& base: record->bases()) {
+            finder.add(base.getType());
+        }
+        for(const auto* field: record->fields()) {
             finder.add(field->getType());
         }
     }
@@ -1303,9 +1383,8 @@ Uses completed_types(const clang::FunctionDecl* decl) {
 std::vector<UsedName> used_names(CompilationUnit& unit, const Uses& uses) {
     std::vector<UsedName> names;
     for(const auto* decl: uses.decls) {
-        // A file opening a namespace of that name there opens the same one.
         const auto* scope = decl->getDeclContext()->getRedeclContext();
-        if(!scope->isFileContext() || llvm::isa<clang::NamespaceDecl>(decl)) {
+        if(!scope->isFileContext() || llvm::isa<clang::UsingDirectiveDecl>(decl)) {
             continue;
         }
         auto spelled = decl->getDeclName().getAsString();
@@ -1326,8 +1405,8 @@ std::vector<UsedName> used_names(CompilationUnit& unit, const Uses& uses) {
 /// Whether the compile declares, after `location`, an entity of a name
 /// `uses` finds at namespace scope that lookup from `context` would find
 /// too: another overload in the namespace the name is found in, or a
-/// declaration hiding it in one searched before. Text moved past that
-/// declaration may find it.
+/// declaration hiding it in one searched before, written there or brought
+/// by a using-directive. Text moved past that declaration may find it.
 bool declared_later(CompilationUnit& unit,
                     const Uses& uses,
                     const clang::DeclContext* context,
@@ -1340,24 +1419,55 @@ bool declared_later(CompilationUnit& unit,
     };
     return ranges::any_of(uses.decls, [&](const clang::NamedDecl* decl) {
         const auto* scope = decl->getDeclContext()->getRedeclContext();
-        if(!scope->isFileContext()) {
+        if(!scope->isFileContext() || llvm::isa<clang::UsingDirectiveDecl>(decl)) {
             return false;
         }
+        // Lookup finds what an inline namespace declares in the namespace
+        // enclosing it.
+        const auto* found_in = scope;
+        while(auto* inline_namespace = llvm::dyn_cast<clang::NamespaceDecl>(found_in)) {
+            if(!inline_namespace->isInline()) {
+                break;
+            }
+            found_in = inline_namespace->getParent()->getRedeclContext();
+        }
         // The namespaces from `context` out to the one the name is found
-        // in; that one alone for a name qualified into another.
+        // in, that one alone for a name qualified into another, and the
+        // one declaring it.
         llvm::SmallVector<const clang::DeclContext*, 4> searched;
         for(const auto* each = context->getEnclosingNamespaceContext();;
             each = each->getParent()->getEnclosingNamespaceContext()) {
             searched.push_back(each);
-            if(each->Equals(scope) || each->isTranslationUnit()) {
+            if(each->Equals(found_in) || each->isTranslationUnit()) {
                 break;
             }
         }
-        if(!searched.back()->Equals(scope)) {
-            searched.assign(1, scope);
+        if(!searched.back()->Equals(found_in)) {
+            searched.assign(1, found_in);
         }
+        if(!found_in->Equals(scope)) {
+            searched.push_back(scope);
+        }
+        auto name = decl->getDeclName();
+        const auto* entity = decl->getUnderlyingDecl()->getCanonicalDecl();
+        auto other = [&](const clang::NamedDecl* found) {
+            return found->getUnderlyingDecl()->getCanonicalDecl() != entity;
+        };
         return ranges::any_of(searched, [&](const clang::DeclContext* each) {
-            return ranges::any_of(each->lookup(decl->getDeclName()), later);
+            return ranges::any_of(each->lookup(name),
+                                  [&](const clang::NamedDecl* found) {
+                                      return later(found) && other(found);
+                                  }) ||
+                   llvm::any_of(
+                       each->using_directives(),
+                       [&](const clang::UsingDirectiveDecl* directive) {
+                           auto found = directive->getNominatedNamespace()->lookup(name);
+                           return ranges::any_of(found, [&](const clang::NamedDecl* brought) {
+                               return other(brought) &&
+                                      (later(brought) ||
+                                       unit.before(location, directive->getLocation()));
+                           });
+                       });
         });
     });
 }
@@ -1457,8 +1567,8 @@ bool adds_to_declarations(const clang::FunctionDecl* decl) {
 /// The text a definition takes up in the focus file: its own template
 /// head and its classes', its leading attributes, and the `export` or
 /// `extern "C"` written for it alone; nullopt when a macro spells an end,
-/// or when a conditional is open across one, whose other branches the text
-/// would leave behind or take along.
+/// or when a conditional is open across one or across the start of the
+/// body, whose other branches the text would leave behind or take along.
 std::optional<LocalSourceRange> definition_range(CompilationUnit& unit,
                                                  const clang::FunctionDecl* decl) {
     auto range = decls::written_range(decl);
@@ -1472,29 +1582,35 @@ std::optional<LocalSourceRange> definition_range(CompilationUnit& unit,
         }
         range = parent->getSourceRange();
     }
-    auto written = editable_range(unit, range);
-    if(!written) {
-        return std::nullopt;
-    }
-    std::uint32_t depth = 0;
-    for(const auto& directive: unit.focus_file().lexical().directives) {
-        if(!written->contains(directive.range.begin)) {
-            continue;
-        }
-        using enum LexicalInfo::Directive::Kind;
-        if(directive.kind == If) {
-            depth += 1;
-        } else if(directive.kind == Else && depth == 0) {
-            return std::nullopt;
-        } else if(directive.kind == EndIf) {
-            if(depth == 0) {
-                return std::nullopt;
+    auto balanced = [&](LocalSourceRange span) {
+        std::uint32_t depth = 0;
+        for(const auto& directive: unit.focus_file().lexical().directives) {
+            if(!span.contains(directive.range.begin)) {
+                continue;
             }
-            depth -= 1;
+            using enum LexicalInfo::Directive::Kind;
+            if(directive.kind == If) {
+                depth += 1;
+            } else if(directive.kind == Else && depth == 0) {
+                return false;
+            } else if(directive.kind == EndIf) {
+                if(depth == 0) {
+                    return false;
+                }
+                depth -= 1;
+            }
         }
-    }
-    if(depth != 0) {
+        return depth == 0;
+    };
+    auto written = editable_range(unit, range);
+    if(!written || !balanced(*written)) {
         return std::nullopt;
+    }
+    if(decl->doesThisDeclarationHaveABody()) {
+        auto body = editable_range(unit, {body_begin(unit, decl), decl->getEndLoc()});
+        if(!body || !balanced(*body)) {
+            return std::nullopt;
+        }
     }
     return written;
 }
@@ -1558,9 +1674,9 @@ std::optional<std::vector<TextReplacement>> body_removal(CompilationUnit& unit,
     }
     std::vector<TextReplacement> edits;
     if(deduced) {
-        // A later declaration keeps the type undeduced, which conflicts
-        // with one spelling it.
-        if(decl->getMostRecentDecl() != decl ||
+        // Another declaration, a later one or a friend, keeps the type
+        // undeduced, which conflicts with one spelling it.
+        if(!llvm::hasSingleElement(decl->redecls()) ||
            !seen_at(unit, deduced_names(decl), decl->getBeginLoc())) {
             return std::nullopt;
         }
@@ -1637,12 +1753,13 @@ std::optional<DefinitionPiece> piece_of(CompilationUnit& unit,
 }
 
 /// Where text placed in the focus file's private module fragment goes: at
-/// the end of the last block of `scope` there, as the pieces' scoped text,
-/// else at the end of the file, which opens the fragment when it has
-/// none.
+/// the end of the last block of `scope` there past `after`, as the pieces'
+/// scoped text, else at the end of the file, which opens the fragment when
+/// it has none.
 DefineRequest in_private_fragment(CompilationUnit& unit,
                                   llvm::ArrayRef<std::string> scope,
-                                  std::vector<DefinitionPiece> pieces) {
+                                  std::vector<DefinitionPiece> pieces,
+                                  std::uint32_t after = 0) {
     auto focus = unit.focus_file();
     auto content = focus.content();
     const auto& lexical = focus.lexical();
@@ -1650,9 +1767,12 @@ DefineRequest in_private_fragment(CompilationUnit& unit,
         return module.kind == LexicalInfo::ModuleDeclaration::Kind::PrivateFragment;
     });
     std::optional<NamespaceBlock> block;
-    if(fragment != lexical.modules.end() && !scope.empty()) {
-        for(auto& each: namespace_blocks(content, lexical)) {
-            if(each.begin > fragment->keyword.begin && ranges::equal(each.names, scope)) {
+    if(auto blocks = fragment != lexical.modules.end() && !scope.empty()
+                         ? namespace_blocks(content, lexical)
+                         : std::nullopt) {
+        for(auto& each: *blocks) {
+            if(each.begin > std::max(fragment->keyword.begin, after) &&
+               ranges::equal(each.names, scope)) {
                 block = std::move(each);
             }
         }
@@ -1692,8 +1812,19 @@ void define_in_module(CompilationUnit& unit,
                       const std::vector<TextReplacement>& removal,
                       std::vector<CodeAction>& out) {
     auto written = definition_range(unit, decl);
-    if(!written) {
+    // A definition of a declaration needs complete the classes it takes or
+    // returns by value, which the definition its body moves from had.
+    auto needed =
+        moved ? std::optional<const clang::TagDecl*>(nullptr) : last_needed_definition(unit, decl);
+    if(!written || !needed) {
         return;
+    }
+    std::uint32_t after = 0;
+    if(*needed) {
+        auto [file, offset] = unit.written_at((*needed)->getEndLoc());
+        if(unit.focus_file().contains(file)) {
+            after = offset;
+        }
     }
     auto part = module_part(decl);
     auto name = qualifier_at(decl->getDeclContext(), unit.tu()) + function_name(decl);
@@ -1702,7 +1833,7 @@ void define_in_module(CompilationUnit& unit,
     std::string tail = moved ? " " + moved->str() : std::string(" {\n}");
     Options options{.spell_deduced = moved.has_value(), .tail = tail};
     auto uses = uses_in(unit, *written, *written);
-    add_usings(unit, uses, decl->getBeginLoc());
+    add_usings(unit, uses, decl);
     if(moved) {
         auto deduced = deduced_names(decl);
         uses.decls.append(deduced.decls.begin(), deduced.decls.end());
@@ -1747,7 +1878,7 @@ void define_in_module(CompilationUnit& unit,
                                : std::format("Define '{}' in the private module fragment", name),
                 .kind = action_kind::define_out_of_line,
                 .edits = removal,
-                .index = in_private_fragment(unit, scope, {std::move(*piece)}),
+                .index = in_private_fragment(unit, scope, {std::move(*piece)}, after),
             });
         }
     }
@@ -1943,7 +2074,7 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
     // The names the body uses, and what lookup there may find through the
     // using-declarations written before it.
     auto uses = uses_in(unit, moved_range, *written);
-    add_usings(unit, uses, decl->getBeginLoc());
+    add_usings(unit, uses, decl);
     auto completed = completed_types(decl);
     uses.decls.append(completed.decls.begin(), completed.decls.end());
     if(!seen_at(unit,
@@ -2150,7 +2281,7 @@ void define_declared(const Context& ctx,
             });
         }
     }
-    if(defined_once(decl) && needed) {
+    if(defined_once(decl)) {
         define_in_module(unit, decl, std::nullopt, {}, out);
     }
 }
@@ -2273,7 +2404,7 @@ void declare_member(const Context& ctx,
         return;
     }
     auto uses = uses_in(unit, {written->begin, head_end->begin}, *written);
-    add_usings(unit, uses, decl->getBeginLoc());
+    add_usings(unit, uses, decl);
     if(!seen_at(unit, uses, brace)) {
         return;
     }
@@ -2322,18 +2453,39 @@ void declare_in_interface(const Context& ctx,
         return;
     }
     auto declared = declaration_of(unit, decl, decl->getDeclContext());
-    auto written = editable_range(unit, decl->getSourceRange());
+    auto written = definition_range(unit, decl);
     auto head_end = editable_range(unit, body_begin(unit, decl));
     if(!declared || !written || !head_end) {
         return;
     }
     auto uses = uses_in(unit, {written->begin, head_end->begin}, *written);
-    add_usings(unit, uses, decl->getBeginLoc());
+    add_usings(unit, uses, decl);
     auto deduced = deduced_names(decl);
     uses.decls.append(deduced.decls.begin(), deduced.decls.end());
     auto reads = reads_of(unit, uses, true);
     if(!reads) {
         return;
+    }
+    // The declaration goes past the first declaration of each name it uses
+    // in the file it goes to.
+    llvm::StringMap<std::uint32_t> past;
+    for(const auto* used: uses.decls) {
+        llvm::StringMap<std::uint32_t> first;
+        for(const auto* redecl: used->redecls()) {
+            auto [file, offset] = unit.written_at(redecl->getEndLoc());
+            if(file.isValid() && !unit.focus_file().contains(file)) {
+                auto at = first.try_emplace(unit.file_path(file), offset).first;
+                at->second = std::min(at->second, offset);
+            }
+        }
+        for(const auto& entry: first) {
+            auto& at = past[entry.getKey()];
+            at = std::max(at, entry.getValue());
+        }
+    }
+    std::vector<PathOffset> after;
+    for(const auto& entry: past) {
+        after.push_back({.path = entry.getKey().str(), .offset = entry.getValue()});
     }
     auto text = scope.empty() ? "export " + declared->first
                               : std::format("namespace {} {{\nexport {}}}\n",
@@ -2349,7 +2501,8 @@ void declare_in_interface(const Context& ctx,
                                   .scope = scope,
                                   .pieces = {{.text = std::move(text),
                                               .scoped = std::move(declared->first)}},
-                                  .reads = std::move(*reads)},
+                                  .reads = std::move(*reads),
+                                  .after = std::move(after)},
     });
 }
 

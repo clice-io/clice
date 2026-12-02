@@ -2,6 +2,16 @@ export module solo;
 
 int shadowed = 1;
 
+inline namespace current {
+int version = 1;
+}
+
+namespace extra {
+int counted = 2;
+}
+
+int counted = 1;
+
 namespace solo {
 export int §(declared)declared();
 
@@ -40,4 +50,16 @@ export auto §(again)again() {
 }
 
 export auto again();
+
+export int §(versioned)versioned() {
+    return version;
 }
+
+export int §(counts)counts() {
+    return counted;
+}
+}
+
+int version = 2;
+
+using namespace extra;

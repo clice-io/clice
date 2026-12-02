@@ -23,6 +23,21 @@ compiles = true
  }
 '''
 
+[[answers.gadget.code_actions]]
+kind = "refactor.rewrite.declare"
+title = "Declare 'bar::uses_gadget' in foo.cppm"
+compiles = true
+
+[answers.gadget.code_actions.edits]
+"foo.cppm" = '''
+
+ export struct Gadget {};
++
++namespace bar {
++export int uses_gadget(Gadget);
++}
+'''
+
 [[answers.in_bar.code_actions]]
 kind = "refactor.rewrite.declare"
 title = "Declare 'bar::in_bar' in foo.cppm"
@@ -44,8 +59,8 @@ compiles = true
 
 [answers.in_baz.code_actions.edits]
 "foo.cppm" = '''
-     }
- };
+
+ export struct Gadget {};
 +
 +namespace baz {
 +export int in_baz();
@@ -59,8 +74,8 @@ compiles = true
 
 [answers.global.code_actions.edits]
 "foo.cppm" = '''
-     }
- };
+
+ export struct Gadget {};
 +
 +export int global();
 '''

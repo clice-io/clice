@@ -1,11 +1,13 @@
 // What the header's declarations would not compile with stays out of them:
 // a body needing a class the header only declares, its own or a nested
-// one, by name, by value or through what a member destroys; a function a
+// one, by name, by value, by stepping a pointer or through what a member
+// or a base destroys; a function a
 // friend declaration alone would declare; a parameter renamed that the
 // declaration names again, or named as a default argument names a
 // variable, or one the definition leaves unnamed that the declaration
 // names as the body names a variable; an attribute only the definition
-// writes; a name a macro the declaration sees would replace.
+// writes; a name a macro the declaration sees would replace, or one
+// found through a using-directive the header writes after it.
 
 #include "widget.h"
 
@@ -44,6 +46,26 @@ struct Pimpl::Impl {
 
 Pimpl::§(destroyed)~Pimpl() {}
 
+struct Packed::Impl {
+    int value;
+};
+
+Packed::§(packed)~Packed() {}
+
+struct Detail {
+    int value;
+};
+
+Based::§(based)~Based() {}
+
+struct Node {
+    int value;
+};
+
+Node* §(next)next(Node* node) {
+    return node + 1;
+}
+
 struct Opaque {
     int value;
 };
@@ -63,4 +85,8 @@ int §(bounded)bounded(int) {
 int §(scaled_by)scaled_by() {
     return factor;
 }
+}
+
+int ns::§(with_bonus)with_bonus() {
+    return bonus;
 }

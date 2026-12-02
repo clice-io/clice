@@ -17,9 +17,9 @@ namespace {
 
 ZEST_SUITE(resolve_actions, IndexQueryTester) {
 
-/// A definition of a member of a class in the global namespace the index
-/// places in the host goes after the host's other definitions without the
-/// host's text being read again, which no reply shows.
+/// A definition the index places in the host goes after the host's last
+/// definition of a member with a body: one `= default` ends before its
+/// `;`, which the index does not record.
 ZEST_CASE(HostPlacement) {
     TempDir dir;
     auto file = [&](llvm::StringRef name) {
@@ -27,11 +27,13 @@ ZEST_CASE(HostPlacement) {
     };
     llvm::StringRef host_text = R"(#include "header.h"
 void Shape::move() {}
+Shape::~Shape() = default;
 )";
     Tester host;
     host.kind = CompilationKind::Whole;
     host.add_file(file("header.h"), R"(
 struct Shape {
+    ~Shape();
     void draw();
     void move();
 };
@@ -45,6 +47,7 @@ struct Shape {
 
     add_focus(file("header.h"), R"(
 struct Shape {
+    ~Shape();
     void §(draw)draw();
     void move();
 };
@@ -54,7 +57,8 @@ struct Shape {
     auto offset = point("draw");
     auto path = unit->file_path(unit->focus_file().file());
     auto host_path = file("host.cpp");
-    bool read = false;
+    SourceText host_source{host_text.str()};
+    host_source.set_dialect(unit->lang_options());
     auto actions = feature::resolve_actions(
         feature::code_actions(*unit, {offset, offset}),
         {},
@@ -68,17 +72,16 @@ struct Shape {
                 [&](llvm::StringRef) {
                     return feature::OtherFile{.shown = host_path, .style_path = host_path};
                 },
-            .text = [&](llvm::StringRef) -> SourceText* {
-                read = true;
-                return nullptr;
-            },
+            .text = [&](llvm::StringRef) { return &host_source; },
         });
     auto action = ranges::find_if(actions, [](const feature::ResolvedAction& action) {
         return action.title == "Define 'Shape::draw' in host.cpp";
     });
     ZASSERT(action != actions.end());
     ZASSERT(action->changes.size() == 1u);
-    ZEXPECT(!read);
+    ZASSERT(action->changes[0].edits.size() == 1u);
+    ZEXPECT(action->changes[0].edits[0].begin.line == 1u);
+    ZEXPECT(action->changes[0].edits[0].begin.column == 21u);
 }
 
 /// An edit of another file is placed in the text that file holds now when
@@ -113,11 +116,15 @@ ZEST_CASE(EditsElsewhere) {
 };  // ZEST_SUITE(resolve_actions)
 
 /// The blocks a text writes, each as its names joined, with `export` when
-/// it is exported.
-std::vector<std::string> blocks_of(llvm::StringRef content) {
-    std::vector<std::string> found;
+/// it is exported; nullopt when they cannot be read.
+std::optional<std::vector<std::string>> blocks_of(llvm::StringRef content) {
     auto lexical = lexical_scan(content, dialect_of());
-    for(const auto& block: feature::action::namespace_blocks(content, lexical)) {
+    auto blocks = feature::action::namespace_blocks(content, lexical);
+    if(!blocks) {
+        return std::nullopt;
+    }
+    std::vector<std::string> found;
+    for(const auto& block: *blocks) {
         found.push_back((block.exported ? "export " : "") + llvm::join(block.names, "::"));
     }
     return found;
@@ -153,32 +160,34 @@ namespace i = c;
 struct S {
 };
 )");
-    ZEXPECT(found == std::vector<std::string>{"a::b", "c::d", "c", "export e", "export f"});
+    ZASSERT(found);
+    ZEXPECT(*found == std::vector<std::string>{"a::b", "c::d", "c", "export e", "export f"});
 }
 
 /// Braces a conditional holds may balance otherwise when it is taken: no
 /// block is read. An include guard is no such conditional.
 ZEST_CASE(Conditionals) {
-    ZEXPECT(blocks_of(R"(
+    ZEXPECT(!blocks_of(R"(
 #if X
 namespace a {
 #else
 namespace b {
 #endif
 }
-)")
-                .empty());
-    ZEXPECT(blocks_of(R"(#ifndef GUARD
+)"));
+    auto guarded = blocks_of(R"(#ifndef GUARD
 #define GUARD
 namespace a {
 }
 #endif
-)") == std::vector<std::string>{"a"});
+)");
+    ZASSERT(guarded);
+    ZEXPECT(*guarded == std::vector<std::string>{"a"});
 }
 
 /// A block left open leaves the file's braces unbalanced: none is read.
 ZEST_CASE(Unbalanced) {
-    ZEXPECT(blocks_of("namespace a {\nnamespace b {\n}\n").empty());
+    ZEXPECT(!blocks_of("namespace a {\nnamespace b {\n}\n"));
 }
 
 };  // ZEST_SUITE(namespace_blocks)

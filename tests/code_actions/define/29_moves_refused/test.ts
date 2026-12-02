@@ -7,8 +7,10 @@ import { answers } from "@clice/tools/testing";
 // the header overloads further on, one reading `hidden`, which a namespace
 // searched first declares further on, a function an earlier declaration
 // makes inline, one of an inline namespace, which a definition at file
-// scope would not define, one written across a conditional's branches, one
-// reading `level`, a macro further on. A class of an inline namespace is
+// scope would not define, one written across a conditional's branches or
+// one opened in its head, one reading `level`, a macro further on, one
+// deducing a type that names `secret`, declared further on, or that a
+// friend declaration keeps undeduced. A class of an inline namespace is
 // defined only where its namespace is open, beside a class of its name. A
 // function-try-block moves whole, a comment before the body stays with the
 // head, and a function a friend declaration alone declared keeps a

@@ -15,6 +15,10 @@ int other() {
     return 1;
 }
 
+int §(gadget)uses_gadget(Gadget) {
+    return 4;
+}
+
 int §(in_bar)in_bar() {
     return 2;
 }

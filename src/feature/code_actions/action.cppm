@@ -198,10 +198,11 @@ struct NamespaceBlock {
 
 /// The namespace blocks a file's text writes at file scope, in the order
 /// they close; an inline or unnamed one and those inside it left out. The
-/// text alone decides: none when its braces do not balance outside its
+/// text alone decides: nullopt when its braces do not balance outside its
 /// conditionals, an include guard's aside — one a conditional or a macro
 /// writes may have opened elsewhere.
-std::vector<NamespaceBlock> namespace_blocks(llvm::StringRef content, const LexicalInfo& lexical);
+std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef content,
+                                                            const LexicalInfo& lexical);
 
 /// Where text inserted at the end of a block whose closing brace is at
 /// `close` goes: at the start of the brace's line when nothing else is

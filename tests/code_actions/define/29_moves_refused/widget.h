@@ -98,6 +98,34 @@ struct Outer {
 
 struct Outer {};
 
+struct Split {
+    int §(split)split()
+#if 1
+        const {
+        return 1;
+#endif
+    }
+};
+
+struct Friendly {
+    friend auto made();
+};
+
+auto §(made)made() {
+    return 1;
+}
+
+template <const int* P>
+struct Pointing {};
+
+struct Maker {
+    auto §(pointing)pointing() const {
+        return Pointing<&secret>{};
+    }
+
+    static const int secret;
+};
+
 int §(straddled)straddled()
 #if 1
 {
