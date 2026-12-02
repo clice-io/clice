@@ -74,12 +74,14 @@ bool directive_follows(CompilationUnit& unit, const clang::CompoundStmt* block) 
 
 /// The text deleting `brace` takes along: its whole line when nothing
 /// else is on it; the blanks around it when it ends its line; else the
-/// blanks after it.
+/// blanks after it. The brace's line is that of its character: its token
+/// starts at a line splice written before it.
 LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace) {
-    auto begin = line_begin(content, brace.begin);
-    auto end = line_end(content, brace.begin);
+    auto at = brace.end - 1;
+    auto begin = line_begin(content, at);
+    auto end = line_end(content, at);
     bool ends_line = content.slice(brace.end, end).trim().empty();
-    if(ends_line && begins_line(content, brace.begin)) {
+    if(ends_line && begins_line(content, at)) {
         return {begin, end};
     }
     auto after = content.drop_front(brace.end);
@@ -95,7 +97,8 @@ LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace)
 /// `kept_until`, out by the indentation its first statement has over the
 /// brace's line; none when that statement shares the brace's line. A line
 /// starting inside a token, a raw string's or a comment's, keeps its text,
-/// and so does one a splice continues, whose blanks part two tokens.
+/// and so does one a splice continues (a `\`, or a `??/` trigraph, ending
+/// the line before), whose blanks part two tokens.
 void dedent(CompilationUnit& unit,
             LocalSourceRange open,
             std::uint32_t kept_until,
@@ -113,11 +116,13 @@ void dedent(CompilationUnit& unit,
         return;
     }
     auto extra = static_cast<std::uint32_t>(inner.size() - outer.size());
+    bool trigraphs = unit.lang_options().Trigraphs;
     for(auto line = line_end(content, open.end); line < kept_until;
         line = line_end(content, line)) {
         auto token = lexical.token_at(line);
-        if(logical_line_begin(content, line) != line ||
-           (token < lexical.tokens.size() && lexical.tokens[token].range.begin < line)) {
+        auto previous = content.take_front(line - 1).rtrim(" \t\v\f\r");
+        bool spliced = previous.ends_with("\\") || (trigraphs && previous.ends_with("??/"));
+        if(spliced || (token < lexical.tokens.size() && lexical.tokens[token].range.begin < line)) {
             continue;
         }
         if(content.drop_front(line).starts_with(inner)) {

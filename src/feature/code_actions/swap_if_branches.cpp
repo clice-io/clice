@@ -81,8 +81,8 @@ std::string negation(CompilationUnit& unit, const clang::Expr* condition, LocalS
         if(bang && bang->begin == range.begin) {
             auto operand = text.drop_front(bang->length()).ltrim();
             // `!(a == b)` becomes `a == b`; `!(a = b)` keeps the parentheses
-            // that tell the assignment is meant, and that keep `T(x) = y`
-            // from reading as a declaration.
+            // that tell the assignment is meant, and that keep `T(x) = y`,
+            // also before a comma, from reading as a declaration.
             if(const auto* paren =
                    llvm::dyn_cast<clang::ParenExpr>(unary->getSubExpr()->IgnoreImplicit())) {
                 auto left = editable_range(unit, paren->getLParen());
@@ -90,9 +90,9 @@ std::string negation(CompilationUnit& unit, const clang::Expr* condition, LocalS
                 const auto* inner = paren->getSubExpr()->IgnoreImplicit();
                 bool assigns = false;
                 if(const auto* builtin = llvm::dyn_cast<clang::BinaryOperator>(inner)) {
-                    assigns = builtin->isAssignmentOp();
+                    assigns = builtin->isAssignmentOp() || builtin->isCommaOp();
                 } else if(const auto* call = llvm::dyn_cast<clang::CXXOperatorCallExpr>(inner)) {
-                    assigns = call->isAssignmentOp();
+                    assigns = call->isAssignmentOp() || call->getOperator() == clang::OO_Comma;
                 }
                 if(left && right && left->begin == range.end - operand.size() &&
                    right->end == range.end && !assigns) {

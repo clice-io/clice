@@ -39,8 +39,9 @@ std::optional<std::string> unescaped(llvm::StringRef text) {
 /// The text between a raw literal's parentheses written between the quotes
 /// of an escaped one. Clang reads a line break written `\r\n` there as one
 /// newline; under `trigraphs`, a `?` after another is escaped, which keeps
-/// `??=` from reading as `#`.
-std::string escaped(llvm::StringRef value, bool trigraphs) {
+/// `??=` from reading as `#`. None for a value holding another control
+/// character, whose numeric escape a `static_assert` message rejects.
+std::optional<std::string> escaped(llvm::StringRef value, bool trigraphs) {
     std::string text;
     for(std::size_t index = 0; index < value.size(); index += 1) {
         auto c = value[index];
@@ -62,10 +63,9 @@ std::string escaped(llvm::StringRef value, bool trigraphs) {
                 break;
             default:
                 if(static_cast<unsigned char>(c) < 0x20 || c == 0x7f) {
-                    text += std::format(R"(\{:03o})", static_cast<unsigned char>(c));
-                } else {
-                    text += c;
+                    return std::nullopt;
                 }
+                text += c;
         }
     }
     return text;
@@ -112,7 +112,11 @@ void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out) {
         auto parenthesis = spelling.find('(', open);
         auto delimiter = spelling.slice(open + 1, parenthesis);
         auto value = spelling.slice(parenthesis + 1, close - delimiter.size() - 1);
-        text = std::format(R"({}"{}"{})", prefix, escaped(value, options.Trigraphs), suffix);
+        auto body = escaped(value, options.Trigraphs);
+        if(!body) {
+            return;
+        }
+        text = std::format(R"({}"{}"{})", prefix, *body, suffix);
         title = "Convert to escaped string literal";
     } else {
         // Without an escape the raw literal would only be longer. A

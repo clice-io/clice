@@ -1,5 +1,6 @@
-// A line break written CRLF inside a raw literal is one `\n`, and a control
-// character written in it becomes an octal escape.
+// A line break written CRLF inside a raw literal is one `\n`; a raw literal
+// holding another control character stays, as a `static_assert` message
+// rejects its numeric escape.
 
 const char* lines = §(lines)R"(first
 second)";
