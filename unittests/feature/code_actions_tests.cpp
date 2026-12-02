@@ -1,6 +1,9 @@
 module clice;
 
 import :feature.code_actions;
+import :feature.code_actions.action;
+import :syntax.lexer;
+import :syntax.lexical_scan;
 import :unittests.utils.index_query_tester;
 import :unittests.utils.merge_unit;
 import :unittests.utils.temp_dir;
@@ -78,7 +81,125 @@ struct Shape {
     ZEXPECT(!read);
 }
 
+/// An edit of another file is placed in the text that file holds now when
+/// it is the text the compile read; the action goes when it is not.
+ZEST_CASE(EditsElsewhere) {
+    SourceText header(std::string("struct S {\n};\n"));
+    auto action = [&](std::uint64_t hash) {
+        return feature::CodeAction{
+            .title = "declare",
+            .kind = protocol::CodeActionKind::QuickFix,
+            .elsewhere = {{.path = "/header.h",
+                           .hash = hash,
+                           .edits = {{{11, 11}, "    void f();\n"}}}},
+        };
+    };
+    auto resolve = [&](std::uint64_t hash) {
+        std::vector<feature::CodeAction> actions;
+        actions.push_back(action(hash));
+        return feature::resolve_actions(std::move(actions),
+                                        {},
+                                        {
+                                            .text = [&](llvm::StringRef) { return &header; },
+                                        });
+    };
+    auto placed = resolve(header.hash());
+    ZASSERT(placed.size() == 1u);
+    ZASSERT(placed.front().changes.size() == 1u);
+    ZEXPECT(placed.front().changes.front().edits.front().begin.line == 1u);
+    ZEXPECT(resolve(header.hash() + 1).empty());
+}
+
 };  // ZEST_SUITE(resolve_actions)
+
+/// The blocks a text writes, each as its names joined, with `export` when
+/// it is exported.
+std::vector<std::string> blocks_of(llvm::StringRef content) {
+    std::vector<std::string> found;
+    auto lexical = lexical_scan(content, dialect_of());
+    for(const auto& block: feature::action::namespace_blocks(content, lexical)) {
+        found.push_back((block.exported ? "export " : "") + llvm::join(block.names, "::"));
+    }
+    return found;
+}
+
+ZEST_SUITE(namespace_blocks) {
+
+/// Nested blocks count by their names from file scope; inline and unnamed
+/// ones, and what they hold, do not, nor does an alias or a class.
+ZEST_CASE(Forms) {
+    auto found = blocks_of(R"(
+namespace a::b {
+}
+namespace c {
+namespace d {
+}
+}
+export namespace e {
+}
+export {
+namespace f {
+}
+}
+inline namespace g {
+namespace h {
+}
+}
+namespace {
+namespace k {
+}
+}
+namespace i = c;
+struct S {
+};
+)");
+    ZEXPECT(found == std::vector<std::string>{"a::b", "c::d", "c", "export e", "export f"});
+}
+
+/// Braces a conditional holds may balance otherwise when it is taken: no
+/// block is read. An include guard is no such conditional.
+ZEST_CASE(Conditionals) {
+    ZEXPECT(blocks_of(R"(
+#if X
+namespace a {
+#else
+namespace b {
+#endif
+}
+)")
+                .empty());
+    ZEXPECT(blocks_of(R"(#ifndef GUARD
+#define GUARD
+namespace a {
+}
+#endif
+)") == std::vector<std::string>{"a"});
+}
+
+/// A block left open leaves the file's braces unbalanced: none is read.
+ZEST_CASE(Unbalanced) {
+    ZEXPECT(blocks_of("namespace a {\nnamespace b {\n}\n").empty());
+}
+
+};  // ZEST_SUITE(namespace_blocks)
+
+ZEST_SUITE(before_brace) {
+
+ZEST_CASE(OwnLine) {
+    llvm::StringRef content = "namespace a {\nint x;\n}\n";
+    auto edit = feature::action::before_brace(content, content.rfind('}'), "\nint y;\n");
+    ZEXPECT(edit.range.begin == content.rfind('}'));
+    ZEXPECT(edit.text == "\nint y;\n");
+}
+
+ZEST_CASE(SharedLine) {
+    llvm::StringRef content = "namespace a { int x; }\n";
+    auto edit = feature::action::before_brace(content, content.rfind('}'), "\nint y;\n");
+    ZEXPECT(edit.range.begin == content.rfind('}'));
+    ZEXPECT(edit.text == "\n\nint y;\n");
+}
+
+};  // ZEST_SUITE(before_brace)
 
 }  // namespace
 
