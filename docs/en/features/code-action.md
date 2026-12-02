@@ -583,6 +583,49 @@ tests/code_actions/reorder/05_dependencies
 A selected expression becomes a local variable, declared right before the statement that uses it. It is offered only where computing the expression there means the same as computing it in place: not for an expression the statement evaluates conditionally, repeatedly or not at all, nor for one that could interfere with what the statement evaluates before it.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/extract_variable -->
+
+<!-- BEGIN CAPABILITY: supported clangd#446 -->
+
+**Extract a variable**
+
+A selected expression becomes a variable declared right before the statement that uses it
+
+A value is copied into the variable; an object the expression names, such as an array element, is bound by reference, so that writing through the variable still writes the element.
+
+```case
+tests/code_actions/extract_variable/01_extract_expression
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#924 -->
+
+**Replace every occurrence**
+
+When the block repeats the expression, one variable can replace every occurrence of it
+
+This is offered where every occurrence has the same value: the expression calls nothing, and nothing it reads is written between the first occurrence and the last.
+
+```case
+tests/code_actions/extract_variable/02_all_occurrences
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1197 -->
+
+**Inside macro arguments**
+
+An expression in a macro's argument is extracted to before the statement invoking the macro
+
+The macro must use the argument once and neither stringize nor paste it, as `ADD` does here; where `MAX` evaluates it twice, or `CHECK` prints it, the variable would change what the program does.
+
+```case
+tests/code_actions/extract_variable/03_macro_argument
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Inlining Variables
@@ -590,6 +633,49 @@ A selected expression becomes a local variable, declared right before the statem
 A local variable is replaced by its initializer wherever it is used, and its declaration removed, where the initializer computes the same value at each use.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/inline_variable -->
+
+<!-- BEGIN CAPABILITY: supported clangd#446 -->
+
+**Inline a variable**
+
+A local variable's uses are replaced by its initializer, and its declaration is removed
+
+The action is offered on the declaration and on any use. An initializer that calls nothing can replace any number of uses while nothing it reads changes; parentheses keep its operators together where it lands.
+
+```case
+tests/code_actions/inline_variable/01_inline_uses
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Calls stay computed once**
+
+An initializer that calls a function is inlined only into a single use in the next statement
+
+Inlined anywhere else, the call would run more than once, or after code it ran before.
+
+```case
+tests/code_actions/inline_variable/02_computed_once
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**References inline as their object**
+
+A reference is replaced by the expression naming its object, writes through it included
+
+That expression must keep naming the same object at every use, and have the reference's own qualifiers: a reference to const of a non-const object stays.
+
+```case
+tests/code_actions/inline_variable/04_references
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Extracting Functions
@@ -597,6 +683,77 @@ A local variable is replaced by its initializer wherever it is used, and its dec
 Selected statements, or a selected expression, become a new function, and a call to it takes their place.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/extract_function -->
+
+<!-- BEGIN CAPABILITY: supported clangd#698 -->
+
+**Extract statements into a function**
+
+Selected statements become a function declared before the enclosing one, and a call replaces them
+
+What the statements read of the enclosing function become parameters, in the order they are declared: a number or a pointer is passed by value, anything else by reference to const, and what the statements write by reference.
+
+```case
+tests/code_actions/extract_function/01_statements
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#698 -->
+
+**Expression into a function**
+
+A selected expression becomes a function returning its value, called where the expression was
+
+An expression naming an object, rather than computing a value, is returned by reference.
+
+```case
+tests/code_actions/extract_function/02_expression
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#653 -->
+
+**Statements that return**
+
+Statements returning on every path move whole, and the call returns what the new function returns
+
+The new function has the enclosing one's return type as written: an `auto` stays `auto`, so the type is deduced from the same expressions.
+
+```case
+tests/code_actions/extract_function/03_return_values
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**A number computed for later**
+
+When the code after the statements reads a number they declare, the new function returns it
+
+The call declares the variable as before; any other declaration the later code needs keeps the statements where they are.
+
+```case
+tests/code_actions/extract_function/04_result_variable
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Code using its class**
+
+Code using the object or the names of its class becomes a private member of that class
+
+A member written in the class is defined there; one defined out of line gets a declaration in the class and a definition before it. The new member is `const` where the enclosing one is.
+
+```case
+tests/code_actions/extract_function/05_members
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Macros
@@ -627,6 +784,20 @@ A macro whose body invokes other macros expands to the final tokens
 
 ```case
 tests/code_actions/macro/02_nested_expansion
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#820 -->
+
+**Expand a macro one level**
+
+A macro invocation can also be replaced by its own body alone, the macros that body invokes left as written
+
+The arguments are put in as written, stringized and pasted as the body says. The text stays on one line, spaced as the definition and the arguments are, without the project's formatting: a line break would change the line a nested macro's `__LINE__` reports, a space the string its `#` makes. The action is not offered where expanding the arguments first, as the preprocessor does, would give other code.
+
+```case
+tests/code_actions/macro/09_one_level
 ```
 
 <!-- END CAPABILITY -->
