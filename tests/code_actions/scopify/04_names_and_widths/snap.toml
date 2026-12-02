@@ -70,4 +70,9 @@ compiles = true
 
 -enum Mask { All = 0xffffffffu };
 +enum class Mask : unsigned int { All = 0xffffffffu };
+
+ enum Level { Low };
 '''
+
+[answers.hidden]
+code_actions = []

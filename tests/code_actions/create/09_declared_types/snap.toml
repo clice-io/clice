@@ -8,7 +8,12 @@ code_actions = []
 kind = "quickfix"
 title = "Declare function 'missing'"
 compiles = false
-errors = ["no member named 'resize' in 'Widget'", "use of undeclared identifier 'outline'"]
+errors = [
+    "no member named 'refresh' in 'Sensor'",
+    "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'wrap'",
+]
 
 [answers.linkage.code_actions.edits]
 "main.cpp" = '''
@@ -19,3 +24,29 @@ errors = ["no member named 'resize' in 'Widget'", "use of undeclared identifier 
  extern "C" void entry() {
      missing();
 '''
+
+[[answers.volatile.code_actions]]
+kind = "quickfix"
+title = "Declare 'refresh' in 'Sensor'"
+compiles = false
+errors = [
+    "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'missing'",
+    "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'wrap'",
+]
+
+[answers.volatile.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-struct Sensor {};
++struct Sensor {
++    void refresh() volatile;
++};
+
+ void poll(volatile Sensor& sensor) {
+'''
+
+[answers.specialization]
+code_actions = []

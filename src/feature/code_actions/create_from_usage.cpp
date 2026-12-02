@@ -237,6 +237,18 @@ std::optional<std::string> parameter_list(CompilationUnit& unit,
     return list;
 }
 
+/// The qualifiers a member function called on an object of `type` takes.
+std::string qualifiers(clang::QualType type) {
+    std::string qualifiers;
+    if(type.isConstQualified()) {
+        qualifiers += " const";
+    }
+    if(type.isVolatileQualified()) {
+        qualifiers += " volatile";
+    }
+    return qualifiers;
+}
+
 }  // namespace
 
 void create_from_usage(CompilationUnit& unit,
@@ -334,15 +346,14 @@ void create_from_usage(CompilationUnit& unit,
             continue;
         }
         auto inside = record->Encloses(&usage->node->decl_context());
-        auto member =
-            insert_members(unit,
-                           record,
-                           Member{inside ? clang::AS_private : clang::AS_public,
-                                  std::format("{} {}({}){};",
-                                              *returned,
-                                              name,
-                                              *parameters,
-                                              object_type.isConstQualified() ? " const" : "")});
+        auto member = insert_members(unit,
+                                     record,
+                                     Member{inside ? clang::AS_private : clang::AS_public,
+                                            std::format("{} {}({}){};",
+                                                        *returned,
+                                                        name,
+                                                        *parameters,
+                                                        qualifiers(object_type))});
         if(!member) {
             continue;
         }

@@ -7,6 +7,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'again'",
 ]
 
 [answers.self.code_actions.edits]
@@ -27,6 +30,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'again'",
 ]
 
 [answers.operator.code_actions.edits]
@@ -49,6 +55,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'again'",
 ]
 
 [answers.operator.code_actions.edits]
@@ -69,6 +78,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'again'",
 ]
 
 [answers.macro.code_actions.edits]
@@ -85,4 +97,10 @@ errors = [
 code_actions = []
 
 [answers.qualified]
+code_actions = []
+
+[answers.macro_recursion]
+code_actions = []
+
+[answers.redeclared]
 code_actions = []

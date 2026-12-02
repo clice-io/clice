@@ -248,15 +248,32 @@ const clang::DeclContext* enclosing_scope(const clang::DeclContext* scope) {
 /// scope and those inside it declare, which lookup sees from somewhere at
 /// or above the directive. Declarations later in the file count as seen
 /// too: overcounting only ever keeps a qualifier that was not needed.
-Entities lookup_unqualified(const clang::DeclContext* from, clang::DeclarationName name) {
+///
+/// With `scopes_only`, as a name before `::` is looked up: what is no
+/// namespace, type or class template is passed over.
+Entities lookup_unqualified(const clang::DeclContext* from,
+                            clang::DeclarationName name,
+                            bool scopes_only) {
     Entities entities;
     BlockDirectives directives;
+    auto keep_scopes = [&] {
+        if(scopes_only) {
+            llvm::erase_if(entities, [](const clang::Decl* decl) {
+                return !llvm::isa<clang::NamespaceDecl,
+                                  clang::TypeDecl,
+                                  clang::ClassTemplateDecl,
+                                  clang::TypeAliasTemplateDecl,
+                                  clang::TemplateTemplateParmDecl>(decl);
+            });
+        }
+    };
     for(const auto* scope = from; scope && entities.empty(); scope = enclosing_scope(scope)) {
         if(scope->isTransparentContext()) {
             continue;
         }
         add_template_parameters(entities, scope, name);
         add_members(entities, scope, name);
+        keep_scopes();
         for(const auto* directive: scope->using_directives()) {
             add_nominated(directives.nominated, directive->getNominatedNamespace());
         }
@@ -267,6 +284,7 @@ Entities lookup_unqualified(const clang::DeclContext* from, clang::DeclarationNa
     for(const auto* ns: directives.nominated) {
         add_found(entities, ns->lookup(name));
     }
+    keep_scopes();
     return normalized(std::move(entities));
 }
 
@@ -317,7 +335,7 @@ struct SpelledNames : clang::RecursiveASTVisitor<SpelledNames> {
             return false;
         }
         if(!expr->hasQualifier() && !decl->isTemplateParameter() &&
-           lookup_unqualified(from, decl->getDeclName()) != Entities{entity_of(decl)}) {
+           lookup_unqualified(from, decl->getDeclName(), false) != Entities{entity_of(decl)}) {
             return nameable = false;
         }
         return true;
@@ -442,11 +460,11 @@ std::optional<std::string> standard_name(clang::ASTContext& context,
     auto* std_name = &context.Idents.get("std");
     auto std_scope = lookup_qualified(context.getTranslationUnitDecl(), std_name);
     auto* ns = std_scope.size() == 1 ? llvm::dyn_cast<clang::NamespaceDecl>(std_scope[0]) : nullptr;
-    if(ns && lookup_unqualified(from, std_name) == std_scope &&
+    if(ns && lookup_unqualified(from, std_name, false) == std_scope &&
        declares(lookup_qualified(ns, member))) {
         return ("std::" + name).str();
     }
-    if(declares(lookup_unqualified(from, member))) {
+    if(declares(lookup_unqualified(from, member, false))) {
         return name.str();
     }
     return std::nullopt;
@@ -531,13 +549,13 @@ std::optional<std::string> respell(clang::ASTContext& context,
             }
             auto* name = &context.Idents.get(components[depth]);
             auto expected = lookup_qualified(prefix.back(), name);
-            if(expected.size() == 1 && lookup_unqualified(from, name) == expected) {
+            if(expected.size() == 1 && lookup_unqualified(from, name, false) == expected) {
                 return joined(depth);
             }
         }
         auto* first = &context.Idents.get(components[0]);
         Entities expected{root->second};
-        if(lookup_unqualified(from, first) == expected) {
+        if(lookup_unqualified(from, first, false) == expected) {
             return joined(0);
         }
         // Where a variable or function hides the name in its own scope,
@@ -589,7 +607,8 @@ void print_constraint(llvm::raw_ostream& os,
     }
     auto qualifier = qualifier_at(named->getDeclContext(), from);
     if(hidden.contains(root->getName()) ||
-       (from && lookup_unqualified(from, root->getDeclName()) != Entities{entity_of(root)})) {
+       (from &&
+        lookup_unqualified(from, root->getDeclName(), false) != Entities{entity_of(root)})) {
         qualifier = "::" + qualifier_at(named->getDeclContext(), nullptr);
     }
     os << qualifier << named->getName();
@@ -708,7 +727,12 @@ const clang::Decl* entity_of(const clang::NamedDecl* decl) {
 
 llvm::SmallVector<const clang::Decl*, 2> unqualified_lookup(const clang::DeclContext* from,
                                                             clang::DeclarationName name) {
-    return lookup_unqualified(from, name);
+    return lookup_unqualified(from, name, false);
+}
+
+llvm::SmallVector<const clang::Decl*, 2> scope_lookup(const clang::DeclContext* from,
+                                                      clang::DeclarationName name) {
+    return lookup_unqualified(from, name, true);
 }
 
 std::vector<PrintedName> printed_names(llvm::StringRef text, const clang::LangOptions& dialect) {
@@ -1256,8 +1280,15 @@ const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offse
     return found;
 }
 
-/// The classes, enumerations and aliases a type names.
+/// The classes, enumerations, aliases and templates a type names.
 struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
+    bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* type) {
+        if(auto* decl = type->getTemplateName().getAsTemplateDecl()) {
+            decls.push_back(decl);
+        }
+        return true;
+    }
+
     bool VisitTagType(clang::TagType* type) {
         decls.push_back(type->getDecl());
         return true;

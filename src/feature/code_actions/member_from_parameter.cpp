@@ -92,6 +92,10 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
         type = type.getNonReferenceType().getUnqualifiedType();
         moves = owned && !type->isScalarType() && !param->isReferenced();
     }
+    // An array member is initialized from no array.
+    if(type->isArrayType()) {
+        return;
+    }
     // The class must do with the member what it does today: construct it
     // from the parameter, leave it to default initialization in its other
     // constructors, and copy and assign as it does now.
@@ -108,9 +112,16 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
         if(!held || held->isAbstract()) {
             return;
         }
+        // A member's default constructor must be public, as a base's need
+        // not.
+        bool defaults =
+            default_constructible(held) &&
+            ranges::none_of(held->ctors(), [](const clang::CXXConstructorDecl* other) {
+                return other->isDefaultConstructor() && other->getAccess() != clang::AS_public;
+            });
         bool copies = copy_constructible(held, record);
-        if(!(copies || (moves && move_constructible(held, record))) ||
-           (others && !default_constructible(held)) ||
+        moves = moves && move_constructible(held, record);
+        if(!(copies || moves) || (others && !defaults) ||
            (!copies && copy_constructible(record, record)) ||
            (copy_assignable(record) && !copy_assignable(held))) {
             return;

@@ -33,3 +33,10 @@ Mode select() {
 }
 
 enum §(wide)Mask { All = 0xffffffffu };
+
+enum §(hidden)Level { Low };
+
+Level lowest() {
+    struct Level {};
+    return Low;
+}

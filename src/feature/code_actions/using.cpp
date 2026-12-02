@@ -119,10 +119,8 @@ bool declared_in(const clang::NamedDecl* decl, const clang::NamespaceDecl* ns) {
     });
 }
 
-/// The namespace whose members argument-dependent lookup finds for an
-/// argument of `type`: that of the class or enumeration it names, through
-/// pointers, references and arrays.
-const clang::DeclContext* associated_namespace(clang::QualType type) {
+/// The type the pointers, references and arrays of `type` lead to.
+clang::QualType pointed_to(clang::QualType type) {
     while(true) {
         type = type.getNonReferenceType();
         if(const auto* pointer = type->getAs<clang::PointerType>()) {
@@ -130,10 +128,16 @@ const clang::DeclContext* associated_namespace(clang::QualType type) {
         } else if(const auto* array = type->getAsArrayTypeUnsafe()) {
             type = array->getElementType();
         } else {
-            break;
+            return type;
         }
     }
-    const auto* tag = type->getAsTagDecl();
+}
+
+/// The namespace whose members argument-dependent lookup finds for an
+/// argument of `type`: that of the class or enumeration it names, through
+/// pointers, references and arrays.
+const clang::DeclContext* associated_namespace(clang::QualType type) {
+    const auto* tag = pointed_to(type)->getAsTagDecl();
     return tag ? tag->getDeclContext()->getEnclosingNamespaceContext() : nullptr;
 }
 
@@ -144,10 +148,16 @@ clang::QualType written_type(const clang::Expr* argument) {
 }
 
 /// Whether argument-dependent lookup may find a function for a call
-/// passing `arguments`: one of them has a class or enumeration type.
+/// passing `arguments`: one of them has a type of no fundamental type
+/// alone — a class, an enumeration, a function whose parameters or result
+/// are one, an overload set.
 bool argument_dependent(llvm::ArrayRef<const clang::Expr*> arguments) {
     return ranges::any_of(arguments, [](const clang::Expr* argument) {
-        return argument->isTypeDependent() || associated_namespace(written_type(argument));
+        if(argument->isTypeDependent()) {
+            return true;
+        }
+        const auto* builtin = pointed_to(written_type(argument))->getAs<clang::BuiltinType>();
+        return !builtin || builtin->isPlaceholderType();
     });
 }
 
@@ -299,7 +309,8 @@ std::optional<Directive> directive_text(CompilationUnit& unit,
 struct Reach {
     const clang::DeclContext* scope;
 
-    /// The end of the block, for a declaration in a function.
+    /// The end of the block or the statement whose scope holds it, for a
+    /// declaration in a function (`for(using T = int; ...)`).
     std::optional<std::uint32_t> block_end;
 
     bool covers(const clang::DeclContext* at, std::uint32_t offset) const {
@@ -317,7 +328,13 @@ std::optional<Reach> reach_of(CompilationUnit& unit,
         return Reach{scope};
     }
     for(const auto* current = &node; current; current = current->parent) {
-        if(const auto* block = current->get<clang::CompoundStmt>()) {
+        const auto* block = current->get<clang::Stmt>();
+        if(llvm::isa_and_present<clang::CompoundStmt,
+                                 clang::ForStmt,
+                                 clang::CXXForRangeStmt,
+                                 clang::IfStmt,
+                                 clang::SwitchStmt,
+                                 clang::WhileStmt>(block)) {
             auto range = editable_range(unit, block->getSourceRange());
             if(!range) {
                 return std::nullopt;
@@ -359,10 +376,28 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
     // name qualified by the directive's own scope (`B::x`, `::x`), which
     // qualified lookup finds through the directive.
     llvm::StringMap<bool> brought;
+    llvm::StringSet<> functions;
     std::vector<std::uint32_t> qualified;
     bool removable = true;
     auto focus = unit.focus_file();
     const auto& lexical = focus.lexical();
+    auto& context = unit.context();
+    const auto* scope = directive->getDeclContext();
+    // The first name of the qualifier, `std` of `std::chrono`, must name
+    // its namespace at each use too.
+    llvm::SmallVector<const clang::Decl*, 2> first;
+    clang::IdentifierInfo* first_name = nullptr;
+    if(!llvm::StringRef(text->spelled).starts_with("::")) {
+        const clang::DeclContext* named = ns;
+        for(auto count = nominated.count("::"); count != 0; count -= 1) {
+            named = named->getParent();
+            while(named->isInlineNamespace()) {
+                named = named->getParent();
+            }
+        }
+        first_name = &context.Idents.get(nominated.take_until([](char c) { return c == ':'; }));
+        first.push_back(entity_of(llvm::cast<clang::NamespaceDecl>(named)));
+    }
     for(auto& name: written_names(unit, text->range.end)) {
         const auto* decl = name.reference.decl;
         if(name.reference.kind.declares() || !declared_in(decl, ns)) {
@@ -415,16 +450,31 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
             default: continue;
         }
         brought[declared.getAsString()] |= llvm::isa<clang::NamespaceDecl>(decl);
+        if(decl->getAsFunction()) {
+            functions.insert(declared.getAsString());
+        }
         if(!name.offset ||
-           name.reference.kind.is_one_of(RelationKind::Candidate, RelationKind::Guess)) {
+           name.reference.kind.is_one_of(RelationKind::Candidate, RelationKind::Guess) ||
+           (first_name && scope_lookup(name.scope, first_name) != first)) {
             removable = false;
             continue;
         }
         qualified.push_back(*name.offset);
     }
+    // A using-declaration declares the name where the directive stands; the
+    // directive's names count as declared in the namespace enclosing both.
+    // Between the two, a function's overloads from outside the namespace
+    // would no longer be found.
+    bool hides_overloads =
+        !scope->Encloses(ns) && llvm::any_of(functions.keys(), [&](llvm::StringRef function) {
+            return ranges::any_of(unqualified_lookup(scope, &context.Idents.get(function)),
+                                  [&](const clang::Decl* found) {
+                                      return !declared_in(llvm::cast<clang::NamedDecl>(found), ns);
+                                  });
+        });
 
     auto removed = removed_text(content, text->range);
-    if(!brought.empty()) {
+    if(!brought.empty() && !hides_overloads) {
         auto indent = line_indent(content, text->range.begin);
         std::vector<std::string> lines;
         for(auto& entry: brought) {

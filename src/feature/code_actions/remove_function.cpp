@@ -61,10 +61,11 @@ const clang::FunctionDecl* written_function(const clang::FunctionDecl* function)
     return function;
 }
 
-/// Whether the compile used the function: itself, or an instantiation of
-/// it, a template's or a class template's member's.
+/// Whether the compile used the function: itself, an alias attribute
+/// naming it among the uses, or an instantiation of it, a template's or a
+/// class template's member's.
 bool referenced(const clang::FunctionDecl* function) {
-    if(function->isReferenced()) {
+    if(function->isReferenced() || function->isUsed()) {
         return true;
     }
     if(const auto* pattern = function->getDescribedFunctionTemplate()) {
@@ -200,10 +201,12 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
     };
     if(!used.empty()) {
         action.disabled = std::format("{} is used on {}", subject, focus_lines(unit, used));
-    } else if(used_elsewhere || (!names_itself && referenced(function))) {
-        // The compile saw a use the file does not write: in another file, or
-        // in an instantiation of a template the function's name reaches.
+    } else if(used_elsewhere) {
         action.disabled = std::format("{} is used outside this file", subject);
+    } else if(!names_itself && referenced(function)) {
+        // The compile saw a use no name written here makes: in another file,
+        // or an alias attribute naming it.
+        action.disabled = std::format("{} is still used in this compile", subject);
     } else {
         for(auto range: removed) {
             action.edits.push_back({range, ""});

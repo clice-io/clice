@@ -63,8 +63,9 @@ int precedence(clang::BinaryOperatorKind op) {
 /// allocation or a throw. And whether it can fail where the other operand
 /// guards it (`p && p->x`, `x < max && x + 1 > y`): a dereference, a
 /// subscript, arithmetic, which may overflow or divide by zero, a
-/// conversion that may not fit, a call, or anything not known to be a plain
-/// read.
+/// conversion that may not fit, a call, a read of a local declared without
+/// an initializer, which the guard may be all that sets (`ready && x`), or
+/// anything not known to be a plain read.
 struct Effects : clang::RecursiveASTVisitor<Effects> {
     explicit Effects(clang::ASTContext& context) : context(context) {}
 
@@ -102,6 +103,13 @@ struct Effects : clang::RecursiveASTVisitor<Effects> {
 
     bool VisitMemberExpr(clang::MemberExpr* expr) {
         may_fail |= expr->isArrow();
+        return true;
+    }
+
+    bool VisitDeclRefExpr(clang::DeclRefExpr* expr) {
+        const auto* variable = llvm::dyn_cast<clang::VarDecl>(expr->getDecl());
+        may_fail |= variable && variable->hasLocalStorage() &&
+                    !llvm::isa<clang::ParmVarDecl>(variable) && !variable->hasInit();
         return true;
     }
 

@@ -1,0 +1,38 @@
+[[answers.overloads.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace numbers' and qualify the names it brings"
+compiles = true
+
+[answers.overloads.code_actions.edits]
+"main.cpp" = '''
+
+ namespace user {
+-using namespace numbers;
+
+ int total() {
+-    return pick(0) + pick(0.5);
++    return numbers::pick(0) + pick(0.5);
+ }
+ }  // namespace user
+'''
+
+[answers.pointer]
+code_actions = []
+
+[answers.loop_alias]
+code_actions = []
+
+[[answers.local_class.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace values' with using-declarations"
+compiles = true
+
+[answers.local_class.code_actions.edits]
+"main.cpp" = '''
+
+ int read() {
+-    using namespace values;
++    using values::x;
+     struct values {};
+     return x;
+'''

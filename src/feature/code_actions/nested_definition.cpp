@@ -340,8 +340,21 @@ void nested_definition(CompilationUnit& unit,
         }
 
         // A lambda capturing the scope it stands in, while its body does not
-        // call itself, which a lambda cannot by its own name.
-        if(!unit.lang_options().CPlusPlus11 || !inside || ranges::contains(names, name)) {
+        // call itself, which a lambda cannot by its own name, through a macro
+        // either, and nothing else of its scope takes the name.
+        llvm::DenseMap<const clang::MacroInfo*, bool> read;
+        auto& pp = unit.sema().getPreprocessor();
+        auto calls_itself = ranges::any_of(names, [&](llvm::StringRef used) {
+            return used == name ||
+                   macro_spells(pp, used, [&](llvm::StringRef word) { return word == name; }, read);
+        });
+        auto* identifier = &context.Idents.get(name);
+        auto declared_inside =
+            inside && ranges::any_of(inside->decls(), [&](const clang::Decl* decl) {
+                const auto* named = llvm::dyn_cast<clang::NamedDecl>(decl);
+                return named && named->getIdentifier() == identifier;
+            });
+        if(!unit.lang_options().CPlusPlus11 || !inside || calls_itself || declared_inside) {
             continue;
         }
         if(auto lambda = as_lambda(unit, *skipped)) {

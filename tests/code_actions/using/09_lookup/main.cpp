@@ -1,0 +1,57 @@
+// A using-declaration hides what the directive leaves visible from outside
+// the namespace; a function type takes part in argument-dependent lookup; a
+// name declared in a statement's own scope ends with it; a local class may
+// hide the namespace's name.
+int pick(double) {
+    return 1;
+}
+
+namespace numbers {
+int pick(int) {
+    return 2;
+}
+}  // namespace numbers
+
+namespace user {
+§(overloads)using namespace numbers;
+
+int total() {
+    return pick(0) + pick(0.5);
+}
+}  // namespace user
+
+namespace shapes {
+struct Square {};
+
+int area(Square (*)()) {
+    return 2;
+}
+}  // namespace shapes
+
+namespace any {
+int area(...) {
+    return 1;
+}
+}  // namespace any
+
+shapes::Square make();
+int measured = any::§(pointer)area(&make);
+
+namespace geometry {
+struct Point {};
+}  // namespace geometry
+
+void loop() {
+    for(§(loop_alias)typedef geometry::Point P; false;) {}
+    geometry::Point point;
+}
+
+namespace values {
+int x = 1;
+}  // namespace values
+
+int read() {
+    §(local_class)using namespace values;
+    struct values {};
+    return x;
+}

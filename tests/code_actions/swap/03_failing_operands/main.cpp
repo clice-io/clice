@@ -33,3 +33,11 @@ bool use(int x, Celsius c, Sum s, int b, int d) {
     Box<Flag{} == 1 §(argument)< 2> box;
     return guarded && converted && grouped > 0;
 }
+
+bool flagged(bool ready) {
+    int value;
+    if(ready) {
+        value = 1;
+    }
+    return ready §(uninitialized)&& value;
+}

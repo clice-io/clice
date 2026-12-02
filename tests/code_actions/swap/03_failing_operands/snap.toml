@@ -33,3 +33,6 @@ compiles = true
      return guarded && converted && grouped > 0;
  }
 '''
+
+[answers.uninitialized]
+code_actions = []

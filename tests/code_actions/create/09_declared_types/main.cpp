@@ -20,3 +20,19 @@ void use(Pointer pointer) {
 extern "C" void entry() {
     §(linkage)missing();
 }
+
+struct Sensor {};
+
+void poll(volatile Sensor& sensor) {
+    sensor.§(volatile)refresh();
+}
+
+struct Crate {
+    template <class T>
+    struct Box {};
+
+    void pack() {
+        Box<int> box;
+        §(specialization)wrap(box);
+    }
+};

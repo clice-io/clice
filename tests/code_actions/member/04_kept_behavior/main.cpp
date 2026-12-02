@@ -39,3 +39,30 @@ struct Tagged {
 
     Tagged() {}
 };
+
+struct Unmovable {
+    Unmovable(const Unmovable&) = default;
+    Unmovable(Unmovable&&) = delete;
+    Unmovable& operator=(const Unmovable&) = default;
+};
+
+struct Kept {
+    Kept(Unmovable §(copied_instead)value) {}
+};
+
+struct Sized {
+    Sized(const int (&§(array)values)[2]) {}
+};
+
+struct Guarded {
+    Guarded(const Guarded&) = default;
+
+protected:
+    Guarded() = default;
+};
+
+struct Holding {
+    Holding(const Guarded& §(protected_default)guarded) {}
+
+    Holding() {}
+};

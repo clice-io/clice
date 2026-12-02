@@ -26,3 +26,24 @@ compiles = true
 +    Tag tag;
  };
 '''
+
+[[answers.copied_instead.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'value' from 'value'"
+compiles = true
+
+[answers.copied_instead.code_actions.edits]
+"main.cpp" = '''
+
+ struct Kept {
+-    Kept(Unmovable value) {}
++    Kept(Unmovable value) : value(value) {}
++    Unmovable value;
+ };
+'''
+
+[answers.array]
+code_actions = []
+
+[answers.protected_default]
+code_actions = []

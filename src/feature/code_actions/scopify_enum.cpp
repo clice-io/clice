@@ -16,11 +16,15 @@ namespace {
 /// own scope. A comparison of two of its values, and a switch over it whose
 /// labels all name it, need no conversion once it is scoped.
 struct Uses : clang::RecursiveASTVisitor<Uses> {
-    /// An enumerator's name, and whether a name of the enum qualifies it
-    /// already (`Color::Red`, through an alias `Tone::Red`).
+    /// An enumerator's name, the scope it is written in, and its qualifier:
+    /// none, a name of the enum (`Color::Red`, through an alias `Tone::Red`)
+    /// or another (`Holder::Red`).
     struct Named {
+        enum class Qualifier : std::uint8_t { None, Enum, Other };
+
         clang::SourceLocation location;
-        bool qualified;
+        const clang::DeclContext* scope;
+        Qualifier qualifier;
     };
 
     Uses(clang::ASTContext& context, const clang::EnumDecl* enumeration) :
@@ -88,6 +92,18 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
         return true;
     }
 
+    bool TraverseDecl(clang::Decl* decl) {
+        auto* scope = llvm::dyn_cast_if_present<clang::DeclContext>(decl);
+        if(scope) {
+            scopes.push_back(scope);
+        }
+        bool result = RecursiveASTVisitor::TraverseDecl(decl);
+        if(scope) {
+            scopes.pop_back();
+        }
+        return result;
+    }
+
     /// Where a constant expression takes the value as a number without a
     /// conversion written in the AST: a bit-field's width, an array's bound.
     bool VisitFieldDecl(clang::FieldDecl* field) {
@@ -122,11 +138,19 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
     bool VisitDeclRefExpr(clang::DeclRefExpr* expr) {
         if(const auto* enumerator = llvm::dyn_cast<clang::EnumConstantDecl>(expr->getDecl());
            enumerator && enumerator->getDeclContext() == enumeration) {
+            using enum Named::Qualifier;
             auto qualifier = expr->getQualifier();
+            auto kind =
+                !qualifier ? None
+                : qualifier.getKind() == clang::NestedNameSpecifier::Kind::Type &&
+                        context.hasSameUnqualifiedType(clang::QualType(qualifier.getAsType(), 0),
+                                                       type)
+                    ? Enum
+                    : Other;
             named.push_back({
                 expr->getLocation(),
-                qualifier.getKind() == clang::NestedNameSpecifier::Kind::Type &&
-                    context.hasSameUnqualifiedType(clang::QualType(qualifier.getAsType(), 0), type),
+                scopes.empty() ? context.getTranslationUnitDecl() : scopes.back(),
+                kind,
             });
         }
         return true;
@@ -155,6 +179,7 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
     const clang::EnumDecl* enumeration;
     clang::QualType type;
     llvm::DenseSet<const clang::Expr*> exempt;
+    std::vector<const clang::DeclContext*> scopes;
     std::vector<clang::SourceLocation> converted;
     std::vector<clang::SourceLocation> through_object;
     std::vector<Named> named;
@@ -222,7 +247,8 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
     }
     // An enumerator's name the scoped enum's own scope takes, but where the
     // name already says it, or the enumerators' own initializers, in that
-    // scope already.
+    // scope already. Where nothing qualifies it, the enum's name must find
+    // the enum.
     auto own = editable_file_range(unit, enumeration->getSourceRange());
     llvm::DenseSet<std::uint32_t> qualified;
     for(const auto& use: uses.named) {
@@ -230,9 +256,16 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
         if(!range) {
             return;
         }
-        if(use.qualified ||
+        using enum Uses::Named::Qualifier;
+        if(use.qualifier == Enum ||
            (own && own->file == focus.file() && own->range.contains(range->begin))) {
             continue;
+        }
+        if(use.qualifier == None) {
+            auto found = scope_lookup(use.scope, enumeration->getDeclName());
+            if(found != decltype(found){entity_of(enumeration)}) {
+                return;
+            }
         }
         if(qualified.insert(range->begin).second) {
             edits.push_back({

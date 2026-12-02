@@ -215,6 +215,13 @@ const clang::Decl* entity_of(const clang::NamedDecl* decl);
 llvm::SmallVector<const clang::Decl*, 2> unqualified_lookup(const clang::DeclContext* from,
                                                             clang::DeclarationName name);
 
+/// The entities a `name` written before `::` in `from` may find, as
+/// unqualified_lookup finds them, of the namespaces, types and class
+/// templates alone, which alone such a name finds (`int Color; Color::Red`
+/// names the enum).
+llvm::SmallVector<const clang::Decl*, 2> scope_lookup(const clang::DeclContext* from,
+                                                      clang::DeclarationName name);
+
 /// The whitespace opening the line containing `offset`.
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset);
 
@@ -292,7 +299,8 @@ void for_each_file_scope_decl(CompilationUnit& unit,
 /// every one.
 const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offset);
 
-/// Whether what a type names — its classes, enumerations and aliases — is
+/// Whether what a type names — its classes, enumerations, aliases and
+/// templates — is
 /// declared before `at`, where a declaration spelling the type goes.
 bool declared_before(CompilationUnit& unit, clang::QualType type, clang::SourceLocation at);
 

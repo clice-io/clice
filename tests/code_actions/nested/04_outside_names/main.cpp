@@ -24,3 +24,16 @@ int outer() {
     int §(qualified)get() const { return 1; }
     return local;
 }
+
+#define AGAIN again()
+
+int recursive() {
+    int §(macro_recursion)again() { return AGAIN; }
+    return again();
+}
+
+void declared() {
+    void twice();
+    void §(redeclared)twice() {}
+    twice();
+}

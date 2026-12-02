@@ -7,3 +7,14 @@ extern "C" void §(linkage)plain() {}
 void use() {
     kept();
 }
+
+extern "C" {
+int §(aliased)original() {
+    return 1;
+}
+int copy() __attribute__((alias("original")));
+}
+
+int call() {
+    return copy();
+}
