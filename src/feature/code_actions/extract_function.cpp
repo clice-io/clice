@@ -1183,7 +1183,14 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         // new function returns, before the rest of the caller's full
         // expression: a destructor with effects of its own (a lock's) runs
         // earlier.
-        if(!returned->isVoidType() && body.dangles(expr, returned)) {
+        // A C compound literal lives as long as the block it is in.
+        bool literal = false;
+        Body::for_each_expr(expr, [&](const clang::Expr* node) {
+            auto* compound = llvm::dyn_cast<clang::CompoundLiteralExpr>(node);
+            literal |= compound && !compound->isFileScope();
+        });
+        if(!returned->isVoidType() &&
+           (body.dangles(expr, returned) || (literal && may_refer(returned)))) {
             return;
         }
         if(returned->isReferenceType()) {

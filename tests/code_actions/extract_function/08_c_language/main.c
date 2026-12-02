@@ -31,3 +31,8 @@ int cleaned(void) {
     §(cleaned)⟦int handle __attribute__((cleanup(release))) = 1;⟧
     return score(0);
 }
+
+int literal_address(void) {
+    const int* p = §(literal_address)⟦&(const int){7}⟧;
+    return *p;
+}

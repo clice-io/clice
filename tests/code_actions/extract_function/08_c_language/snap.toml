@@ -29,3 +29,6 @@ code_actions = []
 
 [answers.cleaned]
 code_actions = []
+
+[answers.literal_address]
+code_actions = []
