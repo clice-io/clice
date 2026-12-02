@@ -190,7 +190,7 @@ compiles = true
 -    int n = NAME;
 +    int n = foobar;
      const char* s = STR(TWICE(a));
- }
+     const char* q = QUOTE(a+1);
 '''
 
 [[answers.object.code_actions]]
@@ -205,7 +205,7 @@ compiles = true
 -    int n = NAME;
 +    int n = CAT(foo, bar);
      const char* s = STR(TWICE(a));
- }
+     const char* q = QUOTE(a+1);
 '''
 
 [[answers.stringized.code_actions]]
@@ -219,6 +219,35 @@ compiles = true
      int n = NAME;
 -    const char* s = STR(TWICE(a));
 +    const char* s = "TWICE(a)";
+     const char* q = QUOTE(a+1);
+ }
+'''
+
+[[answers.spacing.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'QUOTE'"
+compiles = true
+
+[answers.spacing.code_actions.edits]
+"main.cpp" = '''
+     int n = NAME;
+     const char* s = STR(TWICE(a));
+-    const char* q = QUOTE(a+1);
++    const char* q = "a+1";
+ }
+'''
+
+[[answers.spacing.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'QUOTE' one level"
+compiles = true
+
+[answers.spacing.code_actions.edits]
+"main.cpp" = '''
+     int n = NAME;
+     const char* s = STR(TWICE(a));
+-    const char* q = QUOTE(a+1);
++    const char* q = STR(a+1);
  }
 '''
 
