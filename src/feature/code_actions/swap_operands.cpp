@@ -112,8 +112,8 @@ struct Effects : clang::RecursiveASTVisitor<Effects> {
         const auto* callee = call->getDirectCallee();
         const auto* method = llvm::dyn_cast_if_present<clang::CXXMethodDecl>(callee);
         writes |= !(method && method->isConst()) &&
-                  !(callee && (callee->hasAttr<clang::PureAttr>() ||
-                               callee->hasAttr<clang::ConstAttr>()));
+                  !(callee &&
+                    (callee->hasAttr<clang::PureAttr>() || callee->hasAttr<clang::ConstAttr>()));
         return true;
     }
 

@@ -413,10 +413,9 @@ void LSPClient::register_editing() {
                             }
                             return arguments->of(header);
                         },
-                    .units_pending =
-                        asks_uses && project.project.units_pending([&](Fid unit) {
-                            return query.serving(unit).has_value();
-                        }),
+                    .units_pending = asks_uses && project.project.units_pending([&](Fid unit) {
+                        return query.serving(unit).has_value();
+                    }),
                     .text_of = text_of,
                 });
             result = feature::to_protocol(

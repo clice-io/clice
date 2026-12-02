@@ -43,8 +43,8 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
     // The definition takes the initializer, wherever this compile reads it.
-    const auto* definition = llvm::dyn_cast_if_present<clang::CXXConstructorDecl>(
-        ctor->getDefinition());
+    const auto* definition =
+        llvm::dyn_cast_if_present<clang::CXXConstructorDecl>(ctor->getDefinition());
     if(!definition || !definition->getBody() || definition->isDelegatingConstructor() ||
        definition->isDefaulted() || llvm::isa<clang::CXXTryStmt>(definition->getBody())) {
         return;

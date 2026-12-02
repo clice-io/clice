@@ -73,9 +73,8 @@ std::optional<Skipped> skipped_at(CompilationUnit& unit, std::size_t body) {
             if(closing.empty() && token == clang::tok::l_paren) {
                 groups.emplace_back(*previous, close);
             }
-        } else if(closing.empty() &&
-                  (token == clang::tok::semi || token == clang::tok::l_brace ||
-                   token == clang::tok::r_brace || token == clang::tok::colon)) {
+        } else if(closing.empty() && (token == clang::tok::semi || token == clang::tok::l_brace ||
+                                      token == clang::tok::r_brace || token == clang::tok::colon)) {
             break;
         }
         first = *previous;
@@ -276,7 +275,8 @@ void nested_definition(CompilationUnit& unit,
         auto moved_to = unit.create_location(focus.file(), lines->range.begin);
         auto& context = unit.context();
         bool movable =
-            inside && unqualified_lookup(outer->getDeclContext(), &context.Idents.get(name)).empty() &&
+            inside &&
+            unqualified_lookup(outer->getDeclContext(), &context.Idents.get(name)).empty() &&
             ranges::none_of(names, [&](llvm::StringRef used) {
                 return names_local(unit, inside, used, moved_to);
             });

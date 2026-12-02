@@ -50,11 +50,14 @@ std::optional<Usage> usage_at(CompilationUnit& unit,
     for(; node && node->get<clang::Expr>(); node = node->parent) {
         if(const auto* recovered = node->get<clang::RecoveryExpr>()) {
             auto children = recovered->subExpressions();
-            const auto* lookup = children.empty()
-                                     ? nullptr
-                                     : llvm::dyn_cast<clang::UnresolvedLookupExpr>(children.front());
+            const auto* lookup =
+                children.empty() ? nullptr
+                                 : llvm::dyn_cast<clang::UnresolvedLookupExpr>(children.front());
             if(lookup && lookup->getNumDecls() == 0 && at_name(lookup->getNameLoc())) {
-                return Usage{node, {children.begin() + 1, children.end()}};
+                return Usage{
+                    node,
+                    {children.begin() + 1, children.end()}
+                };
             }
             continue;
         }
@@ -63,7 +66,10 @@ std::optional<Usage> usage_at(CompilationUnit& unit,
             continue;
         }
         const auto* callee = call->getCallee()->IgnoreImpCasts();
-        Usage usage{node, {call->arg_begin(), call->arg_end()}};
+        Usage usage{
+            node,
+            {call->arg_begin(), call->arg_end()}
+        };
         if(const auto* named = llvm::dyn_cast<clang::DeclRefExpr>(callee)) {
             if(at_name(named->getLocation())) {
                 return usage;
@@ -171,19 +177,24 @@ std::optional<clang::QualType> result_type(CompilationUnit& unit, const Selectio
         }
         return std::nullopt;
     }
-    if(const auto* op = parent->get<clang::UnaryOperator>(); op && op->getOpcode() == clang::UO_LNot) {
+    if(const auto* op = parent->get<clang::UnaryOperator>();
+       op && op->getOpcode() == clang::UO_LNot) {
         return truth;
     }
-    if(const auto* statement = parent->get<clang::IfStmt>(); statement && statement->getCond() == self) {
+    if(const auto* statement = parent->get<clang::IfStmt>();
+       statement && statement->getCond() == self) {
         return truth;
     }
-    if(const auto* statement = parent->get<clang::WhileStmt>(); statement && statement->getCond() == self) {
+    if(const auto* statement = parent->get<clang::WhileStmt>();
+       statement && statement->getCond() == self) {
         return truth;
     }
-    if(const auto* statement = parent->get<clang::DoStmt>(); statement && statement->getCond() == self) {
+    if(const auto* statement = parent->get<clang::DoStmt>();
+       statement && statement->getCond() == self) {
         return truth;
     }
-    if(const auto* statement = parent->get<clang::ForStmt>(); statement && statement->getCond() == self) {
+    if(const auto* statement = parent->get<clang::ForStmt>();
+       statement && statement->getCond() == self) {
         return truth;
     }
     if(const auto* conditional = parent->get<clang::ConditionalOperator>();
@@ -314,15 +325,15 @@ void create_from_usage(CompilationUnit& unit,
             continue;
         }
         auto inside = record->Encloses(&usage->node->decl_context());
-        auto member = insert_members(
-            unit,
-            record,
-            Member{inside ? clang::AS_private : clang::AS_public,
-                   std::format("{} {}({}){};",
-                               *returned,
-                               name,
-                               *parameters,
-                               object_type.isConstQualified() ? " const" : "")});
+        auto member =
+            insert_members(unit,
+                           record,
+                           Member{inside ? clang::AS_private : clang::AS_public,
+                                  std::format("{} {}({}){};",
+                                              *returned,
+                                              name,
+                                              *parameters,
+                                              object_type.isConstQualified() ? " const" : "")});
         if(!member) {
             continue;
         }

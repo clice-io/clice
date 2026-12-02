@@ -27,8 +27,7 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
     }
 
     bool of_type(const clang::Expr* expr) const {
-        return !expr->getType().isNull() &&
-               context.hasSameUnqualifiedType(expr->getType(), type);
+        return !expr->getType().isNull() && context.hasSameUnqualifiedType(expr->getType(), type);
     }
 
     /// The conversions on the way from the value to where `expr` uses it.
@@ -62,7 +61,8 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
             return true;
         }
         bool labels_name_it = true;
-        for(auto* label = statement->getSwitchCaseList(); label; label = label->getNextSwitchCase()) {
+        for(auto* label = statement->getSwitchCaseList(); label;
+            label = label->getNextSwitchCase()) {
             if(auto* named = llvm::dyn_cast<clang::CaseStmt>(label)) {
                 labels_name_it &= of_type(named->getLHS()->IgnoreImpCasts()) &&
                                   (!named->getRHS() || of_type(named->getRHS()->IgnoreImpCasts()));

@@ -22,8 +22,8 @@ bool removable(const clang::FunctionDecl* function) {
                  clang::CXXDestructorDecl,
                  clang::CXXConversionDecl,
                  clang::CXXDeductionGuideDecl>(function) ||
-       function->isOverloadedOperator() || function->isDeleted() ||
-       function->isDefaulted() || function->isImplicit() ||
+       function->isOverloadedOperator() || function->isDeleted() || function->isDefaulted() ||
+       function->isImplicit() ||
        function->getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization ||
        function->hasAttr<clang::UsedAttr>() || function->hasAttr<clang::ConstructorAttr>() ||
        function->hasAttr<clang::DestructorAttr>() || function->hasAttr<clang::WeakAttr>()) {

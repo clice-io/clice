@@ -15,28 +15,28 @@ In VS Code, the actions at the cursor are behind the lightbulb and `Ctrl+.`, and
 
 Each refactoring has its own code action kind, so an editor can ask for one alone:
 
-| Action                                                | Kind                                             |
-| ----------------------------------------------------- | ------------------------------------------------ |
-| Define a method inline                                | `refactor.rewrite.define.inline`                 |
-| Define a function out of line, or in the host source  | `refactor.rewrite.define.outOfLine`              |
-| Define the missing members of a class                 | `refactor.rewrite.define.missing`                |
-| Implement pure virtual methods                        | `refactor.rewrite.implementPureVirtuals`         |
-| Generate a memberwise constructor                     | `refactor.rewrite.generateMemberwiseConstructor` |
-| Declare the implicit special members                  | `refactor.rewrite.declareSpecialMembers`         |
-| Add the missing enum cases to a switch                | `refactor.rewrite.populateSwitch`                |
-| Expand a deduced type                                 | `refactor.rewrite.expandDeducedType`             |
-| Reorder definitions by declaration order              | `refactor.rewrite.reorderDefinitions`            |
-| Remove an unused function | `refactor.rewrite.removeFunction` |
-| Initialize a member from a constructor parameter | `refactor.rewrite.memberFromParameter` |
-| Replace `using namespace` with using-declarations | `refactor.rewrite.usingDeclarations` |
-| Remove `using namespace`, qualifying the names it brings | `refactor.rewrite.removeUsingNamespace` |
-| Add a using-declaration for a qualified name | `refactor.rewrite.addUsing` |
-| Drop the qualifiers a using-declaration or an alias makes redundant | `refactor.rewrite.dropQualifiers` |
-| Use designated initializers | `refactor.rewrite.designatedInitializers` |
-| Add argument name comments | `refactor.rewrite.argumentComments` |
-| Convert an enum to a scoped enum | `refactor.rewrite.scopifyEnum` |
-| Swap the operands of a binary operator | `refactor.rewrite.swapOperands` |
-| Expand a macro                                        | `refactor.inline.macro`                          |
+| Action                                                                                                                                                   | Kind                                             |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Define a method inline                                                                                                                                   | `refactor.rewrite.define.inline`                 |
+| Define a function out of line, or in the host source                                                                                                     | `refactor.rewrite.define.outOfLine`              |
+| Define the missing members of a class                                                                                                                    | `refactor.rewrite.define.missing`                |
+| Implement pure virtual methods                                                                                                                           | `refactor.rewrite.implementPureVirtuals`         |
+| Generate a memberwise constructor                                                                                                                        | `refactor.rewrite.generateMemberwiseConstructor` |
+| Declare the implicit special members                                                                                                                     | `refactor.rewrite.declareSpecialMembers`         |
+| Add the missing enum cases to a switch                                                                                                                   | `refactor.rewrite.populateSwitch`                |
+| Expand a deduced type                                                                                                                                    | `refactor.rewrite.expandDeducedType`             |
+| Reorder definitions by declaration order                                                                                                                 | `refactor.rewrite.reorderDefinitions`            |
+| Remove an unused function                                                                                                                                | `refactor.rewrite.removeFunction`                |
+| Initialize a member from a constructor parameter                                                                                                         | `refactor.rewrite.memberFromParameter`           |
+| Replace `using namespace` with using-declarations                                                                                                        | `refactor.rewrite.usingDeclarations`             |
+| Remove `using namespace`, qualifying the names it brings                                                                                                 | `refactor.rewrite.removeUsingNamespace`          |
+| Add a using-declaration for a qualified name                                                                                                             | `refactor.rewrite.addUsing`                      |
+| Drop the qualifiers a using-declaration or an alias makes redundant                                                                                      | `refactor.rewrite.dropQualifiers`                |
+| Use designated initializers                                                                                                                              | `refactor.rewrite.designatedInitializers`        |
+| Add argument name comments                                                                                                                               | `refactor.rewrite.argumentComments`              |
+| Convert an enum to a scoped enum                                                                                                                         | `refactor.rewrite.scopifyEnum`                   |
+| Swap the operands of a binary operator                                                                                                                   | `refactor.rewrite.swapOperands`                  |
+| Expand a macro                                                                                                                                           | `refactor.inline.macro`                          |
 | Add an include, an import or a using-declaration, declare a called function, move a nested definition, fix an argument comment, apply a diagnostic's fix | `quickfix`                                       |
 
 The VS Code extension has a command for each refactoring, named `clice.` followed by its kind and titled after the action in the Command Palette ("clice: Add Missing Enum Cases to Switch"). It applies the action at once when it is the only one offered, and lets you pick otherwise. Bind a key to it in `keybindings.json`:

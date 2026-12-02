@@ -865,7 +865,8 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
 LocalSourceRange removed_text(llvm::StringRef content, LocalSourceRange range) {
     if(begins_line(content, range.begin) &&
        content.slice(range.end, line_end(content, range.end)).trim().empty()) {
-        return removed_lines(content, {line_begin(content, range.begin), line_end(content, range.end)});
+        return removed_lines(content,
+                             {line_begin(content, range.begin), line_end(content, range.end)});
     }
     return range;
 }
@@ -927,7 +928,8 @@ std::optional<FileRange> declaration_extent(CompilationUnit& unit, const clang::
         first = code_index(unit.seen_at(*invocation).offset);
     }
     return FileRange{
-        range->file, {tokens[first].range.begin, range->range.end}
+        range->file,
+        {tokens[first].range.begin, range->range.end}
     };
 }
 
@@ -953,9 +955,10 @@ std::string focus_lines(CompilationUnit& unit, llvm::ArrayRef<std::uint32_t> off
     ranges::sort(lines);
     lines.erase(ranges::unique(lines).begin(), lines.end());
     constexpr std::size_t shown = 3;
-    auto listed = llvm::join(views::transform(llvm::ArrayRef(lines).take_front(shown),
-                                              [](std::uint32_t line) { return std::to_string(line); }),
-                             ", ");
+    auto listed =
+        llvm::join(views::transform(llvm::ArrayRef(lines).take_front(shown),
+                                    [](std::uint32_t line) { return std::to_string(line); }),
+                   ", ");
     return std::format("line{} {}{}",
                        lines.size() == 1 ? "" : "s",
                        listed,

@@ -300,9 +300,9 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
         if(name.offset) {
             auto previous = code_before(unit.focus_file().lexical().tokens,
                                         unit.focus_file().lexical().token_at(*name.offset));
-            auto kind = previous ? unit.focus_file().kind(
-                                       unit.focus_file().lexical().tokens[*previous])
-                                 : clang::tok::unknown;
+            auto kind = previous
+                            ? unit.focus_file().kind(unit.focus_file().lexical().tokens[*previous])
+                            : clang::tok::unknown;
             if(kind == clang::tok::coloncolon || kind == clang::tok::period ||
                kind == clang::tok::arrow) {
                 continue;
@@ -314,10 +314,12 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
                 // A call through the operator's symbol finds it by the
                 // arguments' namespaces, or by the directive alone.
                 const auto* call = name.node->get<clang::CXXOperatorCallExpr>();
-                bool associated = call && ranges::any_of(call->arguments(), [&](const auto* arg) {
-                    const auto* found = associated_namespace(arg->getType());
-                    return found && found->Equals(decl->getDeclContext()->getEnclosingNamespaceContext());
-                });
+                bool associated =
+                    call && ranges::any_of(call->arguments(), [&](const auto* arg) {
+                        const auto* found = associated_namespace(arg->getType());
+                        return found && found->Equals(
+                                            decl->getDeclContext()->getEnclosingNamespaceContext());
+                    });
                 if(!associated) {
                     brought[declared.getAsString()] = false;
                     removable = false;
@@ -332,8 +334,8 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
             default: continue;
         }
         brought[declared.getAsString()] |= llvm::isa<clang::NamespaceDecl>(decl);
-        if(!name.offset || name.reference.kind.is_one_of(RelationKind::Candidate,
-                                                         RelationKind::Guess)) {
+        if(!name.offset ||
+           name.reference.kind.is_one_of(RelationKind::Candidate, RelationKind::Guess)) {
             removable = false;
             continue;
         }
@@ -352,8 +354,8 @@ void using_directive(const Context& ctx, std::vector<CodeAction>& out) {
         }
         ranges::sort(lines);
         out.push_back(CodeAction{
-            .title = std::format("Replace 'using namespace {}' with using-declarations",
-                                 text->spelled),
+            .title =
+                std::format("Replace 'using namespace {}' with using-declarations", text->spelled),
             .kind = action_kind::using_declarations,
             .edits = {{text->range, llvm::join(lines, "\n" + indent.str())}},
         });
@@ -487,11 +489,11 @@ void drop_qualifiers(const Context& ctx, std::vector<CodeAction>& out) {
             return;
         }
         out.push_back(CodeAction{
-            .title = std::format("Drop the qualifiers 'using {}' makes redundant",
-                                 content.slice(editable_range(unit, declaration->getQualifierLoc()
-                                                                         .getBeginLoc())
-                                                   ->begin,
-                                               end->end)),
+            .title = std::format(
+                "Drop the qualifiers 'using {}' makes redundant",
+                content.slice(
+                    editable_range(unit, declaration->getQualifierLoc().getBeginLoc())->begin,
+                    end->end)),
             .kind = action_kind::drop_qualifiers,
             .edits = std::move(edits),
         });

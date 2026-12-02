@@ -57,7 +57,8 @@ std::string parameter_name(CompilationUnit& unit, const clang::ParmVarDecl* para
         auto after = unit.file_content(written.file)
                          .drop_front(written.offset + unit.token_length(end))
                          .ltrim();
-        if(auto close = after.find("*/"); after.starts_with("/*") && close != llvm::StringRef::npos) {
+        if(auto close = after.find("*/");
+           after.starts_with("/*") && close != llvm::StringRef::npos) {
             if(auto name = commented_name(after.take_front(close + 2), false); !name.empty()) {
                 return name.ltrim('_').str();
             }
@@ -89,14 +90,20 @@ std::optional<Call> call_at(const SelectionTree::Node& node) {
                !call->getDirectCallee()) {
                 return std::nullopt;
             }
-            return Call{call->getDirectCallee(), {call->getArgs(), call->getNumArgs()}};
+            return Call{
+                call->getDirectCallee(),
+                {call->getArgs(), call->getNumArgs()}
+            };
         }
         if(const auto* construct = current->get<clang::CXXConstructExpr>()) {
             const auto* ctor = construct->getConstructor();
             if(construct->getParenOrBraceRange().isInvalid() || ctor->isCopyOrMoveConstructor()) {
                 continue;
             }
-            return Call{ctor, {construct->getArgs(), construct->getNumArgs()}};
+            return Call{
+                ctor,
+                {construct->getArgs(), construct->getNumArgs()}
+            };
         }
     }
     return std::nullopt;

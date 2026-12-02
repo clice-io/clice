@@ -12,7 +12,8 @@ namespace {
 /// member (C's `.a.b = 1`).
 const clang::FieldDecl* designated_field(const clang::Expr* element) {
     const auto* designated = llvm::dyn_cast<clang::DesignatedInitExpr>(element);
-    if(!designated || designated->size() != 1 || !designated->getDesignator(0)->isFieldDesignator()) {
+    if(!designated || designated->size() != 1 ||
+       !designated->getDesignator(0)->isFieldDesignator()) {
         return nullptr;
     }
     return designated->getDesignator(0)->getFieldDecl();
@@ -28,9 +29,8 @@ void designated_initializers(const Context& ctx, std::vector<CodeAction>& out) {
     }
     const auto* list = ctx.node.get<clang::InitListExpr>();
     const auto* semantic = list->isSemanticForm() ? list : list->getSemanticForm();
-    const auto* written = list->isSemanticForm() && list->getSyntacticForm()
-                              ? list->getSyntacticForm()
-                              : list;
+    const auto* written =
+        list->isSemanticForm() && list->getSyntacticForm() ? list->getSyntacticForm() : list;
     if(!semantic || semantic->containsErrors() || semantic->isTypeDependent() ||
        semantic->isValueDependent()) {
         return;
