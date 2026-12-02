@@ -180,14 +180,15 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
     }
 
     auto content = focus.content();
+    auto opening = brace_deletion(content, *open);
     auto closing = brace_deletion(content, *close);
     std::vector<TextReplacement> edits = {
-        {brace_deletion(content, *open), ""}
+        {opening, separated(unit, opening, "")}
     };
     if(llvm::isa<clang::CompoundStmt>(parent)) {
         dedent(unit, *open, closing.begin, edits);
     }
-    edits.push_back({closing, ""});
+    edits.push_back({closing, separated(unit, closing, "")});
     out.push_back(CodeAction{
         .title = "Remove braces",
         .kind = action_kind::remove_braces,

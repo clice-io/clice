@@ -91,6 +91,17 @@ std::optional<LocalSourceRange> editable_range(CompilationUnit& unit, clang::Sou
 /// whichever file it lies but a builtin buffer.
 std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::SourceRange range);
 
+/// Whether `left` written right before `right` lexes as other tokens:
+/// `-` `-` as a decrement, `/` `*` as a comment, `:` `::` as `::` `:`.
+bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options);
+
+/// `text` as the replacement of `range` in the focus file, after a space
+/// where it would run into the token written flush before the range:
+/// `else` and a `return` moved next to it, `return` and a raw string's `R`.
+/// An empty `text` becomes a space where the tokens flush on both sides
+/// would run into each other.
+std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string text);
+
 /// The whitespace opening the line containing `offset`.
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset);
 

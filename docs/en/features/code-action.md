@@ -583,6 +583,48 @@ Braces around a single statement, or around statements that need no scope of the
 
 <!-- BEGIN GENERATED ITEMS: code_actions/braces -->
 
+<!-- BEGIN CAPABILITY: supported -->
+
+**Braces around one statement**
+
+The braces around the single statement of an `if`, `else`, `for` or `while` can be removed
+
+The action is offered on the braces and on the keyword the block belongs to; the statement keeps its own lines.
+
+```case
+tests/code_actions/braces/01_branch_body
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Standalone blocks**
+
+A block standing among other statements gives its statements to the code around it
+
+Its lines move out to the block's own indentation. A block declaring something keeps its braces, which end the declaration's scope and lifetime.
+
+```case
+tests/code_actions/braces/03_standalone_block
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Dangling else**
+
+Braces whose removal would hand an `else` to an inner `if` stay
+
+The `else` would then belong to the `if` the block ends with, and run in other cases than before. A block the `else` does not follow loses its braces as usual.
+
+```case
+tests/code_actions/braces/04_dangling_else
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## If Branches
@@ -591,6 +633,48 @@ An `if` with an `else` trades its branches and negates its condition.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/if_branches -->
 
+<!-- BEGIN CAPABILITY: supported -->
+
+**Swap the branches**
+
+An `if` with an `else` trades its two branches and takes the negated condition
+
+The action is offered on the `if` up to its closing parenthesis and on the `else`; each branch moves with its comments and layout.
+
+```case
+tests/code_actions/if_branches/01_swap_branches
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Negated conditions**
+
+The condition is negated in the shortest form that keeps its meaning
+
+A leading `!` is dropped and a comparison of numbers or pointers turns into its opposite; `<` and the like of floating-point values stay under a `!`, since a NaN satisfies neither side. Any other condition is negated with a `!`, parenthesized when it needs it.
+
+```case
+tests/code_actions/if_branches/02_negated_conditions
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Else-if chains**
+
+In an `else if` chain only the last `if`, the one with a plain `else`, swaps its branches
+
+The earlier links have no single branch to trade with. An `else` that ends in an `if` without an `else` of its own is not swapped either: the `else` would move behind it and belong to it.
+
+```case
+tests/code_actions/if_branches/03_else_if_chains
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Raw Strings
@@ -598,6 +682,34 @@ An `if` with an `else` trades its branches and negates its condition.
 A string literal turns from its escaped form into a raw one and back, holding the same characters.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/raw_strings -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Escaped to raw string**
+
+A string literal with escape sequences becomes a raw string literal holding the same characters
+
+A `\n` becomes a line break and a `\t` a tab inside the raw literal. A literal without escapes is left alone.
+
+```case
+tests/code_actions/raw_strings/01_to_raw
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Raw to escaped string**
+
+A raw string literal becomes an escaped string literal on one line
+
+Backslashes and quotes are escaped, line breaks become `\n` and tabs `\t`.
+
+```case
+tests/code_actions/raw_strings/02_to_escaped
+```
+
+<!-- END CAPABILITY -->
 
 <!-- END GENERATED ITEMS -->
 

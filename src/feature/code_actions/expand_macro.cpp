@@ -2,7 +2,6 @@ module clice;
 
 import :compile.compilation;
 import :feature.code_actions.action;
-import :syntax.lexer;
 import :syntax.lexical_scan;
 
 namespace clice::feature::action {
@@ -41,14 +40,6 @@ std::string spaced(llvm::StringRef content, LocalSourceRange invocation, llvm::S
         }
     }
     return llvm::cantFail(clang::tooling::applyAllReplacements(joined, inner));
-}
-
-/// Whether `left` written right before `right` lexes as other tokens:
-/// `-` `-` as a decrement, `/` `*` as a comment, `:` `::` as `::` `:`.
-bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options) {
-    auto text = (left + right).str();
-    Lexer lexer(text, options, {.keep_comments = true});
-    return lexer.advance().range.end != left.size();
 }
 
 }  // namespace

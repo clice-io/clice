@@ -1,7 +1,9 @@
 // Branches of different forms trade places with the `;` ending them; a
 // branch a macro writes moves whole, its own `;` included; conditionals
 // inside one branch move with it, one spanning both stops the swap; the
-// condition after an init statement is the one negated.
+// condition after an init statement is the one negated; a branch moved
+// flush against `else` keeps a space after it; a line comment inside the
+// parentheses a `!` loses keeps its line break.
 
 #define CHECK(x) do { if (!(x)) fail(); } while (0);
 #define READY(x) x == 1
@@ -37,5 +39,8 @@ int run(int value) {
 #endif
     else
         fail();
+    §(flush)if(value)return 1;else{return 2;}
+    §(commented)if (!(value // why
+        )) step(); else fail();
     return 0;
 }

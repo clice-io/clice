@@ -1,5 +1,5 @@
 // Each brace takes its line along when nothing else is on it, else the
-// blanks next to it.
+// blanks next to it; a keyword it parted from the statement keeps a space.
 
 void step();
 void rest();
@@ -18,3 +18,5 @@ void run(bool ready) {
         rest();
     }
 }
+
+int tight(bool ready){if(ready)return 1;§(flush)else{return 2;}}

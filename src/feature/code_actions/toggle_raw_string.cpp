@@ -91,6 +91,10 @@ void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out) {
     auto close = spelling.rfind('"');
     auto prefix = spelling.take_front(open);
     auto suffix = spelling.drop_front(close + 1);
+    // A line splice in the prefix hides the `R` it may end with.
+    if(prefix.contains('\\')) {
+        return;
+    }
     const auto& options = unit.lang_options();
     std::string text;
     std::string title;
@@ -127,7 +131,7 @@ void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out) {
     out.push_back(CodeAction{
         .title = std::move(title),
         .kind = action_kind::toggle_raw_string,
-        .edits = {{*token, std::move(text)}},
+        .edits = {{*token, separated(unit, *token, std::move(text))}},
     });
 }
 

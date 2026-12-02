@@ -9,6 +9,7 @@ import :semantic.semantics;
 import :semantic.symbol;
 import :support.text;
 import :syntax.lexer;
+import :syntax.lexical_scan;
 import :syntax.source_text;
 import :vfs.file_table;
 import :vfs.path;
@@ -753,6 +754,31 @@ std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::Source
         return std::nullopt;
     }
     return unit.file_content(written->file).substr(written->range.begin, written->range.length());
+}
+
+bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options) {
+    auto text = (left + right).str();
+    Lexer lexer(text, options, {.keep_comments = true});
+    return lexer.advance().range.end != left.size();
+}
+
+std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string text) {
+    auto focus = unit.focus_file();
+    auto content = focus.content();
+    const auto& tokens = focus.lexical().tokens;
+    auto before = focus.lexical().token_at(range.begin);
+    if(before == 0 || tokens[before - 1].is_eod() || tokens[before - 1].range.end != range.begin) {
+        return text;
+    }
+    llvm::StringRef right = text;
+    if(text.empty()) {
+        auto after = focus.lexical().token_at(range.end);
+        if(after == tokens.size() || tokens[after].range.begin != range.end) {
+            return text;
+        }
+        right = tokens[after].text(content);
+    }
+    return glues(tokens[before - 1].text(content), right, unit.lang_options()) ? " " + text : text;
 }
 
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset) {

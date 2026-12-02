@@ -76,7 +76,8 @@ std::string negation(CompilationUnit& unit, const clang::Expr* condition, LocalS
                     llvm::dyn_cast<clang::BinaryOperator>(paren->getSubExpr()->IgnoreImplicit());
                 if(left && right && left->begin == range.end - operand.size() &&
                    right->end == range.end && !(inner && inner->isAssignmentOp())) {
-                    operand = content.slice(left->end, right->begin).trim();
+                    // A line comment inside keeps its line break.
+                    operand = content.slice(left->end, right->begin).trim(" \t");
                 }
             }
             return operand.str();
@@ -94,6 +95,10 @@ std::string negation(CompilationUnit& unit, const clang::Expr* condition, LocalS
                 .str();
         }
     }
+    // LIMITATION: a `!` before a condition of class type calls the class's
+    // own `operator!` when it has one: a class whose `operator!` is not the
+    // negation of its conversion to `bool` runs the swapped branches in other
+    // cases than before.
     bool binds_looser = llvm::isa<clang::BinaryOperator,
                                   clang::AbstractConditionalOperator,
                                   clang::CXXRewrittenBinaryOperator,
@@ -142,15 +147,21 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
        then_text->end > else_keyword->begin || else_text->begin < else_keyword->end) {
         return;
     }
-    // Each branch carries the directives inside it along; one between the
-    // branches, or one whose conditional the other branch closes, would
-    // change what the other configurations compile.
+    // Each branch carries the conditionals inside it along; one between the
+    // branches, or one whose block the other branch closes, would change
+    // what other configurations compile. Any other directive would move
+    // past the code of the other branch: a macro defined in one branch and
+    // used in the other.
     const auto& lexical = focus.lexical();
     if(ranges::any_of(lexical.directives,
                       [&](const LexicalInfo::Directive& directive) {
+                          using enum LexicalInfo::Directive::Kind;
                           auto offset = directive.range.begin;
+                          bool conditional =
+                              ranges::contains(std::array{If, Else, EndIf}, directive.kind);
                           return keyword->begin <= offset && offset < else_text->end &&
-                                 !then_text->contains(offset) && !else_text->contains(offset);
+                                 (!conditional ||
+                                  (!then_text->contains(offset) && !else_text->contains(offset)));
                       }) ||
        !keeps_conditionals(lexical, *then_text) || !keeps_conditionals(lexical, *else_text)) {
         return;
@@ -166,8 +177,8 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
         .edits =
             {
                     {*condition, negation(unit, stmt->getCond(), *condition)},
-                    {*then_text, spelled(*else_text)},
-                    {*else_text, spelled(*then_text)},
+                    {*then_text, separated(unit, *then_text, spelled(*else_text))},
+                    {*else_text, separated(unit, *else_text, spelled(*then_text))},
                     },
     });
 }

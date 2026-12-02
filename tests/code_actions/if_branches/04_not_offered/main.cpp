@@ -1,5 +1,7 @@
 // No swap without an else, inside a branch, for `if consteval`, for a
-// condition that declares a variable, or for an if a macro writes.
+// condition that declares a variable, for an if a macro writes, or with a
+// macro defined in one branch, which the other would then use before its
+// definition.
 
 #define WHEN(c) if (c)
 
@@ -23,5 +25,11 @@ void run(bool ready) {
     }
     §(declared)if (int value = make()) use(value); else use(0);
     §(macro)WHEN(ready) use(1); else use(2);
+    §(define)if (ready) {
+#define LIMIT 1
+        use(LIMIT);
+    } else {
+        use(LIMIT + 1);
+    }
     use(pick(1));
 }

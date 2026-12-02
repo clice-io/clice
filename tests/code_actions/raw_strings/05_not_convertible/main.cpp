@@ -1,6 +1,6 @@
 // Escapes a raw literal cannot write as they are, a line splice among
-// them, literals a macro writes and the name `__func__` stands for stay as
-// they are.
+// them or in the prefix, literals a macro writes and the name `__func__`
+// stands for stay as they are.
 
 #define TEXT "a\nb"
 #define QUOTE(x) #x
@@ -10,6 +10,8 @@ const char* universal = §(universal)"caf\u00e9\n";
 const char* null = §(null)"a\0b";
 const char* splice = §(splice)"a\
 b\n";
+const char* spliced_prefix = §(spliced_prefix)R\
+"(a\b)";
 const char* macro = §(macro)TEXT;
 const char* argument = QUOTE(§(argument)"a\n");
 
