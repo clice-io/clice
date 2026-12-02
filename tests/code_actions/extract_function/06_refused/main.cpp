@@ -1,6 +1,11 @@
 // The action is not offered where the code would leave the new function
 // by a jump, return on some paths only, declare what the code after it
-// needs, depend on where it is written, or use a template's parameters.
+// needs, depend on where it is written, find names through the
+// function's own using-directive, or use a template's parameters.
+
+namespace tools {
+int helper(int value);
+}
 
 int g(int value);
 
@@ -43,4 +48,9 @@ again:
     if(x > 0) {
         goto again;
     }
+}
+
+void directed(int x) {
+    using namespace tools;
+    §(directive)⟦helper(x);⟧
 }

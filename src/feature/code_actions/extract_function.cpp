@@ -505,17 +505,30 @@ struct Later : clang::RecursiveASTVisitor<Later> {
     std::vector<const clang::NamedDecl*> used;
 };
 
-/// Whether a `goto` outside the selection jumps to a label inside it.
-struct Jumps : clang::RecursiveASTVisitor<Jumps> {
-    explicit Jumps(const Survey& survey) : survey(survey) {}
+/// What the rest of the function does to the selection: a `goto` outside
+/// it jumping to a label inside, a using-directive or a namespace alias
+/// at block scope, which the names in it may be found through and the
+/// new function does not see.
+struct Outside : clang::RecursiveASTVisitor<Outside> {
+    explicit Outside(const Survey& survey) : survey(survey) {}
 
     bool VisitGotoStmt(clang::GotoStmt* jump) {
-        into |= survey.inside(jump->getLabel()) && !survey.within(jump->getGotoLoc());
+        blocks |= survey.inside(jump->getLabel()) && !survey.within(jump->getGotoLoc());
+        return true;
+    }
+
+    bool VisitUsingDirectiveDecl(clang::UsingDirectiveDecl* directive) {
+        blocks |= !survey.inside(directive);
+        return true;
+    }
+
+    bool VisitNamespaceAliasDecl(clang::NamespaceAliasDecl* alias) {
+        blocks |= !survey.inside(alias);
         return true;
     }
 
     const Survey& survey;
-    bool into = false;
+    bool blocks = false;
 };
 
 /// Whether running `stmt` may go on to what follows it; a `return`, a
@@ -715,8 +728,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
 
-    // What the code after the selection needs from it, and the gotos into
-    // it from elsewhere.
+    // What the code after the selection needs from it.
     Later later(survey);
     if(!selected->expr) {
         bool after = false;
@@ -727,9 +739,9 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             after |= child == selected->last;
         }
     }
-    Jumps jumps(survey);
-    jumps.TraverseStmt(const_cast<clang::Stmt*>(body.root()));
-    if(jumps.into) {
+    Outside outside(survey);
+    outside.TraverseStmt(const_cast<clang::Stmt*>(body.root()));
+    if(outside.blocks) {
         return;
     }
 
