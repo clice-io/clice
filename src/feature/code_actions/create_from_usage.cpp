@@ -224,7 +224,10 @@ std::optional<std::string> parameter_list(CompilationUnit& unit,
             return std::nullopt;
         }
         auto spelled = type_name(context, parameter_type(context, argument), from, at);
-        llvm::StringRef rest = spelled.value_or("");
+        if(!spelled) {
+            return std::nullopt;
+        }
+        llvm::StringRef rest = *spelled;
         auto identifier = [](char c) {
             return clang::isAsciiIdentifierContinue(c);
         };
