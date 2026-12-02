@@ -26,6 +26,9 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 | 为 switch 补全缺失的枚举分支           | `refactor.rewrite.populateSwitch`                |
 | 展开推导类型                           | `refactor.rewrite.expandDeducedType`             |
 | 按声明顺序重排定义                     | `refactor.rewrite.reorderDefinitions`            |
+| 移除语句外的花括号                     | `refactor.rewrite.removeBraces`                  |
+| 交换 `if` 的两个分支                   | `refactor.rewrite.swapIfBranches`                |
+| 在原始字符串与转义字符串之间转换       | `refactor.rewrite.toggleRawString`               |
 | 展开宏                                 | `refactor.inline.macro`                          |
 | 添加头文件包含或模块导入、应用诊断修复 | `quickfix`                                       |
 
@@ -568,6 +571,142 @@ tests/code_actions/reorder/03_free_functions
 
 ```case
 tests/code_actions/reorder/05_dependencies
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 花括号
+
+移除包裹单条语句的花括号，或包裹无需独立作用域的多条语句的花括号。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/braces -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**单条语句外的花括号**
+
+`if`、`else`、`for` 或 `while` 只含一条语句时，其外的花括号可以移除
+
+光标位于花括号或代码块所属的关键字上时都会提供该操作；该语句仍保留在原来的行上。
+
+```case
+tests/code_actions/braces/01_branch_body
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**独立代码块**
+
+位于其他语句之间的代码块，其中的语句会并入外围代码
+
+这些行会向外移到代码块本身所在的缩进层级。含有声明的代码块会保留花括号：声明的作用域和生命周期正是在那里结束。
+
+```case
+tests/code_actions/braces/03_standalone_block
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**悬空 else（dangling else）**
+
+若移除花括号会使 `else` 归属内层的 `if`，花括号会保留
+
+否则 `else` 会归属代码块末尾的那个 `if`，在与原先不同的情况下执行。后面没有跟 `else` 的代码块照常移除花括号。
+
+```case
+tests/code_actions/braces/04_dangling_else
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## if 分支
+
+带 `else` 的 `if` 会交换两个分支，并对条件取反。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/if_branches -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**交换分支**
+
+带 `else` 的 `if` 会互换两个分支，并改用取反后的条件
+
+从 `if` 到条件的右括号之间以及 `else` 上都会提供该操作；每个分支连同其注释和排版一起移动。
+
+```case
+tests/code_actions/if_branches/01_swap_branches
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**条件取反**
+
+条件以保持语义不变的最简形式取反
+
+开头的 `!` 会被去掉，数值或指针的比较会变为相反的比较；浮点值的 `<` 等比较则保留在 `!` 之下，因为遇到 NaN 时原比较和相反的比较都不成立。其他条件一律加 `!` 取反，必要时加上括号。
+
+```case
+tests/code_actions/if_branches/02_negated_conditions
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**else if 链**
+
+在 `else if` 链中，只有最后一个 `if`（即带普通 `else` 的那个）会交换分支
+
+链中靠前的各个 `if` 没有单独的分支可供交换。若 `else` 分支以一个自身不带 `else` 的 `if` 结尾，同样不会交换：否则 `else` 会移到它后面并归属于它。
+
+```case
+tests/code_actions/if_branches/03_else_if_chains
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 原始字符串
+
+字符串字面量可在转义形式与原始形式之间来回转换，所含字符保持不变。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/raw_strings -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**转义字符串转为原始字符串**
+
+含转义序列的字符串字面量会转为所含字符相同的原始字符串字面量
+
+在原始字面量中，`\n` 变为换行，`\t` 变为制表符。不含转义序列的字面量不作处理。
+
+```case
+tests/code_actions/raw_strings/01_to_raw
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**原始字符串转为转义字符串**
+
+原始字符串字面量会转为写在一行内的转义字符串字面量
+
+反斜杠和引号会被转义，换行变为 `\n`，制表符变为 `\t`。
+
+```case
+tests/code_actions/raw_strings/02_to_escaped
 ```
 
 <!-- END CAPABILITY -->
