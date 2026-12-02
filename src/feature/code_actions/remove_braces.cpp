@@ -60,6 +60,23 @@ bool else_follows(const clang::Stmt* child, const SelectionTree::Node* parent) {
     return false;
 }
 
+/// Whether the head of a loop or an `if` declares something: the outermost
+/// block of its body may not declare the name again.
+bool declares_in_head(const clang::Stmt* statement) {
+    if(const auto* if_stmt = llvm::dyn_cast<clang::IfStmt>(statement)) {
+        return llvm::isa_and_present<clang::DeclStmt>(if_stmt->getInit()) ||
+               if_stmt->getConditionVariable();
+    }
+    if(const auto* loop = llvm::dyn_cast<clang::ForStmt>(statement)) {
+        return llvm::isa_and_present<clang::DeclStmt>(loop->getInit()) ||
+               loop->getConditionVariable();
+    }
+    if(const auto* loop = llvm::dyn_cast<clang::WhileStmt>(statement)) {
+        return loop->getConditionVariable();
+    }
+    return llvm::isa<clang::CXXForRangeStmt>(statement);
+}
+
 /// Whether a directive is the first code after `block`: an `else` another
 /// configuration compiles there follows the block as much as one this
 /// compile saw.
@@ -74,15 +91,16 @@ bool directive_follows(CompilationUnit& unit, const clang::CompoundStmt* block) 
 
 /// The text deleting `brace` takes along: its whole line when nothing
 /// else is on it; the blanks around it when it ends its line; else the
-/// blanks after it. The brace's line is that of its character: its token
-/// starts at a line splice written before it.
+/// blanks after it. The brace's token starts at a line splice written
+/// before it: its line is that of its character, and the splice goes with
+/// it, its line too when nothing else is on it.
 LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace) {
     auto at = brace.end - 1;
-    auto begin = line_begin(content, at);
     auto end = line_end(content, at);
     bool ends_line = content.slice(brace.end, end).trim().empty();
     if(ends_line && begins_line(content, at)) {
-        return {begin, end};
+        return {begins_line(content, brace.begin) ? line_begin(content, brace.begin) : brace.begin,
+                end};
     }
     auto after = content.drop_front(brace.end);
     auto blanks = static_cast<std::uint32_t>(after.size() - after.ltrim(" \t").size());
@@ -161,9 +179,11 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
         // brace, it would label what follows.
         const auto* single = block->body_front();
         const auto* last = llvm::dyn_cast<clang::NullStmt>(last_statement(single));
+        const auto* nested = llvm::dyn_cast<clang::CompoundStmt>(single);
         if(block->size() != 1 ||
            llvm::isa<clang::DeclStmt, clang::NullStmt>(single->stripLabelLikeStatements()) ||
            (last && !written_semicolon(unit, last)) ||
+           (nested && declares_in_scope(nested) && declares_in_head(parent)) ||
            (takes_else(single) && (else_follows(block, owner) || directive_follows(unit, block)))) {
             return;
         }

@@ -1,7 +1,7 @@
 // Each brace takes its line along when nothing else is on it, else the
 // blanks next to it; a keyword it parted from the statement keeps a space,
-// also when a line splice before the brace goes with it; a splice alone on
-// the line before the brace stays.
+// also when a line splice before the brace goes with it, with its line when
+// nothing else is on it.
 
 #define STEP step();
 
@@ -41,4 +41,13 @@ void lonely(bool ready) {
 {
         step();
     }
+}
+
+int labeled(bool ready) {
+    if (ready) goto done;
+    §(spliced_else)else\
+{
+done:
+    return 1;
+}
 }
