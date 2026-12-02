@@ -272,3 +272,14 @@ void* stack_memory(unsigned long size) {
     void* p = §(stack_memory)⟦__builtin_alloca(size)⟧;
     return p;
 }
+
+int LIMIT = 5;
+
+int moved_definition() {
+    int before = LIMIT;
+    §(moved_definition)⟦g(0);
+#define LIMIT 42
+    g(1);⟧
+#undef LIMIT
+    return before;
+}

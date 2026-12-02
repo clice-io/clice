@@ -191,8 +191,9 @@ std::string fresh_name(CompilationUnit& unit,
                        llvm::function_ref<bool(llvm::StringRef)> taken = nullptr);
 
 /// Whether the macros the focus-file text `moved` invokes, and the names
-/// it spells, mean the same at offset `to`: no `#define` or `#undef` of one
-/// lies between.
+/// it spells, mean the same at offset `to`, and those of the text between
+/// keep their meaning there: no `#define` or `#undef` of one lies between,
+/// nor moves past them.
 bool same_macros(CompilationUnit& unit, LocalSourceRange moved, std::uint32_t to);
 
 /// `text` to replace `range` of `content`, a space added on a side where

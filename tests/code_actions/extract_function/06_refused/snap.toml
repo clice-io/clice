@@ -93,3 +93,6 @@ code_actions = []
 
 [answers.stack_memory]
 code_actions = []
+
+[answers.moved_definition]
+code_actions = []

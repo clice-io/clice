@@ -867,28 +867,36 @@ bool same_macros(CompilationUnit& unit, LocalSourceRange moved, std::uint32_t to
     LocalSourceRange between =
         to < moved.begin ? LocalSourceRange{to, moved.begin} : LocalSourceRange{moved.end, to};
     const auto& macros = unit.directives()[focus.file()].macros;
-    llvm::StringSet<> invoked;
-    for(const auto& reference: macros) {
-        auto at = unit.produced_at(reference.loc);
-        if(reference.kind == MacroRef::Ref && at.file == focus.file() &&
-           moved.contains(at.offset)) {
-            invoked.insert(unit.token_spelling(reference.loc));
-        }
-    }
     auto content = focus.content();
-    for(const auto& token: focus.lexical().code_from(moved.begin)) {
-        if(token.range.begin >= moved.end) {
-            break;
+    // The names text spells, those of the macros it invokes included, and
+    // the names its directives define or undefine.
+    auto spelled = [&](LocalSourceRange range) {
+        llvm::StringSet<> names;
+        for(const auto& reference: macros) {
+            auto at = unit.produced_at(reference.loc);
+            if(reference.kind == MacroRef::Ref && at.file == focus.file() &&
+               range.contains(at.offset)) {
+                names.insert(unit.token_spelling(reference.loc));
+            }
         }
-        if(token.is_identifier()) {
-            invoked.insert(token.text(content));
+        for(const auto& token: focus.lexical().code_from(range.begin)) {
+            if(token.range.begin >= range.end) {
+                break;
+            }
+            if(token.is_identifier()) {
+                names.insert(token.text(content));
+            }
         }
-    }
-    return ranges::none_of(macros, [&](const MacroRef& reference) {
-        auto at = unit.produced_at(reference.loc);
-        return reference.kind != MacroRef::Ref && at.file == focus.file() &&
-               between.contains(at.offset) && invoked.contains(unit.token_spelling(reference.loc));
-    });
+        return names;
+    };
+    auto redefines = [&](LocalSourceRange range, const llvm::StringSet<>& names) {
+        return ranges::any_of(macros, [&](const MacroRef& reference) {
+            auto at = unit.produced_at(reference.loc);
+            return reference.kind != MacroRef::Ref && at.file == focus.file() &&
+                   range.contains(at.offset) && names.contains(unit.token_spelling(reference.loc));
+        });
+    };
+    return !redefines(between, spelled(moved)) && !redefines(moved, spelled(between));
 }
 
 std::string separated(llvm::StringRef content, LocalSourceRange range, std::string text) {
