@@ -6,12 +6,14 @@ function numbered(index: number, count: number): string {
     return String(index).padStart(String(Math.max(count - 1, 0)).length, "0");
 }
 
-/// `count` independent units, `unit_<n>.cpp`, each defining `int unit_<n>()`.
-export function units(count: number): Record<string, string> {
+/// `count` independent units, `unit_<n>.cpp`, each defining `int unit_<n>()`
+/// after including `options.include` when given.
+export function units(count: number, options: { include?: string } = {}): Record<string, string> {
+    const include = options.include === undefined ? "" : `#include "${options.include}"\n\n`;
     const files: Record<string, string> = {};
     for (let i = 0; i < count; i++) {
         const n = numbered(i, count);
-        files[`unit_${n}.cpp`] = `int unit_${n}() { return ${String(i)}; }\n`;
+        files[`unit_${n}.cpp`] = `${include}int unit_${n}() { return ${String(i)}; }\n`;
     }
     return files;
 }

@@ -176,7 +176,7 @@ The most compile workers at once, the background index's, completion's, signatur
 | --------------------- | -------- | ------- |
 | `background_delay_ms` | `uint32` | `3000`  |
 
-How long the background index waits after the last edit or request before it starts, in milliseconds.
+How long the background index waits after the last edit or request before it starts, in milliseconds. Opening a file that needs units indexed starts it at once.
 
 </div>
 

@@ -220,7 +220,7 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 4294967295,
-                    "description": "How long the background index waits after the last edit or request before it starts, in milliseconds.",
+                    "description": "How long the background index waits after the last edit or request before it starts, in milliseconds. Opening a file that needs units indexed starts it at once.",
                     "default": 3000
                 }
             },
