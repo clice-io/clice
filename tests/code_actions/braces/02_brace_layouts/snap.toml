@@ -123,3 +123,6 @@ compiles = true
 
 [answers.split_digraph]
 code_actions = []
+
+[answers.trailing_splice]
+code_actions = []
