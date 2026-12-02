@@ -1,0 +1,16 @@
+[[test.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'area' everywhere"
+compiles = true
+
+[test.actions.code_actions.edits]
+"area.cpp" = '''
+ #include "area.h"
+-auto area(int side, int height) -> decltype(width * height) { return width * height; }
++auto area(int side, int height) -> decltype(side * height) { return side * height; }
+'''
+"area.h" = '''
+ #pragma once
+-auto area(int width, int height) -> decltype(width * height);
++auto area(int side, int height) -> decltype(side * height);
+'''

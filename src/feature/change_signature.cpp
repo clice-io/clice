@@ -38,8 +38,7 @@ struct List {
     std::uint32_t close = 0;
     std::vector<LocalSourceRange> items;
 
-    /// The identifiers standing in the list itself, outside every bracket
-    /// nested in it.
+    /// The identifiers its items spell, in the brackets nested in them too.
     std::vector<LocalSourceRange> names;
 };
 
@@ -178,7 +177,7 @@ std::optional<List> read_list(llvm::StringRef text,
             list.close = open + closing;
             return list;
         }
-        if(in_list && kind == clang::tok::identifier) {
+        if(kind == clang::tok::identifier) {
             list.names.push_back({open + token.range.begin, open + token.range.end});
         }
         item_end = token.range.end;
@@ -633,6 +632,10 @@ private:
 
     void rewrite_declaration(const Declaration& declaration);
 
+    /// A parameter the change removes that the definition `declaration`
+    /// still uses, a macro's expansion using it included, cannot go.
+    void refuse_removed_uses(const Declaration& declaration);
+
     /// The symbol of a parameter a declaration names.
     index::IndexQuery::Located parameter_symbol(Fid file, const OldParameter& parameter);
 
@@ -646,8 +649,8 @@ private:
                       llvm::StringRef name,
                       llvm::DenseSet<index::SymbolHash>& seen);
 
-    /// The uses of `parameter` in the body of the definition `declaration`
-    /// follow its new name.
+    /// The uses of `parameter` in `declaration` — a definition's body, a
+    /// trailing return type — follow its new name.
     void rename_uses(const Declaration& declaration,
                      const OldParameter& parameter,
                      llvm::StringRef name);
@@ -1072,7 +1075,7 @@ void Planner::rename_uses(const Declaration& declaration,
                           const OldParameter& parameter,
                           llvm::StringRef name) {
     auto file = declaration.site.file;
-    if(body_names(declaration, name)) {
+    if(declaration.defines && body_names(declaration, name)) {
         refuse(std::format("the definition at {} names `{}` already",
                            where(file, declaration.site.range.begin),
                            name));
@@ -1084,6 +1087,27 @@ void Planner::rename_uses(const Declaration& declaration,
     }
 }
 
+void Planner::refuse_removed_uses(const Declaration& declaration) {
+    auto file = declaration.site.file;
+    for(auto [i, mine]: views::enumerate(declaration.parameters)) {
+        if(!declaration.defines || !mine.name ||
+           ranges::contains(from, std::optional(static_cast<std::size_t>(i)))) {
+            continue;
+        }
+        auto parameter = parameter_symbol(file, mine);
+        auto uses = inputs.query.sites(parameter.symbol.hash, file, RelationKind::Reference);
+        // Where the user changed the focus file, they took the use out, or
+        // left it for the compiler to tell them.
+        if(ranges::any_of(uses, [&](const index::Site& use) {
+               return use.file != inputs.file || to_buffer(use.range).has_value();
+           })) {
+            refuse(std::format("the definition at {} uses `{}`, which the change removes",
+                               where(file, declaration.site.range.begin),
+                               name_of(file, mine)));
+        }
+    }
+}
+
 void Planner::rewrite_declaration(const Declaration& declaration) {
     auto file = declaration.site.file;
     llvm::StringRef text = text_of(file)->text;
@@ -1092,20 +1116,7 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
     auto at = where(file, declaration.site.range.begin);
     bool writes_defaults = &declarations[defaulting.at(symbol)] == &declaration;
 
-    // A parameter its body still uses cannot go, a macro's expansion
-    // using it included.
-    for(auto [i, mine]: views::enumerate(declaration.parameters)) {
-        if(!declaration.defines || !mine.name ||
-           ranges::contains(from, std::optional(static_cast<std::size_t>(i)))) {
-            continue;
-        }
-        auto parameter = parameter_symbol(file, mine);
-        if(!inputs.query.sites(parameter.symbol.hash, file, RelationKind::Reference).empty()) {
-            refuse(std::format("the definition at {} uses `{}`, which the change removes",
-                               at,
-                               name_of(file, mine)));
-        }
-    }
+    refuse_removed_uses(declaration);
 
     std::vector<std::string> items;
     llvm::StringSet<> names;
@@ -1145,7 +1156,7 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
                                    at));
                 return;
             }
-            if(declaration.defines && renamed) {
+            if(renamed) {
                 rename_uses(declaration, mine, name);
             }
         } else if(spelled) {
@@ -1178,6 +1189,12 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
             }
         }
         items.push_back(std::move(item));
+    }
+    // A C prototype taking nothing writes `void`, as the edited one does.
+    if(items.empty() &&
+       normalized(llvm::StringRef(inputs.content).slice(request.list.begin, request.list.end)) ==
+           "void") {
+        items.emplace_back("void");
     }
     if(declaration.parameters.empty() && !declaration.list.items.empty()) {
         // `(void)` gives way to the parameters.
@@ -1263,8 +1280,7 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
         return;
     }
     // A macro expanding to a comma passes more arguments than its call
-    // writes. LIMITATION: one a function-like macro's argument writes and
-    // its body passes on (`ID(PAIR)`) is taken for one argument.
+    // writes, the argument of a macro passing it on (`ID(PAIR)`) included.
     for(auto name: arguments->names) {
         auto cursor = query.symbol_at(file, name.begin);
         if(!cursor) {
@@ -1524,12 +1540,12 @@ std::optional<SignatureChange> Planner::run() {
                 }
             }
         }
-        // Its body's uses of a parameter it renamed follow the name.
+        refuse_removed_uses(declaration);
+        // Its uses of a parameter it renamed follow the name.
         for(auto [j, i]: views::enumerate(from)) {
             auto& written = request.parameters[j].written;
             auto name = llvm::StringRef(written.text).slice(written.name.begin, written.name.end);
-            if(declaration.defines && i && old[*i].name && !name.empty() &&
-               name_of(inputs.file, old[*i]) != name) {
+            if(i && old[*i].name && !name.empty() && name_of(inputs.file, old[*i]) != name) {
                 rename_uses(declaration, old[*i], name);
             }
         }

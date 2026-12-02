@@ -33,3 +33,30 @@ code_actions = [
         disabled = "cannot change the signature of `capped`: the definition at ${WS}/shapes.cpp:5 uses `limit`, which the change removes",
     },
 ]
+
+["used by the edited definition".actions]
+code_actions = [
+    {
+        kind = "refactor.rewrite.changeSignature",
+        title = "Apply the new signature of 'area' everywhere",
+        disabled = "cannot change the signature of `area`: the definition at ${WS}/shapes.cpp:3 uses `height`, which the change removes",
+    },
+]
+
+[["taken out of the body".actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'area' everywhere"
+
+["taken out of the body".actions.code_actions.edits]
+"main.cpp" = '''
+ #include "shapes.h"
+-int main() { return area(2, 3) + scaled(4, 5) + capped(6, 7); }
++int main() { return area(2) + scaled(4, 5) + capped(6, 7); }
+'''
+"shapes.h" = '''
+ #pragma once
+-int area(int width, int height);
++int area(int width);
+ int scaled(int value, int factor);
+ int capped(int value, int limit);
+'''
