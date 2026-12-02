@@ -603,7 +603,7 @@ tests/code_actions/braces/01_branch_body
 
 A block standing among other statements gives its statements to the code around it
 
-Its lines move out to the block's own indentation. A block declaring something keeps its braces, which end the declaration's scope and lifetime.
+Among other statements its lines move out to the block's own indentation; under a `case` label they stay under the label. A block declaring something keeps its braces, which end the declaration's scope and lifetime.
 
 ```case
 tests/code_actions/braces/03_standalone_block
@@ -639,7 +639,7 @@ An `if` with an `else` trades its branches and negates its condition.
 
 An `if` with an `else` trades its two branches and takes the negated condition
 
-The action is offered on the `if` up to its closing parenthesis and on the `else`; each branch moves with its comments and layout.
+The action is offered on the `if` up to its closing parenthesis and on the `else`; each branch moves with its layout and the comments inside it.
 
 ```case
 tests/code_actions/if_branches/01_swap_branches
@@ -687,9 +687,9 @@ A string literal turns from its escaped form into a raw one and back, holding th
 
 **Escaped to raw string**
 
-A string literal with escape sequences becomes a raw string literal holding the same characters
+A string literal with simple escape sequences becomes a raw string literal holding the same characters
 
-A `\n` becomes a line break and a `\t` a tab inside the raw literal. A literal without escapes is left alone.
+A `\n` becomes a line break and a `\t` a tab inside the raw literal, and `\\`, `\"`, `\'` and `\?` lose their backslash. A literal without escapes is left alone, and so is one with any other escape: a numeric or universal character, a `\r`, a line splice.
 
 ```case
 tests/code_actions/raw_strings/01_to_raw
