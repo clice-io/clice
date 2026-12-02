@@ -843,8 +843,8 @@ Reply::Reply(Completing& completing,
         if(aggregates.empty()) {
             aggregates.push_back(context.getBaseType());
         }
-        llvm::StringSet<> closed;
-        llvm::StringSet<> open;
+        llvm::StringSet<> passed_over;
+        llvm::StringSet<> may_follow;
         std::uint32_t offset = 0;
         for(auto aggregate: aggregates) {
             auto* record = llvm::dyn_cast_or_null<clang::RecordDecl>(
@@ -864,10 +864,10 @@ Reply::Reply(Completing& completing,
             for(auto& [name, place]: own) {
                 order.try_emplace(name, offset + place);
                 if(place < passed) {
-                    closed.insert(name);
+                    passed_over.insert(name);
                     continue;
                 }
-                open.insert(name);
+                may_follow.insert(name);
                 if(aggregates.size() > 1) {
                     auto& in = classes[name];
                     in += in.empty() ? shown : ", " + shown;
@@ -875,8 +875,8 @@ Reply::Reply(Completing& completing,
             }
             offset += own.size();
         }
-        for(auto& name: closed) {
-            if(!open.contains(name.getKey())) {
+        for(auto& name: passed_over) {
+            if(!may_follow.contains(name.getKey())) {
                 designated.insert(name.getKey());
             }
         }

@@ -54,13 +54,15 @@ struct Arrow {
 
     clang::QualType object;
 
-    /// The `.` the fix writes `->` over.
-    clang::SourceLocation dot;
+    /// The access operator written: the `.` the fix writes `->` over.
+    clang::SourceLocation op;
 };
 
 /// The class Sema's own heuristics list the members of after `base`, as its
 /// CodeCompleteMemberReferenceExpr approximates the type of a dependent one.
-const clang::TagDecl* heuristic_class(clang::ASTContext& ast, const clang::Expr* base, bool arrow) {
+const clang::TagDecl* heuristic_class(clang::ASTContext& ast,
+                                      const clang::Expr* base,
+                                      bool is_arrow) {
     clang::HeuristicResolver heuristics(ast);
     auto type = heuristics.resolveExprToType(base);
     if(!type.isNull()) {
@@ -70,7 +72,7 @@ const clang::TagDecl* heuristic_class(clang::ASTContext& ast, const clang::Expr*
         return nullptr;
     }
     type = type.getNonReferenceType();
-    if(arrow) {
+    if(is_arrow) {
         if(auto pointee = heuristics.getPointeeType(type); !pointee.isNull()) {
             type = pointee;
         }
@@ -133,7 +135,7 @@ public:
            lexer && lexer->isLexingRawMode()) {
             return;
         }
-        offered = candidate_count != 0;
+        candidates_offered = candidate_count != 0;
         completing.more_names = typed_names && typed_names->more();
         if(candidate_count == 0 && completing.names.candidates.empty()) {
             return;
@@ -168,7 +170,7 @@ public:
                                          clang::Expr* base,
                                          clang::Expr* other_base,
                                          clang::SourceLocation op,
-                                         bool arrow,
+                                         bool is_arrow,
                                          bool statement,
                                          clang::QualType preferred) final {
         if(!base || !base->isTypeDependent()) {
@@ -177,7 +179,7 @@ public:
         auto& ast = sema.getASTContext();
         auto loc = sema.getPreprocessor().getCodeCompletionLoc();
         types::TemplateResolver resolver(ast);
-        auto object = resolver.member_object(base, arrow);
+        auto object = resolver.member_object(base, is_arrow);
         auto* tag = object.isNull() ? nullptr : resolver.resolve_tag(object);
         // LIMITATION: only the specializations declared before the point
         // count: a class that one declared after it may replace lists the
@@ -197,25 +199,25 @@ public:
         }
         // Asked before definition() instantiates the class, which would let
         // Sema's heuristics reach it too.
-        bool agrees = same(tag, heuristic_class(ast, base, arrow));
-        auto through = arrow ? Arrow{.dot = op} : arrow_of(sema, resolver, object, loc, op);
-        auto* record = through.record || !agrees ? class_of(sema, loc, tag) : nullptr;
-        if(!record && !through.record && !agrees) {
+        bool agrees = same(tag, heuristic_class(ast, base, is_arrow));
+        auto arrow = is_arrow ? Arrow{.op = op} : arrow_of(sema, resolver, object, loc, op);
+        auto* record = arrow.record || !agrees ? class_of(sema, loc, tag) : nullptr;
+        if(!record && !arrow.record && !agrees) {
             return false;
         }
         /// The members of a dependent specialization read its template's
         /// parameters as its arguments.
         llvm::SaveAndRestore shown(completing.display_options.specialization,
                                    object->getAs<clang::TemplateSpecializationType>());
-        if(record || through.record) {
-            complete_members(sema, scope, loc, record, object, preferred, through);
+        if(record || arrow.record) {
+            complete_members(sema, scope, loc, record, object, preferred, arrow);
         } else {
             through_sema([&] {
                 sema.CodeCompletion().CodeCompleteMemberReferenceExpr(scope,
                                                                       base,
                                                                       other_base,
                                                                       op,
-                                                                      arrow,
+                                                                      is_arrow,
                                                                       statement,
                                                                       preferred);
             });
@@ -403,8 +405,8 @@ private:
                    types::TemplateResolver& resolver,
                    clang::QualType object,
                    clang::SourceLocation loc,
-                   clang::SourceLocation dot) {
-        Arrow arrow{.dot = dot};
+                   clang::SourceLocation op) {
+        Arrow arrow{.op = op};
         if(includeFixIts()) {
             arrow.object = resolver.arrow_pointee(object);
             if(!arrow.object.isNull()) {
@@ -417,10 +419,15 @@ private:
     /// What CodeCompleteQualifiedId takes besides the scope.
     struct ScopeArguments {
         bool entering = false;
+
         bool using_declaration = false;
+
         bool address_of = false;
+
         bool declaration_context = false;
+
         clang::QualType base_type;
+
         clang::QualType preferred;
     };
 
@@ -428,6 +435,7 @@ private:
     /// `(` or `{`, and the last token before the argument it asks about.
     struct Call {
         clang::SourceLocation open;
+
         clang::SourceLocation last;
     };
 
@@ -447,9 +455,9 @@ private:
     /// hook; whether Sema offered candidates.
     bool through_sema(llvm::function_ref<void()> complete) {
         llvm::SaveAndRestore past(sema_only, true);
-        offered = false;
+        candidates_offered = false;
         complete();
-        return offered;
+        return candidates_offered;
     }
 
     /// The types the overloads take at the argument the braced initializer
@@ -486,7 +494,7 @@ private:
         llvm::SmallVector<const clang::IdentifierInfo*> designated;
         for(auto* expr: written) {
             if(auto* init = llvm::dyn_cast<clang::DesignatedInitExpr>(expr);
-               init && init->size() != 0 && init->getDesignator(0)->isFieldDesignator()) {
+               init && init->getDesignator(0)->isFieldDesignator()) {
                 designated.push_back(init->getDesignator(0)->getFieldName());
             }
         }
@@ -495,10 +503,7 @@ private:
         std::vector<std::pair<clang::QualType, clang::CXXRecordDecl*>> kept;
         for(auto type: argument->types) {
             type = type.getNonReferenceType().getUnqualifiedType();
-            auto* tag = type->getAsTagDecl();
-            auto* record =
-                tag ? llvm::dyn_cast_or_null<clang::CXXRecordDecl>(definition(sema, loc, tag))
-                    : nullptr;
+            auto* record = class_of(sema, loc, type->getAsTagDecl());
             if(record && record->isAggregate() && seen.insert(record->getCanonicalDecl()).second &&
                ranges::all_of(designated, [&](const clang::IdentifierInfo* name) {
                    return ranges::any_of(record->lookup(name), [](const clang::NamedDecl* found) {
@@ -548,7 +553,7 @@ private:
                           clang::CXXRecordDecl* record,
                           clang::QualType object,
                           clang::QualType preferred,
-                          const Arrow& arrow = {}) {
+                          const Arrow& arrow) {
         auto& ast = sema.getASTContext();
         auto qualified = [&](clang::CXXRecordDecl* of, clang::QualType as) {
             return ast.getQualifiedType(ast.getCanonicalTagType(of), as.getQualifiers());
@@ -566,7 +571,7 @@ private:
             sema.CodeCompletion().CodeCompleteMemberReferenceExpr(scope,
                                                                   base,
                                                                   pointer,
-                                                                  arrow.dot,
+                                                                  arrow.op,
                                                                   /*IsArrow=*/false,
                                                                   /*IsBaseExprStatement=*/false,
                                                                   preferred);
@@ -579,7 +584,7 @@ private:
                         clang::Scope* scope,
                         clang::TagDecl* tag,
                         clang::SourceRange range,
-                        const ScopeArguments& arguments) {
+                        const ScopeArguments& parsed) {
         auto& ast = sema.getASTContext();
         clang::CXXScopeSpec resolved;
         resolved.MakeTrivial(ast,
@@ -593,21 +598,21 @@ private:
                 enumerators.emplace_back(enumerator, clang::CCP_Constant);
             }
             clang::CodeCompletionContext context(clang::CodeCompletionContext::CCC_Symbol,
-                                                 arguments.preferred);
+                                                 parsed.preferred);
             context.setCXXScopeSpecifier(resolved);
-            context.setIsUsingDeclaration(arguments.using_declaration);
+            context.setIsUsingDeclaration(parsed.using_declaration);
             ProcessCodeCompleteResults(sema, context, enumerators.data(), enumerators.size());
             return !enumerators.empty();
         }
         return through_sema([&] {
             sema.CodeCompletion().CodeCompleteQualifiedId(scope,
                                                           resolved,
-                                                          arguments.entering,
-                                                          arguments.using_declaration,
-                                                          arguments.address_of,
-                                                          arguments.declaration_context,
-                                                          arguments.base_type,
-                                                          arguments.preferred);
+                                                          parsed.entering,
+                                                          parsed.using_declaration,
+                                                          parsed.address_of,
+                                                          parsed.declaration_context,
+                                                          parsed.base_type,
+                                                          parsed.preferred);
         });
     }
 
@@ -783,14 +788,14 @@ private:
         bool answered = false;
         if(auto* access = found.member) {
             auto loc = access->getMemberLoc();
-            auto dot = access->getOperatorLoc();
+            auto op = access->getOperatorLoc();
             if(auto object = resolver.member_object(access->getBase(), access->isArrow());
                !object.isNull()) {
                 nested.completing.display_options.specialization =
                     object->getAs<clang::TemplateSpecializationType>();
                 auto* record = class_of(other, loc, resolver.resolve_tag(object));
-                auto arrow = access->isArrow() ? Arrow{.dot = dot}
-                                               : nested.arrow_of(other, resolver, object, loc, dot);
+                auto arrow = access->isArrow() ? Arrow{.op = op}
+                                               : nested.arrow_of(other, resolver, object, loc, op);
                 if(record || arrow.record) {
                     answered =
                         nested.complete_members(other, &scope, loc, record, object, {}, arrow);
@@ -828,7 +833,7 @@ private:
     bool sema_only = false;
 
     /// Whether Sema's last reply offered candidates.
-    bool offered = false;
+    bool candidates_offered = false;
 
     /// The call Sema finds the overloads of, until it asks
     /// ExpectedArgumentType about them.

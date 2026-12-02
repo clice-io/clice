@@ -1,9 +1,3 @@
-// A template instantiated with a pointer, or a class with an `operator->`,
-// completes after `.` what `->` reaches, each item writing the `->`: through
-// a generic lambda's call, a stage of a pipeline and several instantiations,
-// which share a name only when each reaches it through the same operator.
-// So does a dependent object that resolves to a pointer in a template
-// nothing instantiates.
 struct Point {
     int x;
     int y;

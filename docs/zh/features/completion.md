@@ -503,10 +503,24 @@ tests/code_completion/templates/29_library_specialization_members
 
 代码以多种类型调用的模板，会补全所有这些类型共有的名称
 
-每个名称都会列出各个类型为它声明的重载。在 `if constexpr` 的分支内，只计入实际走入该分支的类型。写在模板前后的调用都会计入；超过八种类型时，由前八种决定。对指针或带 `operator->` 的类，经 `->` 到达的名称也计入，每项都会写出 `->`：只有每种类型都经同一个运算符到达的名称才算共有；既不是类也不是指向类的指针的类型，不与其他类型共有任何名称。
+每个名称都会列出各个类型为它声明的重载。在 `if constexpr` 的分支内，只计入实际走入该分支的类型。写在模板前后的调用都会计入；超过八种类型时，由前八种决定。没有成员的类型（如 `int`）不与其他类型共有任何名称，也不会提供任何补全项。
 
 ```case
 tests/code_completion/templates/36_several_instantiations
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1177 -->
+
+**经指针访问的成员**
+
+在模板内，实例化后为指针或带 `operator->` 的类的对象，在 `.` 之后补全 `->` 能到达的成员，每项都会写出 `->`
+
+多次实例化时，只有每种类型都经同一个运算符到达的名称才算共有。在没有任何实例化的模板里，解析为指针的依赖对象也同样补全。关闭 `dot_to_arrow` 时，不提供 `->` 到达的成员。
+
+```case
+tests/code_completion/templates/37_instantiated_pointers
 ```
 
 <!-- END CAPABILITY -->

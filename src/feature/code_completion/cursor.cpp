@@ -100,7 +100,7 @@ bool opens_argument(llvm::StringRef text,
         }
         next = lexer.advance();
     }
-    return !next.is_eof() && last + next.range.begin == brace;
+    return last + next.range.begin == brace;
 }
 
 std::vector<WrittenDesignator> written_designators(llvm::StringRef text,
