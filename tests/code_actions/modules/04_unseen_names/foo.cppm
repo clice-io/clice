@@ -26,6 +26,14 @@ export int §(uses_purview)uses_purview(Local) {
     return 1;
 }
 
+namespace {
+enum { fallback = 42 };
+}
+
+export int §(uses_unnamed)uses_unnamed() {
+    return fallback;
+}
+
 export void pick(double);
 
 export int §(picks)picks() {

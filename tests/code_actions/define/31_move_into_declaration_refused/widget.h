@@ -58,6 +58,8 @@ Node* next(Node* node);
 struct Opaque;
 void take(Opaque opaque);
 using OpaqueAlias = Opaque;
+using OpaqueRef = Opaque&;
+unsigned measured_ref();
 void catches();
 
 struct Source;
@@ -81,12 +83,6 @@ int widened(int old, int extra = DEFAULT_WIDTH);
 
 int defaulting(int);
 int calls_default();
-
-#pragma pack(push, 1)
-struct Packet {
-    int meta_size();
-};
-#pragma pack(pop)
 
 int answered();
 

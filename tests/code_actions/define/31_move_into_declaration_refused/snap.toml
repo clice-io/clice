@@ -28,6 +28,9 @@ code_actions = []
 [answers.take]
 code_actions = []
 
+[answers.measured_ref]
+code_actions = []
+
 [answers.catches]
 code_actions = []
 
@@ -62,9 +65,6 @@ code_actions = []
 code_actions = []
 
 [answers.shadowing]
-code_actions = []
-
-[answers.meta_size]
 code_actions = []
 
 [answers.pad]

@@ -11,7 +11,7 @@ import { answers } from "@clice/tools/testing";
 // scope would not define, one written across a conditional's branches or
 // one opened in its head, one reading `level`, a macro further on, one
 // deducing a type that names `secret` or `Later`, declared further on, or
-// that a friend declaration keeps undeduced. A class of an inline namespace is
+// that a friend declaration keeps undeduced, one a macro marks `override`. A class of an inline namespace is
 // defined only where its namespace is open, beside a class of its name. A
 // function-try-block moves whole, a comment before the body stays with the
 // head, and a function a friend declaration alone declared keeps a

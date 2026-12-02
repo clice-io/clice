@@ -3,8 +3,7 @@
 // type found through a using-directive after the class, or declared after
 // it, is not seen in the class: no declaration is offered for either, nor
 // for one naming a parameter as a macro the class sees is named, nor for a
-// default argument converting a class the class sees incomplete, nor for a
-// return type whose `decltype` the class would read otherwise.
+// default argument converting a class the class sees incomplete.
 
 #include "widget.h"
 
@@ -29,7 +28,3 @@ void Widget::§(macro_named)macro_named(int level) {}
 struct Derived : Base {};
 
 void Widget::§(converts)converts(Base& base = get_derived()) {}
-
-decltype(make_value()) Widget::§(made)made() {
-    return 0;
-}

@@ -152,6 +152,16 @@ struct Making {
     struct Later {};
 };
 
+#define OVERRIDE override
+
+struct Hook {
+    virtual void hook();
+};
+
+struct Hooked : Hook {
+    void §(hooked)hook() OVERRIDE {}
+};
+
 int §(straddled)straddled()
 #if 1
 {

@@ -188,6 +188,9 @@ code_actions = []
 [answers.inspect.holding]
 code_actions = []
 
+[answers.inspect.hooked]
+code_actions = []
+
 [answers.inspect.straddled]
 code_actions = []
 
@@ -370,6 +373,9 @@ code_actions = []
 code_actions = []
 
 [answers.server.holding]
+code_actions = []
+
+[answers.server.hooked]
 code_actions = []
 
 [answers.server.straddled]

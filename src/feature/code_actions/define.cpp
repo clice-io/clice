@@ -222,9 +222,8 @@ public:
         if(!qualify_return_type(*name, false)) {
             return std::nullopt;
         }
-        drop_override_attributes();
-        if(!drop_specifiers(*name) || (!options.keep_defaults && !drop_default_arguments()) ||
-           !qualify_name(*name)) {
+        if(!drop_override_attributes() || !drop_specifiers(*name) ||
+           (!options.keep_defaults && !drop_default_arguments()) || !qualify_name(*name)) {
             return std::nullopt;
         }
 
@@ -388,16 +387,20 @@ private:
         return true;
     }
 
-    void drop_override_attributes() {
+    /// False when a macro spells one.
+    bool drop_override_attributes() {
         for(const auto* attr: decl->attrs()) {
             if(!llvm::isa<clang::OverrideAttr, clang::FinalAttr>(attr)) {
                 continue;
             }
-            if(auto offset = offset_of(attr->getLocation())) {
-                patches.push_back(
-                    {before_spaces(*offset), *offset + unit.token_length(attr->getLocation()), ""});
+            auto offset = offset_of(attr->getLocation());
+            if(!offset) {
+                return false;
             }
+            patches.push_back(
+                {before_spaces(*offset), *offset + unit.token_length(attr->getLocation()), ""});
         }
+        return true;
     }
 
     /// Delete `= expr` for a default argument spanning `range`.
@@ -1366,7 +1369,7 @@ struct CompletedTypeFinder : clang::RecursiveASTVisitor<CompletedTypeFinder> {
     }
 
     bool VisitUnaryExprOrTypeTraitExpr(clang::UnaryExprOrTypeTraitExpr* expr) {
-        add(expr->getTypeOfArgument());
+        add(expr->getTypeOfArgument().getNonReferenceType());
         return true;
     }
 
@@ -1422,13 +1425,14 @@ Uses completed_types(const clang::FunctionDecl* decl) {
 }
 
 /// The entities of the classes a definition of `decl` needs complete
-/// (completed_types).
+/// (completed_types), as the index records their definitions: a
+/// specialization's by its template.
 std::vector<std::uint64_t> completed_entities(CompilationUnit& unit,
                                               const clang::FunctionDecl* decl) {
     std::vector<std::uint64_t> entities;
     for(const auto* named: completed_types(decl).decls) {
         if(llvm::isa<clang::CXXRecordDecl>(named)) {
-            entities.push_back(unit.get<EntityTable>().entity(named));
+            entities.push_back(unit.get<EntityTable>().entity(decls::normalize(named)));
         }
     }
     return entities;
@@ -1641,8 +1645,9 @@ std::optional<std::vector<std::string>> reads_of(CompilationUnit& unit,
         return true;
     };
     // What a use needs, its first declaration and the definitions it
-    // needs (requirements). A name the focus file gives internal linkage
-    // stays in it: another unit's lookup does not find it.
+    // needs (requirements). A name the focus file gives internal linkage,
+    // or declares in an unnamed namespace, stays in it: another unit's
+    // lookup does not find it.
     for(const auto* decl: uses.decls) {
         for(const auto* required: requirements(unit.context(), decl)) {
             auto part = module_part(required);
@@ -1650,7 +1655,8 @@ std::optional<std::vector<std::string>> reads_of(CompilationUnit& unit,
             bool in_module = part == ModulePart::Interface ||
                              (required->isInNamedModule() && !required->isInCurrentModuleUnit());
             if(part == ModulePart::Private || part == ModulePart::Implementation ||
-               (named && named->getFormalLinkage() == clang::Linkage::Internal &&
+               (((named && named->getFormalLinkage() == clang::Linkage::Internal) ||
+                 required->isInAnonymousNamespace()) &&
                 focus.contains(unit.produced_at(required->getLocation()).file)) ||
                !read(required->getLocation(), in_module)) {
                 return std::nullopt;
@@ -1977,7 +1983,7 @@ void define_in_module(CompilationUnit& unit,
         for(const auto* named: completed_types(decl).decls) {
             const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(named);
             if(record && !completing_definition(unit, record)) {
-                defines.push_back(unit.get<EntityTable>().entity(record));
+                defines.push_back(unit.get<EntityTable>().entity(decls::normalize(record)));
             }
         }
     }
@@ -2294,31 +2300,6 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
        !expands_alike(unit, moved_range, point)) {
         return std::nullopt;
     }
-    // A class the body defines takes the packing `#pragma pack` sets where
-    // the body is, a class's in its body.
-    if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(target->getDeclContext())) {
-        struct Finder : clang::RecursiveASTVisitor<Finder> {
-            bool VisitCXXRecordDecl(clang::CXXRecordDecl* local) {
-                records.push_back(local);
-                return true;
-            }
-
-            llvm::SmallVector<const clang::CXXRecordDecl*, 2> records;
-        };
-
-        auto packing = [](const clang::RecordDecl* each) {
-            const auto* attr = each->getAttr<clang::MaxFieldAlignmentAttr>();
-            return attr ? attr->getAlignment() : 0u;
-        };
-        Finder finder;
-        finder.TraverseStmt(decl->getBody());
-        if(ranges::any_of(finder.records, [&](const clang::CXXRecordDecl* local) {
-               return packing(local) != packing(record);
-           })) {
-            return std::nullopt;
-        }
-    }
-
     // Every file including a header has its own copy of what has internal
     // linkage there: a body moved there would change copies with the file.
     auto path = unit.file_path(file);
@@ -2614,9 +2595,13 @@ std::optional<std::pair<std::string, std::vector<TextReplacement>>>
         return std::nullopt;
     }
     // The attributes leading the definition lead the declaration too, which
-    // is the first: `[[noreturn]]` must be there.
-    auto attributes = unit.focus_file().content().slice(written->begin, head->begin).trim();
-    if(!attributes.empty()) {
+    // is the first: `[[noreturn]]` must be there. A comment after them stays
+    // with the definition.
+    const auto& lexical = unit.focus_file().lexical();
+    if(auto last = code_before(lexical.tokens, lexical.token_at(head->begin));
+       last && lexical.tokens[*last].range.end > written->begin) {
+        auto attributes =
+            unit.focus_file().content().slice(written->begin, lexical.tokens[*last].range.end);
         *text = attributes.str() + " " + *text;
     }
     return std::pair(std::move(*text), std::move(edits->second));
@@ -2644,16 +2629,6 @@ void declare_member(const Context& ctx,
     if(!record || !decl->getTemplateParameterLists().empty() || decl->isTemplated() ||
        decl->getFriendObjectKind() != clang::Decl::FOK_None || !decl->getFunctionTypeLoc()) {
         return;
-    }
-    // A return type written before the name is looked up outside the class:
-    // an expression `decltype` takes would find its members in it.
-    if(const auto* prototype = decl->getType()->getAs<clang::FunctionProtoType>();
-       prototype && !prototype->hasTrailingReturn()) {
-        for(auto loc = decl->getFunctionTypeLoc().getReturnLoc(); loc; loc = loc.getNextTypeLoc()) {
-            if(loc.getAs<clang::DecltypeTypeLoc>()) {
-                return;
-            }
-        }
     }
     auto declared = declaration_of(unit, decl, record);
     auto written = definition_range(unit, decl);
@@ -2890,6 +2865,7 @@ void define_missing(const Context& ctx, std::vector<CodeAction>& out) {
     if(ctx.focus_is_header) {
         auto scope = namespace_scope(record->getDeclContext());
         std::vector<DefinitionPiece> host;
+        std::vector<std::uint64_t> complete;
         for(const auto* function: missing) {
             if(!defined_once(function)) {
                 continue;
@@ -2900,6 +2876,7 @@ void define_missing(const Context& ctx, std::vector<CodeAction>& out) {
                                      !scope.empty(),
                                      {})) {
                 host.push_back(std::move(*piece));
+                complete.append_range(completed_entities(unit, function));
             }
         }
         if(!host.empty()) {
@@ -2910,7 +2887,8 @@ void define_missing(const Context& ctx, std::vector<CodeAction>& out) {
                                           .container = unit.get<EntityTable>().entity(
                                               outermost_record(record)),
                                           .scope = std::move(scope),
-                                          .pieces = std::move(host)},
+                                          .pieces = std::move(host),
+                                          .complete = std::move(complete)},
             });
         }
     }

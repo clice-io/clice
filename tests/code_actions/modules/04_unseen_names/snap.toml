@@ -43,7 +43,7 @@ compiles = true
 -}
 +export int uses_purview(Local);
 
- export void pick(double);
+ namespace {
 '''
 "including.cpp" = '''
      return 0;
@@ -68,7 +68,7 @@ compiles = true
 -}
 +export int uses_purview(Local);
 
- export void pick(double);
+ namespace {
 '''
 "plain.cpp" = '''
  module foo;
@@ -77,6 +77,9 @@ compiles = true
 +    return 1;
 +}
 '''
+
+[answers.uses_unnamed]
+code_actions = []
 
 [answers.picks]
 code_actions = []

@@ -1,9 +1,60 @@
+[[answers.inspect.widget.code_actions]]
+kind = "refactor.rewrite.define.missing"
+title = "Define missing members of 'Widget'"
+compiles = true
+
+[answers.inspect.widget.code_actions.edits]
+"widget.h" = '''
+     }
+ };
++
++inline Widget::~Widget() {
+ }
++
++inline void Widget::draw() {
++}
++
++}
+'''
+
+[[answers.inspect.widget.code_actions]]
+kind = "refactor.rewrite.define.missing"
+title = "Define missing members of 'Widget'"
+host = [
+    '''
+ui::Widget::~Widget() {
+}
+''',
+    '''
+void ui::Widget::draw() {
+}
+''',
+    '''
+ui::Part ui::Widget::part() const {
+}
+''',
+    '''
+ui::Slot<int> ui::Widget::slot() const {
+}
+''',
+]
+
 [[answers.inspect.part.code_actions]]
 kind = "refactor.rewrite.define.outOfLine"
 title = "Define 'ui::Widget::part'"
 host = [
     '''
 ui::Part ui::Widget::part() const {
+}
+''',
+]
+
+[[answers.inspect.slot.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'ui::Widget::slot'"
+host = [
+    '''
+ui::Slot<int> ui::Widget::slot() const {
 }
 ''',
 ]
@@ -22,7 +73,7 @@ int ui::Widget::size() const {
 
 [answers.inspect.size.code_actions.edits]
 "widget.h" = '''
-     Part part() const;
+     Slot<int> slot() const;
 
 -    int size() const {
 -        return 1;
@@ -80,6 +131,23 @@ int ui::Widget::padded() const {
  }
 '''
 
+[[answers.server.widget.code_actions]]
+kind = "refactor.rewrite.define.missing"
+title = "Define missing members of 'Widget' in main.cpp"
+compiles = true
+
+[answers.server.widget.code_actions.edits]
+"main.cpp" = '''
+     return widget.size() + widget.padded();
+ }
++
++ui::Part ui::Widget::part() const {
++}
++
++ui::Slot<int> ui::Widget::slot() const {
++}
+'''
+
 [[answers.server.part.code_actions]]
 kind = "refactor.rewrite.define.outOfLine"
 title = "Define 'ui::Widget::part' in main.cpp"
@@ -91,6 +159,20 @@ compiles = true
  }
 +
 +ui::Part ui::Widget::part() const {
++}
+'''
+
+[[answers.server.slot.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Define 'ui::Widget::slot' in main.cpp"
+compiles = true
+
+[answers.server.slot.code_actions.edits]
+"main.cpp" = '''
+     return widget.size() + widget.padded();
+ }
++
++ui::Slot<int> ui::Widget::slot() const {
 +}
 '''
 
@@ -110,7 +192,7 @@ compiles = true
  Widget::~Widget() = default;
 '''
 "widget.h" = '''
-     Part part() const;
+     Slot<int> slot() const;
 
 -    int size() const {
 -        return 1;

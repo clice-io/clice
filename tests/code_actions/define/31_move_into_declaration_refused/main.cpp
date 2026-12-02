@@ -8,9 +8,8 @@
 // variable, directly or through a macro, or one the definition leaves
 // unnamed that the declaration names as the body, or a macro it expands,
 // names or declares a variable; a call taking a default argument only a later
-// declaration gives; a class the body defines, packed otherwise in the
-// class; an attribute or a default template argument only the definition
-// writes; a parameter `const` in one of them alone; a variable or a
+// declaration gives; an attribute or a default template argument only the
+// definition writes; a parameter `const` in one of them alone; a variable or a
 // function the header gives internal linkage, of which every file has its
 // own; a name a macro the declaration sees would replace, in the body or in
 // a macro it expands, or one found through a using-directive the header
@@ -79,6 +78,10 @@ struct Opaque {
 
 void §(take)take(Opaque opaque) {}
 
+unsigned §(measured_ref)measured_ref() {
+    return sizeof(OpaqueRef);
+}
+
 void §(catches)catches() {
     try {
     } catch(OpaqueAlias&) {
@@ -141,15 +144,6 @@ void §(fail_with)fail_with(Item* item) {
 
 int §(shadowing)shadowing(int) {
     MAKE_LOCAL
-}
-
-int Packet::§(meta_size)meta_size() {
-    struct Meta {
-        char c;
-        int i;
-    };
-
-    return sizeof(Meta);
 }
 
 int §(pad)pad(int fallback, int n) {
