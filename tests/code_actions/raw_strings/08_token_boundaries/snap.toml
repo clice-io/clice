@@ -5,7 +5,7 @@ compiles = true
 
 [answers.flush.code_actions.edits]
 "main.cpp" = '''
- // so is one only a line splice parts from a keyword.
+ // literal whose token takes in the line splice before it is left alone.
 
 -const char* path(){return"a\\b";}
 +const char* path(){return R"(a\b)";}
