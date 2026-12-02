@@ -98,15 +98,16 @@ public:
     /// the old bytes caused say nothing about the fixed ones.
     void record(Fid id, ReindexReason reason, bool diagnostics = false);
 
-    /// Move the file's place to the front of the places not taken yet. A
-    /// place past the running pass stays past it and leads the next pass:
-    /// the pass may have the file in flight, and a second attempt there
-    /// would join the same node, where only one of the two commits a
-    /// result.
-    void move_to_front(Fid id);
+    /// Move the places of `files` to the front of the places not taken yet,
+    /// in the order `files` lists them. A place past the running pass stays
+    /// past it and leads the next pass: the pass may have the file in
+    /// flight, and a second attempt there would join the same node, where
+    /// only one of the two commits a result.
+    void move_to_front(llvm::ArrayRef<Fid> files);
 
-    /// Start a pass over every file queued now, those `first` picks ahead
-    /// of the others; how many places it has. Anything queued during the
+    /// Start a pass over every file queued now — those moved to the front
+    /// first, then those `first` picks, then the others; how many places it
+    /// has. Anything queued during the
     /// pass — its own failures' requeues included — waits for the next
     /// one: consuming a requeue in the pass that produced it is what let a
     /// worker outage spin the dispatch loop against instant failures (#611).
@@ -130,6 +131,11 @@ public:
     /// The places not taken yet.
     std::size_t queued() const {
         return order.size() - position;
+    }
+
+    /// Whether the file holds a place not taken yet.
+    bool queued(Fid id) const {
+        return queued_files.contains(id);
     }
 
     /// The TakenReindex a dispatch of the file's pending reindex would
@@ -182,7 +188,7 @@ public:
     /// Whether an attempt took the file's pending reindex and runs still,
     /// with no newer recording queued after it.
     bool in_flight(Fid id) const {
-        return entries.count(id) && !queued_files.contains(id);
+        return entries.count(id) && !queued(id);
     }
 
     /// Forget a file's pending reindex (file removed from disk, or given
@@ -230,6 +236,10 @@ private:
     /// The files holding a place not taken yet, for record()'s fresh-place
     /// decision.
     llvm::DenseSet<Fid> queued_files;
+
+    /// Of those, the files move_to_front moved, which begin_pass keeps
+    /// ahead of the files its `first` picks.
+    llvm::DenseSet<Fid> moved_files;
 
     std::uint64_t seq = 0;
 
@@ -337,6 +347,14 @@ public:
     /// the background index refuses finishes its attempt at once
     /// (on_attempt_finished): none will ever run.
     void index_first(Fid file, bool diagnostics = false);
+
+    /// The user opened the file: of what reading it needs from the index,
+    /// at most related_limit units still queued lead the queue, and a pass
+    /// starts without the idle delay — the file itself, its counterparts
+    /// best first, then the units including it, one include level after
+    /// another, nearest in the directory tree first within a level. A
+    /// later call's units lead an earlier one's.
+    void index_related_first(Fid file);
 
     /// The last run's skipped-body diagnostics of the file; null for none,
     /// or once a reindex booked for a change of its inputs dropped them.
@@ -462,6 +480,11 @@ private:
 
 private:
     constexpr static unsigned max_requeues = 3;
+
+    /// Past the nearest units of a header thousands of units include,
+    /// moving more of them ahead only reorders the backlog, and pushes back
+    /// the files opened before it.
+    constexpr static std::size_t related_limit = 16;
 
     Project& project;
 

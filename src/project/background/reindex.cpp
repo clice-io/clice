@@ -36,17 +36,27 @@ void ReindexQueue::record(Fid id, ReindexReason reason, bool diagnostics) {
     }
 }
 
-void ReindexQueue::move_to_front(Fid id) {
-    auto it = std::find(order.begin() + position, order.end(), id);
-    if(it == order.end()) {
-        return;
+void ReindexQueue::move_to_front(llvm::ArrayRef<Fid> files) {
+    llvm::SmallDenseMap<Fid, std::size_t, 16> rank;
+    for(auto [i, file]: views::enumerate(files)) {
+        if(queued(file)) {
+            rank.try_emplace(file, i);
+            moved_files.insert(file);
+        }
     }
-    auto past_pass = it >= order.begin() + pass_end;
-    std::rotate(order.begin() + (past_pass ? pass_end : position), it, it + 1);
+    auto lead = [&](auto begin, auto end) {
+        auto rest = ranges::stable_partition(begin, end, [&](Fid id) { return rank.contains(id); });
+        ranges::sort(begin, rest.begin(), {}, [&](Fid id) { return rank.find(id)->second; });
+    };
+    lead(order.begin() + position, order.begin() + pass_end);
+    lead(order.begin() + pass_end, order.end());
 }
 
 std::size_t ReindexQueue::begin_pass(llvm::function_ref<bool(Fid)> first) {
-    std::stable_partition(order.begin() + position, order.end(), first);
+    auto rest = ranges::stable_partition(order.begin() + position, order.end(), [&](Fid id) {
+        return moved_files.contains(id);
+    });
+    ranges::stable_partition(rest.begin(), order.end(), first);
     pass_end = order.size();
     return pass_end - position;
 }
@@ -56,6 +66,7 @@ std::optional<ReindexQueue::TakenReindex> ReindexQueue::take_next() {
         auto id = order[position];
         position += 1;
         queued_files.erase(id);
+        moved_files.erase(id);
         if(auto it = entries.find(id); it != entries.end()) {
             return TakenReindex{id, it->second.seq};
         }

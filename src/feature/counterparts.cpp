@@ -281,6 +281,45 @@ struct Pairing {
     }
 };
 
+Pairing pairing_of(query::Context& ctx,
+                   const DependencyGraph& graph,
+                   llvm::ArrayRef<Fid> members,
+                   Fid file) {
+    auto& files = ctx.query.file_table();
+    return {
+        .ctx = ctx,
+        .files = files,
+        .graph = graph,
+        .members = members,
+        .file = file,
+        .self = files.resolve(file),
+        .side = classify(files, graph, ctx.query.project(), file),
+    };
+}
+
+/// The candidates every way of pairing finds that are on disk, ranked; none
+/// for a fragment.
+CounterpartRanking ranked(Pairing& pairing) {
+    if(pairing.side == Side::Fragment) {
+        return {};
+    }
+    pairing.pair_by_declarations();
+    pairing.pair_by_module();
+    pairing.pair_by_name();
+    std::vector<CounterpartCandidate> candidates;
+    for(auto& [other, candidate]: pairing.found) {
+        auto other_path = pairing.files.resolve(other);
+        if(!fs::is_file(other_path)) {
+            continue;
+        }
+        candidate.file = other;
+        candidate.path = pairing.files.display(other);
+        candidate.distance = pairing.distance_to(other_path);
+        candidates.push_back(std::move(candidate));
+    }
+    return rank_counterparts(std::move(candidates));
+}
+
 }  // namespace
 
 CounterpartRanking rank_counterparts(std::vector<CounterpartCandidate> candidates) {
@@ -328,36 +367,14 @@ query::Result<CounterpartsResult> counterparts(query::Context& ctx,
     auto& files = ctx.query.file_table();
     auto file = files.intern(path);
     CounterpartsResult result{.file = files.display(file)};
-    Pairing pairing{
-        .ctx = ctx,
-        .files = files,
-        .graph = graph,
-        .members = members,
-        .file = file,
-        .self = files.resolve(file),
-        .side = classify(files, graph, ctx.query.project(), file),
-    };
+    auto pairing = pairing_of(ctx, graph, members, file);
     if(pairing.side == Side::Fragment) {
         return result;
     }
     if(!ctx.query.project().shard(file)) {
         ctx.unindexed.push_back(result.file);
     }
-    pairing.pair_by_declarations();
-    pairing.pair_by_module();
-    pairing.pair_by_name();
-
-    std::vector<CounterpartCandidate> candidates;
-    for(auto& [other, candidate]: pairing.found) {
-        auto other_path = files.resolve(other);
-        if(!fs::is_file(other_path)) {
-            continue;
-        }
-        candidate.path = files.display(other);
-        candidate.distance = pairing.distance_to(other_path);
-        candidates.push_back(std::move(candidate));
-    }
-    auto ranking = rank_counterparts(std::move(candidates));
+    auto ranking = ranked(pairing);
     bool interface = pairing.side == Side::Interface;
     for(auto& candidate: ranking.candidates) {
         CounterpartEntry entry{.path = std::move(candidate.path)};
@@ -383,6 +400,15 @@ query::Result<CounterpartsResult> counterparts(query::Context& ctx,
         result.preferred = result.candidates.front().path;
     }
     return result;
+}
+
+llvm::SmallVector<Fid> counterpart_files(query::Context& ctx,
+                                         const DependencyGraph& graph,
+                                         llvm::ArrayRef<Fid> members,
+                                         Fid file) {
+    auto pairing = pairing_of(ctx, graph, members, file);
+    return ranges::to<llvm::SmallVector<Fid>>(ranked(pairing).candidates |
+                                              views::transform(&CounterpartCandidate::file));
 }
 
 }  // namespace clice::feature

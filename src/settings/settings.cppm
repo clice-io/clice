@@ -391,7 +391,9 @@ struct WorkersSettings {
     KANNOTATE(&background_delay_ms,
               description =
                   "How long the background index waits after the last "
-                  "edit or request before it starts, in milliseconds.")
+                  "edit or request before it starts, in milliseconds. "
+                  "Opening a file that needs units indexed starts it at "
+                  "once.")
     std::uint32_t background_delay_ms = 3000;
 
     /// `background` as a number, "auto" the machine's, at most max_count().
