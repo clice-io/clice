@@ -72,6 +72,12 @@ std::string escaped(llvm::StringRef value, bool trigraphs) {
 void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out) {
     auto& unit = ctx.unit;
     const auto* literal = ctx.node.get<clang::StringLiteral>();
+    if(const auto* suffixed = ctx.node.get<clang::UserDefinedLiteral>()) {
+        if(suffixed->getLiteralOperatorKind() != clang::UserDefinedLiteral::LOK_String) {
+            return;
+        }
+        literal = llvm::cast<clang::StringLiteral>(suffixed->getCookedLiteral()->IgnoreImpCasts());
+    }
     // Of literals written one after another, the one under the selection.
     std::optional<LocalSourceRange> token;
     for(unsigned index = 0; index < literal->getNumConcatenated() && !token; index += 1) {
@@ -91,8 +97,9 @@ void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out) {
     auto close = spelling.rfind('"');
     auto prefix = spelling.take_front(open);
     auto suffix = spelling.drop_front(close + 1);
-    // A line splice in the prefix hides the `R` it may end with.
-    if(prefix.contains('\\')) {
+    // A line splice in the prefix, or a trigraph spelling its backslash,
+    // hides the `R` it may end with.
+    if(!ranges::all_of(prefix, llvm::isAlnum)) {
         return;
     }
     const auto& options = unit.lang_options();

@@ -1,0 +1,30 @@
+[answers.trigraph]
+code_actions = []
+
+[[answers.escaped.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.escaped.code_actions.edits]
+"main.cpp" = '''
+
+ const char* trigraph = "a??=b\n";
+-const char* escaped = "a?\?=b\n";
++const char* escaped = R"(a??=b
++)";
+ const char* raw = R"(a??=b)";
+'''
+
+[[answers.raw.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to escaped string literal"
+compiles = true
+
+[answers.raw.code_actions.edits]
+"main.cpp" = '''
+ const char* trigraph = "a??=b\n";
+ const char* escaped = "a?\?=b\n";
+-const char* raw = R"(a??=b)";
++const char* raw = "a?\?=b";
+'''

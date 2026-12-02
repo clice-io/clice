@@ -1,0 +1,77 @@
+[[answers.utf8.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.utf8.code_actions.edits]
+"main.cpp" = '''
+ Text operator""_text(const char*, unsigned long);
+
+-const char8_t* utf8 = u8"a\nb";
++const char8_t* utf8 = u8R"(a
++b)";
+ const wchar_t* wide = LR"(a\b)";
+ const char16_t* utf16 = u"tab\there";
+'''
+
+[[answers.wide.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to escaped string literal"
+compiles = true
+
+[answers.wide.code_actions.edits]
+"main.cpp" = '''
+
+ const char8_t* utf8 = u8"a\nb";
+-const wchar_t* wide = LR"(a\b)";
++const wchar_t* wide = L"a\\b";
+ const char16_t* utf16 = u"tab\there";
+ const char32_t* utf32 = UR"(x"y)";
+'''
+
+[[answers.utf16.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.utf16.code_actions.edits]
+"main.cpp" = '''
+ const char8_t* utf8 = u8"a\nb";
+ const wchar_t* wide = LR"(a\b)";
+-const char16_t* utf16 = u"tab\there";
++const char16_t* utf16 = uR"(tab	here)";
+ const char32_t* utf32 = UR"(x"y)";
+ Text text = "a\\b"_text;
+'''
+
+[[answers.utf32.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to escaped string literal"
+compiles = true
+
+[answers.utf32.code_actions.edits]
+"main.cpp" = '''
+ const wchar_t* wide = LR"(a\b)";
+ const char16_t* utf16 = u"tab\there";
+-const char32_t* utf32 = UR"(x"y)";
++const char32_t* utf32 = U"x\"y";
+ Text text = "a\\b"_text;
+ const char* joined = "first\n" "second\n";
+'''
+
+[answers.suffix]
+code_actions = []
+
+[[answers.second.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.second.code_actions.edits]
+"main.cpp" = '''
+ const char32_t* utf32 = UR"(x"y)";
+ Text text = "a\\b"_text;
+-const char* joined = "first\n" "second\n";
++const char* joined = "first\n" R"(second
++)";
+'''

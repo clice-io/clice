@@ -759,26 +759,39 @@ std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::Source
 bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options) {
     auto text = (left + right).str();
     Lexer lexer(text, options, {.keep_comments = true});
-    return lexer.advance().range.end != left.size();
+    auto token = lexer.advance();
+    while(!token.is_eof() && token.range.end < left.size()) {
+        token = lexer.advance();
+    }
+    return !token.is_eof() && token.range.begin < left.size() && token.range.end > left.size();
 }
 
 std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string text) {
     auto focus = unit.focus_file();
     auto content = focus.content();
-    const auto& tokens = focus.lexical().tokens;
-    auto before = focus.lexical().token_at(range.begin);
-    if(before == 0 || tokens[before - 1].is_eod() || tokens[before - 1].range.end != range.begin) {
-        return text;
+    const auto& lexical = focus.lexical();
+    const auto& tokens = lexical.tokens;
+    const auto& options = unit.lang_options();
+    std::optional<llvm::StringRef> left;
+    if(auto before = lexical.token_at(range.begin);
+       before > 0 && !tokens[before - 1].is_eod() && tokens[before - 1].range.end == range.begin) {
+        left = tokens[before - 1].text(content);
     }
-    llvm::StringRef right = text;
-    if(text.empty()) {
-        auto after = focus.lexical().token_at(range.end);
-        if(after == tokens.size() || tokens[after].range.begin != range.end) {
-            return text;
-        }
+    std::optional<llvm::StringRef> right;
+    if(auto after = lexical.token_at(range.end);
+       after < tokens.size() && tokens[after].range.begin == range.end) {
         right = tokens[after].text(content);
     }
-    return glues(tokens[before - 1].text(content), right, unit.lang_options()) ? " " + text : text;
+    if(text.empty()) {
+        return left && right && glues(*left, *right, options) ? " " : "";
+    }
+    if(left && glues(*left, text, options)) {
+        text.insert(0, " ");
+    }
+    if(right && glues(text, *right, options)) {
+        text += ' ';
+    }
+    return text;
 }
 
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset) {
@@ -822,6 +835,22 @@ const clang::Stmt* trailing_statement(const clang::Stmt* statement) {
         return attributed->getSubStmt();
     }
     return nullptr;
+}
+
+const clang::Stmt* last_statement(const clang::Stmt* statement) {
+    while(const auto* next = trailing_statement(statement)) {
+        statement = next;
+    }
+    return statement;
+}
+
+bool written_semicolon(CompilationUnit& unit, const clang::NullStmt* statement) {
+    auto location = statement->getSemiLoc();
+    if(location.isInvalid()) {
+        return false;
+    }
+    auto tokens = unit.focus_file().tokens().expanded(location);
+    return tokens.size() == 1 && tokens.front().kind() == clang::tok::semi;
 }
 
 bool takes_else(const clang::Stmt* statement) {

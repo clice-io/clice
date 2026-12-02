@@ -1,0 +1,133 @@
+[[answers.equal.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.equal.code_actions.edits]
+"main.cpp" = '''
+
+ void check(int count, double ratio, int* slot, bool ready, Name a, Name b) {
+-    if (count == 0) yes(); else no();
++    if (count != 0) no(); else yes();
+     if (count < 10) yes(); else no();
+     if (ratio < 0.5) yes(); else no();
+'''
+
+[[answers.less.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.less.code_actions.edits]
+"main.cpp" = '''
+ void check(int count, double ratio, int* slot, bool ready, Name a, Name b) {
+     if (count == 0) yes(); else no();
+-    if (count < 10) yes(); else no();
++    if (count >= 10) no(); else yes();
+     if (ratio < 0.5) yes(); else no();
+     if (!ready) yes(); else no();
+'''
+
+[[answers.floating.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.floating.code_actions.edits]
+"main.cpp" = '''
+     if (count == 0) yes(); else no();
+     if (count < 10) yes(); else no();
+-    if (ratio < 0.5) yes(); else no();
++    if (!(ratio < 0.5)) no(); else yes();
+     if (!ready) yes(); else no();
+     if (!(count == 0 || ready)) yes(); else no();
+'''
+
+[[answers.negated.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.negated.code_actions.edits]
+"main.cpp" = '''
+     if (count < 10) yes(); else no();
+     if (ratio < 0.5) yes(); else no();
+-    if (!ready) yes(); else no();
++    if (ready) no(); else yes();
+     if (!(count == 0 || ready)) yes(); else no();
+     if (ready && slot) yes(); else no();
+'''
+
+[[answers.negated_group.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.negated_group.code_actions.edits]
+"main.cpp" = '''
+     if (ratio < 0.5) yes(); else no();
+     if (!ready) yes(); else no();
+-    if (!(count == 0 || ready)) yes(); else no();
++    if (count == 0 || ready) no(); else yes();
+     if (ready && slot) yes(); else no();
+     if (slot[0]) yes(); else no();
+'''
+
+[[answers.logical.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.logical.code_actions.edits]
+"main.cpp" = '''
+     if (!ready) yes(); else no();
+     if (!(count == 0 || ready)) yes(); else no();
+-    if (ready && slot) yes(); else no();
++    if (!(ready && slot)) no(); else yes();
+     if (slot[0]) yes(); else no();
+     if (!(count = *slot)) yes(); else no();
+'''
+
+[[answers.call.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.call.code_actions.edits]
+"main.cpp" = '''
+     if (!(count == 0 || ready)) yes(); else no();
+     if (ready && slot) yes(); else no();
+-    if (slot[0]) yes(); else no();
++    if (!slot[0]) no(); else yes();
+     if (!(count = *slot)) yes(); else no();
+     if (a == b) yes(); else no();
+'''
+
+[[answers.assignment.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.assignment.code_actions.edits]
+"main.cpp" = '''
+     if (ready && slot) yes(); else no();
+     if (slot[0]) yes(); else no();
+-    if (!(count = *slot)) yes(); else no();
++    if ((count = *slot)) no(); else yes();
+     if (a == b) yes(); else no();
+ }
+'''
+
+[[answers.overloaded.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.overloaded.code_actions.edits]
+"main.cpp" = '''
+     if (slot[0]) yes(); else no();
+     if (!(count = *slot)) yes(); else no();
+-    if (a == b) yes(); else no();
++    if (!(a == b)) no(); else yes();
+ }
+'''

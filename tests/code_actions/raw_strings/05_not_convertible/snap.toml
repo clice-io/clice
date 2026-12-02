@@ -1,0 +1,23 @@
+[answers.hex]
+code_actions = []
+
+[answers.universal]
+code_actions = []
+
+[answers.null]
+code_actions = []
+
+[answers.splice]
+code_actions = []
+
+[answers.spliced_prefix]
+code_actions = []
+
+[answers.macro]
+code_actions = []
+
+[answers.argument]
+code_actions = []
+
+[answers.function]
+code_actions = []

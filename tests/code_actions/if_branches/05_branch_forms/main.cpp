@@ -3,11 +3,13 @@
 // inside one branch move with it, one spanning both stops the swap; the
 // condition after an init statement is the one negated; a branch moved
 // flush against `else` keeps a space after it; a line comment inside the
-// parentheses a `!` loses keeps its line break.
+// parentheses a `!` loses keeps its line break; a dependent `!x` stays, as
+// an instantiation may call its own `operator!`.
 
 #define CHECK(x) do { if (!(x)) fail(); } while (0);
 #define READY(x) x == 1
 #define STEP() step()
+#define STEP_STATEMENT step();
 
 void fail();
 int step();
@@ -42,5 +44,11 @@ int run(int value) {
     §(flush)if(value)return 1;else{return 2;}
     §(commented)if (!(value // why
         )) step(); else fail();
+    §(macro_flush)if (value) { step(); }else STEP_STATEMENT
     return 0;
+}
+
+template <class T>
+void negate(T value) {
+    §(dependent)if (!value) step(); else fail();
 }

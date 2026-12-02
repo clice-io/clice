@@ -1,7 +1,7 @@
 // Blocks whose braces cannot go: more than one statement, a declaration,
-// nothing, an empty statement, `if consteval`, a conditional or a pragma
-// inside, the last statement of a statement expression, a function body
-// and braces a macro writes.
+// nothing, an empty statement, a label closing the block, `if consteval`, a
+// conditional or a pragma inside, the last statement of a statement
+// expression, a function body and braces a macro writes.
 
 #define OPEN {
 #define CLOSE }
@@ -25,6 +25,10 @@ int run(bool ready) §(function){
         int unused = 0;
     }
     §(empty)if (ready) {}
+    §(label)if (ready) {
+        step();
+    done:
+    }
     §(null)if (ready) {
         ;
     }

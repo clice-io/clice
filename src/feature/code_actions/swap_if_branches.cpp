@@ -8,15 +8,27 @@ namespace clice::feature::action {
 
 namespace {
 
-/// The text of a branch: its statement through the `;` ending it, the
-/// macro invocations spelling them taken whole.
+/// The text spelling `range`, its macro invocations taken whole; none
+/// when an invocation produces more than the range, or the range lies in
+/// a macro argument, which the macro may expand otherwise than once.
+std::optional<LocalSourceRange> whole_text(CompilationUnit& unit, clang::SourceRange range) {
+    auto focus = unit.focus_file();
+    auto written = focus.written_range(range);
+    if(!written || written != focus.produced_range(range)) {
+        return std::nullopt;
+    }
+    return written;
+}
+
+/// The text of a branch: its statement through the `;` ending it.
 std::optional<LocalSourceRange> branch_text(CompilationUnit& unit, const clang::Stmt* branch) {
     auto range = branch->getSourceRange();
-    const auto* last = branch;
-    while(const auto* next = trailing_statement(last)) {
-        last = next;
-    }
-    if(!llvm::isa<clang::CompoundStmt, clang::NullStmt, clang::DeclStmt, clang::CXXTryStmt>(last)) {
+    const auto* last = last_statement(branch);
+    if(const auto* empty = llvm::dyn_cast<clang::NullStmt>(last)) {
+        if(!written_semicolon(unit, empty)) {
+            return std::nullopt;
+        }
+    } else if(!llvm::isa<clang::CompoundStmt, clang::DeclStmt, clang::CXXTryStmt>(last)) {
         const auto& tokens = unit.focus_file().tokens();
         auto spanned = tokens.expanded(range);
         auto stream = tokens.expanded();
@@ -26,7 +38,7 @@ std::optional<LocalSourceRange> branch_text(CompilationUnit& unit, const clang::
         }
         range.setEnd(spanned.end()->location());
     }
-    return unit.focus_file().produced_range(range);
+    return whole_text(unit, range);
 }
 
 /// Whether the conditional blocks the directives in `range` open close in
@@ -61,8 +73,10 @@ std::string negation(CompilationUnit& unit, const clang::Expr* condition, LocalS
     auto content = unit.focus_file().content();
     auto text = content.substr(range.begin, range.length());
     const auto* written = condition->IgnoreUnlessSpelledInSource();
+    // In a template, `!x` of a dependent `x` may call an `operator!` an
+    // instantiation picks.
     if(const auto* unary = llvm::dyn_cast<clang::UnaryOperator>(written);
-       unary && unary->getOpcode() == clang::UO_LNot) {
+       unary && unary->getOpcode() == clang::UO_LNot && !unary->getSubExpr()->isTypeDependent()) {
         auto bang = editable_range(unit, unary->getOperatorLoc());
         if(bang && bang->begin == range.begin) {
             auto operand = text.drop_front(bang->length()).ltrim();
@@ -88,11 +102,20 @@ std::string negation(CompilationUnit& unit, const clang::Expr* condition, LocalS
        !binary->getLHS()->isTypeDependent() && !binary->getRHS()->isTypeDependent() &&
        (binary->isEqualityOp() || !binary->getLHS()->getType()->isFloatingType())) {
         if(auto op = editable_range(unit, binary->getOperatorLoc())) {
-            auto opposite = clang::BinaryOperator::negateComparisonOp(binary->getOpcode());
-            return (text.take_front(op->begin - range.begin) +
-                    clang::BinaryOperator::getOpcodeStr(opposite) +
-                    text.drop_front(op->end - range.begin))
-                .str();
+            auto opposite = clang::BinaryOperator::getOpcodeStr(
+                                clang::BinaryOperator::negateComparisonOp(binary->getOpcode()))
+                                .str();
+            auto before = text.take_front(op->begin - range.begin);
+            auto after = text.drop_front(op->end - range.begin);
+            // `>=` turned `<` before `::` would make the digraph `<:`.
+            const auto& options = unit.lang_options();
+            if(glues(before, opposite, options)) {
+                opposite.insert(0, " ");
+            }
+            if(glues(opposite, after, options)) {
+                opposite += ' ';
+            }
+            return (before + opposite + after).str();
         }
     }
     // LIMITATION: a `!` before a condition of class type calls the class's
@@ -139,7 +162,7 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
     }
 
     auto focus = unit.focus_file();
-    auto condition = focus.produced_range(stmt->getCond()->getSourceRange());
+    auto condition = whole_text(unit, stmt->getCond()->getSourceRange());
     auto then_text = branch_text(unit, stmt->getThen());
     auto else_text = branch_text(unit, else_branch);
     if(!condition || !then_text || !else_text || condition->begin < left->end ||

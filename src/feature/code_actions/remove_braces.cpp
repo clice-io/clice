@@ -142,8 +142,12 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
         if(if_stmt && if_stmt->isConsteval()) {
             return;
         }
+        // A label closing the block labels nothing written: without the
+        // brace, it would label what follows.
         const auto* single = block->body_front();
+        const auto* last = llvm::dyn_cast<clang::NullStmt>(last_statement(single));
         if(block->size() != 1 || llvm::isa<clang::DeclStmt, clang::NullStmt>(single) ||
+           (last && !written_semicolon(unit, last)) ||
            (takes_else(single) && else_follows(block, owner))) {
             return;
         }
