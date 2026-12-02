@@ -242,52 +242,6 @@ const clang::DeclContext* enclosing_scope(const clang::DeclContext* scope) {
     return scope->getParent();
 }
 
-/// What an unqualified `name` written in `from` may find: the template
-/// parameters and members of the innermost scope declaring it, together
-/// with what the namespaces nominated by the using-directives of that
-/// scope and those inside it declare, which lookup sees from somewhere at
-/// or above the directive. Declarations later in the file count as seen
-/// too: overcounting only ever keeps a qualifier that was not needed.
-///
-/// With `scopes_only`, as a name before `::` is looked up: what is no
-/// namespace, type or class template is passed over.
-Entities lookup_unqualified(const clang::DeclContext* from,
-                            clang::DeclarationName name,
-                            bool scopes_only) {
-    Entities entities;
-    BlockDirectives directives;
-    auto keep_scopes = [&] {
-        if(scopes_only) {
-            llvm::erase_if(entities, [](const clang::Decl* decl) {
-                return !llvm::isa<clang::NamespaceDecl,
-                                  clang::TypeDecl,
-                                  clang::ClassTemplateDecl,
-                                  clang::TypeAliasTemplateDecl,
-                                  clang::TemplateTemplateParmDecl>(decl);
-            });
-        }
-    };
-    for(const auto* scope = from; scope && entities.empty(); scope = enclosing_scope(scope)) {
-        if(scope->isTransparentContext()) {
-            continue;
-        }
-        add_template_parameters(entities, scope, name);
-        add_members(entities, scope, name);
-        keep_scopes();
-        for(const auto* directive: scope->using_directives()) {
-            add_nominated(directives.nominated, directive->getNominatedNamespace());
-        }
-        if(const auto* function = llvm::dyn_cast<clang::FunctionDecl>(scope)) {
-            directives.TraverseStmt(function->getBody());
-        }
-    }
-    for(const auto* ns: directives.nominated) {
-        add_found(entities, ns->lookup(name));
-    }
-    keep_scopes();
-    return normalized(std::move(entities));
-}
-
 /// The declarations a type spells by name. A type is unnameable at `from`
 /// when one of them is: another function's local type, a member type
 /// `access` has no access to (friendship aside), an unnamed or closure
@@ -335,7 +289,7 @@ struct SpelledNames : clang::RecursiveASTVisitor<SpelledNames> {
             return false;
         }
         if(!expr->hasQualifier() && !decl->isTemplateParameter() &&
-           lookup_unqualified(from, decl->getDeclName(), false) != Entities{entity_of(decl)}) {
+           unqualified_lookup(from, decl->getDeclName()) != Entities{entity_of(decl)}) {
             return nameable = false;
         }
         return true;
@@ -460,11 +414,11 @@ std::optional<std::string> standard_name(clang::ASTContext& context,
     auto* std_name = &context.Idents.get("std");
     auto std_scope = lookup_qualified(context.getTranslationUnitDecl(), std_name);
     auto* ns = std_scope.size() == 1 ? llvm::dyn_cast<clang::NamespaceDecl>(std_scope[0]) : nullptr;
-    if(ns && lookup_unqualified(from, std_name, false) == std_scope &&
+    if(ns && unqualified_lookup(from, std_name) == std_scope &&
        declares(lookup_qualified(ns, member))) {
         return ("std::" + name).str();
     }
-    if(declares(lookup_unqualified(from, member, false))) {
+    if(declares(unqualified_lookup(from, member))) {
         return name.str();
     }
     return std::nullopt;
@@ -549,13 +503,13 @@ std::optional<std::string> respell(clang::ASTContext& context,
             }
             auto* name = &context.Idents.get(components[depth]);
             auto expected = lookup_qualified(prefix.back(), name);
-            if(expected.size() == 1 && lookup_unqualified(from, name, false) == expected) {
+            if(expected.size() == 1 && unqualified_lookup(from, name) == expected) {
                 return joined(depth);
             }
         }
         auto* first = &context.Idents.get(components[0]);
         Entities expected{root->second};
-        if(lookup_unqualified(from, first, false) == expected) {
+        if(unqualified_lookup(from, first) == expected) {
             return joined(0);
         }
         // Where a variable or function hides the name in its own scope,
@@ -607,8 +561,7 @@ void print_constraint(llvm::raw_ostream& os,
     }
     auto qualifier = qualifier_at(named->getDeclContext(), from);
     if(hidden.contains(root->getName()) ||
-       (from &&
-        lookup_unqualified(from, root->getDeclName(), false) != Entities{entity_of(root)})) {
+       (from && unqualified_lookup(from, root->getDeclName()) != Entities{entity_of(root)})) {
         qualifier = "::" + qualifier_at(named->getDeclContext(), nullptr);
     }
     os << qualifier << named->getName();
@@ -710,6 +663,101 @@ clang::AccessSpecifier trailing_access(const clang::CXXRecordDecl* record) {
     return access;
 }
 
+/// The lines a declaration spanning `range` of `content` owns: the
+/// comments directly above it, each on lines of its own, through the end of
+/// its last line.
+LocalSourceRange owned_lines(llvm::StringRef content,
+                             llvm::ArrayRef<LexicalInfo::Comment> comments,
+                             LocalSourceRange range) {
+    auto begin = range.begin;
+    // Comments directly above the declaration go with it: each on lines of
+    // its own, separated from what follows by nothing but whitespace
+    // holding a single line break. A comment trailing the previous
+    // declaration's line belongs to that line.
+    auto it = ranges::lower_bound(comments, begin, {}, [](const LexicalInfo::Comment& comment) {
+        return comment.range.begin;
+    });
+    while(it != comments.begin()) {
+        --it;
+        auto [comment_begin, comment_end] = it->range;
+        auto gap = content.substr(comment_end, begin - comment_end);
+        if(comment_end > begin || !gap.trim().empty() || gap.count('\n') != 1 ||
+           !begins_line(content, comment_begin)) {
+            break;
+        }
+        begin = comment_begin;
+    }
+    if(begins_line(content, begin)) {
+        begin = line_begin(content, begin);
+    }
+    return {begin, line_end(content, range.end - 1)};
+}
+
+/// The range removing whole `lines` of `content` takes: the blank line
+/// after them too where a blank line or the file's start comes before them,
+/// so that no two blank lines are left in a row.
+LocalSourceRange removed_lines(llvm::StringRef content, LocalSourceRange lines) {
+    auto before = lines.begin == 0
+                      ? llvm::StringRef()
+                      : content.slice(line_begin(content, lines.begin - 1), lines.begin);
+    auto after = content.slice(lines.end, line_end(content, lines.end));
+    if(before.trim().empty() && !after.empty() && after.trim().empty()) {
+        lines.end += after.size();
+    }
+    return lines;
+}
+
+/// The `extern "C"` and `export` written without braces around `decl`,
+/// whose text they head (`export extern "C" void f();`), with it.
+const clang::Decl* with_unbraced_wrapper(const clang::Decl* decl) {
+    while(true) {
+        const auto* scope = decl->getLexicalDeclContext();
+        const auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(scope);
+        const auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
+        if(linkage && !linkage->hasBraces()) {
+            decl = linkage;
+        } else if(exported && !exported->hasBraces()) {
+            decl = exported;
+        } else {
+            return decl;
+        }
+    }
+}
+
+/// The classes, enumerations, aliases and templates a type names, and
+/// the declarations its template arguments name, written or deduced.
+struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
+    bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* type) {
+        if(auto* decl = type->getTemplateName().getAsTemplateDecl()) {
+            decls.push_back(decl);
+        }
+        return true;
+    }
+
+    bool VisitTagType(clang::TagType* type) {
+        decls.push_back(type->getDecl());
+        if(const auto* specialization =
+               llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(type->getDecl())) {
+            TraverseTemplateArguments(specialization->getTemplateArgs().asArray());
+        }
+        return true;
+    }
+
+    bool VisitTypedefType(clang::TypedefType* type) {
+        decls.push_back(type->getDecl());
+        return true;
+    }
+
+    bool TraverseTemplateArgument(const clang::TemplateArgument& argument) {
+        if(argument.getKind() == clang::TemplateArgument::Declaration) {
+            decls.push_back(argument.getAsDecl());
+        }
+        return RecursiveASTVisitor::TraverseTemplateArgument(argument);
+    }
+
+    llvm::SmallVector<const clang::NamedDecl*, 4> decls;
+};
+
 }  // namespace
 
 const clang::Decl* entity_of(const clang::NamedDecl* decl) {
@@ -725,14 +773,44 @@ const clang::Decl* entity_of(const clang::NamedDecl* decl) {
     return decl->getCanonicalDecl();
 }
 
+// Declarations later in the file count as seen: overcounting only ever
+// keeps a qualifier that was not needed. A directive's namespace counts
+// as seen from somewhere at or above the directive.
 llvm::SmallVector<const clang::Decl*, 2> unqualified_lookup(const clang::DeclContext* from,
-                                                            clang::DeclarationName name) {
-    return lookup_unqualified(from, name, false);
-}
-
-llvm::SmallVector<const clang::Decl*, 2> scope_lookup(const clang::DeclContext* from,
-                                                      clang::DeclarationName name) {
-    return lookup_unqualified(from, name, true);
+                                                            clang::DeclarationName name,
+                                                            LookupOptions options) {
+    Entities entities;
+    BlockDirectives directives;
+    auto keep_scopes = [&] {
+        if(options.before_scope) {
+            llvm::erase_if(entities, [](const clang::Decl* decl) {
+                return !llvm::isa<clang::NamespaceDecl,
+                                  clang::TypeDecl,
+                                  clang::ClassTemplateDecl,
+                                  clang::TypeAliasTemplateDecl,
+                                  clang::TemplateTemplateParmDecl>(decl);
+            });
+        }
+    };
+    for(const auto* scope = from; scope && entities.empty(); scope = enclosing_scope(scope)) {
+        if(scope->isTransparentContext()) {
+            continue;
+        }
+        add_template_parameters(entities, scope, name);
+        add_members(entities, scope, name);
+        keep_scopes();
+        for(const auto* directive: scope->using_directives()) {
+            add_nominated(directives.nominated, directive->getNominatedNamespace());
+        }
+        if(const auto* function = llvm::dyn_cast<clang::FunctionDecl>(scope)) {
+            directives.TraverseStmt(function->getBody());
+        }
+    }
+    for(const auto* ns: directives.nominated) {
+        add_found(entities, ns->lookup(name));
+    }
+    keep_scopes();
+    return normalized(std::move(entities));
 }
 
 std::vector<PrintedName> printed_names(llvm::StringRef text, const clang::LangOptions& dialect) {
@@ -817,44 +895,6 @@ void add_edits(CompilationUnit& unit, CodeAction& action, std::vector<Edit> edit
     for(auto& file: action.files) {
         ranges::stable_sort(file.edits, {}, by_offset);
     }
-}
-
-LocalSourceRange owned_lines(llvm::StringRef content,
-                             llvm::ArrayRef<LexicalInfo::Comment> comments,
-                             LocalSourceRange range) {
-    auto begin = range.begin;
-    // Comments directly above the declaration go with it: each on lines of
-    // its own, separated from what follows by nothing but whitespace
-    // holding a single line break. A comment trailing the previous
-    // declaration's line belongs to that line.
-    auto it = ranges::lower_bound(comments, begin, {}, [](const LexicalInfo::Comment& comment) {
-        return comment.range.begin;
-    });
-    while(it != comments.begin()) {
-        --it;
-        auto [comment_begin, comment_end] = it->range;
-        auto gap = content.substr(comment_end, begin - comment_end);
-        if(comment_end > begin || !gap.trim().empty() || gap.count('\n') != 1 ||
-           !begins_line(content, comment_begin)) {
-            break;
-        }
-        begin = comment_begin;
-    }
-    if(begins_line(content, begin)) {
-        begin = line_begin(content, begin);
-    }
-    return {begin, line_end(content, range.end - 1)};
-}
-
-LocalSourceRange removed_lines(llvm::StringRef content, LocalSourceRange lines) {
-    auto before = lines.begin == 0
-                      ? llvm::StringRef()
-                      : content.slice(line_begin(content, lines.begin - 1), lines.begin);
-    auto after = content.slice(lines.end, line_end(content, lines.end));
-    if(before.trim().empty() && !after.empty() && after.trim().empty()) {
-        lines.end += after.size();
-    }
-    return lines;
 }
 
 bool splits_conditional(const LexicalInfo& lexical, LocalSourceRange range) {
@@ -1265,23 +1305,6 @@ void for_each_file_scope_decl(CompilationUnit& unit,
     }
 }
 
-/// The `extern "C"` and `export` written without braces around `decl`,
-/// whose text they head (`export extern "C" void f();`), with it.
-const static clang::Decl* with_unbraced_wrapper(const clang::Decl* decl) {
-    while(true) {
-        const auto* scope = decl->getLexicalDeclContext();
-        const auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(scope);
-        const auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
-        if(linkage && !linkage->hasBraces()) {
-            decl = linkage;
-        } else if(exported && !exported->hasBraces()) {
-            decl = exported;
-        } else {
-            return decl;
-        }
-    }
-}
-
 bool shares_statement(const clang::Decl* decl) {
     return ranges::any_of(decl->getLexicalDeclContext()->decls(), [&](const clang::Decl* other) {
         return other != decl && !other->isImplicit() && other->getBeginLoc() == decl->getBeginLoc();
@@ -1298,40 +1321,6 @@ const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offse
     });
     return found;
 }
-
-/// The classes, enumerations, aliases and templates a type names, and
-/// the declarations its template arguments name, written or deduced.
-struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
-    bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* type) {
-        if(auto* decl = type->getTemplateName().getAsTemplateDecl()) {
-            decls.push_back(decl);
-        }
-        return true;
-    }
-
-    bool VisitTagType(clang::TagType* type) {
-        decls.push_back(type->getDecl());
-        if(const auto* specialization =
-               llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(type->getDecl())) {
-            TraverseTemplateArguments(specialization->getTemplateArgs().asArray());
-        }
-        return true;
-    }
-
-    bool VisitTypedefType(clang::TypedefType* type) {
-        decls.push_back(type->getDecl());
-        return true;
-    }
-
-    bool TraverseTemplateArgument(const clang::TemplateArgument& argument) {
-        if(argument.getKind() == clang::TemplateArgument::Declaration) {
-            decls.push_back(argument.getAsDecl());
-        }
-        return RecursiveASTVisitor::TraverseTemplateArgument(argument);
-    }
-
-    llvm::SmallVector<const clang::NamedDecl*, 4> decls;
-};
 
 bool declared_before(CompilationUnit& unit, clang::QualType type, clang::SourceLocation at) {
     NamedTypes named;

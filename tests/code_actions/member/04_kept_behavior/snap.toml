@@ -68,3 +68,27 @@ code_actions = []
 
 [answers.volatile_copy]
 code_actions = []
+
+[answers.instantiated]
+code_actions = []
+
+[answers.later_alias]
+code_actions = []
+
+[[answers.after_pack.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'id' from 'id'"
+compiles = true
+
+[answers.after_pack.code_actions.edits]
+"main.cpp" = '''
+ template <class... Bases>
+ struct Mixin : Bases... {
+-    Mixin(int id) : Bases()... {}
++    Mixin(int id) : Bases()..., id(id) {}
++    int id;
+ };
+'''
+
+[answers.lvalue_argument]
+code_actions = []

@@ -65,7 +65,7 @@ int precedence(clang::BinaryOperatorKind op) {
 /// subscript, arithmetic, which may overflow or divide by zero, a
 /// conversion that may not fit, a call, a read of a local declared without
 /// an initializer, which the guard may be all that sets (`ready && x`), or
-/// through a local reference, or anything not known to be a plain read.
+/// through a reference, or anything not known to be a plain read.
 struct Effects : clang::RecursiveASTVisitor<Effects> {
     explicit Effects(clang::ASTContext& context) : context(context) {}
 
@@ -109,9 +109,10 @@ struct Effects : clang::RecursiveASTVisitor<Effects> {
 
     bool VisitDeclRefExpr(clang::DeclRefExpr* expr) {
         const auto* variable = llvm::dyn_cast<clang::VarDecl>(expr->getDecl());
-        may_fail |= variable && variable->hasLocalStorage() &&
-                    !llvm::isa<clang::ParmVarDecl>(variable) &&
-                    (!variable->hasInit() || variable->getType()->isReferenceType());
+        may_fail |=
+            variable && (variable->getType()->isReferenceType() ||
+                         (variable->hasLocalStorage() && !llvm::isa<clang::ParmVarDecl>(variable) &&
+                          !variable->hasInit()));
         return true;
     }
 
@@ -190,6 +191,16 @@ std::optional<clang::BinaryOperatorKind> written_operator(const clang::Expr* exp
         return clang::BinaryOperator::getOverloadedOpcode(call->getOperator());
     }
     return std::nullopt;
+}
+
+/// Whether two characters side by side lex as one token (`+` and `+`, `-`
+/// and `>`).
+bool pastes(char before, char after) {
+    constexpr std::string_view tokens[] = {
+        "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "&&", "||", "<<", ">>",
+        "<=", ">=", "==", "!=", "->", "::", ".*", "<:", "<%", "%>", "%:", ":>", "##"};
+    const char pair[] = {before, after};
+    return ranges::contains(tokens, std::string_view(pair, 2));
 }
 
 /// Whether the operator's text sits directly in a template argument list,
@@ -273,11 +284,21 @@ void swap_operands(const Context& ctx, std::vector<CodeAction>& out) {
     if(auto inner = written_operator(lhs); inner && precedence(*inner) == precedence(*swapped)) {
         moved_left = std::format("({})", moved_left);
     }
+    auto moved_right = text(*rhs_range);
+    // An operand moved beside punctuation it would paste with into another
+    // token (`+a +b` to `b ++a`, `x-a*-b` to `x--b*a`) keeps a space.
+    auto separate = [&](std::uint32_t at, std::string& moved) {
+        if(at != 0 && !moved.empty() && pastes(content[at - 1], moved.front())) {
+            moved.insert(0, " ");
+        }
+    };
+    separate(rhs_range->begin, moved_left);
+    separate(lhs_range->begin, moved_right);
     auto spelled = clang::BinaryOperator::getOpcodeStr(*swapped).str();
     std::vector<TextReplacement> edits{
-        {*lhs_range, text(*rhs_range)},
-        {*op_range,  spelled         },
-        {*rhs_range, moved_left      },
+        {*lhs_range, moved_right},
+        {*op_range,  spelled    },
+        {*rhs_range, moved_left },
     };
     if(*swapped == clang::BO_GT && in_template_arguments(*node)) {
         edits.front().text.insert(0, "(");

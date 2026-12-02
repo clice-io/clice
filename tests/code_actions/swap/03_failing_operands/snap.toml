@@ -42,3 +42,34 @@ code_actions = []
 
 [answers.member_guard]
 code_actions = []
+
+[answers.reference_parameter]
+code_actions = []
+
+[[answers.pasted.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '+'"
+compiles = true
+
+[answers.pasted.code_actions.edits]
+"main.cpp" = '''
+
+ int pasted(int a, int b) {
+-    return +a +b;
++    return b + +a;
+ }
+'''
+
+[[answers.minus_operand.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '*'"
+compiles = true
+
+[answers.minus_operand.code_actions.edits]
+"main.cpp" = '''
+
+ int unary(int x, int a, int b) {
+-    return x-a *-b;
++    return x- -b *a;
+ }
+'''

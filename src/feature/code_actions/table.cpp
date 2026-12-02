@@ -149,16 +149,16 @@ void enumerate(CompilationUnit& unit,
 
 auto code_actions(CompilationUnit& unit, LocalSourceRange selection) -> std::vector<CodeAction> {
     std::vector<CodeAction> out;
+    auto path = unit.file_path(unit.focus_file().file());
+    bool focus_is_header = is_header_path(path);
     action::fix_its(unit, selection, out);
     action::add_include(unit, selection, out);
-    action::using_for_correction(unit, selection, out);
+    action::using_for_correction(unit, selection, focus_is_header, out);
     action::nested_definition(unit, selection, out);
     auto created = out.size();
     action::create_from_usage(unit, selection, out);
     action::format_actions(unit, out, created);
 
-    auto path = unit.file_path(unit.focus_file().file());
-    bool focus_is_header = is_header_path(path);
     SelectionTree::create_each(unit, selection, [&](SelectionTree tree) {
         auto before = out.size();
         action::enumerate(unit, tree, focus_is_header, out);

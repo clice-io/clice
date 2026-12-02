@@ -222,7 +222,8 @@ std::optional<std::string> unknown_uses(const index::IndexQuery& query,
 
 /// The removal of the declarations and definitions of a UsesRequest's
 /// symbols in the files other than the focus file, each with the lines it
-/// owns (action::owned_lines); the error says why one cannot be removed.
+/// owns, with the comments above it; the error says why one cannot be
+/// removed.
 std::expected<std::vector<FileEdits>, std::string>
     removals_elsewhere(const index::IndexQuery& query, const UsesRequest& request, Fid file) {
     std::vector<FileEdits> removals;

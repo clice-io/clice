@@ -25,8 +25,10 @@ bool removable(const clang::FunctionDecl* function) {
        function->isOverloadedOperator() || function->isDeleted() || function->isDefaulted() ||
        function->isImplicit() ||
        function->getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization ||
-       function->hasAttr<clang::UsedAttr>() || function->hasAttr<clang::ConstructorAttr>() ||
-       function->hasAttr<clang::DestructorAttr>() || function->hasAttr<clang::WeakAttr>()) {
+       function->isMSVCRTEntryPoint() || function->hasAttr<clang::UsedAttr>() ||
+       function->hasAttr<clang::RetainAttr>() || function->hasAttr<clang::DLLExportAttr>() ||
+       function->hasAttr<clang::ConstructorAttr>() || function->hasAttr<clang::DestructorAttr>() ||
+       function->hasAttr<clang::WeakAttr>()) {
         return false;
     }
     if(const auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(function);
@@ -59,6 +61,17 @@ const clang::FunctionDecl* written_function(const clang::FunctionDecl* function)
         return pattern;
     }
     return function;
+}
+
+/// Whether an alias attribute in the focus file names the function by its
+/// symbol, which no reference records (`__attribute__((alias("f")))`).
+bool aliased(CompilationUnit& unit, const clang::FunctionDecl* function) {
+    bool found = false;
+    for_each_file_scope_decl(unit, [&](const clang::Decl* decl) {
+        const auto* alias = decl->getAttr<clang::AliasAttr>();
+        found |= alias && alias->getAliasee() == function->getName();
+    });
+    return found;
 }
 
 /// Whether the compile used the function: itself, an alias attribute
@@ -205,7 +218,7 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
         action.disabled = std::format("{} is used on {}", subject, focus_lines(unit, used));
     } else if(used_elsewhere) {
         action.disabled = std::format("{} is used outside this file", subject);
-    } else if(!names_itself && referenced(function)) {
+    } else if((!names_itself && referenced(function)) || aliased(unit, function)) {
         // The compile saw a use no name written here makes: in another file,
         // or an alias attribute naming it.
         action.disabled = std::format("{} is still used in this compile", subject);

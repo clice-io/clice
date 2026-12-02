@@ -59,3 +59,15 @@ struct Reading {
 bool usable(const Reading& reading) {
     return reading.valid §(member_guard)&& reading.value;
 }
+
+bool through(bool ready, const int& value) {
+    return ready §(reference_parameter)&& value;
+}
+
+int pasted(int a, int b) {
+    return +a §(pasted)+b;
+}
+
+int unary(int x, int a, int b) {
+    return x-a §(minus_operand)*-b;
+}

@@ -76,3 +76,38 @@ void pointers() {
     int* const first = nullptr, second = 1;
     int** third = nullptr, fourth = 1;
 }
+
+namespace shapes {
+struct Circle {};
+}  // namespace shapes
+
+§(both_declarators)using shapes::Circle;
+§(alias_declarators)using Round = shapes::Circle;
+
+shapes::Circle left, right;
+
+namespace parts {
+struct Gear {
+    ~Gear();
+};
+}  // namespace parts
+
+namespace workshop {
+§(destructor)using namespace parts;
+
+void scrap(Gear* gear) {
+    gear->~Gear();
+}
+}  // namespace workshop
+
+namespace defaults {
+int size = 10;
+}  // namespace defaults
+
+namespace sizing {
+§(later_function)using namespace defaults;
+
+int amount = size;
+
+int size(int);
+}  // namespace sizing

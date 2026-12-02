@@ -8,6 +8,10 @@ compiles = true
 
  void layout() {
 -    resize(/*height=*/640, /*width=*/480);
+     resize(/*width=*/640, /*height=*/480);
 +    resize(/*width=*/640, /*height=*/480);
  }
 '''
+
+[answers.right]
+code_actions = []

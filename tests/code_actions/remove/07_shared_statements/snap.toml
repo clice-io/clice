@@ -36,3 +36,15 @@ code_actions = []
 
 [answers.comparison]
 code_actions = []
+
+[answers.recursive_alias]
+code_actions = [
+    {
+        kind = "refactor.rewrite.removeFunction",
+        title = "Remove 'countdown'",
+        disabled = "'countdown' is still used in this compile",
+    },
+]
+
+[answers.retained]
+code_actions = []

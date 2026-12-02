@@ -127,3 +127,39 @@ struct Register {
 struct Device {
     Device(const volatile Register& §(volatile_copy)port) {}
 };
+
+struct Unique {
+    Unique() = default;
+    Unique(const Unique&) = delete;
+};
+
+template <class T>
+struct Wrapper {
+    Wrapper(const T& §(instantiated)value) {}
+};
+
+void wrap(const Unique& unique) {
+    Wrapper<Unique> wrapped(unique);
+}
+
+struct Counter {
+    Counter(int start);
+};
+
+using Count = int;
+
+Counter::Counter(Count §(later_alias)start) {}
+
+template <class... Bases>
+struct Mixin : Bases... {
+    Mixin(int §(after_pack)id) : Bases()... {}
+};
+
+template <class T>
+struct Slot {
+    Slot(T §(lvalue_argument)value) {}
+};
+
+void fill(int& target) {
+    Slot<int&> slot(target);
+}

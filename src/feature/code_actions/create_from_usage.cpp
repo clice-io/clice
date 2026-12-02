@@ -348,15 +348,22 @@ void create_from_usage(CompilationUnit& unit,
             if(!lines || lines->file != focus.file()) {
                 continue;
             }
+            // A declaration of the name past the call is the one to move up:
+            // a signature from the call would conflict with it. C's implicit
+            // declaration is no written one.
             const auto* from = top->getLexicalDeclContext();
-            auto at = top->getBeginLoc();
+            if(ranges::any_of(unqualified_lookup(from, &context.Idents.get(name)),
+                              [](const clang::Decl* found) { return !found->isImplicit(); })) {
+                continue;
+            }
+            auto offset = lines->range.begin;
+            auto at = unit.create_location(focus.file(), offset);
             auto parameters = parameter_list(unit, usage->arguments, name, from, at);
             auto returned = type_name(context, *result, from, at);
             if(!parameters || !returned || llvm::StringRef(*returned).contains("(") ||
                !declared_before(unit, *result, at)) {
                 continue;
             }
-            auto offset = lines->range.begin;
             out.push_back(CodeAction{
                 .title = std::format("Declare function '{}'", name),
                 .kind = protocol::CodeActionKind::QuickFix,

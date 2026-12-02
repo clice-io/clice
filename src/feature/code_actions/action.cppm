@@ -84,6 +84,7 @@ void nested_definition(CompilationUnit& unit,
 /// Anchored on an unresolved name the compiler corrects to a qualified one.
 void using_for_correction(CompilationUnit& unit,
                           LocalSourceRange selection,
+                          bool focus_is_header,
                           std::vector<CodeAction>& out);
 
 IncludeInsertion include_insertion(CompilationUnit& unit);
@@ -127,18 +128,6 @@ struct Edit {
 /// other file's in its file edits, at the text the compile read.
 void add_edits(CompilationUnit& unit, CodeAction& action, std::vector<Edit> edits);
 
-/// The lines a declaration spanning `range` of `content` owns: the
-/// comments directly above it, each on lines of its own, through the end of
-/// its last line.
-LocalSourceRange owned_lines(llvm::StringRef content,
-                             llvm::ArrayRef<LexicalInfo::Comment> comments,
-                             LocalSourceRange range);
-
-/// The range removing whole `lines` of `content` takes: the blank line
-/// after them too where a blank line or the file's start comes before them,
-/// so that no two blank lines are left in a row.
-LocalSourceRange removed_lines(llvm::StringRef content, LocalSourceRange lines);
-
 /// Whether a conditional directive (`#if`, `#else`, `#endif`) stands in
 /// `range` of the text `lexical` scanned: its text is no block to move or
 /// remove whole.
@@ -147,7 +136,7 @@ bool splits_conditional(const LexicalInfo& lexical, LocalSourceRange range);
 /// The range removing a declaration spanning `range` of `content` takes,
 /// its name at `name`, `lexical` and `comments` the text's: with the `;`
 /// ending it, and its whole lines, with the comments directly above it,
-/// when nothing else stands on them (removed_lines); else its text alone.
+/// when nothing else stands on them; else its text alone.
 /// Nullopt when a conditional directive splits it, or it shares its
 /// statement with another declarator.
 std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
@@ -157,7 +146,8 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
                                                     std::uint32_t name);
 
 /// The range removing `range` of `content` takes: its whole lines when
-/// nothing else stands on them (removed_lines), else the range itself.
+/// nothing else stands on them, with a blank line after them where one
+/// stands before, else the range itself.
 LocalSourceRange removed_text(llvm::StringRef content, LocalSourceRange range);
 
 /// The text of a declaration in its file, `decl` its outermost written
@@ -208,19 +198,20 @@ bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location);
 /// class name as its class; canonical.
 const clang::Decl* entity_of(const clang::NamedDecl* decl);
 
+struct LookupOptions {
+    /// Look the name up as one written before `::`, which finds only
+    /// namespaces, types and class templates (`int Color; Color::Red`
+    /// names the enum).
+    bool before_scope = false;
+};
+
 /// The entities an unqualified `name` written in `from` may find, each
 /// once (entity_of), declarations later in the file among them: the
 /// innermost scope declaring the name, with what the using-directives of
 /// that scope and those inside it nominate.
 llvm::SmallVector<const clang::Decl*, 2> unqualified_lookup(const clang::DeclContext* from,
-                                                            clang::DeclarationName name);
-
-/// The entities a `name` written before `::` in `from` may find, as
-/// unqualified_lookup finds them, of the namespaces, types and class
-/// templates alone, which alone such a name finds (`int Color; Color::Red`
-/// names the enum).
-llvm::SmallVector<const clang::Decl*, 2> scope_lookup(const clang::DeclContext* from,
-                                                      clang::DeclarationName name);
+                                                            clang::DeclarationName name,
+                                                            LookupOptions options = {});
 
 /// The whitespace opening the line containing `offset`.
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset);

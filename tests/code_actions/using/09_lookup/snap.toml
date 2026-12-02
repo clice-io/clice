@@ -118,3 +118,59 @@ compiles = true
      int level = 0;
      return read + level;
 '''
+
+[[answers.trailing.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace geo' with using-declarations"
+compiles = true
+
+[answers.trailing.code_actions.edits]
+"main.cpp" = '''
+
+ namespace drawing {
+-using namespace geo;
++using geo::Point;
++using geo::mask;
+
+ auto origin() -> Point {
+'''
+
+[[answers.trailing.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace geo' and qualify the names it brings"
+compiles = true
+
+[answers.trailing.code_actions.edits]
+"main.cpp" = '''
+
+ namespace drawing {
+-using namespace geo;
+
+-auto origin() -> Point {
++auto origin() -> geo::Point {
+     return {0};
+ }
+
+ int flipped(int value) {
+-    return value & ~mask;
++    return value & ~geo::mask;
+ }
+ }  // namespace drawing
+'''
+
+[[answers.class_alias.code_actions]]
+kind = "refactor.rewrite.dropQualifiers"
+title = "Replace 'shop::Item' with 'Entry'"
+compiles = true
+
+[answers.class_alias.code_actions.edits]
+"main.cpp" = '''
+ struct Store {
+     using Entry = shop::Item;
+-    shop::Item first();
++    Entry first();
+ };
+'''
+
+[answers.typename_qualifier]
+code_actions = []

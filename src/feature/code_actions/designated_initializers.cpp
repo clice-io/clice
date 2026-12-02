@@ -99,6 +99,7 @@ void designated_initializers(const Context& ctx, std::vector<CodeAction>& out) {
     };
     std::vector<TextReplacement> edits;
     llvm::SmallVector<std::string> missing;
+    std::optional<std::uint32_t> after_last;
     std::size_t next = 0;
     for(const auto* field: fields) {
         if(next == initialized.size() || initialized[next].second != field) {
@@ -126,17 +127,13 @@ void designated_initializers(const Context& ctx, std::vector<CodeAction>& out) {
                 std::move(text)
             });
         }
+        after_last = range->end;
         next += 1;
     }
     if(!missing.empty()) {
-        auto at = brace->begin;
+        auto at = after_last.value_or(brace->begin);
         std::string text = llvm::join(missing, ", ");
-        if(!initialized.empty()) {
-            auto last = editable_range(unit, initialized.back().first->getSourceRange());
-            if(!last) {
-                return;
-            }
-            at = last->end;
+        if(after_last) {
             text.insert(0, ", ");
         }
         edits.push_back({

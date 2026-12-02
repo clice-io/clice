@@ -15,3 +15,39 @@ compiles = true
 
  int use() {
 '''
+
+[[answers.dependent.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace algorithms' with using-declarations"
+compiles = true
+
+[answers.dependent.code_actions.edits]
+"main.cpp" = '''
+ template <class T>
+ int dependent(T value) {
+-    using namespace algorithms;
++    using algorithms::measure;
+     return measure(value);
+ }
+'''
+
+[[answers.operator.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace ops' with using-declarations"
+compiles = true
+
+[answers.operator.code_actions.edits]
+"main.cpp" = '''
+
+ int negated() {
+-    using namespace ops;
++    using ops::operator-;
+     algorithms::Meter meter;
+     return -meter;
+'''
+
+[answers.qualifiers]
+code_actions = []
+
+[answers.adl_qualifier]
+code_actions = []

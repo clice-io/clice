@@ -42,3 +42,13 @@ int compared = limit < 2, §(comparison)unused_after();
 int read_compared() {
     return compared;
 }
+
+extern "C" {
+int §(recursive_alias)countdown(int n) {
+    return n ? countdown(n - 1) : 0;
+}
+
+int start(int) __attribute__((alias("countdown")));
+}
+
+[[gnu::retain]] void §(retained)kept_by_linker() {}

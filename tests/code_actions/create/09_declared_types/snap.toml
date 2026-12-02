@@ -14,10 +14,12 @@ errors = [
     "no member named 'refresh' in 'Sensor'",
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'helper'",
     "use of undeclared identifier 'label'",
     "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'route'",
+    "use of undeclared identifier 'stamp'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -40,11 +42,13 @@ errors = [
     "no member named 'put' in 'Holder'",
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'helper'",
     "use of undeclared identifier 'label'",
     "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'route'",
+    "use of undeclared identifier 'stamp'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -72,11 +76,13 @@ errors = [
     "no member named 'put' in 'Holder'",
     "no member named 'refresh' in 'Sensor'",
     "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'helper'",
     "use of undeclared identifier 'label'",
     "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'route'",
+    "use of undeclared identifier 'stamp'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -102,11 +108,13 @@ errors = [
     "no member named 'refresh' in 'Sensor'",
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'helper'",
     "use of undeclared identifier 'label'",
     "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'route'",
+    "use of undeclared identifier 'stamp'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -128,10 +136,12 @@ errors = [
     "no member named 'refresh' in 'Sensor'",
     "no member named 'resize' in 'Widget'",
     "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'helper'",
     "use of undeclared identifier 'measure'",
     "use of undeclared identifier 'missing'",
     "use of undeclared identifier 'outline'",
     "use of undeclared identifier 'route'",
+    "use of undeclared identifier 'stamp'",
     "use of undeclared identifier 'wrap'",
 ]
 
@@ -149,4 +159,39 @@ errors = [
 code_actions = []
 
 [answers.overload_set]
+code_actions = []
+
+[[answers.same_line.code_actions]]
+kind = "quickfix"
+title = "Declare function 'stamp'"
+compiles = false
+errors = [
+    "no member named 'add' in 'Store<int>'",
+    "no member named 'put' in 'Holder'",
+    "no member named 'refresh' in 'Sensor'",
+    "no member named 'resize' in 'Widget'",
+    "use of undeclared identifier 'attach'",
+    "use of undeclared identifier 'helper'",
+    "use of undeclared identifier 'label'",
+    "use of undeclared identifier 'measure'",
+    "use of undeclared identifier 'missing'",
+    "use of undeclared identifier 'outline'",
+    "use of undeclared identifier 'route'",
+    "use of undeclared identifier 'wrap'",
+]
+
+[answers.same_line.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-struct Inline {}; void one_line(Inline value) { stamp(value); }
++struct Inline {}; void stamp(const Inline& value);
+
++void one_line(Inline value) { stamp(value); }
++
+ void caller() {
+     helper(1);
+'''
+
+[answers.defined_later]
 code_actions = []

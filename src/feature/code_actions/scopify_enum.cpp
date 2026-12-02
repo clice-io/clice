@@ -27,8 +27,8 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
         Qualifier qualifier;
     };
 
-    Uses(clang::ASTContext& context, const clang::EnumDecl* enumeration) :
-        context(context), enumeration(enumeration),
+    Uses(CompilationUnit& unit, const clang::EnumDecl* enumeration) :
+        unit(unit), context(unit.context()), enumeration(enumeration),
         type(context.getCanonicalType(context.getCanonicalTagType(enumeration))) {}
 
     bool shouldVisitTemplateInstantiations() const {
@@ -127,6 +127,33 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
         return true;
     }
 
+    /// A function template another file defines gets the value as the
+    /// enum's own type and converts it where the editor's compile reads no
+    /// body (`increment(Red)`, `values.emplace_back(Red)`).
+    bool VisitCallExpr(clang::CallExpr* call) {
+        add_template_arguments(call->getDirectCallee(), {call->getArgs(), call->getNumArgs()});
+        return true;
+    }
+
+    bool VisitCXXConstructExpr(clang::CXXConstructExpr* construct) {
+        add_template_arguments(construct->getConstructor(),
+                               {construct->getArgs(), construct->getNumArgs()});
+        return true;
+    }
+
+    void add_template_arguments(const clang::FunctionDecl* callee,
+                                llvm::ArrayRef<const clang::Expr*> arguments) {
+        const auto* primary = callee ? callee->getPrimaryTemplate() : nullptr;
+        if(!primary || unit.focus_file().offset(primary->getLocation())) {
+            return;
+        }
+        for(const auto* argument: arguments) {
+            if(of_type(argument->IgnoreParens())) {
+                passed.push_back(argument->getExprLoc());
+            }
+        }
+    }
+
     bool TraverseTemplateArgumentLoc(const clang::TemplateArgumentLoc& argument) {
         if(argument.getArgument().getKind() == clang::TemplateArgument::Expression &&
            of_type(argument.getArgument().getAsExpr()->IgnoreImpCasts())) {
@@ -161,27 +188,31 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
     bool VisitMemberExpr(clang::MemberExpr* expr) {
         if(const auto* enumerator = llvm::dyn_cast<clang::EnumConstantDecl>(expr->getMemberDecl());
            enumerator && enumerator->getDeclContext() == enumeration) {
-            through_object.push_back(expr->getMemberLoc());
+            outside_scope.push_back(expr->getMemberLoc());
         }
         return true;
     }
 
+    /// A using-declaration of an enumerator names it as a member of the
+    /// scope around the enum, which a scoped one is not.
     bool VisitUsingDecl(clang::UsingDecl* declaration) {
         for(const auto* shadow: declaration->shadows()) {
             if(shadow->getTargetDecl()->getDeclContext() == enumeration) {
-                converted.push_back(declaration->getLocation());
+                outside_scope.push_back(declaration->getLocation());
             }
         }
         return true;
     }
 
+    CompilationUnit& unit;
     clang::ASTContext& context;
     const clang::EnumDecl* enumeration;
     clang::QualType type;
     llvm::DenseSet<const clang::Expr*> exempt;
     std::vector<const clang::DeclContext*> scopes;
     std::vector<clang::SourceLocation> converted;
-    std::vector<clang::SourceLocation> through_object;
+    std::vector<clang::SourceLocation> outside_scope;
+    std::vector<clang::SourceLocation> passed;
     std::vector<Named> named;
 };
 
@@ -212,7 +243,7 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
     auto name = enumeration->getName();
     auto subject = std::format("'{}'", name);
 
-    Uses uses(context, enumeration);
+    Uses uses(unit, enumeration);
     for_each_file_scope_decl(unit, [&](const clang::Decl* decl) {
         uses.scopes.push_back(decl->getDeclContext());
         uses.TraverseDecl(const_cast<clang::Decl*>(decl));
@@ -264,7 +295,8 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
             continue;
         }
         if(use.qualifier == None) {
-            auto found = scope_lookup(use.scope, enumeration->getDeclName());
+            auto found =
+                unqualified_lookup(use.scope, enumeration->getDeclName(), {.before_scope = true});
             if(found != decltype(found){entity_of(enumeration)}) {
                 return;
             }
@@ -290,10 +322,15 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
     if(!uses.converted.empty()) {
         action.disabled =
             std::format("{} converts to another type {}", subject, where(unit, uses.converted));
-    } else if(!uses.through_object.empty()) {
-        action.disabled = std::format("an enumerator of {} is named through an object {}",
+    } else if(!uses.passed.empty()) {
+        action.disabled =
+            std::format("{} is passed to a template another file defines {}, which may convert it",
+                        subject,
+                        where(unit, uses.passed));
+    } else if(!uses.outside_scope.empty()) {
+        action.disabled = std::format("an enumerator of {} is named as a member of its scope {}",
                                       subject,
-                                      where(unit, uses.through_object));
+                                      where(unit, uses.outside_scope));
     } else {
         add_edits(unit, action, std::move(edits));
     }

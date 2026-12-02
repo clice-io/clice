@@ -51,6 +51,35 @@ bool assigns_by_default(const clang::CXXRecordDecl* record) {
            });
 }
 
+/// Whether a member of class `held` works in `record` as the action
+/// writes it: constructed from the parameter, moved when `moves`, else
+/// copied; left to its default constructor in the class's other
+/// constructors when there are `others`; copied, assigned and destroyed
+/// wherever the class is now. A member's default constructor must be
+/// public, as a base's need not.
+bool holds(const clang::CXXRecordDecl* held,
+           const clang::CXXRecordDecl* record,
+           bool others,
+           bool moves) {
+    held = held->getDefinition();
+    if(!held || held->isAbstract()) {
+        return false;
+    }
+    if(const auto* destructor = held->getDestructor();
+       destructor && (destructor->isDeleted() || destructor->getAccess() != clang::AS_public)) {
+        return false;
+    }
+    bool defaults =
+        default_constructible(held) &&
+        ranges::none_of(held->ctors(), [](const clang::CXXConstructorDecl* other) {
+            return other->isDefaultConstructor() && other->getAccess() != clang::AS_public;
+        });
+    bool copies = copy_constructible(held, record);
+    return (moves ? move_constructible(held, record) : copies) && (!others || defaults) &&
+           (copies || !copy_constructible(record, record)) &&
+           (!copy_assignable(record) || copy_assignable(held));
+}
+
 }  // namespace
 
 void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
@@ -75,7 +104,7 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
     const auto* record = ctor->getParent();
-    if(record->isUnion() || record->isLambda() || !record->isThisDeclarationADefinition()) {
+    if(record->isUnion() || !record->isThisDeclarationADefinition()) {
         return;
     }
     // A type naming the constructor's own template parameters has no
@@ -126,31 +155,47 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
         if(others || assigns_by_default(record)) {
             return;
         }
-    } else if(const auto* held = type->getAsCXXRecordDecl(); held && !type->isDependentType()) {
+    } else if(type->isDependentType()) {
+        // A type the class template's arguments decide: each instantiation
+        // of the constructor in this compile holds its own.
+        // One of a class nested in a template has its instantiations
+        // elsewhere.
+        const auto* pattern = record->getDescribedClassTemplate();
+        if(!pattern) {
+            return;
+        }
+        auto index = param->getFunctionScopeIndex();
+        for(const auto* specialization: pattern->specializations()) {
+            for(const auto* instance: specialization->ctors()) {
+                const auto* from = instance->getInstantiatedFromMemberFunction();
+                if(!from || from->getCanonicalDecl() != ctor->getCanonicalDecl()) {
+                    continue;
+                }
+                // A template argument of an lvalue reference type makes the
+                // member one, which no move initializes.
+                auto instance_type = instance->getParamDecl(index)->getType();
+                const auto* held = instance_type.getNonReferenceType()->getAsCXXRecordDecl();
+                if((moves && instance_type->isLValueReferenceType() &&
+                    !param->getType()->isLValueReferenceType()) ||
+                   (held && !holds(held, specialization, others, moves))) {
+                    return;
+                }
+            }
+        }
+    } else if(const auto* held = type->getAsCXXRecordDecl()) {
         // The member's class is complete where the member goes.
         held = held->getDefinition();
-        const auto* destructor = held ? held->getDestructor() : nullptr;
         if(!held ||
-           !unit.before(held->getBraceRange().getEnd(), record->getBraceRange().getEnd()) ||
-           held->isAbstract() ||
-           (destructor &&
-            (destructor->isDeleted() || destructor->getAccess() != clang::AS_public))) {
+           !unit.before(held->getBraceRange().getEnd(), record->getBraceRange().getEnd())) {
             return;
         }
-        // A member's default constructor must be public, as a base's need
-        // not.
-        bool defaults =
-            default_constructible(held) &&
-            ranges::none_of(held->ctors(), [](const clang::CXXConstructorDecl* other) {
-                return other->isDefaultConstructor() && other->getAccess() != clang::AS_public;
-            });
-        bool copies = copy_constructible(held, record);
         moves = moves && move_constructible(held, record);
-        if(!(copies || moves) || (others && !defaults) ||
-           (!copies && copy_constructible(record, record)) ||
-           (copy_assignable(record) && !copy_assignable(held))) {
+        if(!holds(held, record, others, moves)) {
             return;
         }
+    }
+    if(!declared_before(unit, type, record->getBraceRange().getEnd())) {
+        return;
     }
     auto line = type_name(context, type, record, record->getBraceRange().getEnd(), name);
     if(!line) {
@@ -174,7 +219,10 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
     std::optional<FileRange> anchor;
     std::string text;
     if(last) {
-        anchor = editable_file_range(unit, last->getSourceRange());
+        // A pack expansion's `...` lies past the initializer's range.
+        anchor = editable_file_range(unit,
+                                     last->isPackExpansion() ? last->getEllipsisLoc()
+                                                             : last->getSourceRange().getEnd());
         if(anchor) {
             anchor->range.begin = anchor->range.end;
         }

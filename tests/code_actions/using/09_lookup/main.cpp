@@ -101,3 +101,45 @@ int configure() {
     int level = 0;
     return read + level;
 }
+
+namespace geo {
+struct Point {
+    int x;
+};
+
+int mask = 1;
+}  // namespace geo
+
+namespace drawing {
+§(trailing)using namespace geo;
+
+auto origin() -> Point {
+    return {0};
+}
+
+int flipped(int value) {
+    return value & ~mask;
+}
+}  // namespace drawing
+
+namespace shop {
+struct Item {};
+}  // namespace shop
+
+struct Store {
+    §(class_alias)using Entry = shop::Item;
+    shop::Item first();
+};
+
+shop::Item Store::first() {
+    return {};
+}
+
+namespace stock {
+§(typename_qualifier)using shop::Item;
+
+template <class T>
+struct Shelf {
+    typename shop::Item item;
+};
+}  // namespace stock

@@ -324,10 +324,15 @@ void nested_definition(CompilationUnit& unit,
         const auto* destination = outer->getLexicalDeclContext();
         auto moved_to = unit.create_location(focus.file(), lines->range.begin);
         auto& context = unit.context();
+        auto& pp = unit.sema().getPreprocessor();
+        auto local = [&](llvm::StringRef used) {
+            return names_local(unit, inside, destination, used, moved_to);
+        };
+        llvm::DenseMap<const clang::MacroInfo*, bool> expands_to_local;
         bool names_scope =
             names_this || (inside && ranges::any_of(names, [&](llvm::StringRef used) {
-                               return context.Idents.get(used).hadMacroDefinition() ||
-                                      names_local(unit, inside, destination, used, moved_to);
+                               return local(used) ||
+                                      macro_spells(pp, used, local, expands_to_local);
                            }));
         bool movable = inside && !names_scope &&
                        unqualified_lookup(destination, &context.Idents.get(name)).empty();
@@ -345,11 +350,13 @@ void nested_definition(CompilationUnit& unit,
         // A lambda capturing the scope it stands in, while its body does not
         // call itself, which a lambda cannot by its own name, through a macro
         // either, and nothing else of its scope takes the name.
-        llvm::DenseMap<const clang::MacroInfo*, bool> read;
-        auto& pp = unit.sema().getPreprocessor();
+        llvm::DenseMap<const clang::MacroInfo*, bool> expands_to_name;
         auto calls_itself = ranges::any_of(names, [&](llvm::StringRef used) {
-            return used == name ||
-                   macro_spells(pp, used, [&](llvm::StringRef word) { return word == name; }, read);
+            return used == name || macro_spells(
+                                       pp,
+                                       used,
+                                       [&](llvm::StringRef word) { return word == name; },
+                                       expands_to_name);
         });
         auto* identifier = &context.Idents.get(name);
         auto declared_inside =

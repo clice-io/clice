@@ -438,8 +438,6 @@ void LSPClient::register_editing() {
                         .text = text,
                     };
                 });
-            // A client that cannot show why an action is disabled does not
-            // get it.
             if(!disabled_actions) {
                 std::erase_if(result, [](const protocol::CodeAction& action) {
                     return action.disabled.has_value();

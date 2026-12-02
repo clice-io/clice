@@ -111,8 +111,33 @@ code_actions = []
 [answers.qualified]
 code_actions = []
 
-[answers.macro_recursion]
-code_actions = []
+[[answers.macro_recursion.code_actions]]
+kind = "quickfix"
+title = "Move 'again' out of 'recursive'"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'answer'",
+]
+
+[answers.macro_recursion.code_actions.edits]
+"main.cpp" = '''
+ #define AGAIN again()
+
++int again() { return AGAIN; }
++
+ int recursive() {
+-    int again() { return AGAIN; }
+     return again();
+ }
+'''
 
 [answers.redeclared]
 code_actions = []

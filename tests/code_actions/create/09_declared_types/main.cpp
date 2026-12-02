@@ -88,3 +88,11 @@ void handle(double);
 void dispatch() {
     §(overload_set)route(handle);
 }
+
+struct Inline {}; void one_line(Inline value) { §(same_line)stamp(value); }
+
+void caller() {
+    §(defined_later)helper(1);
+}
+
+static void helper(int value) {}
