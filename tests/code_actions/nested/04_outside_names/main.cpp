@@ -53,3 +53,10 @@ void callbacks() {
     int §(callback)answer() { return 42; }
     consume(answer);
 }
+
+int scaled() {
+#define SCALE 3
+    int base = 1;
+    int §(macro_inside)triple(int value) { return value * SCALE; }
+    return triple(base);
+}

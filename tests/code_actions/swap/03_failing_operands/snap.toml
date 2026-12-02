@@ -76,3 +76,31 @@ compiles = true
 
 [answers.pointer_order]
 code_actions = []
+
+[[answers.after_keyword.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '+'"
+compiles = true
+
+[answers.after_keyword.code_actions.edits]
+"main.cpp" = '''
+
+ int keyword(int a, int b) {
+-    return(a)+b;
++    return b+(a);
+ }
+'''
+
+[[answers.hex_exponent.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '+'"
+compiles = true
+
+[answers.hex_exponent.code_actions.edits]
+"main.cpp" = '''
+
+ int exponent(int a) {
+-    return a+0xe;
++    return 0xe +a;
+ }
+'''

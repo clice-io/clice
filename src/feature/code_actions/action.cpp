@@ -707,6 +707,36 @@ LocalSourceRange removed_lines(llvm::StringRef content, LocalSourceRange lines) 
     return lines;
 }
 
+/// The first token of the `[[...]]` attribute specifier ending right
+/// before token `first`; none for another token.
+std::optional<std::size_t> attribute_before(llvm::ArrayRef<Token> tokens, std::size_t first) {
+    auto previous = code_before(tokens, first);
+    auto second = previous ? code_before(tokens, *previous) : std::nullopt;
+    if(!second || tokens[*previous].kind != clang::tok::r_square ||
+       tokens[*second].kind != clang::tok::r_square) {
+        return std::nullopt;
+    }
+    std::uint32_t depth = 0;
+    auto open = *previous;
+    while(true) {
+        if(tokens[open].kind == clang::tok::r_square) {
+            depth += 1;
+        } else if(tokens[open].kind == clang::tok::l_square) {
+            depth -= 1;
+        }
+        auto earlier = depth == 0 ? std::nullopt : code_before(tokens, open);
+        if(!earlier) {
+            break;
+        }
+        open = *earlier;
+    }
+    auto inner = code_after(tokens, open);
+    if(depth != 0 || !inner || tokens[*inner].kind != clang::tok::l_square) {
+        return std::nullopt;
+    }
+    return open;
+}
+
 /// The `extern "C"` and `export` written without braces around `decl`,
 /// whose text they head (`export extern "C" void f();`), with it.
 const clang::Decl* with_unbraced_wrapper(const clang::Decl* decl) {
@@ -921,7 +951,8 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
     if(after.begin() != after.end() && after.begin()->kind == clang::tok::comma) {
         return std::nullopt;
     }
-    // An `extern "C"` or `export` without braces belongs to the declaration.
+    // An `extern "C"` or `export` without braces and the attribute
+    // specifiers before it belong to the declaration.
     llvm::ArrayRef<Token> tokens = lexical.tokens;
     auto first = static_cast<std::size_t>(lexical.token_at(range.begin));
     while(auto previous = code_before(tokens, first)) {
@@ -931,6 +962,8 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
         } else if(tokens[*previous].kind == clang::tok::string_literal && keyword &&
                   tokens[*keyword].text(content) == "extern") {
             first = *keyword;
+        } else if(auto open = attribute_before(tokens, first)) {
+            first = *open;
         } else {
             break;
         }
@@ -1016,28 +1049,8 @@ std::optional<FileRange> declaration_extent(CompilationUnit& unit, const clang::
     std::size_t first = code_index(begin);
     const auto* attributed = decl->getAsFunction() ? decl->getAsFunction() : decl;
     while(auto previous = code_before(tokens, first)) {
-        if(auto second = code_before(tokens, *previous);
-           second && tokens[*previous].kind == clang::tok::r_square &&
-           tokens[*second].kind == clang::tok::r_square) {
-            std::uint32_t depth = 0;
-            auto open = *previous;
-            while(true) {
-                if(tokens[open].kind == clang::tok::r_square) {
-                    depth += 1;
-                } else if(tokens[open].kind == clang::tok::l_square) {
-                    depth -= 1;
-                }
-                auto earlier = depth == 0 ? std::nullopt : code_before(tokens, open);
-                if(!earlier) {
-                    break;
-                }
-                open = *earlier;
-            }
-            auto inner = code_after(tokens, open);
-            if(depth != 0 || !inner || tokens[*inner].kind != clang::tok::l_square) {
-                break;
-            }
-            first = open;
+        if(auto open = attribute_before(tokens, first)) {
+            first = *open;
             continue;
         }
         std::optional<clang::SourceLocation> invocation;

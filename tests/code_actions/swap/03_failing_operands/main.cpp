@@ -75,3 +75,11 @@ int unary(int x, int a, int b) {
 bool before(const int* p, const int* end) {
     return p §(pointer_order)&& p < end;
 }
+
+int keyword(int a, int b) {
+    return(a)§(after_keyword)+b;
+}
+
+int exponent(int a) {
+    return a§(hex_exponent)+0xe;
+}

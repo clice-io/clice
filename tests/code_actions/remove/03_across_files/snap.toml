@@ -3,7 +3,7 @@ code_actions = [
     {
         kind = "refactor.rewrite.removeFunction",
         title = "Remove 'parse_value'",
-        disabled = "'parse_value' is used on line 8",
+        disabled = "'parse_value' is used on line 10",
     },
 ]
 
@@ -18,6 +18,20 @@ compiles = true
 
 -int format_value(int value);
 -
+ int stale_value(int value);
+'''
+
+[[answers.inspect.attributed.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'stale_value'"
+compiles = true
+
+[answers.inspect.attributed.code_actions.edits]
+"main.cpp" = '''
+ int format_value(int value);
+
+-int stale_value(int value);
+-
  int main() {
      return parse_value(1);
 '''
@@ -27,7 +41,7 @@ code_actions = [
     {
         kind = "refactor.rewrite.removeFunction",
         title = "Remove 'parse_value'",
-        disabled = "'parse_value' is used on line 8",
+        disabled = "'parse_value' is used on line 10",
     },
 ]
 
@@ -59,6 +73,33 @@ compiles = true
  int parse_value(int text);
 
 -int format_value(int value);
+-
+ int stale_value(int value);
+'''
+
+[[answers.server.attributed.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'stale_value'"
+compiles = true
+
+[answers.server.attributed.code_actions.edits]
+"lib.cpp" = '''
+ }
+
+-int stale_value(int value) {
+-    return value;
+-}
+'''
+"lib.h" = '''
+ int parse_value(int text);
+
+-[[deprecated]]
+-int stale_value(int value);
+'''
+"main.cpp" = '''
+ int format_value(int value);
+
+-int stale_value(int value);
 -
  int main() {
      return parse_value(1);

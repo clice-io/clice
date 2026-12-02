@@ -11,8 +11,10 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
     "use of undeclared identifier 'answer'",
+    "use of undeclared identifier 'triple'",
 ]
 
 [answers.self.code_actions.edits]
@@ -37,8 +39,10 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
     "use of undeclared identifier 'answer'",
+    "use of undeclared identifier 'triple'",
 ]
 
 [answers.operator.code_actions.edits]
@@ -65,8 +69,10 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
     "use of undeclared identifier 'answer'",
+    "use of undeclared identifier 'triple'",
 ]
 
 [answers.operator.code_actions.edits]
@@ -91,8 +97,10 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
     "use of undeclared identifier 'answer'",
+    "use of undeclared identifier 'triple'",
 ]
 
 [answers.macro.code_actions.edits]
@@ -124,7 +132,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'answer'",
+    "use of undeclared identifier 'triple'",
 ]
 
 [answers.macro_recursion.code_actions.edits]
@@ -155,8 +165,10 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
     "use of undeclared identifier 'answer'",
+    "use of undeclared identifier 'triple'",
 ]
 
 [answers.local_directive.code_actions.edits]
@@ -181,7 +193,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
+    "use of undeclared identifier 'triple'",
 ]
 
 [answers.callback.code_actions.edits]
@@ -209,7 +223,9 @@ errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
     "function definition is not allowed here",
+    "function definition is not allowed here",
     "use of undeclared identifier 'again'",
+    "use of undeclared identifier 'triple'",
 ]
 
 [answers.callback.code_actions.edits]
@@ -219,5 +235,33 @@ errors = [
 -    int answer() { return 42; }
 +    auto answer = []() -> int { return 42; };
      consume(answer);
+ }
+'''
+
+[[answers.macro_inside.code_actions]]
+kind = "quickfix"
+title = "Turn 'triple' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'again'",
+    "use of undeclared identifier 'answer'",
+]
+
+[answers.macro_inside.code_actions.edits]
+"main.cpp" = '''
+ #define SCALE 3
+     int base = 1;
+-    int triple(int value) { return value * SCALE; }
++    auto triple = [&](int value) -> int { return value * SCALE; };
+     return triple(base);
  }
 '''

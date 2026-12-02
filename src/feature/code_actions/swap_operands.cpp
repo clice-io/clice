@@ -287,15 +287,32 @@ void swap_operands(const Context& ctx, std::vector<CodeAction>& out) {
         moved_left = std::format("({})", moved_left);
     }
     auto moved_right = text(*rhs_range);
-    // An operand moved beside punctuation it would paste with into another
-    // token (`+a +b` to `b ++a`, `x-a*-b` to `x--b*a`) keeps a space.
-    auto separate = [&](std::uint32_t at, std::string& moved) {
-        if(at != 0 && !moved.empty() && pastes(content[at - 1], moved.front())) {
+    // An operand moved beside text it would lex together with keeps a
+    // space: punctuation (`+a +b` to `b ++a`), a name (`return(a)+b` to
+    // `returnb+(a)`), a number's exponent (`a+0xe` to `0xe+a`).
+    auto separate = [&](LocalSourceRange at, std::string& moved) {
+        auto joins = [](char before, char after) {
+            return pastes(before, after) || (clang::isAsciiIdentifierContinue(before) &&
+                                             clang::isAsciiIdentifierContinue(after));
+        };
+        if(moved.empty()) {
+            return;
+        }
+        if(at.begin != 0 && joins(content[at.begin - 1], moved.front())) {
             moved.insert(0, " ");
         }
+        if(at.end < content.size()) {
+            auto after = content[at.end];
+            bool exponent = clang::isDigit(moved.front()) &&
+                            llvm::StringRef("eEpP").contains(moved.back()) &&
+                            (after == '+' || after == '-');
+            if(joins(moved.back(), after) || exponent) {
+                moved += ' ';
+            }
+        }
     };
-    separate(rhs_range->begin, moved_left);
-    separate(lhs_range->begin, moved_right);
+    separate(*rhs_range, moved_left);
+    separate(*lhs_range, moved_right);
     auto spelled = clang::BinaryOperator::getOpcodeStr(*swapped).str();
     std::vector<TextReplacement> edits{
         {*lhs_range, moved_right},

@@ -329,9 +329,14 @@ void nested_definition(CompilationUnit& unit,
             return names_local(unit, inside, destination, used, moved_to);
         };
         llvm::DenseMap<const clang::MacroInfo*, bool> expands_to_local;
+        // A macro defined past where the text moves to is not one there.
+        auto defined_later = [&](llvm::StringRef used) {
+            const auto* macro = pp.getMacroInfo(pp.getIdentifierInfo(used));
+            return macro && !unit.before(macro->getDefinitionLoc(), moved_to);
+        };
         bool names_scope =
             names_this || (inside && ranges::any_of(names, [&](llvm::StringRef used) {
-                               return local(used) ||
+                               return local(used) || defined_later(used) ||
                                       macro_spells(pp, used, local, expands_to_local);
                            }));
         bool movable = inside && !names_scope &&
