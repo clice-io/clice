@@ -228,14 +228,16 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
 
-    // A line splice next to a brace would join the lines its deletion
-    // parts, or keep the part of its token it splits off.
+    // A line splice on a brace's line, or ending the line before, would
+    // join what its deletion parts, or keep the part of its token it splits
+    // off.
     auto content = focus.content();
     bool trigraphs = unit.lang_options().Trigraphs;
     auto spliced_brace = [&](LocalSourceRange brace) {
         auto text = content.substr(brace.begin, brace.length());
         return !ranges::contains(std::array<llvm::StringRef, 4>{"{", "}", "<%", "%>"}, text) ||
-               spliced(content, line_begin(content, brace.begin), trigraphs);
+               spliced(content, line_begin(content, brace.begin), trigraphs) ||
+               spliced(content, line_end(content, brace.begin), trigraphs);
     };
     if(spliced_brace(*open) || spliced_brace(*close)) {
         return;

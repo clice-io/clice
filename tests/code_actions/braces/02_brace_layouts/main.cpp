@@ -1,7 +1,7 @@
 // Each brace takes its line along when nothing else is on it, else the
 // blanks next to it; a keyword it parted from the statement keeps a space;
 // a digraph brace goes the same way, and braces a line splice touches, on
-// the line before them or inside their token, stay.
+// their line, the line before them or inside their token, stay.
 
 #define STEP step();
 
@@ -80,4 +80,11 @@ void digraphs(bool ready) {
 %
         step();
     %>
+}
+
+int trailing(bool ready) {
+    if (ready) return 0;
+    §(trailing_splice)else{\
+return 1;
+    }
 }
