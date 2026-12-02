@@ -210,16 +210,13 @@ bool named_here(clang::Sema& sema, llvm::StringRef name) {
 
 }  // namespace
 
-void Reply::add_other_namespaces(bool nested) {
+void Reply::add_other_namespaces() {
     auto& options = completing.options;
     auto& client = completing.client;
     auto qualifying =
         unqualified() ? std::nullopt
                       : qualifying_namespace(sema, context, completing.text, prefix.typed.begin);
-    // A nested run replacing Sema's reply completes a class, in a context
-    // that may look unqualified; the one reading a namespace again
-    // (`requires { typename lib:: }`) has it qualified.
-    if(!options.all_scopes || !(qualifying || (unqualified() && !nested))) {
+    if(!options.all_scopes || !(qualifying || unqualified())) {
         return;
     }
     // The index is asked once a letter is typed (`std::` alone would
