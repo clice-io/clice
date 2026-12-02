@@ -831,20 +831,13 @@ Reply::Reply(Completing& completing,
     exports = named_module ? module->isModuleInterfaceUnit() : !declared;
 
     if(completing.designating) {
-        auto& [order, designated, classes] = designators;
+        auto& [order, may_follow, classes] = designators;
         auto& ast = sema.getASTContext();
         auto written = written_designators(text, prefix.typed.begin, sema.getLangOpts());
-        for(auto& designator: written) {
-            if(designator.whole) {
-                designated.insert(designator.field);
-            }
-        }
         llvm::SmallVector<clang::QualType, 2> aggregates(completing.aggregates);
         if(aggregates.empty()) {
             aggregates.push_back(context.getBaseType());
         }
-        llvm::StringSet<> passed_over;
-        llvm::StringSet<> may_follow;
         std::uint32_t offset = 0;
         for(auto aggregate: aggregates) {
             auto* record = llvm::dyn_cast_or_null<clang::RecordDecl>(
@@ -860,25 +853,23 @@ Reply::Reply(Completing& completing,
                     passed = std::max(passed, it->second);
                 }
             }
+            auto& follows = may_follow[record->getCanonicalDecl()];
             auto shown = display::type(ast, aggregate, completing.display_options).text;
             for(auto& [name, place]: own) {
                 order.try_emplace(name, offset + place);
-                if(place < passed) {
-                    passed_over.insert(name);
+                bool whole = ranges::any_of(written, [&](const WrittenDesignator& designator) {
+                    return designator.whole && designator.field == name;
+                });
+                if(place < passed || whole) {
                     continue;
                 }
-                may_follow.insert(name);
+                follows.insert(name);
                 if(aggregates.size() > 1) {
                     auto& in = classes[name];
                     in += in.empty() ? shown : ", " + shown;
                 }
             }
             offset += own.size();
-        }
-        for(auto& name: passed_over) {
-            if(!may_follow.contains(name.getKey())) {
-                designated.insert(name.getKey());
-            }
         }
     }
 }
@@ -1333,8 +1324,17 @@ bool Reply::left_out(const clang::CodeCompletionResult& candidate,
         return true;
     }
     if(auto* field = llvm::dyn_cast<clang::FieldDecl>(declaration);
-       field && designators.designated.contains(field->getName())) {
-        return true;
+       field && completing.designating) {
+        // A field of an anonymous member is designated in the class around
+        // the anonymous member.
+        const clang::RecordDecl* record = field->getParent();
+        while(record->isAnonymousStructOrUnion()) {
+            record = llvm::cast<clang::RecordDecl>(record->getDeclContext());
+        }
+        if(auto it = designators.may_follow.find(record->getCanonicalDecl());
+           it != designators.may_follow.end() && !it->second.contains(field->getName())) {
+            return true;
+        }
     }
     // A using-declaration is named where it is, not where its target is.
     const clang::NamedDecl* found = candidate.ShadowDecl;

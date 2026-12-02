@@ -28,7 +28,7 @@ items = [
 
 [answers.each_order.completion]
 items = [
-    { label = "p (E)", kind = "Field", detail = "int" },
+    { label = "p (E)", kind = "Field", detail = "const char *" },
 ]
 
 [answers.second_argument.completion]
@@ -40,6 +40,14 @@ items = [
 ]
 
 [answers.after_template_arguments.completion]
+items = [
+    { label = "x (A)", kind = "Field", detail = "int" },
+    { label = "y (A)", kind = "Field", detail = "int" },
+    { label = "a (B)", kind = "Field", detail = "int" },
+    { label = "b (B)", kind = "Field", detail = "int" },
+]
+
+[answers.after_macro.completion]
 items = [
     { label = "x (A)", kind = "Field", detail = "int" },
     { label = "y (A)", kind = "Field", detail = "int" },

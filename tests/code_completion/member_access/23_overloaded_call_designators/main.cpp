@@ -27,11 +27,13 @@ struct D {
 
 struct E {
     int q;
-    int p;
+    const char* p;
 };
 
 void mix(D);
 void mix(E);
+
+#define LIMIT 4
 
 void place(int, A);
 void place(int, B);
@@ -62,5 +64,6 @@ void use(Buffer buffer) {
     mix({ .q = 1, .§(each_order) });
     place(count({ .a = 1 }), { .§(second_argument) });
     lay(Grid<1, 2>{}, { .§(after_template_arguments) });
+    place(LIMIT, { .§(after_macro) });
     buffer.begin({ .§(reference_or_pointer) }, 0);
 }

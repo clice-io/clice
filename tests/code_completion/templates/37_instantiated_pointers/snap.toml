@@ -1,3 +1,36 @@
+[default.temporary.completion]
+items = [
+    { label = "take() &&", kind = "Method", detail = "void", insert = "take()" },
+    { label = "template", kind = "Keyword", insert = "template" },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        edits = [
+            { at = "Handle<T>{}⟦.⟧;", text = "->" },
+        ],
+    },
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        edits = [
+            { at = "Handle<T>{}⟦.⟧;", text = "->" },
+        ],
+    },
+    {
+        label = "y",
+        kind = "Field",
+        detail = "int",
+        insert = "y",
+        edits = [
+            { at = "Handle<T>{}⟦.⟧;", text = "->" },
+        ],
+    },
+]
+
 [default.uninstantiated.completion]
 items = [
     {
@@ -216,6 +249,12 @@ items = [
             },
         ],
     },
+]
+
+[configured.temporary.completion]
+items = [
+    { label = "take() &&", kind = "Method", detail = "void", insert = "take()" },
+    { label = "template", kind = "Keyword", insert = "template" },
 ]
 
 [configured.uninstantiated.completion]

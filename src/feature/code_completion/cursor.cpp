@@ -87,12 +87,11 @@ std::optional<WrittenScope> written_scope(llvm::StringRef text,
 }
 
 bool opens_argument(llvm::StringRef text,
-                    std::uint32_t last,
+                    std::uint32_t after,
                     std::uint32_t brace,
                     bool comma,
                     const clang::LangOptions& dialect) {
-    Lexer lexer(text.substr(last), dialect);
-    lexer.advance();
+    Lexer lexer(text.substr(after), dialect);
     auto next = lexer.advance();
     if(comma) {
         if(next.kind != clang::tok::comma) {
@@ -100,7 +99,7 @@ bool opens_argument(llvm::StringRef text,
         }
         next = lexer.advance();
     }
-    return last + next.range.begin == brace;
+    return after + next.range.begin == brace;
 }
 
 std::vector<WrittenDesignator> written_designators(llvm::StringRef text,

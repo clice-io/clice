@@ -172,11 +172,13 @@ private:
     /// cannot follow. A field designated as a whole cannot be again; one
     /// designated in part (`.inner.x = 1`) can (`.inner.y = 2`). Of several
     /// aggregates (Completing::aggregates), each one's fields rank after
-    /// the previous one's, and a field follows where one of them lets it.
+    /// the previous one's, and each follows these rules in its own.
     struct Designators {
         llvm::StringMap<std::uint32_t> order;
 
-        llvm::StringSet<> designated;
+        /// Of each aggregate, by its canonical declaration, the fields a
+        /// designator may name next.
+        llvm::DenseMap<const clang::Decl*, llvm::StringSet<>> may_follow;
 
         /// Of several aggregates, those each field may follow in.
         llvm::StringMap<std::string> classes;

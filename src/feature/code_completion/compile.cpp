@@ -173,6 +173,11 @@ public:
                                          bool is_arrow,
                                          bool statement,
                                          clang::QualType preferred) final {
+        // A parenthesized list C leaves as it is (`(int)(a, b).`) stands for
+        // its last expression, as Sema reads it.
+        if(auto* list = llvm::dyn_cast_or_null<clang::ParenListExpr>(base)) {
+            base = list->getNumExprs() != 0 ? list->getExpr(list->getNumExprs() - 1) : nullptr;
+        }
         if(!base || !base->isTypeDependent()) {
             return false;
         }
@@ -201,8 +206,8 @@ public:
         // Sema's heuristics reach it too.
         bool agrees = same(tag, heuristic_class(ast, base, is_arrow));
         auto arrow = is_arrow ? Arrow{.op = op} : arrow_of(sema, resolver, object, loc, op);
-        auto* record = arrow.record || !agrees ? class_of(sema, loc, tag) : nullptr;
-        if(!record && !arrow.record && !agrees) {
+        auto* record = agrees ? nullptr : class_of(sema, loc, tag);
+        if(!agrees && !record && !arrow.record) {
             return false;
         }
         /// The members of a dependent specialization read its template's
@@ -210,7 +215,10 @@ public:
         llvm::SaveAndRestore shown(completing.display_options.specialization,
                                    object->getAs<clang::TemplateSpecializationType>());
         if(record || arrow.record) {
-            complete_members(sema, scope, loc, record, object, preferred, arrow);
+            // The object written keeps the value category its members bind
+            // to, where Sema's class is the one resolved.
+            auto* resolved = record ? stand_in(ast, loc, record, object) : agrees ? base : nullptr;
+            complete_members(sema, scope, resolved, preferred, arrow);
         } else {
             through_sema([&] {
                 sema.CodeCompletion().CodeCompleteMemberReferenceExpr(scope,
@@ -297,7 +305,9 @@ public:
                                   llvm::ArrayRef<clang::Expr*> written,
                                   clang::SourceLocation open,
                                   clang::QualType&) final {
-        calling = Call{.open = open, .last = written.empty() ? open : written.back()->getEndLoc()};
+        calling = Call{.open = open,
+                       .before = written.empty() ? clang::SourceRange(open)
+                                                 : written.back()->getSourceRange()};
         return false;
     }
 
@@ -308,7 +318,9 @@ public:
                                          clang::SourceLocation open,
                                          bool,
                                          clang::QualType&) final {
-        calling = Call{.open = open, .last = written.empty() ? open : written.back()->getEndLoc()};
+        calling = Call{.open = open,
+                       .before = written.empty() ? clang::SourceRange(open)
+                                                 : written.back()->getSourceRange()};
         return false;
     }
 
@@ -325,9 +337,16 @@ public:
         if(!call || call->open != open) {
             return false;
         }
-        auto& argument = arguments.emplace_back(Argument{.last = call->last, .index = current});
+        auto& argument = arguments.emplace_back(Argument{.before = call->before, .index = current});
+        // An aggregate's braced initializer initializes its members: its
+        // copy and move constructors, candidates beside it, take no part.
+        using enum clang::CodeCompleteConsumer::OverloadCandidate::CandidateKind;
+        bool aggregate = ranges::any_of(overloads, [](const auto& overload) {
+            return overload.getKind() == CK_Aggregate;
+        });
         for(const auto& overload: overloads) {
-            if(auto type = overload.getParamType(current); !type.isNull()) {
+            if(auto type = overload.getParamType(current);
+               !type.isNull() && (!aggregate || overload.getKind() == CK_Aggregate)) {
                 argument.types.push_back(type);
             }
         }
@@ -432,19 +451,20 @@ private:
     };
 
     /// A call Sema finds the overloads of: where its arguments open, at its
-    /// `(` or `{`, and the last token before the argument it asks about.
+    /// `(` or `{`, and what is written before the argument it asks about,
+    /// the argument before or the `(` or `{`.
     struct Call {
         clang::SourceLocation open;
 
-        clang::SourceLocation last;
+        clang::SourceRange before;
     };
 
     /// The types the overloads of a call take at one of its arguments, as
     /// Sema asks for them (ExpectedArgumentType).
     struct Argument {
-        /// The last token before the argument: the end of the one before it,
-        /// else the call's `(` or `{`.
-        clang::SourceLocation last;
+        /// What is written before the argument: the argument before it, else
+        /// the call's `(` or `{`.
+        clang::SourceRange before;
 
         unsigned index = 0;
 
@@ -469,12 +489,12 @@ private:
             return nullptr;
         }
         for(const auto& argument: views::reverse(arguments)) {
-            if(auto last = focus.written_offset(argument.last);
-               last && opens_argument(completing.text,
-                                      *last,
-                                      *at,
-                                      argument.index != 0,
-                                      completing.unit.lang_options())) {
+            if(auto before = focus.produced_range(argument.before);
+               before && opens_argument(completing.text,
+                                        before->end,
+                                        *at,
+                                        argument.index != 0,
+                                        completing.unit.lang_options())) {
                 return &argument;
             }
         }
@@ -523,7 +543,6 @@ private:
         });
         std::vector<clang::QualType> aggregates;
         std::vector<clang::CodeCompletionResult> fields;
-        llvm::StringSet<> listed;
         for(auto& [type, record]: kept) {
             aggregates.push_back(type);
             for(auto* decl: record->decls()) {
@@ -532,7 +551,7 @@ private:
                 if(auto* indirect = llvm::dyn_cast<clang::IndirectFieldDecl>(decl)) {
                     field = indirect->getAnonField();
                 }
-                if(field && !field->getName().empty() && listed.insert(field->getName()).second) {
+                if(field && !field->getName().empty()) {
                     fields.emplace_back(field, clang::CCP_MemberDeclaration);
                 }
             }
@@ -543,30 +562,36 @@ private:
         ProcessCodeCompleteResults(sema, context, fields.data(), fields.size());
     }
 
-    /// The members of an object of `record`, qualified as `object` is, none
-    /// for a pointer, and those of an object of `arrow.record`, which come as
-    /// Sema offers what `->` reaches after a `.`: carrying the fix that
-    /// writes the `->`. Whether Sema offered candidates.
+    /// An object of `record` at `loc`, qualified as `object` is, standing in
+    /// for what pseudo-instantiation resolved to it.
+    static clang::Expr* stand_in(clang::ASTContext& ast,
+                                 clang::SourceLocation loc,
+                                 clang::CXXRecordDecl* record,
+                                 clang::QualType object) {
+        auto type = ast.getQualifiedType(ast.getCanonicalTagType(record), object.getQualifiers());
+        return new (ast) clang::OpaqueValueExpr(loc, type, clang::VK_LValue);
+    }
+
+    /// The members of `base`, none for a pointer, and those of an object of
+    /// `arrow.record`, which come as Sema offers what `->` reaches after a
+    /// `.`: carrying the fix that writes the `->`. Whether Sema offered
+    /// candidates.
     bool complete_members(clang::Sema& sema,
                           clang::Scope* scope,
-                          clang::SourceLocation loc,
-                          clang::CXXRecordDecl* record,
-                          clang::QualType object,
+                          clang::Expr* base,
                           clang::QualType preferred,
                           const Arrow& arrow) {
         auto& ast = sema.getASTContext();
-        auto qualified = [&](clang::CXXRecordDecl* of, clang::QualType as) {
-            return ast.getQualifiedType(ast.getCanonicalTagType(of), as.getQualifiers());
-        };
-        auto stand_in = [&](clang::QualType type, clang::ExprValueKind kind) {
-            return new (ast) clang::OpaqueValueExpr(loc, type, kind);
-        };
         clang::Expr* pointer = nullptr;
         if(arrow.record) {
-            pointer = stand_in(ast.getPointerType(qualified(arrow.record, arrow.object)),
-                               clang::VK_PRValue);
+            auto* object = stand_in(ast, arrow.op, arrow.record, arrow.object);
+            pointer = new (ast) clang::OpaqueValueExpr(arrow.op,
+                                                       ast.getPointerType(object->getType()),
+                                                       clang::VK_PRValue);
         }
-        auto* base = record ? stand_in(qualified(record, object), clang::VK_LValue) : pointer;
+        if(!base) {
+            base = pointer;
+        }
         return through_sema([&] {
             sema.CodeCompletion().CodeCompleteMemberReferenceExpr(scope,
                                                                   base,
@@ -797,8 +822,12 @@ private:
                 auto arrow = access->isArrow() ? Arrow{.op = op}
                                                : nested.arrow_of(other, resolver, object, loc, op);
                 if(record || arrow.record) {
-                    answered =
-                        nested.complete_members(other, &scope, loc, record, object, {}, arrow);
+                    answered = nested.complete_members(other,
+                                                       &scope,
+                                                       record ? stand_in(ast, loc, record, object)
+                                                              : nullptr,
+                                                       {},
+                                                       arrow);
                 }
             }
         } else if(auto qualifier = found.qualifier.getNestedNameSpecifier();

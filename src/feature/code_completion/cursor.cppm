@@ -103,10 +103,10 @@ std::vector<WrittenDesignator> written_designators(llvm::StringRef text,
                                                    const clang::LangOptions& dialect);
 
 /// Whether the braced initializer at `brace` opens the argument written
-/// right after the token at `last`: a call's `(` or `{`, or the end of the
-/// argument before, a comma between them when `comma`.
+/// right at `after`, the end of a call's `(` or `{` or of the argument
+/// before, a comma between them when `comma`.
 bool opens_argument(llvm::StringRef text,
-                    std::uint32_t last,
+                    std::uint32_t after,
                     std::uint32_t brace,
                     bool comma,
                     const clang::LangOptions& dialect);

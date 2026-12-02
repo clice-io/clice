@@ -38,6 +38,18 @@ Map<F> map(F f);
 template <class T, class F>
 auto operator|(Range<T> range, Map<F> stage) -> Range<decltype(stage.f(range.front()))>;
 
+template <class T>
+struct Handle {
+    Point* operator->() const;
+    void keep() &;
+    void take() &&;
+};
+
+template <class T>
+void hold() {
+    Handle<T>{}.§(temporary);
+}
+
 template <class K>
 struct Table {
     Point*& operator[](const K& key);
