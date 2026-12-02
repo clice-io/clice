@@ -1,0 +1,28 @@
+[answers.deleted]
+code_actions = []
+
+[answers.abstract]
+code_actions = []
+
+[answers.unassignable]
+code_actions = []
+
+[answers.reference]
+code_actions = []
+
+[[answers.other.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'tag' from 'tag'"
+compiles = true
+
+[answers.other.code_actions.edits]
+"main.cpp" = '''
+
+ struct Tagged {
+-    Tagged(const Tag& tag) {}
++    Tagged(const Tag& tag) : tag(tag) {}
+
+     Tagged() {}
++    Tag tag;
+ };
+'''

@@ -207,11 +207,12 @@ std::optional<clang::QualType> result_type(CompilationUnit& unit, const Selectio
 /// The parameter list declaring the arguments' types in `from`, at `at`,
 /// each named after what it passes when that is free; nullopt when a type
 /// has no spelling there.
-std::optional<std::string> parameter_list(clang::ASTContext& context,
+std::optional<std::string> parameter_list(CompilationUnit& unit,
                                           llvm::ArrayRef<const clang::Expr*> arguments,
                                           llvm::StringRef function,
                                           const clang::DeclContext* from,
                                           clang::SourceLocation at) {
+    auto& context = unit.context();
     llvm::StringSet<> taken{function};
     std::string list;
     for(auto [index, argument]: views::enumerate(arguments)) {
@@ -223,8 +224,9 @@ std::optional<std::string> parameter_list(clang::ASTContext& context,
         if(!name.empty() && !taken.insert(name).second) {
             name = {};
         }
-        auto spelled = type_name(context, parameter_type(context, argument), from, at, name);
-        if(!spelled) {
+        auto type = parameter_type(context, argument);
+        auto spelled = type_name(context, type, from, at, name);
+        if(!spelled || !declared_before(unit, type, at)) {
             return std::nullopt;
         }
         if(index) {
@@ -289,9 +291,10 @@ void create_from_usage(CompilationUnit& unit,
             }
             const auto* from = top->getLexicalDeclContext();
             auto at = top->getBeginLoc();
-            auto parameters = parameter_list(context, usage->arguments, name, from, at);
+            auto parameters = parameter_list(unit, usage->arguments, name, from, at);
             auto returned = type_name(context, *result, from, at);
-            if(!parameters || !returned || llvm::StringRef(*returned).contains("(")) {
+            if(!parameters || !returned || llvm::StringRef(*returned).contains("(") ||
+               !declared_before(unit, *result, at)) {
                 continue;
             }
             auto offset = lines->range.begin;
@@ -308,8 +311,13 @@ void create_from_usage(CompilationUnit& unit,
             continue;
         }
 
+        // A class's own `operator->` leads to another class.
         auto object_type = usage->object->getType();
-        if(object_type->isPointerType()) {
+        bool arrow = previous && focus.kind(lexical.tokens[*previous]) == clang::tok::arrow;
+        if(arrow != object_type->isPointerType()) {
+            continue;
+        }
+        if(arrow) {
             object_type = object_type->getPointeeType();
         }
         const auto* record = object_type->getAsCXXRecordDecl();
@@ -319,9 +327,10 @@ void create_from_usage(CompilationUnit& unit,
         }
         record = record->getDefinition();
         auto at = record->getBraceRange().getEnd();
-        auto parameters = parameter_list(context, usage->arguments, name, record, at);
+        auto parameters = parameter_list(unit, usage->arguments, name, record, at);
         auto returned = type_name(context, *result, record, at);
-        if(!parameters || !returned || llvm::StringRef(*returned).contains("(")) {
+        if(!parameters || !returned || llvm::StringRef(*returned).contains("(") ||
+           !declared_before(unit, *result, at)) {
             continue;
         }
         auto inside = record->Encloses(&usage->node->decl_context());

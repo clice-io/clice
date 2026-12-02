@@ -247,11 +247,12 @@ std::expected<std::vector<FileEdits>, std::string>
         auto removed = action::declaration_removal(*text,
                                                    scanned.lexical(),
                                                    scanned.comments(),
-                                                   extent->range);
+                                                   extent->range,
+                                                   relation.range.begin);
         if(!removed) {
-            error = std::format("a conditional directive in {} splits a declaration of {}",
-                                path::filename(source.path),
-                                request.subject);
+            error = std::format("the declaration of {} in {} cannot be removed alone",
+                                request.subject,
+                                path::filename(source.path));
             return false;
         }
         auto path = query.file_table().resolve(source.file).str();

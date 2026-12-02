@@ -1,0 +1,19 @@
+[answers.called]
+code_actions = [
+    { kind = "refactor.rewrite.removeFunction", title = "Remove 'twice'", disabled = "'twice' is used on line 34" },
+]
+
+[answers.instantiated]
+code_actions = [
+    { kind = "refactor.rewrite.removeFunction", title = "Remove 'once'", disabled = "'once' is used on line 9" },
+]
+
+[answers.member]
+code_actions = [
+    { kind = "refactor.rewrite.removeFunction", title = "Remove 'reset'", disabled = "'reset' is used on line 35" },
+]
+
+[answers.adl]
+code_actions = [
+    { kind = "refactor.rewrite.removeFunction", title = "Remove 'helper'", disabled = "'helper' is used on line 30" },
+]

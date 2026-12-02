@@ -1,0 +1,83 @@
+[[answers.reexported.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace api' with using-declarations"
+compiles = true
+
+[answers.reexported.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace api
+
+-using namespace api;
++using api::Widget;
+
+ Widget made;
+'''
+
+[[answers.reexported.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace api' and qualify the names it brings"
+compiles = true
+
+[answers.reexported.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace api
+
+-using namespace api;
++api::Widget made;
+
+-Widget made;
+-
+ namespace inner {
+ int value = 1;
+'''
+
+[[answers.macro.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace inner' with using-declarations"
+compiles = true
+
+[answers.macro.code_actions.edits]
+"main.cpp" = '''
+
+ int read() {
+-    using namespace inner;
++    using inner::value;
+     return GET;
+ }
+'''
+
+[[answers.after_target.code_actions]]
+kind = "refactor.rewrite.addUsing"
+title = "Add a using-declaration for 'second::B'"
+compiles = true
+
+[answers.after_target.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace second
+
++using second::B;
++
+ void place() {
+     A a;
+-    second::B b;
++    B b;
+     namespace local = second;
+     local::B c;
+'''
+
+[answers.local_alias]
+code_actions = []
+
+[[answers.pointer.code_actions]]
+kind = "refactor.rewrite.dropQualifiers"
+title = "Replace 'int*' with 'Pointer'"
+compiles = true
+
+[answers.pointer.code_actions.edits]
+"main.cpp" = '''
+ using Pointer = int*;
+
+-int* single = nullptr;
++Pointer single = nullptr;
+ int* shared = nullptr, count = 1;
+'''

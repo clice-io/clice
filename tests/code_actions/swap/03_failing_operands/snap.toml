@@ -1,0 +1,35 @@
+[answers.overflow]
+code_actions = []
+
+[answers.converted]
+code_actions = []
+
+[[answers.grouped.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '+'"
+compiles = true
+
+[answers.grouped.code_actions.edits]
+"main.cpp" = '''
+     bool guarded = x < 2147483647 && x + 1 > 0;
+     bool converted = c < 1;
+-    int grouped = s + b + d;
++    int grouped = d + (s + b);
+     Box<Flag{} == 1 < 2> box;
+     return guarded && converted && grouped > 0;
+'''
+
+[[answers.argument.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '<'"
+compiles = true
+
+[answers.argument.code_actions.edits]
+"main.cpp" = '''
+     bool converted = c < 1;
+     int grouped = s + b + d;
+-    Box<Flag{} == 1 < 2> box;
++    Box<Flag{} == (2 > 1)> box;
+     return guarded && converted && grouped > 0;
+ }
+'''

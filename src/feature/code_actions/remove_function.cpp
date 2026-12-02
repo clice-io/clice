@@ -52,6 +52,67 @@ bool removable(const clang::FunctionDecl* function) {
     });
 }
 
+/// The function a reference names, an instantiation standing for the
+/// template's own declaration.
+const clang::FunctionDecl* written_function(const clang::FunctionDecl* function) {
+    if(const auto* pattern = function->getTemplateInstantiationPattern(false)) {
+        return pattern;
+    }
+    return function;
+}
+
+/// Whether the compile used the function: itself, or an instantiation of
+/// it, a template's or a class template's member's.
+bool referenced(const clang::FunctionDecl* function) {
+    if(function->isReferenced()) {
+        return true;
+    }
+    if(const auto* pattern = function->getDescribedFunctionTemplate()) {
+        return ranges::any_of(pattern->specializations(),
+                              [](const clang::FunctionDecl* each) { return each->isReferenced(); });
+    }
+    const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(function->getDeclContext());
+    const auto* described = record ? record->getDescribedClassTemplate() : nullptr;
+    if(!described) {
+        return false;
+    }
+    const auto* canonical = function->getCanonicalDecl();
+    return ranges::any_of(described->specializations(), [&](const auto* specialization) {
+        return ranges::any_of(specialization->lookup(function->getDeclName()),
+                              [&](const clang::NamedDecl* found) {
+                                  const auto* member = found->getAsFunction();
+                                  return member && member->isReferenced() &&
+                                         written_function(member)->getCanonicalDecl() == canonical;
+                              });
+    });
+}
+
+/// Where the definitions the compile instantiated name the function: an
+/// argument-dependent call is resolved only there.
+struct InstantiatedUses : clang::RecursiveASTVisitor<InstantiatedUses> {
+    explicit InstantiatedUses(const clang::FunctionDecl* canonical) : canonical(canonical) {}
+
+    bool VisitDeclRefExpr(clang::DeclRefExpr* expr) {
+        add(expr->getDecl(), expr->getLocation());
+        return true;
+    }
+
+    bool VisitMemberExpr(clang::MemberExpr* expr) {
+        add(expr->getMemberDecl(), expr->getMemberLoc());
+        return true;
+    }
+
+    void add(const clang::ValueDecl* decl, clang::SourceLocation location) {
+        const auto* function = llvm::dyn_cast<clang::FunctionDecl>(decl);
+        if(function && written_function(function)->getCanonicalDecl() == canonical) {
+            locations.push_back(location);
+        }
+    }
+
+    const clang::FunctionDecl* canonical;
+    std::vector<clang::SourceLocation> locations;
+};
+
 }  // namespace
 
 void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
@@ -74,11 +135,13 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
             continue;
         }
         auto extent = declaration_extent(unit, written_declaration(redecl));
-        auto range = extent && extent->file == focus.file()
+        auto name = editable_range(unit, redecl->getLocation());
+        auto range = extent && name && extent->file == focus.file()
                          ? declaration_removal(content,
                                                focus.lexical(),
                                                unit.comments(focus.file()),
-                                               extent->range)
+                                               extent->range,
+                                               name->begin)
                          : std::nullopt;
         if(!range) {
             return;
@@ -91,11 +154,23 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
     ranges::sort(removed, {}, &LocalSourceRange::begin);
 
     // What this file names of the function, but in the function's own
-    // bodies.
+    // bodies, and what the instantiated definitions name of it, in this file
+    // or elsewhere.
     llvm::SmallVector<std::uint32_t, 4> used;
     bool names_itself = false;
-    auto entries = unit.get<Semantics>().node_entries();
-    for(const auto& entry: entries) {
+    bool used_elsewhere = false;
+    auto add_use = [&](clang::SourceLocation location) {
+        auto offset = focus.offset(location);
+        if(!offset) {
+            used_elsewhere = true;
+        } else if(ranges::any_of(removed,
+                                 [&](LocalSourceRange range) { return range.contains(*offset); })) {
+            names_itself = true;
+        } else {
+            used.push_back(*offset);
+        }
+    };
+    for(const auto& entry: unit.get<Semantics>().node_entries()) {
         if(!entry.node.is_ast()) {
             break;
         }
@@ -104,22 +179,17 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
         }
         for(auto& reference: resolve_references(entry.node)) {
             const auto* target = reference.decl->getAsFunction();
-            if(!target || target->getCanonicalDecl() != canonical || reference.kind.declares() ||
-               reference.location.isInvalid()) {
-                continue;
-            }
-            auto offset = focus.offset(reference.location);
-            if(offset && ranges::any_of(removed, [&](LocalSourceRange range) {
-                   return range.contains(*offset);
-               })) {
-                names_itself = true;
-                continue;
-            }
-            if(offset) {
-                used.push_back(*offset);
+            if(target && written_function(target)->getCanonicalDecl() == canonical &&
+               !reference.kind.declares() && reference.location.isValid()) {
+                add_use(reference.location);
             }
         }
     }
+    InstantiatedUses instantiated(canonical);
+    for(const auto* decl: unit.instantiations()) {
+        instantiated.TraverseDecl(const_cast<clang::Decl*>(decl));
+    }
+    ranges::for_each(instantiated.locations, add_use);
 
     CodeAction action{
         .title = std::format("Remove {}", subject),
@@ -130,7 +200,7 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
     };
     if(!used.empty()) {
         action.disabled = std::format("{} is used on {}", subject, focus_lines(unit, used));
-    } else if(!names_itself && function->isReferenced()) {
+    } else if(used_elsewhere || (!names_itself && referenced(function))) {
         // The compile saw a use the file does not write: in another file, or
         // in an instantiation of a template the function's name reaches.
         action.disabled = std::format("{} is used outside this file", subject);

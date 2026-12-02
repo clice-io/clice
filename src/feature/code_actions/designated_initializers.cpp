@@ -77,9 +77,10 @@ void designated_initializers(const Context& ctx, std::vector<CodeAction>& out) {
         }
         initialized.emplace_back(element, field);
     }
-    if(designated && !ranges::is_sorted(initialized, {}, [](const auto& each) {
-           return each.second->getFieldIndex();
-       })) {
+    // C lets a designator name a member again, which overrides the first.
+    if(designated && ranges::adjacent_find(initialized, [](const auto& left, const auto& right) {
+                         return left.second->getFieldIndex() >= right.second->getFieldIndex();
+                     }) != initialized.end()) {
         return;
     }
 
@@ -101,7 +102,8 @@ void designated_initializers(const Context& ctx, std::vector<CodeAction>& out) {
     std::size_t next = 0;
     for(const auto* field: fields) {
         if(next == initialized.size() || initialized[next].second != field) {
-            if(!field->hasInClassInitializer()) {
+            // A flexible array member takes no initializer of its own.
+            if(!field->hasInClassInitializer() && !field->getType()->isIncompleteArrayType()) {
                 missing.push_back(std::format(".{} = {}", field->getName(), empty(field)));
             }
             continue;

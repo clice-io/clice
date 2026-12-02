@@ -61,8 +61,10 @@ int precedence(clang::BinaryOperatorKind op) {
 /// a write (an assignment, an increment), a volatile read, a call of a
 /// function that is neither a const member function nor declared pure, an
 /// allocation or a throw. And whether it can fail where the other operand
-/// guards it (`p && p->x`): a dereference, a subscript, a division, a
-/// shift, a call, or anything not known to be a plain read.
+/// guards it (`p && p->x`, `x < max && x + 1 > y`): a dereference, a
+/// subscript, arithmetic, which may overflow or divide by zero, a
+/// conversion that may not fit, a call, or anything not known to be a plain
+/// read.
 struct Effects : clang::RecursiveASTVisitor<Effects> {
     explicit Effects(clang::ASTContext& context) : context(context) {}
 
@@ -87,13 +89,14 @@ struct Effects : clang::RecursiveASTVisitor<Effects> {
 
     bool VisitUnaryOperator(clang::UnaryOperator* op) {
         writes |= op->isIncrementDecrementOp();
-        may_fail |= op->getOpcode() == clang::UO_Deref;
+        may_fail |= op->getOpcode() == clang::UO_Deref || op->getOpcode() == clang::UO_Minus;
         return true;
     }
 
     bool VisitBinaryOperator(clang::BinaryOperator* op) {
         writes |= op->isAssignmentOp();
-        may_fail |= op->isMultiplicativeOp() || op->isShiftOp() || op->isPtrMemOp();
+        may_fail |=
+            op->isMultiplicativeOp() || op->isAdditiveOp() || op->isShiftOp() || op->isPtrMemOp();
         return true;
     }
 
@@ -105,6 +108,19 @@ struct Effects : clang::RecursiveASTVisitor<Effects> {
     bool VisitImplicitCastExpr(clang::ImplicitCastExpr* cast) {
         writes |= cast->getCastKind() == clang::CK_LValueToRValue &&
                   cast->getSubExpr()->getType().isVolatileQualified();
+        switch(cast->getCastKind()) {
+            case clang::CK_LValueToRValue:
+            case clang::CK_NoOp:
+            case clang::CK_IntegralCast:
+            case clang::CK_IntegralToBoolean:
+            case clang::CK_PointerToBoolean:
+            case clang::CK_FloatingToBoolean:
+            case clang::CK_IntegralToFloating:
+            case clang::CK_ArrayToPointerDecay:
+            case clang::CK_FunctionToPointerDecay:
+            case clang::CK_NullToPointer: break;
+            default: may_fail = true;
+        }
         return true;
     }
 
@@ -150,6 +166,22 @@ Effects effects_of(clang::ASTContext& context, const clang::Expr* expr) {
     return effects;
 }
 
+/// The binary operator an expression writes, built in or overloaded.
+std::optional<clang::BinaryOperatorKind> written_operator(const clang::Expr* expr) {
+    expr = expr->IgnoreImplicit();
+    if(const auto* op = llvm::dyn_cast<clang::BinaryOperator>(expr)) {
+        return op->getOpcode();
+    }
+    if(const auto* rewritten = llvm::dyn_cast<clang::CXXRewrittenBinaryOperator>(expr)) {
+        return rewritten->getOpcode();
+    }
+    if(const auto* call = llvm::dyn_cast<clang::CXXOperatorCallExpr>(expr);
+       call && call->isInfixBinaryOp()) {
+        return clang::BinaryOperator::getOverloadedOpcode(call->getOperator());
+    }
+    return std::nullopt;
+}
+
 /// Whether the operator's text sits directly in a template argument list,
 /// where a `>` it turns into would close the list.
 bool in_template_arguments(const SelectionTree::Node& node) {
@@ -159,6 +191,8 @@ bool in_template_arguments(const SelectionTree::Node& node) {
         }
         const auto* expr = parent->get<clang::Expr>();
         if(!llvm::isa_and_present<clang::BinaryOperator,
+                                  clang::CXXOperatorCallExpr,
+                                  clang::CXXRewrittenBinaryOperator,
                                   clang::UnaryOperator,
                                   clang::ConditionalOperator,
                                   clang::ImplicitCastExpr,
@@ -192,6 +226,15 @@ void swap_operands(const Context& ctx, std::vector<CodeAction>& out) {
 
     const auto* lhs = op->getLHS();
     const auto* rhs = op->getRHS();
+    // An operand of a class or an enumeration type lets the swapped operator
+    // find a function another overload declares (`operator>(int, X)`).
+    auto overloadable = [](const clang::Expr* operand) {
+        auto type = operand->IgnoreUnlessSpelledInSource()->getType();
+        return type->isRecordType() || type->isEnumeralType();
+    };
+    if(unit.lang_options().CPlusPlus && (overloadable(lhs) || overloadable(rhs))) {
+        return;
+    }
     auto left = effects_of(context, lhs);
     auto right = effects_of(context, rhs);
     // A write the other operand may read makes the order visible; `&&` and
@@ -217,8 +260,7 @@ void swap_operands(const Context& ctx, std::vector<CodeAction>& out) {
     // precedence would group the other way: `a + b + c` becomes
     // `c + (a + b)`.
     auto moved_left = text(*lhs_range);
-    const auto* inner = llvm::dyn_cast<clang::BinaryOperator>(lhs->IgnoreImpCasts());
-    if(inner && precedence(inner->getOpcode()) == precedence(*swapped)) {
+    if(auto inner = written_operator(lhs); inner && precedence(*inner) == precedence(*swapped)) {
         moved_left = std::format("({})", moved_left);
     }
     auto spelled = clang::BinaryOperator::getOpcodeStr(*swapped).str();

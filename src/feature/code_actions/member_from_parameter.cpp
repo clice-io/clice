@@ -32,6 +32,14 @@ std::string member_name(const clang::CXXRecordDecl* record, llvm::StringRef para
     return parameter.str();
 }
 
+/// Whether the class's objects can be copy-assigned.
+bool copy_assignable(const clang::CXXRecordDecl* record) {
+    return record->hasSimpleCopyAssignment() ||
+           ranges::any_of(record->methods(), [](const clang::CXXMethodDecl* method) {
+               return method->isCopyAssignmentOperator() && !method->isDeleted();
+           });
+}
+
 }  // namespace
 
 void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
@@ -83,6 +91,30 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
         bool owned = !type->isLValueReferenceType();
         type = type.getNonReferenceType().getUnqualifiedType();
         moves = owned && !type->isScalarType() && !param->isReferenced();
+    }
+    // The class must do with the member what it does today: construct it
+    // from the parameter, leave it to default initialization in its other
+    // constructors, and copy and assign as it does now.
+    bool others = ranges::any_of(record->ctors(), [&](const clang::CXXConstructorDecl* other) {
+        return other->getCanonicalDecl() != ctor->getCanonicalDecl() && !other->isImplicit() &&
+               !other->isDeleted() && !(other->isCopyOrMoveConstructor() && other->isDefaulted());
+    });
+    if(type->isReferenceType()) {
+        if(others || record->hasSimpleCopyAssignment() || record->hasSimpleMoveAssignment()) {
+            return;
+        }
+    } else if(const auto* held = type->getAsCXXRecordDecl(); held && !type->isDependentType()) {
+        held = held->getDefinition();
+        if(!held || held->isAbstract()) {
+            return;
+        }
+        bool copies = copy_constructible(held, record);
+        if(!(copies || (moves && move_constructible(held, record))) ||
+           (others && !default_constructible(held)) ||
+           (!copies && copy_constructible(record, record)) ||
+           (copy_assignable(record) && !copy_assignable(held))) {
+            return;
+        }
     }
     auto line = type_name(context, type, record, record->getBraceRange().getEnd(), name);
     if(!line) {

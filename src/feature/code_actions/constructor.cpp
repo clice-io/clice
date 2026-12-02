@@ -8,12 +8,30 @@ namespace clice::feature::action {
 
 namespace {
 
-/// Whether a derived class's constructor can leave `record` to its
-/// default constructor: one it declares must be neither deleted nor
-/// private; the implicit one exists only without user-declared
-/// constructors, and is deleted by a reference member or a const one
-/// that is not const-default-constructible without an initializer, or
-/// by a base or member that cannot default-construct itself.
+/// Whether the constructor of `caller` may call `ctor`: a public one, or
+/// any its class grants `caller` friendship to, as a class or as a class
+/// template (`template <class> friend struct Holder;`).
+bool callable(const clang::CXXConstructorDecl* ctor, const clang::CXXRecordDecl* caller) {
+    if(ctor->isDeleted()) {
+        return false;
+    }
+    if(ctor->getAccess() == clang::AS_public) {
+        return true;
+    }
+    return ranges::any_of(ctor->getParent()->friends(), [&](const clang::FriendDecl* friend_decl) {
+        const clang::CXXRecordDecl* befriended = nullptr;
+        if(const auto* type = friend_decl->getFriendType()) {
+            befriended = type->getType()->getAsCXXRecordDecl();
+        } else if(const auto* pattern = llvm::dyn_cast_if_present<clang::ClassTemplateDecl>(
+                      friend_decl->getFriendDecl())) {
+            befriended = pattern->getTemplatedDecl();
+        }
+        return befriended && befriended->getCanonicalDecl() == caller->getCanonicalDecl();
+    });
+}
+
+}  // namespace
+
 bool default_constructible(const clang::CXXRecordDecl* record) {
     record = record->getDefinition();
     if(!record || record->isInvalidDecl()) {
@@ -52,32 +70,6 @@ bool default_constructible(const clang::CXXRecordDecl* record) {
     return true;
 }
 
-/// Whether the constructor of `caller` may call `ctor`: a public one, or
-/// any its class grants `caller` friendship to, as a class or as a class
-/// template (`template <class> friend struct Holder;`).
-bool callable(const clang::CXXConstructorDecl* ctor, const clang::CXXRecordDecl* caller) {
-    if(ctor->isDeleted()) {
-        return false;
-    }
-    if(ctor->getAccess() == clang::AS_public) {
-        return true;
-    }
-    return ranges::any_of(ctor->getParent()->friends(), [&](const clang::FriendDecl* friend_decl) {
-        const clang::CXXRecordDecl* befriended = nullptr;
-        if(const auto* type = friend_decl->getFriendType()) {
-            befriended = type->getType()->getAsCXXRecordDecl();
-        } else if(const auto* pattern = llvm::dyn_cast_if_present<clang::ClassTemplateDecl>(
-                      friend_decl->getFriendDecl())) {
-            befriended = pattern->getTemplatedDecl();
-        }
-        return befriended && befriended->getCanonicalDecl() == caller->getCanonicalDecl();
-    });
-}
-
-/// Whether a `const T&` argument copy-constructs the class. One not yet
-/// declared is the implicit copy constructor, deleted per the class's
-/// flags or by a user-declared move operation; one whose constraints fail
-/// is no candidate.
 bool copy_constructible(const clang::CXXRecordDecl* record, const clang::CXXRecordDecl* caller) {
     for(const auto* ctor: record->ctors()) {
         unsigned qualifiers = 0;
@@ -89,12 +81,6 @@ bool copy_constructible(const clang::CXXRecordDecl* record, const clang::CXXReco
     return record->hasSimpleCopyConstructor() && !record->hasUserDeclaredMoveOperation();
 }
 
-/// Whether an rvalue of the class constructs it through a constructor
-/// `caller` may call: its move constructor, or a constructor template
-/// taking the class by rvalue reference, as MSVC's standard library writes
-/// a constrained one. A template counts when nothing keeps it out of
-/// overload resolution that can be told without instantiating it: a
-/// constraint, or a parameter with neither a default nor a deduction.
 bool move_constructible(const clang::CXXRecordDecl* record, const clang::CXXRecordDecl* caller) {
     for(const auto* ctor: record->ctors()) {
         if(!ctor->isIneligibleOrNotSelected() && ctor->isMoveConstructor()) {
@@ -122,8 +108,6 @@ bool move_constructible(const clang::CXXRecordDecl* record, const clang::CXXReco
     }
     return record->hasSimpleMoveConstructor();
 }
-
-}  // namespace
 
 void memberwise_constructor(const Context& ctx, std::vector<CodeAction>& out) {
     auto& unit = ctx.unit;

@@ -1,0 +1,35 @@
+// An operand that can overflow keeps its guard first; one of a class type may
+// make the swapped operator call another function; a moved operator call
+// keeps its grouping.
+struct Celsius {
+    constexpr operator int() const {
+        return 0;
+    }
+};
+
+constexpr bool operator>(int, Celsius) {
+    return false;
+}
+
+struct Sum {
+    int operator+(int) const {
+        return 0;
+    }
+};
+
+struct Flag {
+    constexpr bool operator==(bool) const {
+        return true;
+    }
+};
+
+template <bool B>
+struct Box {};
+
+bool use(int x, Celsius c, Sum s, int b, int d) {
+    bool guarded = x < 2147483647 §(overflow)&& x + 1 > 0;
+    bool converted = c §(converted)< 1;
+    int grouped = s + b §(grouped)+ d;
+    Box<Flag{} == 1 §(argument)< 2> box;
+    return guarded && converted && grouped > 0;
+}

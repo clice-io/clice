@@ -1,0 +1,73 @@
+[answers.width]
+code_actions = [
+    {
+        kind = "refactor.rewrite.scopifyEnum",
+        title = "Convert 'Bits' to a scoped enum",
+        disabled = "'Bits' converts to another type on line 7",
+    },
+]
+
+[answers.bound]
+code_actions = [
+    {
+        kind = "refactor.rewrite.scopifyEnum",
+        title = "Convert 'Size' to a scoped enum",
+        disabled = "'Size' converts to another type on line 12",
+    },
+]
+
+[answers.member]
+code_actions = [
+    {
+        kind = "refactor.rewrite.scopifyEnum",
+        title = "Convert 'Color' to a scoped enum",
+        disabled = "an enumerator of 'Color' is named through an object on line 19",
+    },
+]
+
+[[answers.alias.code_actions]]
+kind = "refactor.rewrite.scopifyEnum"
+title = "Convert 'Shade' to a scoped enum"
+compiles = true
+
+[answers.alias.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-enum Shade { Dark };
++enum class Shade { Dark };
+
+ using Tone = Shade;
+'''
+
+[[answers.variable.code_actions]]
+kind = "refactor.rewrite.scopifyEnum"
+title = "Convert 'Mode' to a scoped enum"
+compiles = true
+
+[answers.variable.code_actions.edits]
+"main.cpp" = '''
+ Tone tone = Tone::Dark;
+
+-enum Mode { Fast };
++enum class Mode { Fast };
+
+ Mode select() {
+     int Mode = 0;
+-    return Fast;
++    return Mode::Fast;
+ }
+'''
+
+[[answers.wide.code_actions]]
+kind = "refactor.rewrite.scopifyEnum"
+title = "Convert 'Mask' to a scoped enum"
+compiles = true
+
+[answers.wide.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-enum Mask { All = 0xffffffffu };
++enum class Mask : unsigned int { All = 0xffffffffu };
+'''

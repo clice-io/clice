@@ -1,0 +1,21 @@
+[answers.self]
+code_actions = []
+
+[answers.arrow]
+code_actions = []
+
+[[answers.linkage.code_actions]]
+kind = "quickfix"
+title = "Declare function 'missing'"
+compiles = false
+errors = ["no member named 'resize' in 'Widget'", "use of undeclared identifier 'outline'"]
+
+[answers.linkage.code_actions.edits]
+"main.cpp" = '''
+ }
+
++void missing();
++
+ extern "C" void entry() {
+     missing();
+'''

@@ -1,0 +1,17 @@
+[answers.repeated]
+code_actions = []
+
+[[answers.flexible.code_actions]]
+kind = "refactor.rewrite.designatedInitializers"
+title = "Use designated initializers"
+compiles = true
+
+[answers.flexible.code_actions.edits]
+"main.c" = '''
+ int use(void) {
+     struct Pair twice = {.a = 1, .a = 2, .c = 3};
+-    struct Buffer buffer = {1};
++    struct Buffer buffer = {.size = 1};
+     return twice.c + buffer.size;
+ }
+'''

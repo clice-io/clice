@@ -2,6 +2,7 @@ module clice;
 
 import :compile.compilation;
 import :feature.code_actions.action;
+import :semantic.display;
 import :semantic.selection;
 import :support.text;
 import :syntax.lexical_scan;
@@ -31,8 +32,9 @@ struct Skipped {
 /// trailing return type that follows an identifier: past the angle
 /// brackets of `std::function<Signature(int)> f(int)`, before those of
 /// `noexcept(true)`. None when brackets do not balance, the name is no
-/// plain identifier (`int (*f(int))(double)`, an operator, `S::f`), or a
-/// directive lies in between.
+/// plain identifier (`int (*f(int))(double)`, an operator, `S::f`), a
+/// statement holds it (`if (c) void f() {}`), or a directive lies in
+/// between.
 std::optional<Skipped> skipped_at(CompilationUnit& unit, std::size_t body) {
     auto focus = unit.focus_file();
     const auto& lexical = focus.lexical();
@@ -82,6 +84,22 @@ std::optional<Skipped> skipped_at(CompilationUnit& unit, std::size_t body) {
     if(!closing.empty() || first == body) {
         return std::nullopt;
     }
+    for(auto index = first; index < body; index += 1) {
+        switch(kind(index)) {
+            case clang::tok::kw_if:
+            case clang::tok::kw_else:
+            case clang::tok::kw_while:
+            case clang::tok::kw_for:
+            case clang::tok::kw_do:
+            case clang::tok::kw_switch:
+            case clang::tok::kw_return:
+            case clang::tok::kw_co_return:
+            case clang::tok::kw_case:
+            case clang::tok::kw_default:
+            case clang::tok::kw_try: return std::nullopt;
+            default: break;
+        }
+    }
     auto arrow = first;
     while(arrow < body && kind(arrow) != clang::tok::arrow) {
         arrow += 1;
@@ -106,11 +124,34 @@ std::optional<Skipped> skipped_at(CompilationUnit& unit, std::size_t body) {
     return std::nullopt;
 }
 
+/// Whether all between the parameters and the body is `noexcept` and a
+/// trailing return type, which a function outside a class and a lambda
+/// both take; not a member's `const`, nor a `requires`.
+bool plain_trailing(CompilationUnit& unit, const Skipped& skipped) {
+    auto focus = unit.focus_file();
+    llvm::ArrayRef<Token> tokens = focus.lexical().tokens;
+    auto after = code_after(tokens, skipped.close);
+    if(after && focus.kind(tokens[*after]) == clang::tok::kw_noexcept) {
+        after = code_after(tokens, *after);
+        if(after && focus.kind(tokens[*after]) == clang::tok::l_paren) {
+            for(std::int32_t depth = 0; after; after = code_after(tokens, *after)) {
+                auto kind = focus.kind(tokens[*after]);
+                depth += kind == clang::tok::l_paren ? 1 : kind == clang::tok::r_paren ? -1 : 0;
+                if(depth == 0) {
+                    break;
+                }
+            }
+            after = after ? code_after(tokens, *after) : std::nullopt;
+        }
+    }
+    return after && (*after == skipped.body || focus.kind(tokens[*after]) == clang::tok::arrow);
+}
+
 /// The definition as a lambda bound to a variable of its name, capturing
 /// by reference what it names of the scope it stands in: `static int
 /// f(int x) noexcept { ... }` is `auto f = [&](int x) noexcept -> int {
 /// ... };`. None for a specifier no lambda takes (`virtual`, an
-/// attribute), or one past the return type.
+/// attribute).
 std::optional<std::string> as_lambda(CompilationUnit& unit, const Skipped& skipped) {
     auto focus = unit.focus_file();
     auto content = focus.content();
@@ -245,7 +286,7 @@ void nested_definition(CompilationUnit& unit,
             continue;
         }
         auto skipped = skipped_at(unit, body);
-        if(!skipped || !skipped->range.intersects(selection)) {
+        if(!skipped || !skipped->range.intersects(selection) || !plain_trailing(unit, *skipped)) {
             continue;
         }
         const auto* outer = file_scope_decl_at(unit, skipped->range.begin);
@@ -259,26 +300,33 @@ void nested_definition(CompilationUnit& unit,
         auto text = content.slice(skipped->range.begin, skipped->range.end);
         auto old_indent = line_indent(content, skipped->range.begin);
         auto removed = removed_text(content, skipped->range);
-        // What the definition names, but its own name.
+        // What the definition names, but its own name; `this` of the
+        // enclosing member function among them.
         llvm::SmallVector<llvm::StringRef> names;
+        bool names_this = false;
         for(auto index = skipped->first; index < skipped->end; index += 1) {
+            names_this |= focus.kind(tokens[index]) == clang::tok::kw_this;
             if(index != skipped->name && focus.kind(tokens[index]) == clang::tok::identifier) {
                 names.push_back(tokens[index].text(content));
             }
         }
         const auto* function = outer->getAsFunction();
-        auto title_scope = function ? std::format(" out of '{}'", function->getName()) : "";
+        auto title_scope =
+            function ? std::format(" out of '{}'", display::name_of(function, {.qualified = false}))
+                     : "";
 
         // Out of the function, before the declaration holding it, while it
-        // names nothing of its scope and its own name is free there.
+        // names nothing of its scope, through a macro either, and its own
+        // name is free there.
         const auto* inside = scope_at(unit, skipped->range.begin);
         auto moved_to = unit.create_location(focus.file(), lines->range.begin);
         auto& context = unit.context();
         bool movable =
-            inside &&
-            unqualified_lookup(outer->getDeclContext(), &context.Idents.get(name)).empty() &&
+            inside && !names_this &&
+            unqualified_lookup(outer->getLexicalDeclContext(), &context.Idents.get(name)).empty() &&
             ranges::none_of(names, [&](llvm::StringRef used) {
-                return names_local(unit, inside, used, moved_to);
+                return context.Idents.get(used).hadMacroDefinition() ||
+                       names_local(unit, inside, used, moved_to);
             });
         if(movable) {
             auto indent = line_indent(content, lines->range.begin);

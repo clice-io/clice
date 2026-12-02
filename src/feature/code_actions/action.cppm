@@ -145,14 +145,16 @@ LocalSourceRange removed_lines(llvm::StringRef content, LocalSourceRange lines);
 bool splits_conditional(const LexicalInfo& lexical, LocalSourceRange range);
 
 /// The range removing a declaration spanning `range` of `content` takes,
-/// `lexical` and `comments` the text's: with the `;` ending it, and its
-/// whole lines, with the comments directly above it, when nothing else
-/// stands on them (removed_lines); else its text alone. Nullopt when a
-/// conditional directive splits it.
+/// its name at `name`, `lexical` and `comments` the text's: with the `;`
+/// ending it, and its whole lines, with the comments directly above it,
+/// when nothing else stands on them (removed_lines); else its text alone.
+/// Nullopt when a conditional directive splits it, or it shares its
+/// statement with another declarator.
 std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
                                                     const LexicalInfo& lexical,
                                                     llvm::ArrayRef<LexicalInfo::Comment> comments,
-                                                    LocalSourceRange range);
+                                                    LocalSourceRange range,
+                                                    std::uint32_t name);
 
 /// The range removing `range` of `content` takes: its whole lines when
 /// nothing else stands on them (removed_lines), else the range itself.
@@ -174,6 +176,29 @@ std::optional<FileRange> declaration_lines(CompilationUnit& unit, const clang::D
 /// The lines of the focus file holding `offsets`, as a reason names them:
 /// "line 4", "lines 4, 8", the first three and "and more" past them.
 std::string focus_lines(CompilationUnit& unit, llvm::ArrayRef<std::uint32_t> offsets);
+
+/// Whether a constructor of another class that leaves `record` out of its
+/// initializer list, as a base or a member, can leave it to its default
+/// constructor: one it declares must be neither deleted nor private; the
+/// implicit one exists only without user-declared constructors, and is
+/// deleted by a reference member or a const one that is not
+/// const-default-constructible without an initializer, or by a base or
+/// member that cannot default-construct itself.
+bool default_constructible(const clang::CXXRecordDecl* record);
+
+/// Whether a `const T&` argument copy-constructs the class in a
+/// constructor of `caller`. One not yet declared is the implicit copy
+/// constructor, deleted per the class's flags or by a user-declared move
+/// operation; one whose constraints fail is no candidate.
+bool copy_constructible(const clang::CXXRecordDecl* record, const clang::CXXRecordDecl* caller);
+
+/// Whether an rvalue of the class constructs it through a constructor
+/// `caller` may call: its move constructor, or a constructor template
+/// taking the class by rvalue reference, as MSVC's standard library writes
+/// a constrained one. A template counts when nothing keeps it out of
+/// overload resolution that can be told without instantiating it: a
+/// constraint, or a parameter with neither a default nor a deduction.
+bool move_constructible(const clang::CXXRecordDecl* record, const clang::CXXRecordDecl* caller);
 
 /// Whether `std::move` is declared before `location`.
 bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location);
@@ -263,8 +288,13 @@ void for_each_file_scope_decl(CompilationUnit& unit,
                               llvm::function_ref<void(const clang::Decl*)> visit);
 
 /// The declaration at file scope holding `offset` of the focus file
-/// (for_each_file_scope_decl); null outside every one.
+/// (for_each_file_scope_decl), with its unbraced wrapper; null outside
+/// every one.
 const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offset);
+
+/// Whether what a type names — its classes, enumerations and aliases — is
+/// declared before `at`, where a declaration spelling the type goes.
+bool declared_before(CompilationUnit& unit, clang::QualType type, clang::SourceLocation at);
 
 /// The definitions of `record`'s member functions written out of line at
 /// file scope in the focus file, in file order.

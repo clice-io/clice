@@ -844,9 +844,53 @@ bool splits_conditional(const LexicalInfo& lexical, LocalSourceRange range) {
 std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
                                                     const LexicalInfo& lexical,
                                                     llvm::ArrayRef<LexicalInfo::Comment> comments,
-                                                    LocalSourceRange range) {
+                                                    LocalSourceRange range,
+                                                    std::uint32_t name) {
+    // A declaration sharing its statement with another declarator (`void
+    // kept(), removed();`): a comma follows it, or one stands before its name
+    // at the declaration's own level, where angle brackets enclose template
+    // arguments.
     auto end = range.end;
     auto after = lexical.code_from(end);
+    if(after.begin() != after.end() && after.begin()->kind == clang::tok::comma) {
+        return std::nullopt;
+    }
+    // An `extern "C"` or `export` without braces belongs to the declaration.
+    llvm::ArrayRef<Token> tokens = lexical.tokens;
+    auto first = static_cast<std::size_t>(lexical.token_at(range.begin));
+    if(auto previous = code_before(tokens, first)) {
+        auto spelled = tokens[*previous].text(content);
+        auto keyword = code_before(tokens, *previous);
+        if(spelled == "export") {
+            range.begin = tokens[*previous].range.begin;
+        } else if(tokens[*previous].kind == clang::tok::string_literal && keyword &&
+                  tokens[*keyword].text(content) == "extern") {
+            range.begin = tokens[*keyword].range.begin;
+        }
+    }
+    std::int32_t depth = 0;
+    for(const auto& token: lexical.code_from(range.begin)) {
+        if(token.range.begin >= name) {
+            break;
+        }
+        switch(token.kind) {
+            case clang::tok::l_paren:
+            case clang::tok::l_square:
+            case clang::tok::l_brace:
+            case clang::tok::less: depth += 1; break;
+            case clang::tok::r_paren:
+            case clang::tok::r_square:
+            case clang::tok::r_brace:
+            case clang::tok::greater: depth -= 1; break;
+            case clang::tok::greatergreater: depth -= 2; break;
+            case clang::tok::comma:
+                if(depth == 0) {
+                    return std::nullopt;
+                }
+                break;
+            default: break;
+        }
+    }
     if(after.begin() != after.end() && after.begin()->kind == clang::tok::semi) {
         end = after.begin()->range.end;
     }
@@ -1186,15 +1230,53 @@ void for_each_file_scope_decl(CompilationUnit& unit,
     }
 }
 
+/// The `extern "C"` or `export` written without braces around `decl`,
+/// whose text it heads; else `decl` itself.
+const static clang::Decl* with_unbraced_wrapper(const clang::Decl* decl) {
+    const auto* scope = decl->getLexicalDeclContext();
+    if(const auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(scope);
+       linkage && !linkage->hasBraces()) {
+        return linkage;
+    }
+    if(const auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
+       exported && !exported->hasBraces()) {
+        return exported;
+    }
+    return decl;
+}
+
 const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offset) {
     const clang::Decl* found = nullptr;
     for_each_file_scope_decl(unit, [&](const clang::Decl* decl) {
         auto range = editable_range(unit, decl->getSourceRange());
         if(!found && range && range->begin <= offset && offset < range->end) {
-            found = decl;
+            found = with_unbraced_wrapper(decl);
         }
     });
     return found;
+}
+
+/// The classes, enumerations and aliases a type names.
+struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
+    bool VisitTagType(clang::TagType* type) {
+        decls.push_back(type->getDecl());
+        return true;
+    }
+
+    bool VisitTypedefType(clang::TypedefType* type) {
+        decls.push_back(type->getDecl());
+        return true;
+    }
+
+    llvm::SmallVector<const clang::NamedDecl*, 4> decls;
+};
+
+bool declared_before(CompilationUnit& unit, clang::QualType type, clang::SourceLocation at) {
+    NamedTypes named;
+    named.TraverseType(type);
+    return ranges::all_of(named.decls, [&](const clang::NamedDecl* decl) {
+        return unit.before(decl->getCanonicalDecl()->getLocation(), at);
+    });
 }
 
 const clang::Decl* written_declaration(const clang::FunctionDecl* decl) {

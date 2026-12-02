@@ -68,7 +68,7 @@ std::string parameter_name(CompilationUnit& unit, const clang::ParmVarDecl* para
 }
 
 /// Names compared as clang-tidy's bugprone-argument-comment does by
-/// default: in any case, around underscores.
+/// default: ignoring case, and underscores at either end.
 bool same_name(llvm::StringRef left, llvm::StringRef right) {
     return left.trim('_').equals_insensitive(right.trim('_'));
 }
@@ -80,6 +80,10 @@ bool same_name(llvm::StringRef left, llvm::StringRef right) {
 struct Call {
     const clang::FunctionDecl* callee = nullptr;
     llvm::ArrayRef<const clang::Expr*> arguments;
+
+    /// Whether the explicit object parameter is passed before the name, out
+    /// of the arguments (`s.draw(10)` calling `draw(this S& self, int)`).
+    bool object_outside = false;
 };
 
 std::optional<Call> call_at(const SelectionTree::Node& node) {
@@ -90,10 +94,11 @@ std::optional<Call> call_at(const SelectionTree::Node& node) {
                !call->getDirectCallee()) {
                 return std::nullopt;
             }
-            return Call{
-                call->getDirectCallee(),
-                {call->getArgs(), call->getNumArgs()}
-            };
+            llvm::ArrayRef<const clang::Expr*> arguments(call->getArgs(), call->getNumArgs());
+            if(call->usesMemberSyntax()) {
+                arguments = arguments.drop_front();
+            }
+            return Call{call->getDirectCallee(), arguments, call->usesMemberSyntax()};
         }
         if(const auto* construct = current->get<clang::CXXConstructExpr>()) {
             const auto* ctor = construct->getConstructor();
@@ -119,7 +124,7 @@ void argument_comments(const Context& ctx, std::vector<CodeAction>& out) {
     }
     auto forwarded = decls::resolve_forwarding_params(call->callee);
     llvm::ArrayRef<const clang::ParmVarDecl*> params(forwarded);
-    if(!params.empty() && params.front()->isExplicitObjectParameter()) {
+    if(call->object_outside) {
         params = params.drop_front();
     }
 

@@ -1,0 +1,2 @@
+[units]
+"main.cpp" = ["-std=c++23"]

@@ -1,0 +1,88 @@
+[[answers.self.code_actions]]
+kind = "quickfix"
+title = "Turn 'current' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+]
+
+[answers.self.code_actions.edits]
+"main.cpp" = '''
+
+ void Counter::tick() {
+-    int current() { return this->count; }
++    auto current = [&]() -> int { return this->count; };
+ }
+'''
+
+[[answers.operator.code_actions]]
+kind = "quickfix"
+title = "Move 'inner' out of 'operator()'"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+]
+
+[answers.operator.code_actions.edits]
+"main.cpp" = '''
+ }
+
++void inner() {}
++
+ void Counter::operator()() {
+-    void inner() {}
+ }
+'''
+
+[[answers.operator.code_actions]]
+kind = "quickfix"
+title = "Turn 'inner' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+]
+
+[answers.operator.code_actions.edits]
+"main.cpp" = '''
+
+ void Counter::operator()() {
+-    void inner() {}
++    auto inner = [&]() -> void {};
+ }
+'''
+
+[[answers.macro.code_actions]]
+kind = "quickfix"
+title = "Turn 'read' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+]
+
+[answers.macro.code_actions.edits]
+"main.cpp" = '''
+ int outer() {
+     int local = 1;
+-    int read() { return VALUE; }
++    auto read = [&]() -> int { return VALUE; };
+     if(local) void skip() {}
+     int get() const { return 1; }
+'''
+
+[answers.statement]
+code_actions = []
+
+[answers.qualified]
+code_actions = []
