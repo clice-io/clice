@@ -195,9 +195,10 @@ bool evaluates_once(const clang::Stmt* parent, const clang::Stmt* child, Around&
                 continue;
             }
             if(var->getInit() == child) {
-                // A static local is initialized once, a constexpr one at
+                // A static local is initialized once, a constant one at
                 // compile time.
-                return var->getStorageDuration() == clang::SD_Automatic && !var->isConstexpr();
+                return var->getStorageDuration() == clang::SD_Automatic &&
+                       !var->isUsableInConstantExpressions(var->getASTContext());
             }
             before.push_back(var->getInit());
         }
@@ -256,6 +257,14 @@ bool evaluates_once(const clang::Stmt* parent, const clang::Stmt* child, Around&
 /// Whether the function type of `callee` takes argument `index` by
 /// reference to non-const, or may: a call through no prototype, a
 /// template's call not resolved yet.
+/// Whether a const member function or a reference to const may still
+/// write an object of `type`: its class has mutable fields.
+bool mutable_fields(clang::QualType type) {
+    const auto* record = type->getAsCXXRecordDecl();
+    record = record ? record->getDefinition() : nullptr;
+    return record && record->hasMutableFields();
+}
+
 bool binds_mutable(clang::QualType callee, std::size_t index) {
     if(auto* pointer = callee->getAs<clang::PointerType>()) {
         callee = pointer->getPointeeType();
@@ -270,15 +279,8 @@ bool binds_mutable(clang::QualType callee, std::size_t index) {
         return false;
     }
     auto parameter = prototype->getParamType(static_cast<unsigned>(index));
-    return parameter->isReferenceType() && !parameter.getNonReferenceType().isConstQualified();
-}
-
-/// Whether a const member function or a reference to const may still
-/// write an object of `type`: its class has mutable fields.
-bool mutable_fields(clang::QualType type) {
-    const auto* record = type->getAsCXXRecordDecl();
-    record = record ? record->getDefinition() : nullptr;
-    return record && record->hasMutableFields();
+    auto pointee = parameter.getNonReferenceType();
+    return parameter->isReferenceType() && (!pointee.isConstQualified() || mutable_fields(pointee));
 }
 
 }  // namespace
@@ -508,7 +510,9 @@ Use Body::use(const clang::DeclRefExpr* name) const {
                 auto* var = llvm::dyn_cast<clang::VarDecl>(decl);
                 if(var && var->getInit() == expr) {
                     auto type = var->getType();
-                    return type->isReferenceType() && !type.getNonReferenceType().isConstQualified()
+                    auto pointee = type.getNonReferenceType();
+                    return type->isReferenceType() &&
+                                   (!pointee.isConstQualified() || mutable_fields(pointee))
                                ? Use::Bind
                                : Use::Read;
                 }
@@ -534,27 +538,46 @@ const clang::Stmt* Body::outer_implicit(const clang::Stmt* stmt) const {
     return stmt;
 }
 
-bool Body::constant_needed(const clang::Expr* expr) const {
-    bool converted = false;
+bool Body::constant_needed(clang::ASTContext& context, const clang::Expr* expr) const {
+    // The constant may be a part of the one needed: an operand of it.
+    bool narrowed = false;
     const clang::Stmt* node = expr;
-    while(auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(parent(node))) {
-        switch(cast->getCastKind()) {
-            case clang::CK_NullToPointer:
-            case clang::CK_NullToMemberPointer: return true;
-            case clang::CK_IntegralCast:
-            case clang::CK_FloatingCast:
-            case clang::CK_IntegralToFloating:
-            case clang::CK_FloatingToIntegral:
-            case clang::CK_IntegralToBoolean:
-            case clang::CK_FloatingToBoolean: converted = true; break;
-            default: break;
+    while(llvm::isa_and_present<clang::ImplicitCastExpr,
+                                clang::ParenExpr,
+                                clang::UnaryOperator,
+                                clang::BinaryOperator,
+                                clang::ConditionalOperator>(parent(node))) {
+        if(auto* cast = llvm::dyn_cast<clang::ImplicitCastExpr>(parent(node))) {
+            auto from = cast->getSubExpr()->getType();
+            auto to = cast->getType();
+            switch(cast->getCastKind()) {
+                case clang::CK_NullToPointer:
+                case clang::CK_NullToMemberPointer: return true;
+                case clang::CK_IntegralCast: {
+                    auto from_width = context.getIntWidth(from);
+                    auto to_width = context.getIntWidth(to);
+                    bool from_signed = from->isSignedIntegerOrEnumerationType();
+                    bool to_signed = to->isSignedIntegerOrEnumerationType();
+                    narrowed |= to_width < from_width || (from_signed && !to_signed) ||
+                                (!from_signed && to_signed && to_width <= from_width);
+                    break;
+                }
+                case clang::CK_FloatingCast:
+                    narrowed |= context.getFloatingTypeOrder(to, from) < 0;
+                    break;
+                case clang::CK_IntegralToFloating:
+                case clang::CK_FloatingToIntegral:
+                case clang::CK_IntegralToBoolean:
+                case clang::CK_FloatingToBoolean: narrowed = true; break;
+                default: break;
+            }
         }
-        node = cast;
+        node = parent(node);
     }
     const auto* holder = parent(node);
     auto* construct = llvm::dyn_cast_or_null<clang::CXXConstructExpr>(holder);
-    return converted && (llvm::isa_and_present<clang::InitListExpr>(holder) ||
-                         (construct && construct->isListInitialization()));
+    return narrowed && (llvm::isa_and_present<clang::InitListExpr>(holder) ||
+                        (construct && construct->isListInitialization()));
 }
 
 bool Body::dangles(const clang::Expr* expr, clang::QualType kept) const {
@@ -596,7 +619,8 @@ bool Body::evaluated(const clang::Expr* expr) const {
         if(auto* declaration = llvm::dyn_cast<clang::DeclStmt>(holder)) {
             for(const auto* decl: declaration->decls()) {
                 auto* var = llvm::dyn_cast<clang::VarDecl>(decl);
-                if(var && var->getInit() == node && var->isConstexpr()) {
+                if(var && var->getInit() == node &&
+                   var->isUsableInConstantExpressions(var->getASTContext())) {
                     return false;
                 }
             }

@@ -189,7 +189,12 @@ std::optional<Selected> select(const Context& ctx, const Body& body) {
         return statements(unit, holder, body.outer_implicit(stmt), body.outer_implicit(stmt));
     }
     const auto* expr = llvm::dyn_cast<clang::Expr>(stmt);
-    if(!expr || expr->hasPlaceholderType() || !body.evaluated(expr) || body.constant_needed(expr)) {
+    // An array initializes an element only as the literal it is written.
+    if(!expr || expr->hasPlaceholderType() || !body.evaluated(expr) ||
+       body.constant_needed(unit.context(), expr) ||
+       (expr->getType()->isArrayType() &&
+        llvm::isa_and_present<clang::InitListExpr, clang::CXXParenListInitExpr>(
+            body.parent(expr)))) {
         return std::nullopt;
     }
     auto range = replaceable_range(unit, body, expr);
@@ -225,7 +230,8 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
         for(const auto& capture: lambda->captures()) {
             if(capture.capturesThis()) {
                 uses_this = true;
-            } else if(capture.capturesVariable() && capture.getCaptureKind() == clang::LCK_ByRef) {
+            } else if(capture.capturesVariable() && capture.getCaptureKind() == clang::LCK_ByRef &&
+                      nested == 0 && !inside(capture.getCapturedVar())) {
                 capture_variable(capture.getCapturedVar(), Use::Address);
             }
         }
@@ -301,8 +307,16 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
     /// A member reached through an object is found in the object's class
     /// anywhere; only its access depends on where the code is.
     bool VisitMemberExpr(clang::MemberExpr* member) {
-        auto access = member->getMemberDecl()->getAccess();
-        private_member |= nested == 0 && access != clang::AS_public && access != clang::AS_none;
+        if(nested == 0) {
+            note_access(member->getMemberDecl());
+        }
+        return true;
+    }
+
+    bool VisitCXXConstructExpr(clang::CXXConstructExpr* construct) {
+        if(nested == 0) {
+            note_access(construct->getConstructor());
+        }
         return true;
     }
 
@@ -341,19 +355,23 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
         }
         returns = true;
         const auto* value = ret->getRetValue();
-        while(auto* construct = llvm::dyn_cast_or_null<clang::CXXConstructExpr>(value)) {
-            if(llvm::isa<clang::CXXTemporaryObjectExpr>(construct) ||
-               construct->getNumArgs() != 1) {
+        while(value) {
+            value = value->IgnoreImplicit()->IgnoreParens();
+            auto* construct = llvm::dyn_cast<clang::CXXConstructExpr>(value);
+            if(!construct || llvm::isa<clang::CXXTemporaryObjectExpr>(construct) ||
+               construct->isListInitialization() || construct->getNumArgs() == 0 ||
+               (construct->getNumArgs() > 1 &&
+                !llvm::isa<clang::CXXDefaultArgExpr>(construct->getArg(1)))) {
                 break;
             }
             value = construct->getArg(0);
         }
-        auto* name =
-            value ? llvm::dyn_cast<clang::DeclRefExpr>(value->IgnoreImplicit()->IgnoreParens())
-                  : nullptr;
+        auto* name = llvm::dyn_cast_or_null<clang::DeclRefExpr>(value);
         auto* var = name ? llvm::dyn_cast<clang::VarDecl>(name->getDecl()) : nullptr;
+        auto type = var ? var->getType().getNonReferenceType() : clang::QualType();
         moves_local |= var && !inside(var) && var->getDeclContext()->isFunctionOrMethod() &&
-                       !var->getType()->isReferenceType() && var->getType()->isRecordType();
+                       !var->getType()->isLValueReferenceType() &&
+                       (type->isRecordType() || type->isDependentType());
         return true;
     }
 
@@ -481,14 +499,24 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
         // class's scope.
         if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(context);
            record && !record->isLambda()) {
-            auto access = decl->getAccess();
             needs_class |= !name || !name->hasQualifier();
-            private_member |= access != clang::AS_public && access != clang::AS_none;
+            note_access(decl);
             return;
         }
         if(context->isFileContext() || context->isExternCContext() ||
            llvm::isa<clang::LinkageSpecDecl, clang::ExportDecl>(context)) {
             file_scope.push_back(decl);
+        }
+    }
+
+    void note_access(const clang::NamedDecl* decl) {
+        auto access = decl->getAccess();
+        auto* owner = llvm::dyn_cast<clang::CXXRecordDecl>(decl->getDeclContext());
+        if(owner && access != clang::AS_public && access != clang::AS_none) {
+            private_member = true;
+            if(!ranges::contains(private_owners, owner->getCanonicalDecl())) {
+                private_owners.push_back(owner->getCanonicalDecl());
+            }
         }
     }
 
@@ -511,6 +539,9 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
 
     /// The captured variables a `decltype` names.
     std::vector<const clang::ValueDecl*> declared_type;
+
+    /// The classes whose private or protected members it names.
+    std::vector<const clang::CXXRecordDecl*> private_owners;
 
     /// The declarations at file scope it names, which must be declared
     /// where the new function goes.
@@ -756,6 +787,20 @@ struct NamedBefore : clang::RecursiveASTVisitor<NamedBefore> {
     bool declared = true;
 };
 
+/// Whether the members of `record` may name the private and protected
+/// members of `owner`: their own class's, an enclosing or a base class's,
+/// or those of a class befriending `record`.
+bool reaches_private(const clang::CXXRecordDecl* record, const clang::CXXRecordDecl* owner) {
+    if(owner->Encloses(record) || record->isDerivedFrom(owner)) {
+        return true;
+    }
+    return ranges::any_of(owner->friends(), [&](const clang::FriendDecl* friend_decl) {
+        const auto* type = friend_decl->getFriendType();
+        const auto* befriended = type ? type->getType()->getAsCXXRecordDecl() : nullptr;
+        return befriended && befriended->getCanonicalDecl() == record->getCanonicalDecl();
+    });
+}
+
 /// Whether a class or one of its bases declares `name`.
 bool declares(const clang::CXXRecordDecl* record, clang::DeclarationName name) {
     if(!record->lookup(name).empty()) {
@@ -959,6 +1004,13 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     if(placement == Placement::Free && outer->isTemplated()) {
         return;
     }
+    // The new member has the access of its class, not the friendship
+    // another class grants the function alone.
+    if(!ranges::all_of(survey.private_owners, [&](const clang::CXXRecordDecl* owner) {
+           return reaches_private(record, owner);
+       })) {
+        return;
+    }
     bool is_static = !survey.uses_this || method->isStatic();
 
     auto focus = unit.focus_file();
@@ -1044,7 +1096,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         auto type = expr->getType();
         if(type->isVoidType()) {
             returned = type;
-        } else if(expr->isLValue()) {
+        } else if(expr->isGLValue()) {
             // A bit-field's value is promoted where it is read.
             auto promoted = expr->refersToBitField()
                                 ? context.isPromotableBitField(const_cast<clang::Expr*>(expr))
@@ -1054,14 +1106,14 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             } else if(expr->refersToBitField() || !options.CPlusPlus) {
                 return;
             } else {
-                returned = context.getLValueReferenceType(type);
+                returned = expr->isLValue() ? context.getLValueReferenceType(type)
+                                            : context.getRValueReferenceType(type);
             }
-        } else if(expr->isXValue()) {
-            returned = context.getRValueReferenceType(type);
         } else if(type->isArrayType()) {
             return;
         } else {
-            returned = type.getUnqualifiedType();
+            // A const object calls the const overloads.
+            returned = type->isRecordType() ? type : type.getUnqualifiedType();
         }
         if(!returned->isVoidType() && body.dangles(expr, returned)) {
             return;

@@ -111,7 +111,7 @@ compiles = true
 
  int owned_temporary() {
 -    return length(join(name(), "!"));
-+    auto extracted = join(name(), "!");
++    const auto extracted = join(name(), "!");
 +    return length(extracted);
  }
 '''
@@ -163,3 +163,80 @@ compiles = true
 +    return extracted < -1;
  }
 '''
+
+[answers.constant_initializer]
+code_actions = []
+
+[answers.parenthesized_null]
+code_actions = []
+
+[answers.narrowed_operand]
+code_actions = []
+
+[[answers.widened.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.widened.code_actions.edits]
+"main.cpp" = '''
+
+ long widened(int x) {
+-    long wide{x + 1};
++    auto extracted = x + 1;
++    long wide{extracted};
+     return wide;
+ }
+'''
+
+[[answers.bound_to_const.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.bound_to_const.code_actions.edits]
+"main.cpp" = '''
+
+ int bound_to_const(int a, int b) {
+-    return choose(a + b);
++    const auto extracted = a + b;
++    return choose(extracted);
+ }
+'''
+
+[[answers.const_prvalue.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.const_prvalue.code_actions.edits]
+"main.cpp" = '''
+
+ int const_prvalue() {
+-    return read_only().get();
++    const auto extracted = read_only();
++    return extracted.get();
+ }
+'''
+
+[answers.deleted_move]
+code_actions = []
+
+[[answers.moved_occurrence.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.moved_occurrence.code_actions.edits]
+"main.cpp" = '''
+
+ int moved_occurrence(int x, int y) {
+-    int a = (x + y) * 2;
++    auto extracted = x + y;
++    int a = (extracted) * 2;
+     sink(x + y);
+     return a;
+'''
+
+[answers.array_element]
+code_actions = []

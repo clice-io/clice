@@ -195,3 +195,30 @@ int local_macro(int x) {
 #undef TWICE
     return doubled;
 }
+
+struct Wrapped {
+    Wrapped(Owner&& owner);
+};
+
+Wrapped converted(bool flag) {
+    Owner owner;
+    §(returns_converted)⟦if(flag) {
+        return owner;
+    }
+    return Owner();⟧
+}
+
+class Secret;
+
+struct Helper {
+    int reveal(Secret& secret);
+};
+
+class Secret {
+    int value = 42;
+    friend int Helper::reveal(Secret& secret);
+};
+
+int Helper::reveal(Secret& secret) {
+    return §(friend_function)⟦secret.value + 1⟧;
+}

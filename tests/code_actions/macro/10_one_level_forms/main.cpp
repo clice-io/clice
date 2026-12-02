@@ -16,6 +16,7 @@
 #define NAME CAT(foo, bar)
 #define STR(x) #x
 #define QUOTE(x) STR(x)
+#define PLUS(x, ...) QUOTE((x) __VA_OPT__(+ 1))
 
 int foobar = 1;
 int get_size();
@@ -31,6 +32,7 @@ void f(int a) {
     int n = §(object)NAME;
     const char* s = §(stringized)STR(TWICE(a));
     const char* q = §(spacing)QUOTE(a+1);
+    const char* p = §(optional_spacing)PLUS(0, 1);
 }
 
 #define ID(x) x

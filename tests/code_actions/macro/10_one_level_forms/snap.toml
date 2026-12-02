@@ -53,7 +53,7 @@ compiles = true
  void f(int a) {
      WRAP(a + 1);
 -    LOG("%d", a);
-+    EMIT("%d", a);
++    EMIT("%d" , a);
      LOG("plain");
      GNU_LOG("plain");
 '''
@@ -220,7 +220,7 @@ compiles = true
 -    const char* s = STR(TWICE(a));
 +    const char* s = "TWICE(a)";
      const char* q = QUOTE(a+1);
- }
+     const char* p = PLUS(0, 1);
 '''
 
 [[answers.spacing.code_actions]]
@@ -234,6 +234,7 @@ compiles = true
      const char* s = STR(TWICE(a));
 -    const char* q = QUOTE(a+1);
 +    const char* q = "a+1";
+     const char* p = PLUS(0, 1);
  }
 '''
 
@@ -248,6 +249,35 @@ compiles = true
      const char* s = STR(TWICE(a));
 -    const char* q = QUOTE(a+1);
 +    const char* q = STR(a+1);
+     const char* p = PLUS(0, 1);
+ }
+'''
+
+[[answers.optional_spacing.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'PLUS'"
+compiles = true
+
+[answers.optional_spacing.code_actions.edits]
+"main.cpp" = '''
+     const char* s = STR(TWICE(a));
+     const char* q = QUOTE(a+1);
+-    const char* p = PLUS(0, 1);
++    const char* p = "(0) + 1";
+ }
+'''
+
+[[answers.optional_spacing.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'PLUS' one level"
+compiles = true
+
+[answers.optional_spacing.code_actions.edits]
+"main.cpp" = '''
+     const char* s = STR(TWICE(a));
+     const char* q = QUOTE(a+1);
+-    const char* p = PLUS(0, 1);
++    const char* p = QUOTE((0) + 1);
  }
 '''
 

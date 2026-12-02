@@ -48,3 +48,30 @@ code_actions = []
 
 [answers.field_overload]
 code_actions = []
+
+[answers.mutable_through_const]
+code_actions = []
+
+[answers.converted]
+code_actions = []
+
+[answers.const_variable]
+code_actions = []
+
+[answers.guarded]
+code_actions = []
+
+[[answers.returned.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'next'"
+compiles = true
+
+[answers.returned.code_actions.edits]
+"main.cpp" = '''
+
+ int returned(int a) {
+-    int next = a + 1;
+-    return next;
++    return a + 1;
+ }
+'''

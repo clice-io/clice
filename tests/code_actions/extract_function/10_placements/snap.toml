@@ -184,10 +184,77 @@ compiles = true
 +static void extracted(int x) {
      using T = decltype(x);
      T y = 1;
-     g(y);
+…
  }
-+
+
 +void declared_type(int x) {
 +    extracted(x);
 +}
++
+ class Widget {
+     int value;
+'''
+
+[[answers.private_constructor.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.private_constructor.code_actions.edits]
+"main.cpp" = '''
+ public:
+     static Widget create(int x);
++private:
++    static Widget extracted(int x);
+ };
+
+-Widget Widget::create(int x) {
++Widget Widget::extracted(int x) {
+     return Widget(x + 1);
+ }
+
++Widget Widget::create(int x) {
++    return extracted(x);
++}
++
+ struct Reading {
+     int get();
+'''
+
+[[answers.const_result.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.const_result.code_actions.edits]
+"main.cpp" = '''
+ const Reading read_only();
+
++static const Reading extracted() {
++    return read_only();
++}
++
+ int const_result() {
+-    return read_only().get();
++    return extracted().get();
+ }
+'''
+
+[[answers.promoted_bits.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.promoted_bits.code_actions.edits]
+"main.cpp" = '''
+ };
+
++static int extracted(Flags& flags) {
++    return static_cast<Flags&&>(flags).count;
++}
++
+ bool promoted(Flags&& flags) {
+-    return static_cast<Flags&&>(flags).count < -1;
++    return extracted(flags) < -1;
+ }
 '''

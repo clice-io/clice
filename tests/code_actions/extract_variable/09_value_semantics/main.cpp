@@ -162,3 +162,72 @@ struct Bit {
 bool promoted(Bit bit) {
     return §(promoted)⟦bit.on⟧ < -1;
 }
+
+template <int N>
+struct Sized {};
+
+void constant_initializer() {
+    const int size = (§(constant_initializer)⟦1 + 2⟧) * 3;
+    Sized<size> sized;
+}
+
+bool parenthesized_null(int* p) {
+    return p == (§(parenthesized_null)⟦0⟧);
+}
+
+char narrowed_operand() {
+    char c{100 + §(narrowed_operand)⟦1 * 2⟧};
+    return c;
+}
+
+long widened(int x) {
+    long wide{§(widened)⟦x + 1⟧};
+    return wide;
+}
+
+int choose(int& value);
+int choose(const int& value);
+
+int bound_to_const(int a, int b) {
+    return choose(§(bound_to_const)⟦a + b⟧);
+}
+
+struct Reading {
+    int get();
+    int get() const;
+};
+
+const Reading read_only();
+
+int const_prvalue() {
+    return §(const_prvalue)⟦read_only()⟧.get();
+}
+
+struct Copyable {
+    Copyable();
+    Copyable(const Copyable&);
+    Copyable(Copyable&&) = delete;
+};
+
+Copyable make_copyable();
+void keep(Copyable value);
+
+void deleted_move() {
+    keep(§(deleted_move)⟦make_copyable()⟧);
+}
+
+void sink(int&& value);
+
+int moved_occurrence(int x, int y) {
+    int a = (§(moved_occurrence)⟦x + y⟧) * 2;
+    sink(x + y);
+    return a;
+}
+
+struct Label {
+    char text[6];
+};
+
+void array_element() {
+    Label label = {§(array_element)⟦"hello"⟧};
+}

@@ -146,8 +146,8 @@ bool same_function(const Body& body, const clang::DeclRefExpr* use) {
         auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(member->getMemberDecl());
         return !method || method->getRefQualifier() == clang::RQ_None;
     }
-    if(llvm::isa_and_present<clang::CXXConstructExpr>(parent)) {
-        return !field;
+    if(auto* construct = llvm::dyn_cast_or_null<clang::CXXConstructExpr>(parent)) {
+        return !field && construct->getConstructor()->isCopyOrMoveConstructor();
     }
     auto* call = llvm::dyn_cast_or_null<clang::CallExpr>(parent);
     auto* callee = call ? call->getDirectCallee() : nullptr;
@@ -238,13 +238,16 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         if(body.use(use) != Use::Read) {
             return;
         }
+        // `return x;` reads `x` as the xvalue it moves from.
         auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(body.parent(use));
+        while(cast && cast->getCastKind() == clang::CK_NoOp && cast->isXValue()) {
+            cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(body.parent(cast));
+        }
         if(cast && cast->getCastKind() == clang::CK_LValueToRValue) {
             continue;
         }
-        if(value->isLValue()
-               ? !same_qualifiers
-               : !value->getType()->getAsCXXRecordDecl() || !same_function(body, use)) {
+        if(!same_qualifiers || (!value->isLValue() && (!value->getType()->getAsCXXRecordDecl() ||
+                                                       !same_function(body, use)))) {
             return;
         }
     }
@@ -267,10 +270,12 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
     // A jump back runs a use again, after what it reads may have changed;
     // an object destroyed at the end of the block would be destroyed at
-    // the end of its one use, which must end the block.
+    // the end of the full expression of its one use, which must end the
+    // block: an expression statement or a `return`.
     auto* record = var->getType()->getAsCXXRecordDecl();
     if(entered_by_jump(region) || (!reference && record && !record->hasTrivialDestructor() &&
-                                   (names.found.size() != 1 || at + 2 != statements.end()))) {
+                                   (names.found.size() != 1 || at + 2 != statements.end() ||
+                                    !llvm::isa<clang::Expr, clang::ReturnStmt>(*(at + 1))))) {
         return;
     }
 
@@ -305,6 +310,8 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         declared.TraverseStmt(const_cast<clang::Stmt*>(statement));
     }
     bool hidden = false;
+    std::uint32_t depth = 0;
+    bool open_comma = false;
     Body::for_each_expr(value, [&](const clang::Expr* node) {
         auto* name = llvm::dyn_cast<clang::DeclRefExpr>(node);
         auto* identifier = name ? name->getDecl()->getIdentifier() : nullptr;
@@ -316,6 +323,12 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
             break;
         }
         hidden |= token.is_identifier() && declared.names.contains(token.text(content));
+        if(token.kind == clang::tok::l_paren) {
+            depth += 1;
+        } else if(token.kind == clang::tok::r_paren) {
+            depth -= 1;
+        }
+        open_comma |= token.kind == clang::tok::comma && depth == 0;
     }
     auto furthest = replaceable_range(unit, body, names.found.back());
     if(hidden || !same_macros(unit, *written, furthest->begin)) {
@@ -344,7 +357,9 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
                  llvm::cast<clang::BinaryOperator>(value)->getOpcode() == clang::BO_Comma;
     for(const auto* use: names.found) {
         auto range = *replaceable_range(unit, body, use);
-        bool bare = self_contained(value) || (!comma && takes_whole(body, use));
+        // A macro's argument ends at a comma outside parentheses.
+        bool bare = !(open_comma && use->getBeginLoc().isMacroID()) &&
+                    (self_contained(value) || (!comma && takes_whole(body, use)));
         edits.push_back(
             {range, separated(content, range, bare ? text.str() : std::format("({})", text))});
     }

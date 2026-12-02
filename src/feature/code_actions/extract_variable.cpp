@@ -10,8 +10,9 @@ namespace clice::feature::action {
 namespace {
 
 /// Whether a variable holding `expr` says more than `expr`: a name, an
-/// assignment, a braced list or what a variable or a statement takes
-/// whole stays as written.
+/// assignment, a braced list, what a variable or a statement takes whole
+/// and an array initializing an element, which only its literal can, stay
+/// as written.
 bool worth_extracting(const Body& body, const clang::Expr* expr) {
     if(expr->getType().isNull() || expr->getType()->isVoidType() || expr->hasPlaceholderType() ||
        expr->isInstantiationDependent() || expr->containsErrors() || expr->isXValue()) {
@@ -33,7 +34,9 @@ bool worth_extracting(const Body& body, const clang::Expr* expr) {
         return false;
     }
     const auto* parent = body.parent(body.outer_implicit(expr));
-    return parent && !llvm::isa<clang::CompoundStmt, clang::DeclStmt>(parent);
+    return parent && !llvm::isa<clang::CompoundStmt, clang::DeclStmt>(parent) &&
+           !(expr->getType()->isArrayType() &&
+             llvm::isa<clang::InitListExpr, clang::CXXParenListInitExpr>(parent));
 }
 
 /// How the variable stands in for the expression: the declaration,
@@ -43,32 +46,42 @@ struct Declaration {
     bool moves = false;
 };
 
-/// Whether a variable in place of the prvalue `expr` must be moved from to
-/// be consumed as `expr` was: a prvalue bound to an rvalue reference, a
-/// class prvalue initializing an object, whose field is accessed or which
-/// calls a member function only an rvalue calls. A named variable is an
-/// lvalue, which would bind elsewhere or be copied.
-bool consumed_as_rvalue(const Body& body, const clang::Expr* expr) {
+/// How the prvalue `expr` is consumed, which a variable in its place, an
+/// lvalue, must be made to match.
+enum class Consumed : std::uint8_t {
+    /// As any lvalue of its type would be.
+    Plain,
+    /// Bound to a reference to const: a non-const lvalue would bind to an
+    /// overload for one.
+    Const,
+    /// As an rvalue: bound to an rvalue reference, a class prvalue
+    /// initializing an object, whose field is accessed or which calls a
+    /// member function only an rvalue calls. The variable is moved from.
+    Moved,
+};
+
+Consumed consumed(const Body& body, const clang::Expr* expr) {
     bool record = expr->getType()->getAsCXXRecordDecl() != nullptr;
     for(const clang::Stmt* node = expr;;) {
         const auto* parent = body.parent(node);
         if(auto* temporary = llvm::dyn_cast_or_null<clang::MaterializeTemporaryExpr>(parent)) {
             if(temporary->isBoundToLvalueReference()) {
-                return false;
+                return Consumed::Const;
             }
             auto* member = llvm::dyn_cast_or_null<clang::MemberExpr>(
                 body.parent(body.outer_implicit(temporary)));
             if(!member || llvm::isa<clang::FieldDecl>(member->getMemberDecl())) {
-                return true;
+                return Consumed::Moved;
             }
             auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(member->getMemberDecl());
-            return method && method->getRefQualifier() == clang::RQ_RValue;
+            return method && method->getRefQualifier() == clang::RQ_RValue ? Consumed::Moved
+                                                                           : Consumed::Plain;
         }
         if(!llvm::isa_and_present<clang::ImplicitCastExpr,
                                   clang::FullExpr,
                                   clang::CXXBindTemporaryExpr,
                                   clang::ParenExpr>(parent)) {
-            return record;
+            return record ? Consumed::Moved : Consumed::Plain;
         }
         node = parent;
     }
@@ -137,18 +150,26 @@ std::optional<Declaration> declaration(CompilationUnit& unit,
     // temporary ended with its statement, and the temporaries it is
     // computed from end with its declaration: a destructor with effects of
     // its own (a lock's) runs later, or earlier.
-    bool moves = consumed_as_rvalue(body, expr);
+    auto how = consumed(body, expr);
+    bool moves = how == Consumed::Moved;
     if(auto* record = type->getAsCXXRecordDecl()) {
         // Before C++17 the copy into the variable needs a constructor, and
-        // a move out of it always does.
+        // a move out of it always does: a deleted move constructor is
+        // chosen too.
         record = record->getDefinition();
         bool constructs =
             record && (move_constructible(record, caller) || copy_constructible(record, caller));
-        if(!constructs && (moves || !options.CPlusPlus17)) {
+        bool deleted_move =
+            record && ranges::any_of(record->ctors(), [](const clang::CXXConstructorDecl* ctor) {
+                return ctor->isMoveConstructor() && ctor->isDeletedAsWritten();
+            });
+        if((!constructs && (moves || !options.CPlusPlus17)) || (moves && deleted_move)) {
             return std::nullopt;
         }
     }
-    return Declaration{.head = std::format("auto {}", name), .moves = moves};
+    bool constant = how == Consumed::Const || (!moves && type.isConstQualified());
+    return Declaration{.head = std::format("{}auto {}", constant ? "const " : "", name),
+                       .moves = moves};
 }
 
 /// Whether a declaration placed right before `statement` of `block` is
@@ -271,7 +292,7 @@ std::optional<std::vector<const clang::Expr*>> occurrences(CompilationUnit& unit
     };
     search(block);
     if(!ranges::all_of(found, [&](const clang::Expr* other) {
-           return body.evaluated(other) && !body.constant_needed(other) &&
+           return body.evaluated(other) && !body.constant_needed(unit.context(), other) &&
                   replaceable_range(unit, body, other);
        })) {
         return std::nullopt;
@@ -296,7 +317,7 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
     Body body(function->getBody());
-    if(!worth_extracting(body, expr) || body.constant_needed(expr)) {
+    if(!worth_extracting(body, expr) || body.constant_needed(unit.context(), expr)) {
         return;
     }
     auto hoisting = body.hoisting(unit.context(), expr);
@@ -375,6 +396,14 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
         local_reads(expr, options.CPlusPlus && expr->isLValue() && !expr->refersToBitField());
     auto found = locals ? occurrences(unit, body, hoisting->block, expr) : std::nullopt;
     if(!found || found->size() < 2) {
+        return;
+    }
+    // One declaration stands for each occurrence, none moved from.
+    auto how = consumed(body, expr);
+    if(options.CPlusPlus && !expr->isGLValue() &&
+       ranges::any_of(*found, [&](const clang::Expr* occurrence) {
+           return how == Consumed::Moved || consumed(body, occurrence) != how;
+       })) {
         return;
     }
     auto first = body.hoisting(unit.context(), found->front());

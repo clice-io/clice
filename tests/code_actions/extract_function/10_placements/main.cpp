@@ -4,7 +4,8 @@
 // `extern "C"` beginning the definition, and into the namespace a
 // qualified definition names; a reference it returns designates the
 // caller's variables, passed by reference, and a variable a `decltype`
-// names is passed as declared.
+// names is passed as declared. Code calling a private constructor becomes
+// a member; a const object is returned const, a bit-field's value promoted.
 
 void report(int value);
 
@@ -71,4 +72,36 @@ void declared_type(int x) {
     §(declared_type)⟦using T = decltype(x);
     T y = 1;
     g(y);⟧
+}
+
+class Widget {
+    int value;
+
+    Widget(int value) : value(value) {}
+
+public:
+    static Widget create(int x);
+};
+
+Widget Widget::create(int x) {
+    return §(private_constructor)⟦Widget(x + 1)⟧;
+}
+
+struct Reading {
+    int get();
+    int get() const;
+};
+
+const Reading read_only();
+
+int const_result() {
+    return §(const_result)⟦read_only()⟧.get();
+}
+
+struct Flags {
+    unsigned count : 3;
+};
+
+bool promoted(Flags&& flags) {
+    return §(promoted_bits)⟦static_cast<Flags&&>(flags).count⟧ < -1;
 }

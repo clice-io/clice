@@ -33,3 +33,18 @@ code_actions = []
 
 [answers.redefined]
 code_actions = []
+
+[[answers.macro_argument.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'total'"
+compiles = true
+
+[answers.macro_argument.code_actions.edits]
+"main.cpp" = '''
+
+ int macro_argument() {
+-    int total = add<1, 2>();
+-    return ID(total);
++    return ID((add<1, 2>()));
+ }
+'''

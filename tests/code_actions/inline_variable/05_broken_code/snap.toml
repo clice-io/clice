@@ -22,5 +22,22 @@ errors = [
  }
 '''
 
-[answers.unclosed]
-code_actions = []
+[[answers.unclosed.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'half'"
+compiles = false
+errors = [
+    "expected ';' after return statement",
+    "expected '}'",
+    "expected expression",
+    "use of undeclared identifier 'missing'",
+]
+
+[answers.unclosed.code_actions.edits]
+"main.cpp" = '''
+
+ int g(int x) {
+-    int half = x / 2;
+-    return half
++    return x / 2
+'''

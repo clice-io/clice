@@ -66,3 +66,9 @@ code_actions = []
 
 [answers.local_macro]
 code_actions = []
+
+[answers.returns_converted]
+code_actions = []
+
+[answers.friend_function]
+code_actions = []

@@ -93,3 +93,63 @@ int field_overload() {
     Pair §(field_overload)pair = make_pair();
     return choose(pair.first);
 }
+
+struct Cache {
+    mutable int hits = 0;
+};
+
+void probe(const Cache& cache);
+
+int mutable_through_const() {
+    const Cache cache{};
+    int §(mutable_through_const)seen = cache.hits + 1;
+    probe(cache);
+    return seen;
+}
+
+struct Text {};
+
+struct View {
+    View(const Text& text);
+    View(Text&& text) = delete;
+};
+
+Text make_text();
+
+void converted() {
+    Text §(converted)text = make_text();
+    View view(text);
+}
+
+struct Sizes {
+    int size();
+    int size() const;
+};
+
+Sizes make_sizes();
+
+int const_variable() {
+    const Sizes §(const_variable)sizes = make_sizes();
+    return sizes.size();
+}
+
+struct Guard {
+    Guard();
+    ~Guard();
+    int id() const;
+};
+
+Guard make_guard();
+void work();
+
+void guarded() {
+    Guard §(guarded)guard = make_guard();
+    if(guard.id() > 0) {
+        work();
+    }
+}
+
+int returned(int a) {
+    int §(returned)next = a + 1;
+    return next;
+}

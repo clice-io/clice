@@ -272,8 +272,12 @@ private:
                                     content.back().is(clang::tok::hashhash))) {
                 return std::nullopt;
             }
-            if(!arguments.back().empty()) {
+            if(!arguments.back().empty() && !content.empty()) {
+                // The tokens stand where `__VA_OPT__` did, spaced as it was.
+                auto first = body.size();
                 body.append(content.begin(), content.end());
+                body[first].setFlagValue(clang::Token::LeadingSpace,
+                                         tokens[index].hasLeadingSpace());
             }
             index = close;
         }

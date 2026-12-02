@@ -95,9 +95,9 @@ public:
     bool evaluated(const clang::Expr* expr) const;
 
     /// Whether `expr` counts as written, not only as the value it computes:
-    /// a null pointer constant, a constant a braced list narrows. A variable
-    /// or a call holding the value is neither.
-    bool constant_needed(const clang::Expr* expr) const;
+    /// a null pointer constant, a constant a braced list narrows, or an
+    /// operand of one. A variable or a call holding the value is neither.
+    bool constant_needed(clang::ASTContext& context, const clang::Expr* expr) const;
 
     /// Whether what `expr` computes, kept as `kept` past its full
     /// expression, may refer to a temporary `expr` creates, which ends with

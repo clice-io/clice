@@ -19,3 +19,26 @@ compiles = true
      };
      return apply(1);
 '''
+
+[[answers.loop_capture.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.loop_capture.code_actions.edits]
+"main.cpp" = '''
+ void use(int value);
+
+-int loop(int n) {
++static void extracted(int n) {
+     for(int i = 0; i < n; i += 1) {
+         auto read = [&] { return i; };
+         use(read());
+     }
++}
++
++int loop(int n) {
++    extracted(n);
+     return n;
+ }
+'''

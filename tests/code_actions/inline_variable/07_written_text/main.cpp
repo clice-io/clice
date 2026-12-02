@@ -38,3 +38,15 @@ int redefined() {
 #define LIMIT 2
     return limit;
 }
+
+#define ID(x) x
+
+template <int A, int B>
+int add() {
+    return A + B;
+}
+
+int macro_argument() {
+    int §(macro_argument)total = add<1, 2>();
+    return ID(total);
+}
