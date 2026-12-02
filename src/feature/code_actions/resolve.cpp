@@ -228,46 +228,10 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
     auto blocks = action::namespace_blocks(content, lexical);
     auto members = request.container != 0 ? member_ends(*inputs.query, target, request.container)
                                           : std::vector<index::LineColumn>();
-    // Past where the file defines the classes the text needs complete.
-    std::uint32_t past = 0;
-    if(auto defined = last_definition(inputs, target, request.complete)) {
-        past = positions.offset(defined->position(PositionEncoding::UTF8), PositionEncoding::UTF8)
-                   .value_or(static_cast<std::uint32_t>(content.size()));
-    }
-    // After the last definition with a body: one `= default` ends before
-    // its `;`. The text is spelled for the scope there, the file's or a
-    // block of the namespace it is spelled for.
-    for(const auto& end: views::reverse(members)) {
-        auto offset =
-            positions.offset(end.position(PositionEncoding::UTF8), PositionEncoding::UTF8);
-        if(!offset || *offset == 0 || *offset < past || content[*offset - 1] != '}') {
-            continue;
-        }
-        const action::NamespaceBlock* in = nullptr;
-        if(!request.scope.empty()) {
-            if(!blocks) {
-                break;
-            }
-            for(const auto& block: *blocks) {
-                if(block.begin < *offset && *offset < block.close &&
-                   (!in || in->begin < block.begin)) {
-                    in = &block;
-                }
-            }
-            if(in && !ranges::equal(in->names, request.scope)) {
-                continue;
-            }
-        }
-        // The definition it follows ends in its own line break.
-        return PlacedEdit{
-            .begin = end,
-            .end = end,
-            .text =
-                "\n\n" + llvm::StringRef(format(joined(pieces, in != nullptr))).rtrim('\n').str(),
-        };
-    }
-    // A block before the file's includes, or out of a module's purview,
-    // may not see what the text needs.
+    // The text goes past what it needs there: the file's includes, a
+    // module's declaration, the declarations of the names it uses and the
+    // definitions of the classes it needs complete; and not out of a
+    // module's purview.
     std::uint32_t after = 0;
     auto end = static_cast<std::uint32_t>(content.size());
     for(const auto& module: lexical.modules) {
@@ -287,7 +251,46 @@ std::optional<PlacedEdit> placement_in(const InsertionRequest& request,
             after = std::max(after, each.offset);
         }
     }
-    after = std::max(after, past);
+    if(auto defined = last_definition(inputs, target, request.complete)) {
+        after = std::max(
+            after,
+            positions.offset(defined->position(PositionEncoding::UTF8), PositionEncoding::UTF8)
+                .value_or(static_cast<std::uint32_t>(content.size())));
+    }
+    // After the last definition with a body, one `= default` ending before
+    // its `;`, that every configuration compiles. The text is spelled for
+    // the scope there, the file's or a block of the namespace it is spelled
+    // for.
+    for(const auto& member_end: views::reverse(members)) {
+        auto offset =
+            positions.offset(member_end.position(PositionEncoding::UTF8), PositionEncoding::UTF8);
+        if(!offset || *offset == 0 || *offset < after || content[*offset - 1] != '}' ||
+           action::in_conditional(lexical, *offset)) {
+            continue;
+        }
+        const action::NamespaceBlock* in = nullptr;
+        if(!request.scope.empty()) {
+            if(!blocks) {
+                break;
+            }
+            for(const auto& block: *blocks) {
+                if(block.begin < *offset && *offset <= block.close &&
+                   (!in || in->begin < block.begin)) {
+                    in = &block;
+                }
+            }
+            if(in && !ranges::equal(in->names, request.scope)) {
+                continue;
+            }
+        }
+        // The definition it follows ends in its own line break.
+        return PlacedEdit{
+            .begin = member_end,
+            .end = member_end,
+            .text =
+                "\n\n" + llvm::StringRef(format(joined(pieces, in != nullptr))).rtrim('\n').str(),
+        };
+    }
     const action::NamespaceBlock* block = nullptr;
     if(!request.scope.empty() && blocks) {
         for(const auto& each: *blocks) {

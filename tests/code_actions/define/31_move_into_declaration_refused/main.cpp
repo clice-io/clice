@@ -9,9 +9,9 @@
 // unnamed that the declaration names as the body, or a macro it expands,
 // names or declares a variable; a call taking a default argument only a later
 // declaration gives; an attribute or a default template argument only the
-// definition writes; a parameter `const` in one of them alone; a variable or a
-// function the header gives internal linkage, of which every file has its
-// own; a name a macro the declaration sees would replace, in the body or in
+// definition writes, or writes otherwise; a parameter `const` in one of
+// them alone; a variable or a function the header gives internal linkage,
+// of which every file has its own, called, written or its address taken; a name a macro the declaration sees would replace, in the body or in
 // a macro it expands, or one found through a using-directive the header
 // writes after it.
 
@@ -128,6 +128,12 @@ int §(answered)answered() {
 
 void §(bumped)bumped(int count) {
     ++count;
+}
+
+[[deprecated("older")]] void §(retired)retired() {}
+
+const int* §(address)address() {
+    return &fixed;
 }
 
 int §(next_count)next_count() {

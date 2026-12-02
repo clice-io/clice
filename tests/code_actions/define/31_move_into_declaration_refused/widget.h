@@ -88,6 +88,11 @@ int answered();
 
 void bumped(const int count);
 
+[[deprecated("old")]] void retired();
+
+static const int fixed = 42;
+const int* address();
+
 static int counter_state;
 int next_count();
 

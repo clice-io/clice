@@ -204,6 +204,11 @@ struct NamespaceBlock {
 std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef content,
                                                             const LexicalInfo& lexical);
 
+/// Whether a conditional other than the include guard is open at
+/// `offset` of a file's text: what is written there is compiled in some
+/// configurations alone.
+bool in_conditional(const LexicalInfo& lexical, std::uint32_t offset);
+
 /// Where text inserted at the end of a block whose closing brace is at
 /// `close` goes: at the start of the brace's line when nothing else is
 /// on it before the brace, else at the brace on a line of its own.

@@ -1152,21 +1152,27 @@ bool seen_at(CompilationUnit& unit,
 }
 
 /// Add what lookup in the text of `decl`, which `uses` holds the names of,
-/// may find through them, written before it: the using-directives,
-/// using-declarations and namespace aliases the focus file writes at file
-/// scope, and in the namespaces enclosing `decl` the using-directives and
-/// the using-declarations of those names, wherever written.
+/// may find through them, written before it: the using-directives and the
+/// using-declarations of those names the focus file writes at file scope,
+/// and in the namespaces enclosing `decl` the using-directives and the
+/// using-declarations of those names, wherever written.
 void add_usings(CompilationUnit& unit, Uses& uses, const clang::FunctionDecl* decl) {
     auto location = decl->getBeginLoc();
     auto before = [&](const clang::Decl* each) {
         return unit.before(each->getLocation(), location);
     };
     auto names = uses.decls.size();
+    // A using-declaration matters for a name the text uses, an alias only
+    // where the text names it, which its names hold already.
+    auto named = [&](const clang::NamedDecl* each) {
+        return ranges::any_of(views::take(uses.decls, names), [&](const clang::NamedDecl* used) {
+            return used->getDeclName() == each->getDeclName();
+        });
+    };
     for_each_file_scope_decl(unit, [&](const clang::Decl* each) {
-        if(llvm::isa<clang::UsingDirectiveDecl,
-                     clang::UsingDecl,
-                     clang::UsingEnumDecl,
-                     clang::NamespaceAliasDecl>(each) &&
+        const auto* using_decl = llvm::dyn_cast<clang::UsingDecl>(each);
+        if((llvm::isa<clang::UsingDirectiveDecl, clang::UsingEnumDecl>(each) ||
+            (using_decl && named(using_decl))) &&
            before(each)) {
             uses.decls.push_back(llvm::cast<clang::NamedDecl>(each));
         }
@@ -1689,12 +1695,21 @@ LocalSourceRange whole_lines(llvm::StringRef content, LocalSourceRange range) {
 }
 
 /// Whether the definition gives the function what its other declarations
-/// lack: default arguments, its template's included, or attributes of a
-/// kind none of them writes.
+/// lack: default arguments, its template's included, or attributes none of
+/// them writes alike.
 bool adds_to_declarations(const clang::FunctionDecl* decl) {
-    auto written = [](const clang::FunctionDecl* each, clang::attr::Kind kind) {
+    const auto& policy = decl->getASTContext().getPrintingPolicy();
+    auto printed = [&](const clang::Attr* attr) {
+        std::string text;
+        llvm::raw_string_ostream out(text);
+        attr->printPretty(out, policy);
+        return text;
+    };
+    // The same attribute, its arguments included.
+    auto written = [&](const clang::FunctionDecl* each, const clang::Attr* wanted) {
         return ranges::any_of(each->attrs(), [&](const clang::Attr* attr) {
-            return !attr->isInherited() && !attr->isImplicit() && attr->getKind() == kind;
+            return !attr->isInherited() && !attr->isImplicit() &&
+                   attr->getKind() == wanted->getKind() && printed(attr) == printed(wanted);
         });
     };
     auto own_default = [](const clang::NamedDecl* param) {
@@ -1716,7 +1731,7 @@ bool adds_to_declarations(const clang::FunctionDecl* decl) {
            ranges::any_of(decl->attrs(), [&](const clang::Attr* attr) {
                return !attr->isInherited() && !attr->isImplicit() &&
                       ranges::none_of(decl->redecls(), [&](const clang::FunctionDecl* other) {
-                          return other != decl && written(other, attr->getKind());
+                          return other != decl && written(other, attr);
                       });
            });
 }
@@ -1724,8 +1739,11 @@ bool adds_to_declarations(const clang::FunctionDecl* decl) {
 /// The text a definition takes up in the focus file: its own template
 /// head and its classes', its leading attributes, and the `export` or
 /// `extern "C"` written for it alone; nullopt when a macro spells an end,
-/// or when a conditional is open across one or across the start of the
-/// body, whose other branches the text would leave behind or take along.
+/// when a conditional is open across one or across the start of the body,
+/// whose other branches the text would leave behind or take along, or
+/// around the definition, which other configurations compile otherwise,
+/// when the text defines or undefines a macro, or holds a literal spanning
+/// lines.
 std::optional<LocalSourceRange> definition_range(CompilationUnit& unit,
                                                  const clang::FunctionDecl* decl) {
     auto range = decls::written_range(decl);
@@ -1739,9 +1757,11 @@ std::optional<LocalSourceRange> definition_range(CompilationUnit& unit,
         }
         range = parent->getSourceRange();
     }
+    auto focus = unit.focus_file();
+    const auto& lexical = focus.lexical();
     auto balanced = [&](LocalSourceRange span) {
         std::uint32_t depth = 0;
-        for(const auto& directive: unit.focus_file().lexical().directives) {
+        for(const auto& directive: lexical.directives) {
             if(!span.contains(directive.range.begin)) {
                 continue;
             }
@@ -1755,13 +1775,27 @@ std::optional<LocalSourceRange> definition_range(CompilationUnit& unit,
                     return false;
                 }
                 depth -= 1;
+            } else if(directive.kind == Define ||
+                      (directive.kind == Other && !lexical.words(directive).empty() &&
+                       lexical.words(directive).front().text(focus.content()) == "undef")) {
+                // What it defines or undefines past the text would change.
+                return false;
             }
         }
         return depth == 0;
     };
     auto written = editable_range(unit, range);
-    if(!written || !balanced(*written)) {
+    if(!written || !balanced(*written) || in_conditional(lexical, written->begin)) {
         return std::nullopt;
+    }
+    // A literal spanning lines would take the indentation the text takes.
+    for(const auto& token: lexical.code_from(written->begin)) {
+        if(token.range.begin >= written->end) {
+            break;
+        }
+        if(clang::tok::isStringLiteral(token.kind) && token.text(focus.content()).contains('\n')) {
+            return std::nullopt;
+        }
     }
     if(decl->doesThisDeclarationHaveABody()) {
         auto body = editable_range(unit, {body_begin(unit, decl), decl->getEndLoc()});
@@ -2106,7 +2140,8 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
     }
     auto point = semicolon->getLocation();
     auto [file, at] = unit.written_at(point);
-    if(unit.in_library(point) || unit.imported(file) || unit.from_context(file)) {
+    if(unit.in_library(point) || unit.imported(file) || unit.from_context(file) ||
+       in_conditional(unit.lexical(file), at)) {
         return std::nullopt;
     }
 
@@ -2301,15 +2336,26 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
         return std::nullopt;
     }
     // Every file including a header has its own copy of what has internal
-    // linkage there: a body moved there would change copies with the file.
+    // linkage there: a body moved there odr-using one, as a call, a write
+    // or an address does but reading a constant's value does not, would
+    // use another copy in each file.
     auto path = unit.file_path(file);
-    if(is_header_path(path) && ranges::any_of(uses.decls, [](const clang::NamedDecl* used) {
-           const auto* variable = llvm::dyn_cast<clang::VarDecl>(used);
-           return (variable ? !variable->getType().isConstQualified()
-                            : llvm::isa<clang::FunctionDecl>(used)) &&
-                  used->getFormalLinkage() == clang::Linkage::Internal;
-       })) {
-        return std::nullopt;
+    if(is_header_path(path)) {
+        struct Finder : clang::RecursiveASTVisitor<Finder> {
+            bool VisitDeclRefExpr(clang::DeclRefExpr* ref) {
+                copied |= ref->getDecl()->getFormalLinkage() == clang::Linkage::Internal &&
+                          ref->isNonOdrUse() == clang::NOUR_None;
+                return true;
+            }
+
+            bool copied = false;
+        };
+
+        Finder finder;
+        finder.TraverseDecl(const_cast<clang::FunctionDecl*>(decl));
+        if(finder.copied) {
+            return std::nullopt;
+        }
     }
     std::vector<TextReplacement> edits;
     for(auto& patch: renamed) {

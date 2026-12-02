@@ -197,6 +197,30 @@ namespace a {
     ZEXPECT(*guarded == std::vector<std::string>{"a"});
 }
 
+/// A head a conditional writes part of, its name or its `export`, is no
+/// block's: another configuration reads another one.
+ZEST_CASE(ConditionalHeads) {
+    auto named = blocks_of(R"(
+namespace a
+#if X
+::b
+#endif
+{
+}
+)");
+    ZASSERT(named);
+    ZEXPECT(named->empty());
+    auto exported = blocks_of(R"(
+#if X
+export
+#endif
+namespace c {
+}
+)");
+    ZASSERT(exported);
+    ZEXPECT(exported->empty());
+}
+
 /// A block left open leaves the file's braces unbalanced: none is read.
 ZEST_CASE(Unbalanced) {
     ZEXPECT(!blocks_of("namespace a {\nnamespace b {\n}\n"));

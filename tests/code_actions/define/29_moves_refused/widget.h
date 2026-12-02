@@ -152,6 +152,23 @@ struct Making {
     struct Later {};
 };
 
+int §(literal)literal() {
+    const char* text = R"(one
+    two)";
+    return text[0];
+}
+
+#if 1
+int §(conditioned)conditioned() {
+    return 1;
+}
+#endif
+
+int §(defines)defines() {
+#define LOCAL_VALUE 3
+    return LOCAL_VALUE;
+}
+
 #define OVERRIDE override
 
 struct Hook {

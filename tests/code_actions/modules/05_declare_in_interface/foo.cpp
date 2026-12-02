@@ -1,5 +1,8 @@
 module foo;
 
+namespace aux {}
+namespace alias = aux;
+
 namespace foo {
 int §(existing)existing() {
     return 0;

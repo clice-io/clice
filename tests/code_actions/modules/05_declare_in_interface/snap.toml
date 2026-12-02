@@ -132,7 +132,15 @@ code_actions = []
 code_actions = []
 
 ["declaration compiles".applied]
-diagnostics = []
+diagnostics = [
+    {
+        at = "⟦namespace alias = aux;⟧",
+        severity = "warning",
+        message = "namespace alias decl 'alias' is unused",
+        source = "clang-tidy",
+        code = "misc-unused-alias-decls",
+    },
+]
 
 ["declaration compiles"."foo.cppm"]
 errors = []

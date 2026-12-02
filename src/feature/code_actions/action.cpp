@@ -1003,6 +1003,27 @@ llvm::SmallVector<const clang::Decl*, 4> requirements(clang::ASTContext& context
     return out;
 }
 
+bool in_conditional(const LexicalInfo& lexical, std::uint32_t offset) {
+    const auto& guard = lexical.include_guard;
+    std::uint32_t depth = 0;
+    for(auto [index, directive]: views::enumerate(lexical.directives)) {
+        if(directive.range.begin >= offset) {
+            break;
+        }
+        if(guard && (static_cast<std::uint32_t>(index) == guard->opening ||
+                     static_cast<std::uint32_t>(index) == guard->closing)) {
+            continue;
+        }
+        using enum LexicalInfo::Directive::Kind;
+        if(directive.kind == If) {
+            depth += 1;
+        } else if(directive.kind == EndIf && depth > 0) {
+            depth -= 1;
+        }
+    }
+    return depth > 0;
+}
+
 std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef content,
                                                             const LexicalInfo& lexical) {
     /// A brace open around the tokens read.
@@ -1030,6 +1051,7 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
     std::optional<Frame> head;
     std::uint32_t attribute_nesting = 0;
     bool exporting = false;
+    bool export_conditional = false;
     bool inlining = false;
     std::optional<std::uint32_t> exported_at;
     for(std::uint32_t index = 0; index < tokens.size(); index += 1) {
@@ -1041,6 +1063,9 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
             } else if(!guarding && line.kind == LexicalInfo::Directive::Kind::EndIf && depth > 0) {
                 depth -= 1;
             }
+            // A head a directive interrupts may name another namespace in
+            // another configuration.
+            head.reset();
             index = line.last;
             directive += 1;
             continue;
@@ -1091,16 +1116,18 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
         if(text == "namespace") {
             head = Frame{
                 .is_namespace = true,
-                .opaque = inlining,
+                .opaque = inlining || export_conditional,
                 .exported = exporting,
                 .begin = exported_at.value_or(token.range.begin),
             };
-            exporting = inlining = false;
+            exporting = inlining = export_conditional = false;
             exported_at.reset();
             continue;
         }
         if(text == "export") {
+            // One a conditional writes exports in some configurations alone.
             exporting = true;
+            export_conditional = depth > 0;
             exported_at = token.range.begin;
             continue;
         }
@@ -1134,7 +1161,7 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
                 blocks.push_back(std::move(block));
             }
         }
-        exporting = inlining = false;
+        exporting = inlining = export_conditional = false;
         exported_at.reset();
     }
     if(!frames.empty()) {
