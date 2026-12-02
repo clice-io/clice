@@ -830,7 +830,7 @@ Reply::Reply(Completing& completing,
                            : !in_global_fragment(text, prefix.typed.begin, sema.getLangOpts());
     exports = named_module ? module->isModuleInterfaceUnit() : !declared;
 
-    if(member_access() && completing.designating) {
+    if(completing.designating) {
         auto& [order, designated, classes] = designators;
         auto& ast = sema.getASTContext();
         auto written = written_designators(text, prefix.typed.begin, sema.getLangOpts());

@@ -38,6 +38,12 @@ void place(int, B);
 
 int count(B);
 
+template <int N, int M>
+struct Grid {};
+
+void lay(Grid<1, 2>, A);
+void lay(Grid<1, 2>, B);
+
 struct Info {
     int flags;
     const void* next;
@@ -55,5 +61,6 @@ void use(Buffer buffer) {
     pick({ .x = 1, .§(two_left) });
     mix({ .q = 1, .§(each_order) });
     place(count({ .a = 1 }), { .§(second_argument) });
+    lay(Grid<1, 2>{}, { .§(after_template_arguments) });
     buffer.begin({ .§(reference_or_pointer) }, 0);
 }

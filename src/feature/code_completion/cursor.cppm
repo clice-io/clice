@@ -102,14 +102,14 @@ std::vector<WrittenDesignator> written_designators(llvm::StringRef text,
                                                    std::uint32_t offset,
                                                    const clang::LangOptions& dialect);
 
-/// Which argument of the call whose arguments open at `open` — its `(`, or
-/// the `{` of a braced construction — the braced initializer opening at
-/// `brace` is; none where the brace starts no argument of it, inside
-/// another argument or after the call.
-std::optional<unsigned> call_argument(llvm::StringRef text,
-                                      std::uint32_t open,
-                                      std::uint32_t brace,
-                                      const clang::LangOptions& dialect);
+/// Whether the braced initializer at `brace` opens the argument written
+/// right after the token at `last`: a call's `(` or `{`, or the end of the
+/// argument before, a comma between them when `comma`.
+bool opens_argument(llvm::StringRef text,
+                    std::uint32_t last,
+                    std::uint32_t brace,
+                    bool comma,
+                    const clang::LangOptions& dialect);
 
 /// The identifier the completion point sits in.
 struct Prefix {

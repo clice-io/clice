@@ -86,52 +86,21 @@ std::optional<WrittenScope> written_scope(llvm::StringRef text,
     return scope;
 }
 
-std::optional<unsigned> call_argument(llvm::StringRef text,
-                                      std::uint32_t open,
-                                      std::uint32_t brace,
-                                      const clang::LangOptions& dialect) {
-    auto start = open + 1;
-    unsigned commas = 0;
-    std::uint32_t depth = 0;
-    bool starts = true;
-    bool directive = false;
-    Lexer lexer(text.substr(start), dialect);
-    for(auto token = lexer.advance(); !token.is_eof(); token = lexer.advance()) {
-        if(token.is_directive_hash()) {
-            directive = true;
+bool opens_argument(llvm::StringRef text,
+                    std::uint32_t last,
+                    std::uint32_t brace,
+                    bool comma,
+                    const clang::LangOptions& dialect) {
+    Lexer lexer(text.substr(last), dialect);
+    lexer.advance();
+    auto next = lexer.advance();
+    if(comma) {
+        if(next.kind != clang::tok::comma) {
+            return false;
         }
-        if(directive) {
-            directive = !token.is_eod();
-            continue;
-        }
-        auto at = start + token.range.begin;
-        if(at >= brace) {
-            return at == brace && depth == 0 && starts ? std::optional(commas) : std::nullopt;
-        }
-        switch(token.kind) {
-            case clang::tok::l_paren:
-            case clang::tok::l_brace:
-            case clang::tok::l_square: depth += 1; break;
-            case clang::tok::r_paren:
-            case clang::tok::r_brace:
-            case clang::tok::r_square:
-                if(depth == 0) {
-                    return std::nullopt;
-                }
-                depth -= 1;
-                break;
-            case clang::tok::comma:
-                if(depth == 0) {
-                    commas += 1;
-                    starts = true;
-                    continue;
-                }
-                break;
-            default: break;
-        }
-        starts = false;
+        next = lexer.advance();
     }
-    return std::nullopt;
+    return !next.is_eof() && last + next.range.begin == brace;
 }
 
 std::vector<WrittenDesignator> written_designators(llvm::StringRef text,

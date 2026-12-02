@@ -39,6 +39,14 @@ items = [
     { label = "b (B)", kind = "Field", detail = "int" },
 ]
 
+[answers.after_template_arguments.completion]
+items = [
+    { label = "x (A)", kind = "Field", detail = "int" },
+    { label = "y (A)", kind = "Field", detail = "int" },
+    { label = "a (B)", kind = "Field", detail = "int" },
+    { label = "b (B)", kind = "Field", detail = "int" },
+]
+
 [answers.reference_or_pointer.completion]
 items = [
     { label = "flags", kind = "Field", detail = "int" },
