@@ -89,45 +89,25 @@ bool directive_follows(CompilationUnit& unit, const clang::CompoundStmt* block) 
     return after.begin() != after.end() && after.begin()->is_directive_hash();
 }
 
-/// Where the line splice ending the line before the one starting at `line`
-/// begins: its `\`, or under `trigraphs` its `??/`; none when no splice
-/// ends that line.
-std::optional<std::uint32_t> splice_before(llvm::StringRef content,
-                                           std::uint32_t line,
-                                           bool trigraphs) {
+/// Whether a line splice, a `\`, or under `trigraphs` a `??/`, ends the
+/// line before the one starting at `line`.
+bool spliced(llvm::StringRef content, std::uint32_t line, bool trigraphs) {
     auto before = content.take_front(line);
     if(!before.consume_back("\n")) {
-        return std::nullopt;
+        return false;
     }
     before = before.rtrim(" \t\v\f\r");
-    if(before.ends_with("\\")) {
-        return static_cast<std::uint32_t>(before.size() - 1);
-    }
-    if(trigraphs && before.ends_with("??/")) {
-        return static_cast<std::uint32_t>(before.size() - 3);
-    }
-    return std::nullopt;
+    return before.ends_with("\\") || (trigraphs && before.ends_with("??/"));
 }
 
 /// The text deleting `brace` takes along: its whole line when nothing
 /// else is on it; the blanks around it when it ends its line; else the
-/// blanks after it. The brace's line is that of its character, which a
-/// line splice may part from the start of its token. A whole line takes
-/// the splices continuing onto it along, which would otherwise join the
-/// lines around it, and their lines when nothing else is on them.
-LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace, bool trigraphs) {
-    auto at = brace.end - 1;
-    auto end = line_end(content, at);
+/// blanks after it.
+LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace) {
+    auto begin = line_begin(content, brace.begin);
+    auto end = line_end(content, brace.begin);
     bool ends_line = content.slice(brace.end, end).trim().empty();
-    if(ends_line && begins_line(content, at)) {
-        auto begin = line_begin(content, at);
-        while(auto splice = splice_before(content, begin, trigraphs)) {
-            begin = *splice;
-            if(!begins_line(content, begin)) {
-                break;
-            }
-            begin = line_begin(content, begin);
-        }
+    if(ends_line && begins_line(content, brace.begin)) {
         return {begin, end};
     }
     auto after = content.drop_front(brace.end);
@@ -166,7 +146,7 @@ void dedent(CompilationUnit& unit,
     for(auto line = line_end(content, open.end); line < kept_until;
         line = line_end(content, line)) {
         auto token = lexical.token_at(line);
-        if(splice_before(content, line, trigraphs) ||
+        if(spliced(content, line, trigraphs) ||
            (token < lexical.tokens.size() && lexical.tokens[token].range.begin < line)) {
             continue;
         }
@@ -248,10 +228,20 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
 
+    // A line splice next to a brace would join the lines its deletion
+    // parts, or keep the part of its token it splits off.
     auto content = focus.content();
     bool trigraphs = unit.lang_options().Trigraphs;
-    auto opening = brace_deletion(content, *open, trigraphs);
-    auto closing = brace_deletion(content, *close, trigraphs);
+    auto spliced_brace = [&](LocalSourceRange brace) {
+        auto text = content.substr(brace.begin, brace.length());
+        return !ranges::contains(std::array<llvm::StringRef, 4>{"{", "}", "<%", "%>"}, text) ||
+               spliced(content, line_begin(content, brace.begin), trigraphs);
+    };
+    if(spliced_brace(*open) || spliced_brace(*close)) {
+        return;
+    }
+    auto opening = brace_deletion(content, *open);
+    auto closing = brace_deletion(content, *close);
     std::vector<TextReplacement> edits = {
         {opening, separated(unit, opening, "")}
     };

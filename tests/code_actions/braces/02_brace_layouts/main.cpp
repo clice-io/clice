@@ -1,7 +1,7 @@
 // Each brace takes its line along when nothing else is on it, else the
-// blanks next to it; a keyword it parted from the statement keeps a space,
-// also when a line splice before the brace goes with it, with its line when
-// nothing else is on it.
+// blanks next to it; a keyword it parted from the statement keeps a space;
+// a digraph brace goes the same way, and braces a line splice touches, on
+// the line before them or inside their token, stay.
 
 #define STEP step();
 
@@ -69,4 +69,15 @@ int twice(bool ready) {
 done:
     return 1;
 }
+}
+
+void digraphs(bool ready) {
+    §(digraph)if (ready) <%
+        step();
+    %>
+    §(split_digraph)if (ready)
+    <\
+%
+        step();
+    %>
 }

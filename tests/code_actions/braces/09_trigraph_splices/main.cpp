@@ -1,6 +1,5 @@
 // Under trigraphs, `??/` ending a line splices it too: the line it
-// continues keeps its blanks, and a brace line it continues onto takes it
-// along.
+// continues keeps its blanks, and braces on a line it continues onto stay.
 
 #define TEXT(x) #x
 
