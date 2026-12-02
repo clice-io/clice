@@ -49,3 +49,16 @@ test("no value", (t) =>
         { replace: "int value, int factor = 2", with: "int value, int offset, int factor = 2" },
         true,
     ));
+
+// A default that names something is not written at the calls, whose scope
+// may see another.
+test("named default", (t) =>
+    change(
+        t,
+        "scale.h",
+        {
+            replace: "int value, int factor = 2",
+            with: "int value, int offset = base, int factor = 2",
+        },
+        true,
+    ));

@@ -1,20 +1,19 @@
 import { test } from "@clice/tools/testing";
 
-// SIZE expands to two arguments the call does not write apart: the call
-// cannot be rewritten, which keeps the change from being made. TWICE's
-// commas stand in parentheses, and it passes one argument.
+// The parameter list now spans two lines: what the notice names below it
+// is on the line the buffer has it.
 test(async (t) => {
     const s = await t.start();
     await s.diagnostics("main.cpp");
     await s.indexed();
     s.edit("main.cpp", {
         replace: "int area(int width, int height)",
-        with: "int area(int height, int width)",
+        with: "int area(int height,\n         int width)",
     });
     await s.diagnostics("main.cpp");
     await t.show(
         "actions",
-        s.codeActions(t.at("main.cpp", "int |area(int height"), {
+        s.codeActions(t.at("main.cpp", "int |area("), {
             only: ["refactor.rewrite.changeSignature"],
         }),
     );

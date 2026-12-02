@@ -1,0 +1,25 @@
+[used.actions]
+code_actions = [
+    {
+        kind = "refactor.rewrite.changeSignature",
+        title = "Apply the new signature of 'area' everywhere",
+        disabled = "cannot change the signature of `area`: the definition at ${WS}/shapes.cpp:2 uses `height`, which the change removes",
+    },
+]
+
+[[unused.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'scaled' everywhere"
+
+[unused.actions.code_actions.edits]
+"main.cpp" = '''
+ #include "shapes.h"
+-int main() { return area(2, 3) + scaled(4, 5); }
++int main() { return area(2, 3) + scaled(4); }
+'''
+"shapes.cpp" = '''
+ #include "shapes.h"
+ int area(int width, int height) { return width * height; }
+-int scaled(int value, int factor) { return value * 2; }
++int scaled(int value) { return value * 2; }
+'''

@@ -62,9 +62,9 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
 /// has another.
 void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out);
 
-/// Every fix the focus file's diagnostics carry of their own, at once: no
-/// note's, which is an alternative, and of fixes touching one another the
-/// first alone.
+/// Every fix the focus file's warnings carry of their own, at once: no
+/// error's, no note's, which is an alternative, and of fixes clashing with
+/// one another the first alone.
 void fix_all(CompilationUnit& unit, std::vector<CodeAction>& out);
 
 IncludeInsertion include_insertion(CompilationUnit& unit);

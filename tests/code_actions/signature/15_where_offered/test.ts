@@ -1,8 +1,8 @@
 import { test } from "@clice/tools/testing";
 
-// A `<` opens template arguments after a template's name and compares after
-// a variable's: the index tells which, and the commas the arguments stand
-// between.
+const ONLY = ["refactor.rewrite.changeSignature"];
+
+// Offered in the parameter list, where the user typed, and not in the body.
 test(async (t) => {
     const s = await t.start();
     await s.diagnostics("main.cpp");
@@ -13,10 +13,8 @@ test(async (t) => {
     });
     await s.diagnostics("main.cpp");
     await t.show(
-        "actions",
-        s.codeActions(t.at("main.cpp", "int |area(int height"), {
-            only: ["refactor.rewrite.changeSignature"],
-            compile: true,
-        }),
+        "parameter",
+        s.codeActions(t.at("main.cpp", "int |height, int width"), { only: ONLY }),
     );
+    await t.show("body", s.codeActions(t.at("main.cpp", "int |result"), { only: ONLY }));
 });

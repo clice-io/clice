@@ -6,10 +6,10 @@ int value;
 
 #if FEATURE
 int first() { return 1; }
-#endif FEATURE
+#endif §(first)FEATURE
 
 #if FEATURE
-int §(second)second() { return 2; }
+int second() { return 2; }
 #endif FEATURE
 
 namespace short_name = detail;

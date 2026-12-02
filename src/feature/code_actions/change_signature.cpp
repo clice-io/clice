@@ -62,6 +62,9 @@ std::optional<WrittenParameter> written_parameter(CompilationUnit& unit,
         }
         end = range->begin + static_cast<std::uint32_t>(declarator.rtrim().size());
     }
+    if(param->getLocation().isMacroID()) {
+        return std::nullopt;
+    }
     auto text = content.slice(range->begin, end);
     // An unnamed parameter's location is where its name would go.
     auto at = unit.focus_file().written_offset(param->getLocation()).value_or(end);
@@ -105,8 +108,8 @@ void change_signature(const Context& ctx, std::vector<CodeAction>& out) {
     // Written outside the scope it declares the function in — out of line,
     // as a friend —, the declaration may name what that scope does not see.
     bool in_scope = decl->getLexicalDeclContext() == decl->getDeclContext();
-    const auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(decl);
-    bool overridable = method && method->isVirtual();
+    // Edited, an override may override nothing until the others follow.
+    bool overridable = llvm::isa<clang::CXXMethodDecl>(decl);
     SignatureRequest request{
         .function = decl->getName().str(),
         .name = name->begin,

@@ -49,6 +49,7 @@ title = "Apply the new signature of 'scale' everywhere"
 '''
 "scale.h" = '''
  #pragma once
+ constexpr int base = 0;
 -int scale(int value, int factor = 2);
 +int scale(int value, int factor = 2, int offset = 0);
 '''
@@ -64,6 +65,15 @@ code_actions = [
     {
         kind = "refactor.rewrite.changeSignature",
         title = "Apply the new signature of 'scale' everywhere",
-        disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 needs a value for `offset`: give it a default argument, which the calls take; the call at ${WS}/main.cpp:2 needs a value for `offset`: give it a default argument, which the calls take",
+        disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 needs a value for `offset`: give it a default argument, which the calls take",
+    },
+]
+
+["named default".actions]
+code_actions = [
+    {
+        kind = "refactor.rewrite.changeSignature",
+        title = "Apply the new signature of 'scale' everywhere",
+        disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 would pass `base`, the default argument of `offset`, which may name something else there",
     },
 ]

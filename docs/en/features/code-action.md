@@ -774,7 +774,7 @@ tests/code_actions/include/25_module_imports
 
 ## Diagnostic Fixes
 
-A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike, and a second quick fix applying every fix of the same kind in the file. A fix that would edit inside a macro definition or another file is not offered. The action applying every fix at once takes the fixes the diagnostics carry themselves, not those of their notes, which are alternatives to choose from; of two fixes changing the same text, or made at one place, the second waits for the next run, once the file compiled with the first.
+A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike, and, where the file has others of its kind, a second quick fix applying all their fixes at once. A fix that would edit inside a macro definition or another file is not offered.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/fix -->
 
@@ -818,20 +818,6 @@ tests/code_actions/fix/03_note_fixes
 
 <!-- END CAPABILITY -->
 
-<!-- BEGIN CAPABILITY: supported clangd#1446 -->
-
-**Apply every fix**
-
-One action applies every fix the file's diagnostics carry, the compiler's and clang-tidy's, wherever the cursor is
-
-It is the `source.fixAll` action an editor runs on save. A fix a note carries is left out, as clang-tidy's `--fix` leaves it: the unused using-declaration stays, whose removal its note offers.
-
-```case
-tests/code_actions/fix/06_fix_all
-```
-
-<!-- END CAPABILITY -->
-
 <!-- BEGIN CAPABILITY: supported clangd#830 -->
 
 **Every fix of a kind**
@@ -842,6 +828,42 @@ Here the two unused namespace aliases go, and the extra tokens after `#endif`, o
 
 ```case
 tests/code_actions/fix/07_every_fix_of_a_kind
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## Applying Every Fix
+
+One action applies every fix the file's warnings carry, the compiler's and clang-tidy's, as an editor runs it on save. It takes the fixes the warnings carry themselves: not those of their notes, which are alternatives to choose from, nor those of errors, which are the compiler's guess at what was meant. Of two fixes changing the same text, or made at one place, the second waits for the next run, once the file compiled with the first.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/fix_all -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1446 -->
+
+**Apply every fix**
+
+One action applies every fix the file's warnings carry, the compiler's and clang-tidy's, wherever the cursor is
+
+It is the `source.fixAll` action an editor runs on save. A fix a note carries is left out, as clang-tidy's `--fix` leaves it: the unused using-declaration stays, whose removal its note offers.
+
+```case
+tests/code_actions/fix_all/01_every_fix
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1446 -->
+
+**Errors are left alone**
+
+The fixes of errors are not applied with the others: each stays a quick fix to choose
+
+An error's fix is the compiler's guess at what was meant. Here the correction of `totl` to `total` would compile, and could be another name than the one intended.
+
+```case
+tests/code_actions/fix_all/02_errors_left
 ```
 
 <!-- END CAPABILITY -->

@@ -1,3 +1,7 @@
+// A `<` opens template arguments after a template's name and compares after
+// a variable's: the index tells which, and the commas the arguments stand
+// between.
+
 template <class T, class U>
 struct Pair {
     static constexpr int size = 2;

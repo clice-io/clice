@@ -376,8 +376,6 @@ void LSPClient::register_editing() {
                     [&](Fid unit) { return query.serving(unit).has_value(); });
             };
             auto resolve = [&](const feature::RenameScope* rename_scope) {
-                // A change of signature measures the buffer against the shard
-                // of the text before the edit.
                 auto before_edit = query.closing(path_id);
                 return feature::resolve_actions(
                     std::move(actions),
@@ -446,7 +444,9 @@ void LSPClient::register_editing() {
             });
             if(!versioned_edits) {
                 for(auto& action: result) {
-                    unversion(*action.edit);
+                    if(action.edit) {
+                        unversion(*action.edit);
+                    }
                 }
             }
         }

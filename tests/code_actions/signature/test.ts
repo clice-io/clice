@@ -1,7 +1,7 @@
 import { test } from "@clice/tools/testing";
 
-// A call written in a macro's argument is spelled in the file: its
-// parentheses hold its commas, and every expansion reads the same text.
+// The parameters of `area` swapped in its definition, unsaved, as the index
+// read the file before: what the action makes of the calls.
 test(async (t) => {
     const s = await t.start();
     await s.diagnostics("main.cpp");

@@ -140,10 +140,10 @@ struct CodeAction {
 };
 
 /// The code actions available on a selection of the focus file, and the
-/// one applying every fix of the file, of the kinds `only` admits (admits).
-/// Every action is computed to completion against this AST: single-TU
-/// actions carry their edits, the ones needing the project carry their
-/// request.
+/// one applying every fix of the file, computed where `only` admits it
+/// (admits): a request for it alone gets nothing else. Every action is
+/// computed to completion against this AST: single-TU actions carry their
+/// edits, the ones needing the project carry their request.
 auto code_actions(CompilationUnit& unit,
                   LocalSourceRange selection,
                   llvm::ArrayRef<protocol::CodeActionKind> only) -> std::vector<CodeAction>;
