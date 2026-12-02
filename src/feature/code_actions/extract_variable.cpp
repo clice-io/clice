@@ -335,7 +335,11 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     if(!scope) {
         return;
     }
-    auto name = fresh_name(unit, "extracted", *scope);
+    DeclaredNames names;
+    names.TraverseStmt(const_cast<clang::Stmt*>(function->getBody()));
+    auto name = fresh_name(unit, "extracted", *scope, [&](llvm::StringRef candidate) {
+        return names.names.contains(candidate);
+    });
     auto at = hoisting->statement->getBeginLoc();
     auto declared = declaration(unit,
                                 body,
@@ -347,15 +351,18 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     if(!declared) {
         return;
     }
-    auto text = content.substr(range->begin, range->length());
     auto* op = llvm::dyn_cast<clang::BinaryOperator>(expr);
     auto* call = llvm::dyn_cast<clang::CXXOperatorCallExpr>(expr);
     bool comma = (op && op->isCommaOp()) || (call && call->getOperator() == clang::OO_Comma);
-    auto line =
-        std::format("{} = {};", declared->head, comma ? std::format("({})", text) : text.str());
 
+    // The variable takes the text of the occurrence it is declared before,
+    // whose names are found there.
     auto single = [&](llvm::ArrayRef<const clang::Expr*> replaced,
                       const clang::Stmt* first) -> std::optional<std::vector<TextReplacement>> {
+        auto source = *replaceable_range(unit, body, replaced.front());
+        auto text = content.substr(source.begin, source.length());
+        auto line =
+            std::format("{} = {};", declared->head, comma ? std::format("({})", text) : text.str());
         auto insertion = placed_before(unit, hoisting->block, first, line);
         if(!insertion) {
             return std::nullopt;
@@ -386,8 +393,13 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
 
     // Every occurrence takes the value the first computes when nothing it
-    // reads changes in between; an lvalue's names then designate one object.
-    if(effects(unit.context(), expr) != Effects::None ||
+    // reads changes in between, and it reads nothing volatile; an lvalue's
+    // names then designate one object.
+    bool reads_volatile = false;
+    Body::for_each_expr(expr, [&](const clang::Expr* node) {
+        reads_volatile |= node->getType().isVolatileQualified();
+    });
+    if(effects(unit.context(), expr) != Effects::None || reads_volatile ||
        (!expr->isLValue() && expr->getType()->getAsCXXRecordDecl())) {
         return;
     }

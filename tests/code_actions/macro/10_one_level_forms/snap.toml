@@ -83,7 +83,7 @@ compiles = true
      WRAP(a + 1);
      LOG("%d", a);
 -    LOG("plain");
-+    EMIT("plain");
++    EMIT("plain" );
      GNU_LOG("plain");
      SHOW(a + 1);
 '''
@@ -235,7 +235,7 @@ compiles = true
 -    const char* q = QUOTE(a+1);
 +    const char* q = "a+1";
      const char* p = PLUS(0, 1);
- }
+     const char* e = COMMA(1,);
 '''
 
 [[answers.spacing.code_actions]]
@@ -250,7 +250,7 @@ compiles = true
 -    const char* q = QUOTE(a+1);
 +    const char* q = STR(a+1);
      const char* p = PLUS(0, 1);
- }
+     const char* e = COMMA(1,);
 '''
 
 [[answers.optional_spacing.code_actions]]
@@ -264,7 +264,8 @@ compiles = true
      const char* q = QUOTE(a+1);
 -    const char* p = PLUS(0, 1);
 +    const char* p = "(0) + 1";
- }
+     const char* e = COMMA(1,);
+     const char* b = BANG();
 '''
 
 [[answers.optional_spacing.code_actions]]
@@ -278,6 +279,65 @@ compiles = true
      const char* q = QUOTE(a+1);
 -    const char* p = PLUS(0, 1);
 +    const char* p = QUOTE((0) + 1);
+     const char* e = COMMA(1,);
+     const char* b = BANG();
+'''
+
+[[answers.empty_variadic.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'COMMA'"
+compiles = true
+
+[answers.empty_variadic.code_actions.edits]
+"main.cpp" = '''
+     const char* q = QUOTE(a+1);
+     const char* p = PLUS(0, 1);
+-    const char* e = COMMA(1,);
++    const char* e = "1,";
+     const char* b = BANG();
+ }
+'''
+
+[[answers.empty_variadic.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'COMMA' one level"
+compiles = true
+
+[answers.empty_variadic.code_actions.edits]
+"main.cpp" = '''
+     const char* q = QUOTE(a+1);
+     const char* p = PLUS(0, 1);
+-    const char* e = COMMA(1,);
++    const char* e = LIST(1,);
+     const char* b = BANG();
+ }
+'''
+
+[[answers.empty_argument.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'BANG'"
+compiles = true
+
+[answers.empty_argument.code_actions.edits]
+"main.cpp" = '''
+     const char* p = PLUS(0, 1);
+     const char* e = COMMA(1,);
+-    const char* b = BANG();
++    const char* b = "+ !";
+ }
+'''
+
+[[answers.empty_argument.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'BANG' one level"
+compiles = true
+
+[answers.empty_argument.code_actions.edits]
+"main.cpp" = '''
+     const char* p = PLUS(0, 1);
+     const char* e = COMMA(1,);
+-    const char* b = BANG();
++    const char* b = STR(+ !);
  }
 '''
 

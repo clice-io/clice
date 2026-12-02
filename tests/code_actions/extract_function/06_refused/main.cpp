@@ -236,3 +236,21 @@ void constant_capture() {
     §(constant_capture)⟦constexpr int m = n;
     g(m);⟧
 }
+
+void split_conditional(int x) {
+#if 1
+    §(split_conditional)⟦g(x);
+#endif
+    g(x + 1);⟧
+}
+
+int partial_result(bool flag) {
+    §(partial_result)⟦int x;
+    if(flag) {
+        x = 1;
+    }⟧
+    if(!flag) {
+        x = 2;
+    }
+    return x;
+}

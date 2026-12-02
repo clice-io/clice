@@ -25,19 +25,6 @@ struct Names : clang::RecursiveASTVisitor<Names> {
     std::vector<const clang::DeclRefExpr*> found;
 };
 
-/// The names declared under the statements visited, which may hide what
-/// a name of the initializer finds there.
-struct Declared : clang::RecursiveASTVisitor<Declared> {
-    bool VisitNamedDecl(clang::NamedDecl* decl) {
-        if(auto* identifier = decl->getIdentifier()) {
-            names.insert(identifier->getName());
-        }
-        return true;
-    }
-
-    llvm::StringSet<> names;
-};
-
 /// The written initializer `var` takes its value from: `= value` of the
 /// variable's own type, past the conversions and copies clang adds.
 const clang::Expr* written_value(clang::ASTContext& context, const clang::VarDecl* var) {
@@ -175,9 +162,9 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
     if(!var || !var->isLocalVarDecl() || var->getStorageDuration() != clang::SD_Automatic ||
        llvm::isa<clang::DecompositionDecl>(var) || var->isInvalidDecl() ||
-       var->getType().isVolatileQualified() || var->getType()->isRValueReferenceType() ||
-       !var->getInit() || var->getInit()->containsErrors() ||
-       var->getInit()->isInstantiationDependent()) {
+       var->hasAttr<clang::CleanupAttr>() || var->getType().isVolatileQualified() ||
+       var->getType()->isRValueReferenceType() || !var->getInit() ||
+       var->getInit()->containsErrors() || var->getInit()->isInstantiationDependent()) {
         return;
     }
     const auto* value = written_value(context, var);
@@ -286,6 +273,9 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     // ends with that statement, not the block: so must the variable.
     auto own = effects(context, value);
     auto locals = own == Effects::None ? local_reads(value, reference) : std::nullopt;
+    // LIMITATION: the temporaries the initializer creates end with the
+    // statement of the use, not with the declaration: a destructor with
+    // effects of its own (a lock's) runs after the use.
     if(!locals || !body.unchanged(*locals, region)) {
         if(names.found.size() != 1 || at + 1 == statements.end()) {
             return;
@@ -305,7 +295,7 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
     // What the value names must find the same where it goes, a macro's
     // expansion included.
-    Declared declared;
+    DeclaredNames declared;
     for(const auto* statement: region) {
         declared.TraverseStmt(const_cast<clang::Stmt*>(statement));
     }

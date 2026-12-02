@@ -146,6 +146,19 @@ private:
 std::optional<llvm::SmallVector<const clang::VarDecl*, 4>> local_reads(const clang::Expr* expr,
                                                                        bool designates);
 
+/// The names declared under the statements visited, those a macro's
+/// expansion declares included.
+struct DeclaredNames : clang::RecursiveASTVisitor<DeclaredNames> {
+    bool VisitNamedDecl(clang::NamedDecl* decl) {
+        if(auto* identifier = decl->getIdentifier()) {
+            names.insert(identifier->getName());
+        }
+        return true;
+    }
+
+    llvm::StringSet<> names;
+};
+
 /// Whether a jump from elsewhere may land among `statements`, outside the
 /// lambdas there: at a label, or a `case` of a switch around them.
 bool entered_by_jump(llvm::ArrayRef<const clang::Stmt*> statements);

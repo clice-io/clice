@@ -26,3 +26,6 @@ compiles = true
 
 [answers.aliased]
 code_actions = []
+
+[answers.cleaned]
+code_actions = []

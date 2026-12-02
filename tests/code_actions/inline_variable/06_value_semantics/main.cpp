@@ -153,3 +153,10 @@ int returned(int a) {
     int §(returned)next = a + 1;
     return next;
 }
+
+void release(int* handle);
+
+int cleaned() {
+    int §(cleaned)handle __attribute__((cleanup(release))) = 1;
+    return handle;
+}

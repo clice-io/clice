@@ -270,3 +270,69 @@ compiles = true
 +    return pick_const(std::move(extracted));
  }
 '''
+
+[[answers.macro_declared.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted2'"
+compiles = true
+
+[answers.macro_declared.code_actions.edits]
+"main.cpp" = '''
+ int macro_declared(int x) {
+     DECLARE;
+-    return x + 1 + extracted;
++    auto extracted2 = x + 1;
++    return extracted2 + extracted;
+ }
+'''
+
+[[answers.qualified.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.qualified.code_actions.edits]
+"main.cpp" = '''
+     int a = (N::k + x) * 2;
+     using N::k;
+-    return a + (k + x);
++    auto extracted = k + x;
++    return a + (extracted);
+ }
+'''
+
+[[answers.qualified.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract 2 occurrences into variable 'extracted'"
+compiles = true
+
+[answers.qualified.code_actions.edits]
+"main.cpp" = '''
+
+ int qualified(int x) {
+-    int a = (N::k + x) * 2;
++    auto extracted = N::k + x;
++    int a = (extracted) * 2;
+     using N::k;
+-    return a + (k + x);
++    return a + (extracted);
+ }
+'''
+
+[[answers.volatile_read.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.volatile_read.code_actions.edits]
+"main.cpp" = '''
+ int volatile_read() {
+     Port port{1};
+-    return (port.bits + 1) * (port.bits + 1);
++    auto extracted = port.bits + 1;
++    return (extracted) * (port.bits + 1);
+ }
+'''
+
+[answers.default_temporary]
+code_actions = []

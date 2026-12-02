@@ -245,3 +245,35 @@ int pick_const(Reading&& reading);
 int moved_const() {
     return pick_const(§(moved_const)⟦read_only()⟧);
 }
+
+#define DECLARE int extracted = 7
+
+int macro_declared(int x) {
+    DECLARE;
+    return §(macro_declared)⟦x + 1⟧ + extracted;
+}
+
+namespace N {
+constexpr int k = 2;
+}
+
+int qualified(int x) {
+    int a = (N::k + x) * 2;
+    using N::k;
+    return a + (§(qualified)⟦k + x⟧);
+}
+
+struct Port {
+    volatile int bits;
+};
+
+int volatile_read() {
+    Port port{1};
+    return (§(volatile_read)⟦port.bits + 1⟧) * (port.bits + 1);
+}
+
+const int& fallback(const int& value = 7);
+
+int default_temporary() {
+    return §(default_temporary)⟦fallback()⟧ + 1;
+}

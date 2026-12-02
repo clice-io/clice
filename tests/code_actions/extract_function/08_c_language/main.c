@@ -24,3 +24,10 @@ int aliased(void) {
     §(aliased)⟦reset();
     return x;⟧
 }
+
+void release(int* handle);
+
+int cleaned(void) {
+    §(cleaned)⟦int handle __attribute__((cleanup(release))) = 1;⟧
+    return score(0);
+}

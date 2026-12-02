@@ -78,3 +78,9 @@ code_actions = []
 
 [answers.constant_capture]
 code_actions = []
+
+[answers.split_conditional]
+code_actions = []
+
+[answers.partial_result]
+code_actions = []

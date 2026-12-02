@@ -136,12 +136,12 @@ public:
                 continue;
             }
             if(token.is(clang::tok::hashhash)) {
-                // `, ## __VA_ARGS__` drops the comma before an empty
-                // variadic argument and pastes nothing otherwise.
+                // `, ## __VA_ARGS__` drops the comma before a variadic
+                // argument left out and pastes nothing otherwise.
                 if(macro.isVariadic() && index > 0 && (*body)[index - 1].is(clang::tok::comma) &&
                    index + 1 < body->size() &&
                    parameter((*body)[index + 1]) == macro.getNumParams() - 1) {
-                    if(arguments.back().empty()) {
+                    if(variadic_omitted) {
                         words.pop_back();
                     }
                     continue;
@@ -160,6 +160,7 @@ public:
                     } else {
                         placemarker = true;
                     }
+                    pending_space |= token.hasLeadingSpace();
                     continue;
                 }
                 if(!operand) {
@@ -223,6 +224,7 @@ private:
             }
             arguments[current].push_back(token);
         }
+        variadic_omitted = macro.isVariadic() && current + 1 < arguments.size();
         return true;
     }
 
@@ -319,6 +321,8 @@ private:
     /// Append a token, pasted onto the last one after a `##`; false when
     /// the paste forms no single token.
     bool emit(std::string text, std::optional<std::size_t> argument, bool space) {
+        space |= pending_space;
+        pending_space = false;
         placemarker = false;
         if(paste) {
             paste = false;
@@ -450,6 +454,12 @@ private:
 
     /// The last operand produced nothing: a `##` after it pastes nothing.
     bool placemarker = false;
+
+    /// Blanks before an argument that produced nothing part the next token.
+    bool pending_space = false;
+
+    /// The invocation leaves the variadic argument out, not even empty.
+    bool variadic_omitted = false;
 };
 
 /// The tokens of the invocation itself, its name through the `)` closing

@@ -1,6 +1,7 @@
 module clice;
 
 import :compile.compilation;
+import :compile.directive;
 import :feature.code_actions.action;
 import :feature.code_actions.body;
 import :support.text;
@@ -98,8 +99,39 @@ std::optional<LocalSourceRange> statement_core(CompilationUnit& unit, const clan
     return range;
 }
 
+/// Whether each conditional directive in `range` of the focus file has
+/// its `#if` and its `#endif` there: moved, they keep the code they hold.
+bool whole_conditionals(CompilationUnit& unit, LocalSourceRange range) {
+    auto focus = unit.focus_file();
+    std::uint32_t depth = 0;
+    for(const auto& condition: unit.directives()[focus.file()].conditions) {
+        auto at = unit.produced_at(condition.loc);
+        if(at.file != focus.file() || !range.contains(at.offset)) {
+            continue;
+        }
+        switch(condition.kind) {
+            case Condition::If:
+            case Condition::Ifdef:
+            case Condition::Ifndef: depth += 1; break;
+            case Condition::EndIf:
+                if(depth == 0) {
+                    return false;
+                }
+                depth -= 1;
+                break;
+            default:
+                if(depth == 0) {
+                    return false;
+                }
+                break;
+        }
+    }
+    return depth == 0;
+}
+
 /// Statements `first` through `last` of `block`, when no macro writing
-/// them writes a statement around them too.
+/// them writes a statement around them too, nor does a conditional
+/// directive begin or end among them alone.
 std::optional<Selected> statements(CompilationUnit& unit,
                                    const clang::CompoundStmt* block,
                                    const clang::Stmt* first,
@@ -110,6 +142,9 @@ std::optional<Selected> statements(CompilationUnit& unit,
         return std::nullopt;
     }
     LocalSourceRange range{begin->begin, end->end};
+    if(!whole_conditionals(unit, range)) {
+        return std::nullopt;
+    }
     auto body = block->body();
     auto at = ranges::find(body, first);
     auto after = ranges::find(body, last) + 1;
@@ -936,7 +971,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     };
     // A variable the statements declare and nothing names later still
     // lives to the end of the block: destroyed sooner, at the end of the new
-    // function, it would run its destructor before what follows. A
+    // function, it would run its destructor, or its `cleanup` function,
+    // before what follows. A
     // using-directive or a namespace alias still serves the names there.
     bool last = selected->expr || selected->last == selected->block->body_back();
     for(const auto* stmt: taken_code) {
@@ -948,7 +984,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             auto* var = llvm::dyn_cast<clang::VarDecl>(decl);
             if(llvm::isa<clang::UsingDirectiveDecl, clang::NamespaceAliasDecl>(decl) ||
                (var &&
-                (var->needsDestruction(context) != clang::QualType::DK_none || escapes(var) ||
+                (var->needsDestruction(context) != clang::QualType::DK_none ||
+                 var->hasAttr<clang::CleanupAttr>() || escapes(var) ||
                  (var->getType()->isReferenceType() && var->getInit() &&
                   llvm::isa<clang::MaterializeTemporaryExpr>(var->getInit()->IgnoreParens()))))) {
                 return;
@@ -976,7 +1013,17 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             return declaration && declaration->isSingleDecl() &&
                    declaration->getSingleDecl() == result;
         });
-        if(!declared || !(type->isArithmeticType() || type->isEnumeralType()) ||
+        // It has its value on every path the code takes: an initializer, or
+        // a statement of the code assigning it.
+        bool assigned =
+            result->hasInit() || ranges::any_of(taken_code, [&](const clang::Stmt* stmt) {
+                auto* op = llvm::dyn_cast<clang::BinaryOperator>(stmt);
+                auto* name = op && op->getOpcode() == clang::BO_Assign
+                                 ? llvm::dyn_cast<clang::DeclRefExpr>(op->getLHS()->IgnoreParens())
+                                 : nullptr;
+                return name && name->getDecl() == result;
+            });
+        if(!declared || !assigned || !(type->isArithmeticType() || type->isEnumeralType()) ||
            type.isVolatileQualified() || result->getStorageDuration() != clang::SD_Automatic ||
            result->isUsableInConstantExpressions(context)) {
             return;
@@ -1119,6 +1166,10 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             // A const object calls the const overloads.
             returned = type->isRecordType() ? type : type.getUnqualifiedType();
         }
+        // LIMITATION: the temporaries the expression creates end when the
+        // new function returns, before the rest of the caller's full
+        // expression: a destructor with effects of its own (a lock's) runs
+        // earlier.
         if(!returned->isVoidType() && body.dangles(expr, returned)) {
             return;
         }

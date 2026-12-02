@@ -75,3 +75,6 @@ compiles = true
 +    return a + 1;
  }
 '''
+
+[answers.cleaned]
+code_actions = []

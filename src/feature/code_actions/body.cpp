@@ -604,8 +604,15 @@ bool Body::dangles(const clang::Expr* expr, clang::QualType kept) const {
               : kept->isArithmeticType() || kept->isEnumeralType() || kept->isNullPtrType()) {
         return false;
     }
+    // A default argument's temporary is created where the call is.
     bool found = false;
     for_each_expr(expr, [&](const clang::Expr* node) {
+        if(auto* argument = llvm::dyn_cast<clang::CXXDefaultArgExpr>(node)) {
+            for_each_expr(argument->getExpr(), [&](const clang::Expr* inner) {
+                found |= llvm::isa<clang::MaterializeTemporaryExpr>(inner);
+            });
+            return;
+        }
         if(!llvm::isa<clang::MaterializeTemporaryExpr>(node)) {
             return;
         }
