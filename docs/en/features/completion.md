@@ -307,7 +307,7 @@ tests/code_completion/member_access/22_constructor_initializers
 
 `{ .` as an argument of an overloaded call lists the fields of every aggregate an overload takes there
 
-Where the aggregates are several, each field names the ones that have it. The designators written already leave out the aggregates without such a field, and an overload taking a pointer adds nothing: beside one taking a reference, the aggregate's fields are listed.
+The designators written already leave out the aggregates without such a field, and in each aggregate the fields they designate and those declared before them. Where the aggregates are several, each field names the ones it may still be written for. An overload taking a pointer adds nothing: beside one taking a reference, the aggregate's fields are listed.
 
 ```case
 tests/code_completion/member_access/23_overloaded_call_designators
@@ -516,8 +516,10 @@ A template the code calls with several types completes the names every one of th
 Each name is listed with the overloads each type declares for it. Inside a
 branch of an `if constexpr`, only the types that take the branch count. A
 call written before the template counts as well as one after it; past eight
-types, the first eight decide. When one of the types is not a class, no
-name is shared and nothing is offered.
+types, the first eight decide. On a pointer, or a class with an
+`operator->`, what `->` reaches counts too, each item writing the `->`: a
+name is shared only when every type reaches it through the same operator,
+and a type that is neither a class nor a pointer to one shares nothing.
 
 ```case
 tests/code_completion/templates/36_several_instantiations
