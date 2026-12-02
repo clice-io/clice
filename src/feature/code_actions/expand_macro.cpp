@@ -84,7 +84,9 @@ struct Word {
 /// with each argument as written rather than macro-expanded first.
 class OneLevel {
 public:
-    OneLevel(CompilationUnit& unit, const MacroExpansion& expansion, const clang::MacroInfo& macro) :
+    OneLevel(CompilationUnit& unit,
+             const MacroExpansion& expansion,
+             const clang::MacroInfo& macro) :
         unit(unit), focus(unit.focus_file()), expansion(expansion), macro(macro) {}
 
     /// Nullopt where an argument as written could expand otherwise than
@@ -127,8 +129,9 @@ public:
                 continue;
             }
             if(auto param = parameter(token); param >= 0) {
-                bool operand = (index > 0 && (*body)[index - 1].is(clang::tok::hashhash)) ||
-                               (index + 1 < body->size() && (*body)[index + 1].is(clang::tok::hashhash));
+                bool operand =
+                    (index > 0 && (*body)[index - 1].is(clang::tok::hashhash)) ||
+                    (index + 1 < body->size() && (*body)[index + 1].is(clang::tok::hashhash));
                 const auto& argument = arguments[param];
                 if(argument.empty()) {
                     if(paste) {
@@ -140,8 +143,9 @@ public:
                 }
                 for(const auto& word: argument) {
                     if(!emit(spelling(word),
-                             operand ? std::nullopt
-                                     : std::optional<std::size_t>(static_cast<std::size_t>(param)))) {
+                             operand
+                                 ? std::nullopt
+                                 : std::optional<std::size_t>(static_cast<std::size_t>(param)))) {
                         return std::nullopt;
                     }
                 }
@@ -167,9 +171,8 @@ private:
         if(arguments.empty()) {
             return true;
         }
-        auto inside = expansion.spelled.drop_front().drop_while([](const Token& token) {
-            return token.kind != clang::tok::l_paren;
-        });
+        auto inside = expansion.spelled.drop_front().drop_while(
+            [](const Token& token) { return token.kind != clang::tok::l_paren; });
         std::size_t current = 0;
         std::uint32_t depth = 0;
         for(const auto& token: inside.drop_front().drop_back()) {
@@ -211,9 +214,8 @@ private:
                 return near.isOneOf(clang::tok::hash, clang::tok::hashhash, clang::tok::hashat);
             };
             if((index > 0 && operators(tokens[index - 1])) ||
-               ranges::any_of(arguments.back(), [&](const Token& word) {
-                   return is_macro(spelling(word));
-               })) {
+               ranges::any_of(arguments.back(),
+                              [&](const Token& word) { return is_macro(spelling(word)); })) {
                 return std::nullopt;
             }
             std::size_t close = index + 2;
@@ -228,8 +230,8 @@ private:
                 return std::nullopt;
             }
             auto content = tokens.slice(index + 2, close - index - 2);
-            if(!content.empty() &&
-               (content.front().is(clang::tok::hashhash) || content.back().is(clang::tok::hashhash))) {
+            if(!content.empty() && (content.front().is(clang::tok::hashhash) ||
+                                    content.back().is(clang::tok::hashhash))) {
                 return std::nullopt;
             }
             if(!arguments.back().empty()) {
@@ -404,7 +406,10 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
             if(following && !words.empty() && glues(words.back(), *following, options)) {
                 text += ' ';
             }
-            return TextReplacement{{begin, end}, std::move(text)};
+            return TextReplacement{
+                {begin, end},
+                std::move(text)
+            };
         };
         auto macro_name = unit.token_spelling(focus.location(name.range.begin));
 
@@ -422,12 +427,11 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
             return;
         }
         // A pragma the expansion executes leaves no token behind.
-        bool executes_pragma = ranges::any_of(
-            unit.directives()[focus.file()].pragma_operators,
-            [&](clang::SourceLocation loc) {
-                auto offset = unit.produced_at(loc).offset;
-                return begin <= offset && offset < end;
-            });
+        bool executes_pragma = ranges::any_of(unit.directives()[focus.file()].pragma_operators,
+                                              [&](clang::SourceLocation loc) {
+                                                  auto offset = unit.produced_at(loc).offset;
+                                                  return begin <= offset && offset < end;
+                                              });
         if(!executes_pragma) {
             out.push_back(CodeAction{
                 .title = std::format("Expand macro '{}'", macro_name),

@@ -48,8 +48,9 @@ std::optional<LocalSourceRange> statement_text(CompilationUnit& unit, const clan
     auto after = next < spelled.size() && spelled[next].kind == clang::tok::comment
                      ? code_after(spelled, next)
                      : std::optional<std::size_t>(next);
-    if(last && spelled[*last].kind != clang::tok::semi && spelled[*last].kind != clang::tok::r_brace &&
-       after && *after < spelled.size() && spelled[*after].kind == clang::tok::semi) {
+    if(last && spelled[*last].kind != clang::tok::semi &&
+       spelled[*last].kind != clang::tok::r_brace && after && *after < spelled.size() &&
+       spelled[*after].kind == clang::tok::semi) {
         range->end = spelled[*after].range.end;
     }
     return range;
@@ -160,7 +161,8 @@ std::optional<Selected> select(const Context& ctx, const Body& body) {
     if(!stmt) {
         return std::nullopt;
     }
-    auto* holder = llvm::dyn_cast_or_null<clang::CompoundStmt>(body.parent(outer_implicit(body, stmt)));
+    auto* holder =
+        llvm::dyn_cast_or_null<clang::CompoundStmt>(body.parent(outer_implicit(body, stmt)));
     if(holder) {
         auto core = statement_core(unit, stmt);
         if(!core || !selection.contains(*core)) {
@@ -416,7 +418,8 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
         }
         // A class's member a name finds unqualified is found through the
         // class's scope.
-        if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(context); record && !record->isLambda()) {
+        if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(context);
+           record && !record->isLambda()) {
             auto access = decl->getAccess();
             needs_class |= !name || !name->hasQualifier();
             private_member |= access != clang::AS_public && access != clang::AS_none;
@@ -613,7 +616,8 @@ void designated(const clang::Expr* expr, llvm::SmallVectorImpl<const clang::Valu
     expr = expr->IgnoreParens();
     if(auto* name = llvm::dyn_cast<clang::DeclRefExpr>(expr)) {
         out.push_back(name->getDecl());
-    } else if(auto* member = llvm::dyn_cast<clang::MemberExpr>(expr); member && !member->isArrow()) {
+    } else if(auto* member = llvm::dyn_cast<clang::MemberExpr>(expr);
+              member && !member->isArrow()) {
         designated(member->getBase(), out);
     } else if(auto* subscript = llvm::dyn_cast<clang::ArraySubscriptExpr>(expr)) {
         auto* base = subscript->getBase()->IgnoreParenImpCasts();
@@ -646,7 +650,8 @@ bool declares(const clang::CXXRecordDecl* record, clang::DeclarationName name) {
         return true;
     }
     const auto* definition = record->getDefinition();
-    return definition && ranges::any_of(definition->bases(), [&](const clang::CXXBaseSpecifier& base) {
+    return definition &&
+           ranges::any_of(definition->bases(), [&](const clang::CXXBaseSpecifier& base) {
                const auto* base_record = base.getType()->getAsCXXRecordDecl();
                return base_record && declares(base_record, name);
            });
@@ -672,7 +677,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         if(!function) {
             continue;
         }
-        if(function->getDescribedFunctionTemplate() || function->isFunctionTemplateSpecialization()) {
+        if(function->getDescribedFunctionTemplate() ||
+           function->isFunctionTemplateSpecialization()) {
             return;
         }
         if(function == outer) {
@@ -740,7 +746,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             return;
         }
     } else if(!later.used.empty()) {
-        result = later.used.size() == 1 ? llvm::dyn_cast<clang::VarDecl>(later.used.front()) : nullptr;
+        result =
+            later.used.size() == 1 ? llvm::dyn_cast<clang::VarDecl>(later.used.front()) : nullptr;
         if(!result) {
             return;
         }
@@ -798,7 +805,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     auto focus = unit.focus_file();
     auto content = focus.content();
     const clang::DeclContext* scope = outer->getLexicalDeclContext();
-    if(auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope); exported && exported->hasBraces()) {
+    if(auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
+       exported && exported->hasBraces()) {
         return;
     }
     auto insertion = declaration_start(unit, outer);
@@ -832,13 +840,15 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         }
         return false;
     };
-    auto name = fresh_name(unit, "extracted", {0, static_cast<std::uint32_t>(content.size())}, taken);
+    auto name =
+        fresh_name(unit, "extracted", {0, static_cast<std::uint32_t>(content.size())}, taken);
 
     // What the code names at file scope must be declared before it.
     if(placement != Placement::InClass) {
         for(const auto* decl: survey.file_scope) {
             if(ranges::none_of(decl->redecls(), [&](const clang::Decl* redecl) {
-                   return redecl->getLocation().isInvalid() || unit.before(redecl->getLocation(), at);
+                   return redecl->getLocation().isInvalid() ||
+                          unit.before(redecl->getLocation(), at);
                })) {
                 return;
             }
@@ -962,8 +972,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     }
 
     auto call = std::format("{}({})", name, llvm::join(arguments, ", "));
-    auto declarator = [&](llvm::StringRef qualifier, const clang::DeclContext* from)
-        -> std::optional<std::string> {
+    auto declarator = [&](llvm::StringRef qualifier,
+                          const clang::DeclContext* from) -> std::optional<std::string> {
         auto spelled = parameters(from);
         if(!spelled) {
             return std::nullopt;
@@ -993,8 +1003,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
 
     // The body.
     auto indent = line_indent(content, *insertion);
-    auto inner_indent = placement == Placement::InClass ? std::string("    ")
-                                                        : indent.str() + "    ";
+    auto inner_indent =
+        placement == Placement::InClass ? std::string("    ") : indent.str() + "    ";
     std::string code;
     if(selected->expr) {
         auto text = content.substr(selected->range.begin, selected->range.length());
@@ -1016,9 +1026,8 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         if(!head) {
             return;
         }
-        auto member = insert_members(unit,
-                                     record,
-                                     Member{clang::AS_private, define(specifiers + *head, "")});
+        auto member =
+            insert_members(unit, record, Member{clang::AS_private, define(specifiers + *head, "")});
         if(!member) {
             return;
         }
@@ -1051,10 +1060,11 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             if(!declared) {
                 return;
             }
-            auto member = insert_members(
-                unit,
-                record,
-                Member{clang::AS_private, std::format("{}{}{};", specifiers, *declared, qualifiers)});
+            auto member =
+                insert_members(unit,
+                               record,
+                               Member{clang::AS_private,
+                                      std::format("{}{}{};", specifiers, *declared, qualifiers)});
             if(!member) {
                 return;
             }
@@ -1073,10 +1083,10 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     } else if(all_return && returned->isVoidType()) {
         bool ends_body = selected->block == outer->getBody() && inner == outer &&
                          selected->last == selected->block->body_back();
-        replacement = ends_body ? call + ";"
-                                : std::format("{};\n{}return;",
-                                              call,
-                                              line_indent(content, selected->range.begin));
+        replacement =
+            ends_body
+                ? call + ";"
+                : std::format("{};\n{}return;", call, line_indent(content, selected->range.begin));
     } else if(all_return) {
         replacement = std::format("return {};", call);
     } else if(result) {

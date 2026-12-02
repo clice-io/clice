@@ -302,7 +302,8 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
         }
         auto location = name->getDecl()->getLocation();
         auto inside = [&](clang::SourceRange outer) {
-            return !unit.before(location, outer.getBegin()) && !unit.before(outer.getEnd(), location);
+            return !unit.before(location, outer.getBegin()) &&
+                   !unit.before(outer.getEnd(), location);
         };
         in_scope &= !inside(statement_range) || inside(expr_range);
     });
@@ -362,8 +363,8 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
        (!expr->isLValue() && expr->getType()->getAsCXXRecordDecl())) {
         return;
     }
-    auto locals = local_reads(expr,
-                              options.CPlusPlus && expr->isLValue() && !expr->refersToBitField());
+    auto locals =
+        local_reads(expr, options.CPlusPlus && expr->isLValue() && !expr->refersToBitField());
     auto found = locals ? occurrences(unit, hoisting->block, expr) : std::nullopt;
     if(!found || found->size() < 2) {
         return;

@@ -30,9 +30,8 @@ bool writes(const clang::Stmt* stmt) {
     if(llvm::isa<clang::LambdaExpr>(stmt)) {
         return false;
     }
-    return ranges::any_of(stmt->children(), [](const clang::Stmt* child) {
-        return child && writes(child);
-    });
+    return ranges::any_of(stmt->children(),
+                          [](const clang::Stmt* child) { return child && writes(child); });
 }
 
 /// Whether `parent` evaluates its operand `child` exactly once each time
@@ -390,7 +389,8 @@ Use Body::use(const clang::DeclRefExpr* name) const {
         }
         if(auto* call = llvm::dyn_cast<clang::CXXOperatorCallExpr>(holder)) {
             auto arguments = llvm::ArrayRef(call->getArgs(), call->getNumArgs());
-            auto index = static_cast<std::size_t>(ranges::find(arguments, expr) - arguments.begin());
+            auto index =
+                static_cast<std::size_t>(ranges::find(arguments, expr) - arguments.begin());
             auto kind = call->getOperator();
             if(index == arguments.size()) {
                 return Use::Address;
@@ -401,7 +401,8 @@ Use Body::use(const clang::DeclRefExpr* name) const {
             if((kind == clang::OO_PlusPlus || kind == clang::OO_MinusMinus) && index == 0) {
                 return Use::Write;
             }
-            if(auto* method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(call->getDirectCallee())) {
+            if(auto* method =
+                   llvm::dyn_cast_or_null<clang::CXXMethodDecl>(call->getDirectCallee())) {
                 if(index == 0) {
                     return method->isConst() ? Use::Read : Use::Bind;
                 }
@@ -412,7 +413,8 @@ Use Body::use(const clang::DeclRefExpr* name) const {
         }
         if(auto* call = llvm::dyn_cast<clang::CallExpr>(holder)) {
             auto arguments = llvm::ArrayRef(call->getArgs(), call->getNumArgs());
-            auto index = static_cast<std::size_t>(ranges::find(arguments, expr) - arguments.begin());
+            auto index =
+                static_cast<std::size_t>(ranges::find(arguments, expr) - arguments.begin());
             if(index == arguments.size()) {
                 return Use::Address;
             }
@@ -428,7 +430,8 @@ Use Body::use(const clang::DeclRefExpr* name) const {
         }
         if(auto* construct = llvm::dyn_cast<clang::CXXConstructExpr>(holder)) {
             auto arguments = construct->arguments();
-            auto index = static_cast<std::size_t>(ranges::find(arguments, expr) - arguments.begin());
+            auto index =
+                static_cast<std::size_t>(ranges::find(arguments, expr) - arguments.begin());
             return binds_mutable(construct->getConstructor()->getType(), index) ? Use::Bind
                                                                                 : Use::Read;
         }
@@ -654,8 +657,9 @@ std::string fresh_name(CompilationUnit& unit,
     }
     auto& identifiers = unit.context().Idents;
     std::string name = base.str();
-    for(std::uint32_t suffix = 2; spelled.contains(name) ||
-                                  identifiers.get(name).hadMacroDefinition() || (taken && taken(name));
+    for(std::uint32_t suffix = 2;
+        spelled.contains(name) || identifiers.get(name).hadMacroDefinition() ||
+        (taken && taken(name));
         suffix += 1) {
         name = std::format("{}{}", base, suffix);
     }

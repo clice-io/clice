@@ -145,15 +145,17 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
     Body body(function->getBody());
     auto* declaration = llvm::dyn_cast_or_null<clang::DeclStmt>(body.parent(var->getInit()));
-    auto* block = declaration ? llvm::dyn_cast_or_null<clang::CompoundStmt>(body.parent(declaration))
-                              : nullptr;
+    auto* block = declaration
+                      ? llvm::dyn_cast_or_null<clang::CompoundStmt>(body.parent(declaration))
+                      : nullptr;
     if(!block || !declaration->isSingleDecl()) {
         return;
     }
     bool reference = var->getType()->isReferenceType();
     // A reference stands for what an lvalue of its very type designates.
-    if(reference && (!value->isLValue() || value->getType().getQualifiers() !=
-                                               var->getType().getNonReferenceType().getQualifiers())) {
+    if(reference &&
+       (!value->isLValue() ||
+        value->getType().getQualifiers() != var->getType().getNonReferenceType().getQualifiers())) {
         return;
     }
 
@@ -183,8 +185,8 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         }
         auto* cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(body.parent(use));
         bool converted = cast && cast->getCastKind() == clang::CK_LValueToRValue;
-        if(!converted && (value->isLValue() ? !same_qualifiers
-                                            : !value->getType()->getAsCXXRecordDecl())) {
+        if(!converted &&
+           (value->isLValue() ? !same_qualifiers : !value->getType()->getAsCXXRecordDecl())) {
             return;
         }
     }
@@ -271,7 +273,8 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
     for(const auto* use: names.found) {
         auto range = *replaceable_range(unit, use, block);
         bool bare = self_contained(value) || (!comma && takes_whole(body, use));
-        edits.push_back({range, separated(content, range, bare ? text.str() : std::format("({})", text))});
+        edits.push_back(
+            {range, separated(content, range, bare ? text.str() : std::format("({})", text))});
     }
     out.push_back(CodeAction{
         .title = std::format("Inline variable '{}'", var->getName()),
