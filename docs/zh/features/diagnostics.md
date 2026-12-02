@@ -284,5 +284,5 @@ tests/diagnostics/clang_tidy/26_configuration_warnings
 - 对 `.clang-tidy` 的修改会在已打开文件下次编译时生效。
 - 某个 clang-tidy 检查项崩溃时，只会暂停该文件上的 clang-tidy，不影响文件的其他功能。
 - 源自系统头文件中宏的 clang-tidy 警告会被过滤（[clangd#1587](https://github.com/clangd/clangd/issues/1587)、[clangd#2000](https://github.com/clangd/clangd/issues/2000)）。
-- 格式有误的 `.clang-tidy` 会在受其配置的文件顶部报错，且不运行任何检查（[clangd#2313](https://github.com/clangd/clangd/issues/2313)）。
+- 格式有误的 `.clang-tidy` 会在其自身无法解析的位置报错，且不运行任何检查（[clangd#2313](https://github.com/clangd/clangd/issues/2313)）。
 - `clice lint` 列出整个项目的警告（[clangd#1973](https://github.com/clangd/clangd/issues/1973)）。
