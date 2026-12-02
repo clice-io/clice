@@ -15,14 +15,13 @@ compiles = true
 [[answers.joined.code_actions]]
 kind = "refactor.rewrite.toggleRawString"
 title = "Convert to raw string literal"
-compiles = false
-errors = ["invalid suffix on literal; C++11 requires a space between literal and identifier"]
+compiles = true
 
 [answers.joined.code_actions.edits]
 "main.cpp" = '''
 
  const char* path(){return"a\\b";}
 -const char* joined = "a""b\n";
-+const char* joined = "a"R"(b
++const char* joined = "a" R"(b
 +)";
 '''
