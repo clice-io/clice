@@ -23,3 +23,19 @@ test("declaration", (t) => added(t, "void move() { shift(1); }\nvoid shift(int b
 
 // The first is the definition here, which then holds it.
 test("definition", (t) => added(t, "void spin() { turn(1); }\nvoid turn(int by", "turn"));
+
+// The definition writes the defaults, after the call: the call would not
+// see the new one, which keeps the change from being made.
+test("defaults after the call", async (t) => {
+    const s = await t.start();
+    await s.diagnostics("main.cpp");
+    await s.indexed();
+    s.edit("main.cpp", { after: "void slide(int by, int scale = 1", insert: ", int times = 1" });
+    await s.diagnostics("main.cpp");
+    await t.show(
+        "actions",
+        s.codeActions(t.at("main.cpp", "void |slide(int by, int scale = 1"), {
+            only: ["refactor.rewrite.changeSignature"],
+        }),
+    );
+});

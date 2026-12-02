@@ -1331,10 +1331,13 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
     while(!values.empty() && !values.back() && new_default(symbol, values.size() - 1)) {
         values.pop_back();
     }
-    // A call leaving parameters out takes their defaults where it sees them.
+    // A call leaving parameters out takes their defaults where it sees them:
+    // before it in its file, or in a header.
     if(values.size() < from.size()) {
         auto& defaults = declarations[defaulting.at(symbol)].site;
-        if(defaults.file != file && !is_header_path(inputs.files.resolve(defaults.file))) {
+        bool seen = defaults.file == file ? defaults.range.begin < use.site.range.begin
+                                          : is_header_path(inputs.files.resolve(defaults.file));
+        if(!seen) {
             auto& parameter = request.parameters[values.size()].written;
             refuse(std::format(
                 "the call at {} leaves `{}` out, whose default argument only the "
