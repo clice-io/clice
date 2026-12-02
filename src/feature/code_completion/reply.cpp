@@ -830,26 +830,54 @@ Reply::Reply(Completing& completing,
                            : !in_global_fragment(text, prefix.typed.begin, sema.getLangOpts());
     exports = named_module ? module->isModuleInterfaceUnit() : !declared;
 
-    if(member_access() && !context.getBaseExpr()) {
-        auto& [order, designated] = designators;
-        if(auto* record = llvm::dyn_cast_or_null<clang::RecordDecl>(
-               clang::HeuristicResolver(sema.getASTContext())
-                   .resolveTypeToTagDecl(context.getBaseType()))) {
-            order = designator_order(record);
-        }
-        std::uint32_t passed = 0;
-        for(auto designator: written_designators(text, prefix.typed.begin, sema.getLangOpts())) {
+    if(member_access() && completing.designating) {
+        auto& [order, designated, classes] = designators;
+        auto& ast = sema.getASTContext();
+        auto written = written_designators(text, prefix.typed.begin, sema.getLangOpts());
+        for(auto& designator: written) {
             if(designator.whole) {
                 designated.insert(designator.field);
             }
-            if(auto it = order.find(designator.field);
-               sema.getLangOpts().CPlusPlus && it != order.end()) {
-                passed = std::max(passed, it->second);
-            }
         }
-        for(auto& [name, place]: order) {
-            if(place < passed) {
-                designated.insert(name);
+        llvm::SmallVector<clang::QualType, 2> aggregates(completing.aggregates);
+        if(aggregates.empty()) {
+            aggregates.push_back(context.getBaseType());
+        }
+        llvm::StringSet<> closed;
+        llvm::StringSet<> open;
+        std::uint32_t offset = 0;
+        for(auto aggregate: aggregates) {
+            auto* record = llvm::dyn_cast_or_null<clang::RecordDecl>(
+                clang::HeuristicResolver(ast).resolveTypeToTagDecl(aggregate));
+            if(!record) {
+                continue;
+            }
+            auto own = designator_order(record);
+            std::uint32_t passed = 0;
+            for(auto& designator: written) {
+                if(auto it = own.find(designator.field);
+                   sema.getLangOpts().CPlusPlus && it != own.end()) {
+                    passed = std::max(passed, it->second);
+                }
+            }
+            auto shown = display::type(ast, aggregate, completing.display_options).text;
+            for(auto& [name, place]: own) {
+                order.try_emplace(name, offset + place);
+                if(place < passed) {
+                    closed.insert(name);
+                    continue;
+                }
+                open.insert(name);
+                if(aggregates.size() > 1) {
+                    auto& in = classes[name];
+                    in += in.empty() ? shown : ", " + shown;
+                }
+            }
+            offset += own.size();
+        }
+        for(auto& name: closed) {
+            if(!open.contains(name.getKey())) {
+                designated.insert(name.getKey());
             }
         }
     }
@@ -1474,6 +1502,11 @@ void Reply::render(clang::CodeCompletionResult& candidate, Candidate item) {
     bool method = llvm::isa_and_present<clang::CXXMethodDecl>(declaration->getAsFunction());
     std::size_t parameters;
     item.signature = extract_signature(ccs, /*qualifiers=*/method, &parameters);
+    if(auto* field = llvm::dyn_cast<clang::FieldDecl>(declaration)) {
+        if(auto it = designators.classes.find(field->getName()); it != designators.classes.end()) {
+            item.signature += std::format(" ({})", it->second);
+        }
+    }
     // Where Sema gives a parameter list and a type, they are printed
     // as every feature prints them.
     auto& display_options = completing.display_options;

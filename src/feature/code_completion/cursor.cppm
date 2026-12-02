@@ -102,6 +102,15 @@ std::vector<WrittenDesignator> written_designators(llvm::StringRef text,
                                                    std::uint32_t offset,
                                                    const clang::LangOptions& dialect);
 
+/// Which argument of the call whose arguments open at `open` — its `(`, or
+/// the `{` of a braced construction — the braced initializer opening at
+/// `brace` is; none where the brace starts no argument of it, inside
+/// another argument or after the call.
+std::optional<unsigned> call_argument(llvm::StringRef text,
+                                      std::uint32_t open,
+                                      std::uint32_t brace,
+                                      const clang::LangOptions& dialect);
+
 /// The identifier the completion point sits in.
 struct Prefix {
     /// From its start to the cursor: what candidates are matched against.
