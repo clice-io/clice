@@ -70,11 +70,20 @@ std::optional<std::vector<LocalSourceRange>>
         }
         written.push_back(*range);
     }
-    // Between two parameters, the first comma parts them.
+    // Between two parameters, the first comma outside an attribute's
+    // brackets parts them.
     std::vector<std::uint32_t> separators{list.begin};
     for(std::size_t i = 1; i < written.size(); i += 1) {
+        std::int32_t depth = 0;
         auto gap = tokens_in(unit, {written[i - 1].end, written[i].begin});
-        auto comma = ranges::find(gap, clang::tok::comma, &Token::kind);
+        auto comma = ranges::find_if(gap, [&](const Token& token) {
+            if(token.kind == clang::tok::l_square || token.kind == clang::tok::l_paren) {
+                depth += 1;
+            } else if(token.kind == clang::tok::r_square || token.kind == clang::tok::r_paren) {
+                depth -= 1;
+            }
+            return depth == 0 && token.kind == clang::tok::comma;
+        });
         if(comma == gap.end()) {
             return std::nullopt;
         }
@@ -103,9 +112,12 @@ std::optional<WrittenParameter> written_parameter(CompilationUnit& unit,
             return std::nullopt;
         }
         written.default_argument = content.slice(value->begin, value->end).str();
-        // The declarator ends at the last token before the `=`.
+        // The declarator ends at the last token before the `=`, which a
+        // macro may write.
         auto declarator = tokens_in(unit, {item.begin, value->begin});
-        assert(declarator.size() >= 2 && declarator.back().kind == clang::tok::equal);
+        if(declarator.size() < 2 || declarator.back().kind != clang::tok::equal) {
+            return std::nullopt;
+        }
         end = declarator[declarator.size() - 2].range.end;
     }
     if(param->getLocation().isMacroID()) {

@@ -1,8 +1,9 @@
-import { test } from "@clice/tools/testing";
+import { test, type TestContext } from "@clice/tools/testing";
 
-// The user changed the call's first argument by hand, `1` to `1.5`: what
-// it passes now is theirs, which keeps the change from being made.
-test(async (t) => {
+/// The action once the parameters swapped and the user changed the call
+/// `ratio(1, 2)` to `call` by hand: what it passes now is theirs, which
+/// keeps the change from being made.
+async function edited(t: TestContext, call: string) {
     const s = await t.start();
     await s.diagnostics("main.cpp");
     await s.indexed();
@@ -10,7 +11,7 @@ test(async (t) => {
         replace: "double ratio(double top, double bottom)",
         with: "double ratio(double bottom, double top)",
     });
-    s.edit("main.cpp", { replace: "ratio(1, 2)", with: "ratio(1.5, 2)" });
+    s.edit("main.cpp", { replace: "ratio(1, 2)", with: call });
     await s.diagnostics("main.cpp");
     await t.show(
         "actions",
@@ -18,4 +19,10 @@ test(async (t) => {
             only: ["refactor.rewrite.changeSignature"],
         }),
     );
-});
+}
+
+// The number goes on past what the index read.
+test("number", (t) => edited(t, "ratio(1.5, 2)"));
+
+// A sign stands before it.
+test("negated", (t) => edited(t, "ratio(-1, 2)"));

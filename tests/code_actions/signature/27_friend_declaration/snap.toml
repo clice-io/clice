@@ -1,26 +1,37 @@
-[[test.actions.code_actions]]
+[["declared beside".actions.code_actions]]
 kind = "refactor.rewrite.changeSignature"
 title = "Apply the new signature of 'reset' everywhere"
 
-[test.actions.code_actions.edits]
+["declared beside".actions.code_actions.edits]
 "item.cpp" = '''
  #include "item.h"
 -void reset(Item& item, int to = 0) { item.count = 0; }
 +void reset(Item& item, int to) { item.count = 0; }
+ void clear(Item& item) { item.count = 0; }
 '''
 "item.h" = '''
  #pragma once
  struct Item {
 -    friend void reset(Item& item);
 +    friend void reset(Item& item, int to);
+     friend void clear(Item& item);
      int count = 0;
  };
 -void reset(Item& item);
 +void reset(Item& item, int to = 0);
 '''
 
-[test.applied]
+["declared beside".applied]
 diagnostics = []
 
-[test."main.cpp"]
+["declared beside"."main.cpp"]
 errors = []
+
+["only a friend".actions]
+code_actions = [
+    {
+        kind = "refactor.rewrite.changeSignature",
+        title = "Apply the new signature of 'clear' everywhere",
+        disabled = "cannot change the signature of `clear`: the call at ${WS}/main.cpp:5 leaves `to` out, whose default argument only the declaration at ${WS}/item.cpp:3 gives",
+    },
+]

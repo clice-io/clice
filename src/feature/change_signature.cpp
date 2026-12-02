@@ -600,24 +600,44 @@ private:
     /// The parameter's text without its name, as normalized compares it.
     std::string shape_of(Fid file, const OldParameter& parameter);
 
-    /// Where a range of the focus file's text the index read lies in its
-    /// buffer: within one stretch the two share, else nullopt — the user
-    /// changed it since.
-    std::optional<LocalSourceRange> to_buffer(LocalSourceRange range) const {
-        auto next = ranges::upper_bound(shared, range.begin, {}, &Shared::before);
+    /// The stretch of the focus file holding `offset` of the text the index
+    /// read, its edges included.
+    const Shared* stretch_at(std::uint32_t offset) const {
+        auto next = ranges::upper_bound(shared, offset, {}, &Shared::before);
         if(next == shared.begin()) {
-            return std::nullopt;
+            return nullptr;
         }
         auto& stretch = *std::prev(next);
-        auto end = stretch.before + stretch.length;
-        // An insertion at the edge of what the user changed could go on
-        // either side of their change.
-        if(range.end > end ||
-           (range.length() == 0 && (range.begin == stretch.before || range.begin == end))) {
+        return offset <= stretch.before + stretch.length ? &stretch : nullptr;
+    }
+
+    /// The buffer offset of the focus file's `offset` in the text the index
+    /// read; nullopt inside what the user changed since.
+    std::optional<std::uint32_t> buffer_offset(std::uint32_t offset) const {
+        auto* stretch = stretch_at(offset);
+        return stretch ? std::optional(offset - stretch->before + stretch->after) : std::nullopt;
+    }
+
+    /// Where a range of the focus file's text the index read lies in its
+    /// buffer, to be edited there: within one stretch the two share, and off
+    /// its edges where the user changed the text — what they wrote against
+    /// the range (a sign before a number, a term after it) may be part of
+    /// it.
+    std::optional<LocalSourceRange> to_buffer(LocalSourceRange range) const {
+        auto* stretch = stretch_at(range.begin);
+        if(!stretch) {
             return std::nullopt;
         }
-        return LocalSourceRange{range.begin - stretch.before + stretch.after,
-                                range.end - stretch.before + stretch.after};
+        auto end = stretch->before + stretch->length;
+        bool opens = stretch->before == 0 && stretch->after == 0;
+        bool closes =
+            end == indexed_size && stretch->after + stretch->length == inputs.content.size();
+        if(range.end > end || (range.begin == stretch->before && !opens) ||
+           (range.end == end && !closes)) {
+            return std::nullopt;
+        }
+        return LocalSourceRange{range.begin - stretch->before + stretch->after,
+                                range.end - stretch->before + stretch->after};
     }
 
     bool match_parameters();
@@ -680,6 +700,8 @@ private:
     /// What the focus file's text the index read and its buffer share.
     std::vector<Shared> shared;
 
+    std::uint32_t indexed_size = 0;
+
     index::SymbolHash function = 0;
 
     /// The edited declaration's old parameters, in the text the index read.
@@ -731,8 +753,8 @@ Text* Planner::text_of(Fid file) {
 
 std::uint32_t Planner::line_of(Fid file, std::uint32_t offset) {
     if(file == inputs.file) {
-        if(auto moved = to_buffer({offset, offset + 1})) {
-            return buffer_source.positions().position(moved->begin, PositionEncoding::UTF8)->line;
+        if(auto moved = buffer_offset(offset)) {
+            return buffer_source.positions().position(*moved, PositionEncoding::UTF8)->line;
         }
     }
     return text_of(file)->source.positions().position(offset, PositionEncoding::UTF8)->line;
@@ -744,8 +766,8 @@ std::string Planner::where(Fid file, std::uint32_t offset) {
 
 void Planner::note(const index::Site& site, std::uint32_t offset, llvm::StringRef reason) {
     auto file = site.file;
-    auto moved = file == inputs.file ? to_buffer({offset, offset + 1}) : std::nullopt;
-    auto line = moved ? index::line_at(buffer_source.positions(), moved->begin)
+    auto moved = file == inputs.file ? buffer_offset(offset) : std::nullopt;
+    auto line = moved ? index::line_at(buffer_source.positions(), *moved)
                       : index::line_at(text_of(file)->source.positions(), offset);
     notes.emplace_back(site.path,
                        line_of(file, offset),
@@ -1308,6 +1330,20 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
     while(!values.empty() && !values.back() && new_default(symbol, values.size() - 1)) {
         values.pop_back();
     }
+    // A call leaving parameters out takes their defaults where it sees them.
+    if(values.size() < from.size()) {
+        auto& defaults = declarations[defaulting.at(symbol)].site;
+        if(defaults.file != file && !is_header_path(inputs.files.resolve(defaults.file))) {
+            auto& parameter = request.parameters[values.size()].written;
+            refuse(std::format(
+                "the call at {} leaves `{}` out, whose default argument only the "
+                "declaration at {} gives",
+                at,
+                llvm::StringRef(parameter.text).slice(parameter.name.begin, parameter.name.end),
+                where(defaults.file, defaults.range.begin)));
+            return;
+        }
+    }
     std::vector<std::string> items;
     for(auto [j, written]: views::enumerate(values)) {
         if(written) {
@@ -1358,6 +1394,7 @@ std::optional<SignatureChange> Planner::run() {
         return std::nullopt;
     }
     shared = shared_text(before, after);
+    indexed_size = static_cast<std::uint32_t>(before.size());
 
     auto cursor = query.symbol_at(inputs.file, request.name);
     if(!cursor) {
