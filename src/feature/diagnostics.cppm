@@ -43,7 +43,9 @@ struct DiagnosticsOptions {
                   "clang's name for any other diagnostic "
                   "(`err_undeclared_var_use`), a clang-tidy check, or "
                   "one of clice's own warnings "
-                  "(`toolchain-query-failed`). "
+                  "(`toolchain-query-failed`); `clang-tidy-config` "
+                  "hides clang-tidy's warnings about the `.clang-tidy` "
+                  "they read, shown on that file. "
                   "For code clang gets wrong: everything else works on "
                   "the file as before, and `clice lint` still reports "
                   "them.")

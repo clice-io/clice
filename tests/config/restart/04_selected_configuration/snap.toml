@@ -19,7 +19,6 @@ value = []
 ["a client without restarts, beside clice.toml".release]
 pushes = [
     [],
-    [],
     [
         {
             at = "⟦⟧[[rules]]",
@@ -32,7 +31,6 @@ pushes = [
 
 ["a client without restarts, beside clice.toml"."debug again"]
 pushes = [
-    [],
     [],
     [
         {

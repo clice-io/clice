@@ -1,0 +1,3 @@
+Checks: "-*,bugprone-integer-division,performance-faster-string-find,readability-braces-around-statements"
+CheckOptions:
+  readability-braces-around-statements.ShortStatementLines: two

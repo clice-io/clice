@@ -388,7 +388,7 @@ void MasterServer::serve_folders() {
             }(*this, std::move(project)));
     }
     if(client) {
-        client->publish_settings_diagnostics();
+        client->publish_configuration_files();
     }
 }
 

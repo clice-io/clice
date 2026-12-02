@@ -341,7 +341,7 @@ void LSPClient::register_lifecycle() {
 
         this->client_ready = true;
         this->forward_notify_messages();
-        this->publish_settings_diagnostics();
+        this->publish_configuration_files();
         this->ask_for_restart();
 
         // Replay compile outputs that materialized while no ready client

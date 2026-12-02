@@ -149,7 +149,7 @@ void MasterServer::initialize() {
         owner.adopt(path_id);
     }
     if(client) {
-        client->publish_settings_diagnostics();
+        client->publish_configuration_files();
     }
 }
 
