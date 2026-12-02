@@ -171,6 +171,48 @@ tests/code_actions/define/11_host_source
 
 <!-- END CAPABILITY -->
 
+<!-- BEGIN CAPABILITY: supported clangd#445 -->
+
+**Move bodies to the source**
+
+A function defined in a header can move its body to the source file the header is compiled with
+
+The header keeps the declaration, with its default arguments; a deduced return type is spelled out in both places. The definition goes after the class's other definitions in the source file, else into the source file's block of the function's namespace, else at its end. Templates, inline functions and functions other files cannot see keep their bodies in the header.
+
+```case
+tests/code_actions/define/26_move_to_host
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#445 -->
+
+**Move bodies into declarations**
+
+A definition in a source file can move its body into the declaration it defines, in the class or in the header
+
+The declaration takes the names the definition gives the parameters, and a function a header defines out of its class becomes `inline`. A body that uses what the header does not see — a function the source file declares, a name a using-directive there brings in — stays where it is.
+
+```case
+tests/code_actions/define/27_move_to_declaration
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Define a nested class**
+
+A class a class declares without defining can be defined out of line, or in the source file the header is compiled with
+
+The definition names the class through its enclosing classes, the shape a private implementation class (`struct Impl;`) takes.
+
+```case
+tests/code_actions/define/28_nested_class
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Module Units
@@ -178,6 +220,49 @@ tests/code_actions/define/11_host_source
 In a module, a function an interface declares can be defined, or have its body moved, in an implementation unit of the module, or in the interface's private module fragment; a function an implementation unit defines can be declared in an interface. Each implementation unit or interface is offered apart, those sharing the most with the file first, then one of the same name.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/modules -->
+
+<!-- BEGIN CAPABILITY: supported clice#1162 -->
+
+**Define in the implementation unit**
+
+A module interface's declaration can be defined in an implementation unit of its module, and a definition there can move its body to one
+
+The definition goes into the implementation unit's block of the function's namespace, else at its end. The interface keeps the declaration and its default arguments, and a deduced return type is spelled out in both places. With an implementation unit beside it, the interface takes no private module fragment.
+
+```case
+tests/code_actions/modules/01_implementation_unit
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1162 -->
+
+**Define in the private fragment**
+
+A primary module interface that is its module's only unit can define its functions in its private module fragment
+
+The fragment is opened at the end of the file when it has none; one it has takes the definition into its block of the function's namespace.
+
+```case
+tests/code_actions/modules/02_private_fragment
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1162 -->
+
+**Declare in the interface**
+
+A function an implementation unit defines can be declared, exported, in an interface unit of its module
+
+The declaration goes into the interface's block of the function's namespace, else at the end of its purview; the default arguments move to it, and a deduced return type is spelled out in both places. A function the implementation unit alone can see, or whose signature names what the interface does not see, is not offered.
+
+```case
+tests/code_actions/modules/05_declare_in_interface
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Implementing Interfaces
@@ -735,6 +820,20 @@ Each note that carries a fix offers it as a quick fix, titled by the note
 
 ```case
 tests/code_actions/fix/03_note_fixes
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#2454 -->
+
+**Declare a defined member**
+
+A member function defined out of its class, which declares no such member, can be declared in the class
+
+The declaration goes into the class, public or private, wherever the class is written, and the default arguments move to it.
+
+```case
+tests/code_actions/fix/06_undeclared_member
 ```
 
 <!-- END CAPABILITY -->
