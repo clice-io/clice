@@ -18,6 +18,8 @@ struct Context {
     CompilationUnit& unit;
     /// The node the action anchored on.
     const SelectionTree::Node& node;
+    /// The selection the actions are asked for.
+    LocalSourceRange selection;
     /// Whether the focus file is a header: a definition then belongs in the
     /// host source (the DefineInHostRequest) as much as in the header.
     bool focus_is_header;
@@ -48,6 +50,9 @@ void special_members(const Context& ctx, std::vector<CodeAction>& out);
 void populate_switch(const Context& ctx, std::vector<CodeAction>& out);
 void expand_deduced_type(const Context& ctx, std::vector<CodeAction>& out);
 void reorder_definitions(const Context& ctx, std::vector<CodeAction>& out);
+void remove_braces(const Context& ctx, std::vector<CodeAction>& out);
+void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out);
+void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out);
 
 /// Anchored on the macro expansion under the selection, not on the tree.
 void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out);
@@ -90,6 +95,20 @@ std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::Source
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset);
 
 bool is_cv(TokenKind kind);
+
+/// Whether a block declares something at its own scope: a label added
+/// after the declaration would jump past it, and the block's braces end
+/// its lifetime.
+bool declares_in_scope(const clang::CompoundStmt* block);
+
+/// The statement `statement` ends with: an `if`'s last branch, a loop's or
+/// a `switch`'s body, a label's or an attribute's statement; null for one
+/// ending in a token of its own.
+const clang::Stmt* trailing_statement(const clang::Stmt* statement);
+
+/// Whether an `else` written right after `statement` would belong to an
+/// `if` inside it: it ends with an `if` that has no `else`.
+bool takes_else(const clang::Stmt* statement);
 
 /// Whether a context is a file scope a definition is written at: the
 /// translation unit, a namespace, a linkage specification or an export

@@ -1,0 +1,41 @@
+// Branches of different forms trade places with the `;` ending them; a
+// branch a macro writes moves whole, its own `;` included; conditionals
+// inside one branch move with it, one spanning both stops the swap; the
+// condition after an init statement is the one negated.
+
+#define CHECK(x) do { if (!(x)) fail(); } while (0);
+#define READY(x) x == 1
+#define STEP() step()
+
+void fail();
+int step();
+
+int run(int value) {
+    §(mixed)if (value) {
+        step();
+    } else
+        return 1;
+    §(macro_branch)if (value) step(); else CHECK(value)
+    §(macro_call)if (value) STEP(); else fail();
+    §(macro_condition)if (READY(value)) step(); else fail();
+    §(init)if (int next = step(); next > value) step(); else fail();
+    §(attributes)if (value) [[likely]] step(); else [[unlikely]] fail();
+    §(inner_conditional)if (value) {
+#ifdef FAST
+        step();
+#else
+        fail();
+#endif
+    } else {
+        step();
+    }
+    §(spanning)if (value)
+#ifdef FAST
+        step();
+#else
+        fail();
+#endif
+    else
+        fail();
+    return 0;
+}

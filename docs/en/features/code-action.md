@@ -26,6 +26,9 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 | Add the missing enum cases to a switch                | `refactor.rewrite.populateSwitch`                |
 | Expand a deduced type                                 | `refactor.rewrite.expandDeducedType`             |
 | Reorder definitions by declaration order              | `refactor.rewrite.reorderDefinitions`            |
+| Remove the braces around a statement                  | `refactor.rewrite.removeBraces`                  |
+| Swap the branches of an `if`                          | `refactor.rewrite.swapIfBranches`                |
+| Convert between raw and escaped string literals       | `refactor.rewrite.toggleRawString`               |
 | Expand a macro                                        | `refactor.inline.macro`                          |
 | Add an include or an import, apply a diagnostic's fix | `quickfix`                                       |
 
@@ -571,6 +574,30 @@ tests/code_actions/reorder/05_dependencies
 ```
 
 <!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## Braces
+
+Braces around a single statement, or around statements that need no scope of their own, are removed.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/braces -->
+
+<!-- END GENERATED ITEMS -->
+
+## If Branches
+
+An `if` with an `else` trades its branches and negates its condition.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/if_branches -->
+
+<!-- END GENERATED ITEMS -->
+
+## Raw Strings
+
+A string literal turns from its escaped form into a raw one and back, holding the same characters.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/raw_strings -->
 
 <!-- END GENERATED ITEMS -->
 

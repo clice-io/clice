@@ -764,6 +764,50 @@ bool is_cv(TokenKind kind) {
     return kind == clang::tok::kw_const || kind == clang::tok::kw_volatile;
 }
 
+bool declares_in_scope(const clang::CompoundStmt* block) {
+    return ranges::any_of(block->body(), [](const clang::Stmt* statement) {
+        return llvm::isa<clang::DeclStmt>(statement->stripLabelLikeStatements());
+    });
+}
+
+const clang::Stmt* trailing_statement(const clang::Stmt* statement) {
+    if(const auto* if_stmt = llvm::dyn_cast<clang::IfStmt>(statement)) {
+        return if_stmt->getElse() ? if_stmt->getElse() : if_stmt->getThen();
+    }
+    if(const auto* loop = llvm::dyn_cast<clang::WhileStmt>(statement)) {
+        return loop->getBody();
+    }
+    if(const auto* loop = llvm::dyn_cast<clang::ForStmt>(statement)) {
+        return loop->getBody();
+    }
+    if(const auto* loop = llvm::dyn_cast<clang::CXXForRangeStmt>(statement)) {
+        return loop->getBody();
+    }
+    if(const auto* switch_stmt = llvm::dyn_cast<clang::SwitchStmt>(statement)) {
+        return switch_stmt->getBody();
+    }
+    if(const auto* label = llvm::dyn_cast<clang::LabelStmt>(statement)) {
+        return label->getSubStmt();
+    }
+    if(const auto* label = llvm::dyn_cast<clang::SwitchCase>(statement)) {
+        return label->getSubStmt();
+    }
+    if(const auto* attributed = llvm::dyn_cast<clang::AttributedStmt>(statement)) {
+        return attributed->getSubStmt();
+    }
+    return nullptr;
+}
+
+bool takes_else(const clang::Stmt* statement) {
+    for(; statement; statement = trailing_statement(statement)) {
+        if(const auto* if_stmt = llvm::dyn_cast<clang::IfStmt>(statement);
+           if_stmt && !if_stmt->getElse()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool at_file_scope(const clang::DeclContext* context) {
     return context->isFileContext() ||
            llvm::isa<clang::LinkageSpecDecl, clang::ExportDecl>(context);

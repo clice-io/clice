@@ -29,6 +29,9 @@ constexpr inline std::string_view declare_special_members =
 constexpr inline std::string_view populate_switch = "refactor.rewrite.populateSwitch";
 constexpr inline std::string_view expand_deduced_type = "refactor.rewrite.expandDeducedType";
 constexpr inline std::string_view reorder_definitions = "refactor.rewrite.reorderDefinitions";
+constexpr inline std::string_view remove_braces = "refactor.rewrite.removeBraces";
+constexpr inline std::string_view swap_if_branches = "refactor.rewrite.swapIfBranches";
+constexpr inline std::string_view toggle_raw_string = "refactor.rewrite.toggleRawString";
 constexpr inline std::string_view expand_macro = "refactor.inline.macro";
 
 }  // namespace action_kind
@@ -46,6 +49,9 @@ constexpr inline std::array code_action_kinds = {
     action_kind::populate_switch,
     action_kind::expand_deduced_type,
     action_kind::reorder_definitions,
+    action_kind::remove_braces,
+    action_kind::swap_if_branches,
+    action_kind::toggle_raw_string,
     action_kind::expand_macro,
 };
 
