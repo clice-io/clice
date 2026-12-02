@@ -652,8 +652,9 @@ private:
 
     void rewrite_declaration(const Declaration& declaration);
 
-    /// A parameter the change removes that the definition `declaration`
-    /// still uses, a macro's expansion using it included, cannot go.
+    /// A parameter the change removes that `declaration` still uses — a
+    /// definition's body, a trailing return type, a macro's expansion
+    /// among them — cannot go.
     void refuse_removed_uses(const Declaration& declaration);
 
     /// The symbol of a parameter a declaration names.
@@ -1112,8 +1113,7 @@ void Planner::rename_uses(const Declaration& declaration,
 void Planner::refuse_removed_uses(const Declaration& declaration) {
     auto file = declaration.site.file;
     for(auto [i, mine]: views::enumerate(declaration.parameters)) {
-        if(!declaration.defines || !mine.name ||
-           ranges::contains(from, std::optional(static_cast<std::size_t>(i)))) {
+        if(!mine.name || ranges::contains(from, std::optional(static_cast<std::size_t>(i)))) {
             continue;
         }
         auto parameter = parameter_symbol(file, mine);
@@ -1123,7 +1123,8 @@ void Planner::refuse_removed_uses(const Declaration& declaration) {
         if(ranges::any_of(uses, [&](const index::Site& use) {
                return use.file != inputs.file || to_buffer(use.range).has_value();
            })) {
-            refuse(std::format("the definition at {} uses `{}`, which the change removes",
+            refuse(std::format("the {} at {} uses `{}`, which the change removes",
+                               declaration.defines ? "definition" : "declaration",
                                where(file, declaration.site.range.begin),
                                name_of(file, mine)));
         }
@@ -1477,6 +1478,15 @@ std::optional<SignatureChange> Planner::run() {
         note(left.site, left.site.range.begin, left.reason);
     }
 
+    // A file that moved on since the plan read it has no text its offsets
+    // fit.
+    for(auto& edit: plan.edits) {
+        if(!text_of(edit.site.file)) {
+            refuse(std::format("these files changed since they were indexed: {}", edit.site.path));
+            return finish();
+        }
+    }
+
     // The declarations, then the uses.
     std::vector<const RenameEdit*> uses;
     for(auto& edit: plan.edits) {
@@ -1752,7 +1762,8 @@ SignatureChange Planner::finish() {
 std::optional<SignatureChange> plan_signature_change(const SignatureRequest& request,
                                                      const SignatureInputs& inputs) {
     auto change = Planner(request, inputs).run();
-    if(change && change->refusal.empty() && change->focus.empty() && change->others.empty()) {
+    if(change && change->refusal.empty() && change->focus.empty() && change->others.empty() &&
+       change->notice.empty()) {
         return std::nullopt;
     }
     return change;

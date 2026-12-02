@@ -836,7 +836,7 @@ tests/code_actions/fix/07_every_fix_of_a_kind
 
 ## Applying Every Fix
 
-One action applies every fix the file's warnings carry, the compiler's and clang-tidy's, as an editor runs it on save. It takes the fixes the warnings carry themselves: not those of their notes, which are alternatives to choose from, nor those of errors, which are the compiler's guess at what was meant. Of two fixes changing the same text, or made at one place, the second waits for the next run, once the file compiled with the first.
+One action applies every fix the file's warnings carry, the compiler's and clang-tidy's, as an editor runs it on save. It takes the fixes the warnings carry themselves: not those of their notes, which are alternatives to choose from, nor those of errors, which are the compiler's guess at what was meant. Of two fixes changing the same text, or made at one place, the second waits for the next run, once the file compiled with the first; includes that several fixes add at one place all go in at once.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/fix_all -->
 

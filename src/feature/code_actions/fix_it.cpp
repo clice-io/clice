@@ -179,7 +179,8 @@ void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<Code
             auto code = main.id.diagnostic_code();
             auto same_kind = ranges::to<std::vector<const Diagnostic*>>(
                 fixable(unit) | views::filter([&](const Diagnostic* diagnostic) {
-                    return diagnostic->id.source == main.id.source &&
+                    return !diagnostic->error_by_default &&
+                           diagnostic->id.source == main.id.source &&
                            diagnostic->id.diagnostic_code() == code;
                 }));
             if(same_kind.size() > 1 && offered.insert(code).second) {
