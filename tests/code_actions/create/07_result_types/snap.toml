@@ -1,0 +1,47 @@
+[[answers.statement.code_actions]]
+kind = "quickfix"
+title = "Declare function 'log_size'"
+compiles = false
+errors = ["use of undeclared identifier 'fallback_area'", "use of undeclared identifier 'is_square'"]
+
+[answers.statement.code_actions.edits]
+"main.cpp" = '''
+ };
+
++void log_size(const Size& size, int width);
++
+ int area(const Size& size) {
+     log_size(size, size.width);
+'''
+
+[[answers.condition.code_actions]]
+kind = "quickfix"
+title = "Declare function 'is_square'"
+compiles = false
+errors = ["use of undeclared identifier 'fallback_area'", "use of undeclared identifier 'log_size'"]
+
+[answers.condition.code_actions.edits]
+"main.cpp" = '''
+ };
+
++bool is_square(const Size& size);
++
+ int area(const Size& size) {
+     log_size(size, size.width);
+'''
+
+[[answers.returned.code_actions]]
+kind = "quickfix"
+title = "Declare function 'fallback_area'"
+compiles = false
+errors = ["use of undeclared identifier 'is_square'", "use of undeclared identifier 'log_size'"]
+
+[answers.returned.code_actions.edits]
+"main.cpp" = '''
+ };
+
++int fallback_area();
++
+ int area(const Size& size) {
+     log_size(size, size.width);
+'''

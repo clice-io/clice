@@ -1,0 +1,28 @@
+[[answers.own.code_actions]]
+kind = "quickfix"
+title = "Declare 'prepare' in 'Canvas'"
+compiles = false
+errors = ["no member named 'ready' in 'Canvas'"]
+
+[answers.own.code_actions.edits]
+"main.cpp" = '''
+         this->prepare(1);
+     }
++private:
++    void prepare(int) const;
+ };
+'''
+
+[[answers.constant.code_actions]]
+kind = "quickfix"
+title = "Declare 'ready' in 'Canvas'"
+compiles = false
+errors = ["no member named 'prepare' in 'Canvas'"]
+
+[answers.constant.code_actions.edits]
+"main.cpp" = '''
+         this->prepare(1);
+     }
++    bool ready() const;
+ };
+'''

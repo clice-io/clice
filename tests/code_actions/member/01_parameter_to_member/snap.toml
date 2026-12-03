@@ -1,0 +1,53 @@
+[[answers.moved.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'name' from 'name'"
+compiles = true
+
+[answers.moved.code_actions.edits]
+"main.cpp" = '''
+ class Widget {
+ public:
+-    Widget(Name name, const Name& label, int size) {}
++    Widget(Name name, const Name& label, int size) : name(std::move(name)) {}
+
+ private:
+     int id = 0;
++    Name name;
+ };
+'''
+
+[[answers.copied.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'label' from 'label'"
+compiles = true
+
+[answers.copied.code_actions.edits]
+"main.cpp" = '''
+ class Widget {
+ public:
+-    Widget(Name name, const Name& label, int size) {}
++    Widget(Name name, const Name& label, int size) : label(label) {}
+
+ private:
+     int id = 0;
++    Name label;
+ };
+'''
+
+[[answers.scalar.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'size' from 'size'"
+compiles = true
+
+[answers.scalar.code_actions.edits]
+"main.cpp" = '''
+ class Widget {
+ public:
+-    Widget(Name name, const Name& label, int size) {}
++    Widget(Name name, const Name& label, int size) : size(size) {}
+
+ private:
+     int id = 0;
++    int size;
+ };
+'''

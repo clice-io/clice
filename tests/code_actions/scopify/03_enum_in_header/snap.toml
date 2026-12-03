@@ -1,0 +1,21 @@
+[[answers.inspect.enum.code_actions]]
+kind = "refactor.rewrite.scopifyEnum"
+title = "Convert 'Color' to a scoped enum"
+compiles = true
+
+[answers.inspect.enum.code_actions.edits]
+"color.h" = '''
+ #pragma once
+
+-enum Color { Red, Green };
++enum class Color { Red, Green };
+'''
+
+[answers.server.enum]
+code_actions = [
+    {
+        kind = "refactor.rewrite.scopifyEnum",
+        title = "Convert 'Color' to a scoped enum",
+        disabled = "'Color' is used at color.cpp:3, main.cpp:3, main.cpp:4",
+    },
+]

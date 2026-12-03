@@ -1,0 +1,2 @@
+# The header names a type its namespace holds unqualified.
+compiles = false

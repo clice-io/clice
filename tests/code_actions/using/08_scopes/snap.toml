@@ -1,0 +1,130 @@
+[[answers.reexported.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace api' with using-declarations"
+compiles = true
+
+[answers.reexported.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace api
+
+-using namespace api;
++using api::Widget;
+
+ Widget made;
+'''
+
+[[answers.reexported.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace api' and qualify the names it brings"
+compiles = true
+
+[answers.reexported.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace api
+
+-using namespace api;
++api::Widget made;
+
+-Widget made;
+-
+ namespace inner {
+ int value = 1;
+'''
+
+[[answers.macro.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace inner' with using-declarations"
+compiles = true
+
+[answers.macro.code_actions.edits]
+"main.cpp" = '''
+
+ int read() {
+-    using namespace inner;
++    using inner::value;
+     return GET;
+ }
+'''
+
+[[answers.after_target.code_actions]]
+kind = "refactor.rewrite.addUsing"
+title = "Add a using-declaration for 'second::B'"
+compiles = true
+
+[answers.after_target.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace second
+
++using second::B;
++
+ void place() {
+     A a;
+-    second::B b;
++    B b;
+ }
+'''
+
+[[answers.both_declarators.code_actions]]
+kind = "refactor.rewrite.dropQualifiers"
+title = "Drop the qualifiers 'using shapes::Circle' makes redundant"
+compiles = true
+
+[answers.both_declarators.code_actions.edits]
+"main.cpp" = '''
+
+ using shapes::Circle;
+-using Round = shapes::Circle;
++using Round = Circle;
+
+-shapes::Circle left, right;
++Circle left, right;
+
+ namespace parts {
+'''
+
+[[answers.alias_declarators.code_actions]]
+kind = "refactor.rewrite.dropQualifiers"
+title = "Replace 'shapes::Circle' with 'Round'"
+compiles = true
+
+[answers.alias_declarators.code_actions.edits]
+"main.cpp" = '''
+ using Round = shapes::Circle;
+
+-shapes::Circle left, right;
++Round left, right;
+
+ namespace parts {
+'''
+
+[[answers.destructor.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace parts' with using-declarations"
+compiles = true
+
+[answers.destructor.code_actions.edits]
+"main.cpp" = '''
+
+ namespace workshop {
+-using namespace parts;
++using parts::Gear;
+
+ void scrap(Gear* gear) {
+'''
+
+[[answers.destructor.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace parts' and qualify the names it brings"
+compiles = true
+
+[answers.destructor.code_actions.edits]
+"main.cpp" = '''
+
+ namespace workshop {
+-using namespace parts;
+
+-void scrap(Gear* gear) {
++void scrap(parts::Gear* gear) {
+     gear->~Gear();
+ }
+'''

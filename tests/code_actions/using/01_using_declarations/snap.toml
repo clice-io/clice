@@ -1,0 +1,40 @@
+[[answers.directive.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace geo' with using-declarations"
+compiles = true
+
+[answers.directive.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace geo
+
+-using namespace geo;
++namespace units = geo::units;
++using geo::Point;
++using geo::distance;
+
+ int walk() {
+'''
+
+[[answers.directive.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace geo' and qualify the names it brings"
+compiles = true
+
+[answers.directive.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace geo
+
+-using namespace geo;
+-
+ int walk() {
+-    Point start{0, 0};
+-    Point end{3, 4};
+-    units::Meter step;
++    geo::Point start{0, 0};
++    geo::Point end{3, 4};
++    geo::units::Meter step;
+     (void)step;
+-    return distance(start, end);
++    return geo::distance(start, end);
+ }
+'''

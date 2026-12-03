@@ -1,0 +1,28 @@
+[[answers.positional.code_actions]]
+kind = "refactor.rewrite.designatedInitializers"
+title = "Use designated initializers"
+compiles = true
+
+[answers.positional.code_actions.edits]
+"main.cpp" = '''
+
+ Options make() {
+-    return {640, 480};
++    return {.width = 640, .height = 480, .title = {}};
+ }
+'''
+
+[[answers.empty.code_actions]]
+kind = "refactor.rewrite.designatedInitializers"
+title = "Use designated initializers"
+compiles = true
+
+[answers.empty.code_actions.edits]
+"main.cpp" = '''
+
+ Options empty() {
+-    Options options{};
++    Options options{.width = {}, .height = {}, .title = {}};
+     return options;
+ }
+'''

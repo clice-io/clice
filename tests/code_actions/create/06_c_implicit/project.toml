@@ -1,0 +1,3 @@
+# C has no references: the declaration takes each argument's type as it is.
+[units]
+"main.c" = ["-std=c17"]

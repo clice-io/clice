@@ -552,17 +552,26 @@ std::optional<codec::raw_value> run_selection_range(const FeatureParams& params)
     return to_raw_json(feature::selection_ranges(params.unit, {params.range.begin}).front());
 }
 
+/// Replacements of a file the compile read beside the focus file.
+struct RawFileEdits {
+    std::string path;
+    std::vector<TextReplacement> edits;
+};
+
 struct RawCodeAction {
     std::string title;
     std::string kind;
     std::vector<TextReplacement> edits;
+    std::optional<std::vector<RawFileEdits>> files;
     /// The definitions a host-source request would place; the request
     /// itself stays unresolved here, having no host and no index.
     std::optional<std::vector<std::string>> host_definitions;
+    std::optional<std::string> disabled;
 };
 
 /// The actions resolved as an empty index would: definitions into the
-/// focus file are all kept, no header declares any name.
+/// focus file are all kept, no header declares any name, and nothing but
+/// the focus file names what an action changes.
 std::optional<codec::raw_value> run_code_action(const FeatureParams& params) {
     auto& unit = params.unit;
     std::vector<RawCodeAction> out;
@@ -577,7 +586,14 @@ std::optional<codec::raw_value> run_code_action(const FeatureParams& params) {
             .title = std::move(action.title),
             .kind = std::string(action.kind),
             .edits = std::move(action.edits),
+            .disabled = std::move(action.disabled),
         });
+        if(!action.files.empty()) {
+            auto& files = out.back().files.emplace();
+            for(auto& file: action.files) {
+                files.push_back({.path = std::move(file.path), .edits = std::move(file.edits)});
+            }
+        }
         if(!action.host_definitions.empty()) {
             out.back().host_definitions = std::move(action.host_definitions);
         }

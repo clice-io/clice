@@ -1,5 +1,20 @@
-[answers.swap]
-code_actions = []
+[[answers.swap.code_actions]]
+kind = "quickfix"
+title = "Declare 'swap' in 'Box'"
+compiles = false
+errors = ["no member named 'count' in 'Box'", "no member named 'make_unique' in 'Box'"]
+
+[answers.swap.code_actions.edits]
+"main.cpp" = '''
+ // does a project header the index knows declaring a function of that name.
+
+-struct Box {};
++struct Box {
++    void swap(const Box& box);
++};
+
+ int use(Box box, Box* pointer) {
+'''
 
 [answers.make_unique]
 code_actions = []

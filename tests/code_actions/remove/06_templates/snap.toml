@@ -1,0 +1,9 @@
+[answers.called]
+code_actions = [
+    { kind = "refactor.rewrite.removeFunction", title = "Remove 'twice'", disabled = "'twice' is used on line 11" },
+]
+
+[answers.member]
+code_actions = [
+    { kind = "refactor.rewrite.removeFunction", title = "Remove 'reset'", disabled = "'reset' is used on line 12" },
+]

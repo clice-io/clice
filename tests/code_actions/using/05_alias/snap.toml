@@ -1,0 +1,16 @@
+[[answers.alias.code_actions]]
+kind = "refactor.rewrite.dropQualifiers"
+title = "Replace 'geo::Grid<int>' with 'Board'"
+compiles = true
+
+[answers.alias.code_actions.edits]
+"main.cpp" = '''
+ using Board = geo::Grid<int>;
+
+-int count(const geo::Grid<int>& grid) {
+-    geo::Grid<int> copy = grid;
++int count(const Board& grid) {
++    Board copy = grid;
+     geo::Grid<long> other{0};
+     return copy.cell + static_cast<int>(other.cell);
+'''

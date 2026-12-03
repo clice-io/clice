@@ -1,0 +1,14 @@
+[[answers.call.code_actions]]
+kind = "quickfix"
+title = "Declare function 'scale'"
+compiles = true
+
+[answers.call.code_actions.edits]
+"main.cpp" = '''
+ namespace shapes {
+
++int scale(const Size& size, double factor, const char*);
++
+ int area(const Size& size, double factor) {
+     int scaled = scale(size, factor, "px");
+'''

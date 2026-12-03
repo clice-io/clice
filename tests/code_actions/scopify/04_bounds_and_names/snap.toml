@@ -1,0 +1,49 @@
+[answers.bound]
+code_actions = [
+    {
+        kind = "refactor.rewrite.scopifyEnum",
+        title = "Convert 'Size' to a scoped enum",
+        disabled = "'Size' converts to another type on line 5",
+    },
+]
+
+[answers.argument]
+code_actions = [
+    {
+        kind = "refactor.rewrite.scopifyEnum",
+        title = "Convert 'Count' to a scoped enum",
+        disabled = "'Count' converts to another type on line 12",
+    },
+]
+
+[[answers.alias.code_actions]]
+kind = "refactor.rewrite.scopifyEnum"
+title = "Convert 'Shade' to a scoped enum"
+compiles = true
+
+[answers.alias.code_actions.edits]
+"main.cpp" = '''
+ Slots<Few> slots;
+
+-enum Shade { Dark };
++enum class Shade { Dark };
+
+ using Tone = Shade;
+'''
+
+[[answers.namespaced.code_actions]]
+kind = "refactor.rewrite.scopifyEnum"
+title = "Convert 'Hue' to a scoped enum"
+compiles = true
+
+[answers.namespaced.code_actions.edits]
+"main.cpp" = '''
+
+ namespace palette {
+-enum Hue { Warm };
++enum class Hue { Warm };
+
+-Hue hue = Warm;
++Hue hue = Hue::Warm;
+ }  // namespace palette
+'''

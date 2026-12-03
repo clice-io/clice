@@ -1,0 +1,28 @@
+[[answers.call.code_actions]]
+kind = "refactor.rewrite.argumentComments"
+title = "Add argument name comments"
+compiles = true
+
+[answers.call.code_actions.edits]
+"main.cpp" = '''
+
+ void layout(Window& window, int width) {
+-    resize(window, width, 480, true);
++    resize(window, width, /*height=*/480, /*animate=*/true);
+     Window popup(320, 200);
+ }
+'''
+
+[[answers.construct.code_actions]]
+kind = "refactor.rewrite.argumentComments"
+title = "Add argument name comments"
+compiles = true
+
+[answers.construct.code_actions.edits]
+"main.cpp" = '''
+ void layout(Window& window, int width) {
+     resize(window, width, 480, true);
+-    Window popup(320, 200);
++    Window popup(/*width=*/320, /*height=*/200);
+ }
+'''

@@ -103,11 +103,12 @@ void special_members(const Context& ctx, std::vector<CodeAction>& out) {
     if(!insertion) {
         return;
     }
-    out.push_back(CodeAction{
+    CodeAction action{
         .title = std::format("Declare the implicit special members of '{}'", name),
         .kind = action_kind::declare_special_members,
-        .edits = {std::move(*insertion)},
-    });
+    };
+    add_edits(unit, action, {std::move(*insertion)});
+    out.push_back(std::move(action));
 }
 
 }  // namespace clice::feature::action

@@ -1,0 +1,12 @@
+[[answers.call.code_actions]]
+kind = "quickfix"
+title = "Declare 'render' in 'Widget'"
+compiles = true
+
+[answers.call.code_actions.edits]
+"widget.h" = '''
+ struct Widget {
+     int id;
++    void render(int id);
+ };
+'''

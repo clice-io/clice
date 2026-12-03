@@ -1,0 +1,3 @@
+# The case's own <utility> stands for the standard one, which the test
+# environment's compile of the result cannot read.
+flags = ["-Iinclude"]

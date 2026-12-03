@@ -1,0 +1,29 @@
+[[answers.call.code_actions]]
+kind = "quickfix"
+title = "change 'tally' to 'tally1'"
+compiles = true
+
+[answers.call.code_actions.edits]
+"main.cpp" = '''
+
+ int use() {
+-    int total = tally(1);
++    int total = tally1(1);
+     return total;
+ }
+'''
+
+[[answers.call.code_actions]]
+kind = "quickfix"
+title = "Declare function 'tally'"
+compiles = true
+
+[answers.call.code_actions.edits]
+"main.cpp" = '''
+ int tally1(int value);
+
++int tally(int);
++
+ int use() {
+     int total = tally(1);
+'''

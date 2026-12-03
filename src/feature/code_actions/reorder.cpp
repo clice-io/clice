@@ -58,27 +58,14 @@ std::optional<std::uint32_t> enclosing_branch(CompilationUnit& unit, std::uint32
     return open.back();
 }
 
-/// The lines the definition owns; nullopt when it spans a macro, another
-/// file or a conditional directive, whose text cannot be moved as a
-/// block.
+/// The lines the definition owns in the focus file (declaration_lines).
 std::optional<LocalSourceRange> definition_lines(CompilationUnit& unit,
                                                  const clang::FunctionDecl* definition) {
-    auto range = editable_range(unit, written_declaration(definition)->getSourceRange());
-    auto begin = declaration_start(unit, definition);
-    if(!range || !begin) {
+    auto lines = declaration_lines(unit, written_declaration(definition));
+    if(!lines || lines->file != unit.focus_file().file()) {
         return std::nullopt;
     }
-    auto content = unit.focus_file().content();
-    LocalSourceRange lines{*begin, line_end(content, range->end - 1)};
-
-    using enum LexicalInfo::Directive::Kind;
-    if(ranges::any_of(unit.focus_file().lexical().directives, [&](const auto& directive) {
-           return ranges::contains(std::array{If, Else, EndIf}, directive.kind) &&
-                  directive.range.begin >= lines.begin && directive.range.begin < lines.end;
-       })) {
-        return std::nullopt;
-    }
-    return lines;
+    return lines->range;
 }
 
 /// An order the text relies on, between two offsets of the focus file: a

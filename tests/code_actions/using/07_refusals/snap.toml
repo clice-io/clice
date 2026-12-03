@@ -1,0 +1,62 @@
+[[answers.nominating.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace outer' with using-declarations"
+compiles = true
+
+[answers.nominating.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-using namespace outer;
++using outer::helper;
++using outer::value;
+ using namespace literal;
+'''
+
+[[answers.nominating.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace outer' and qualify the names it brings"
+compiles = true
+
+[answers.nominating.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-using namespace outer;
+ using namespace literal;
+
+ int use() {
+-    return value() + helper() + 3_px;
++    return outer::value() + outer::helper() + 3_px;
+ }
+'''
+
+[[answers.literal.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace literal' with using-declarations"
+compiles = true
+
+[answers.literal.code_actions.edits]
+"main.cpp" = '''
+
+ using namespace outer;
+-using namespace literal;
++using literal::operator""_px;
+
+ int use() {
+'''
+
+[[answers.dependent.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace algorithms' with using-declarations"
+compiles = true
+
+[answers.dependent.code_actions.edits]
+"main.cpp" = '''
+ template <class T>
+ int dependent(T value) {
+-    using namespace algorithms;
++    using algorithms::measure;
+     return measure(value);
+ }
+'''

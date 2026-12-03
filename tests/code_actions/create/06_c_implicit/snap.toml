@@ -1,0 +1,14 @@
+[[answers.call.code_actions]]
+kind = "quickfix"
+title = "Declare function 'measure'"
+compiles = true
+
+[answers.call.code_actions.edits]
+"main.c" = '''
+ };
+
++int measure(struct point* p, int);
++
+ int use(struct point* p) {
+     int length = measure(p, 2);
+'''

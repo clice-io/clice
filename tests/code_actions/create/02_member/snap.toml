@@ -1,0 +1,12 @@
+[[answers.call.code_actions]]
+kind = "quickfix"
+title = "Declare 'resize' in 'Canvas'"
+compiles = true
+
+[answers.call.code_actions.edits]
+"main.cpp" = '''
+ public:
+     int width = 0;
++    void resize(int width, int);
+ };
+'''

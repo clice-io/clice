@@ -23,6 +23,17 @@ title = "Define 'S::f' out of line"
 +}
 '''
 
+[[answers.all.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'f'"
+
+[answers.all.code_actions.edits]
+"main.cpp" = '''
+ struct S {
+-    int f();
+ };
+'''
+
 [answers.quickfix]
 code_actions = []
 
@@ -49,6 +60,17 @@ title = "Define 'S::f' out of line"
 +
 +int S::f() {
 +}
+'''
+
+[[answers.refactor.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'f'"
+
+[answers.refactor.code_actions.edits]
+"main.cpp" = '''
+ struct S {
+-    int f();
+ };
 '''
 
 [[answers."refactor.rewrite.define".code_actions]]

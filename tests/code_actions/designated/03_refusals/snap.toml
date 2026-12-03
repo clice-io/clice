@@ -1,0 +1,8 @@
+[answers.base]
+code_actions = []
+
+[answers.elided]
+code_actions = []
+
+[answers.union]
+code_actions = []

@@ -331,6 +331,7 @@ export class AnswerContext {
                 title: item.title,
                 edits: this.workspaceEdit(item.edit ?? null),
                 host: [],
+                disabled: item.disabled?.reason,
             };
         });
     }

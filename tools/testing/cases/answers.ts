@@ -68,7 +68,7 @@ export interface AnswersContext extends Requests {
 
 /// The client the answers render for: versioned edits, markdown hover
 /// cards, snippets, insert-and-replace ranges, markdown documentation,
-/// inlay hint label parts.
+/// inlay hint label parts, code actions shown disabled with the reason.
 export const EDITOR_CAPABILITIES: proto.ClientCapabilities = {
     workspace: { workspaceEdit: { documentChanges: true } },
     textDocument: {
@@ -81,6 +81,7 @@ export const EDITOR_CAPABILITIES: proto.ClientCapabilities = {
             },
         },
         inlayHint: {},
+        codeAction: { disabledSupport: true },
         rename: { prepareSupport: true },
         publishDiagnostics: { relatedInformation: true },
         documentSymbol: {
