@@ -38,6 +38,9 @@ constexpr inline std::string_view change_signature = "refactor.rewrite.changeSig
 constexpr inline std::string_view extract_variable = "refactor.extract.variable";
 constexpr inline std::string_view extract_function = "refactor.extract.function";
 constexpr inline std::string_view inline_variable = "refactor.inline.variable";
+constexpr inline std::string_view remove_braces = "refactor.rewrite.removeBraces";
+constexpr inline std::string_view swap_if_branches = "refactor.rewrite.swapIfBranches";
+constexpr inline std::string_view toggle_raw_string = "refactor.rewrite.toggleRawString";
 constexpr inline std::string_view expand_macro = "refactor.inline.macro";
 constexpr inline std::string_view expand_macro_one_level = "refactor.inline.macroOneLevel";
 
@@ -61,6 +64,9 @@ constexpr inline std::array code_action_kinds = {
     action_kind::extract_variable,
     action_kind::extract_function,
     action_kind::inline_variable,
+    action_kind::remove_braces,
+    action_kind::swap_if_branches,
+    action_kind::toggle_raw_string,
     action_kind::expand_macro,
     action_kind::expand_macro_one_level,
 };
