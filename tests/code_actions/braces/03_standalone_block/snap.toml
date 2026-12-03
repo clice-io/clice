@@ -1,0 +1,41 @@
+[[answers.block.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.block.code_actions.edits]
+"main.cpp" = '''
+ int run(int kind) {
+     step();
++    step();
++    step();
+     {
+-        step();
+-        step();
+-    }
+-    {
+         int local = kind;
+         step();
+'''
+
+[answers.declaring]
+code_actions = []
+
+[[answers.case.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.case.code_actions.edits]
+"main.cpp" = '''
+     }
+     switch (kind) {
+-    case 1: {
++    case 1:
+         step();
+         break;
+     }
+-    }
+     return kind;
+ }
+'''

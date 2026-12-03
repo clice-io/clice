@@ -1,0 +1,12 @@
+[[answers.flush.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.flush.code_actions.edits]
+"main.cpp" = '''
+ // A raw string's `R` written flush against a keyword is set apart from it.
+
+-const char* path(){return"a\\b";}
++const char* path(){return R"(a\b)";}
+'''

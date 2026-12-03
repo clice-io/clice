@@ -292,19 +292,4 @@ std::string fresh_name(CompilationUnit& unit,
     return name;
 }
 
-std::string separated(llvm::StringRef content, LocalSourceRange range, std::string text) {
-    auto identifier = [](char c) {
-        return clang::isAsciiIdentifierContinue(c);
-    };
-    if(!text.empty() && range.begin > 0 && identifier(content[range.begin - 1]) &&
-       identifier(text.front())) {
-        text.insert(text.begin(), ' ');
-    }
-    if(!text.empty() && range.end < content.size() && identifier(content[range.end]) &&
-       identifier(text.back())) {
-        text += ' ';
-    }
-    return text;
-}
-
 }  // namespace clice::feature::action

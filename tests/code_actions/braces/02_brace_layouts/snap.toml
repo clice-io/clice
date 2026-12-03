@@ -1,0 +1,90 @@
+[[answers.allman.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.allman.code_actions.edits]
+"main.cpp" = '''
+ void run(bool ready) {
+     if (ready)
+-    {
+         step();
+-    }
+     if (ready)
+         { step(); }
+'''
+
+[[answers.indented.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.indented.code_actions.edits]
+"main.cpp" = '''
+     }
+     if (ready)
+-        { step(); }
++        step();
+     if (ready) { step(); } else { rest(); }
+     if (ready) {
+'''
+
+[[answers.one_line.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.one_line.code_actions.edits]
+"main.cpp" = '''
+     if (ready)
+         { step(); }
+-    if (ready) { step(); } else { rest(); }
++    if (ready) step(); else { rest(); }
+     if (ready) {
+         step();
+'''
+
+[[answers.cuddled.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.cuddled.code_actions.edits]
+"main.cpp" = '''
+     if (ready) {
+         step();
+-    } else {
++    } else
+         rest();
+-    }
+ }
+'''
+
+[[answers.flush.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.flush.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-int tight(bool ready){if(ready)return 1;else{return 2;}}
++int tight(bool ready){if(ready)return 1;else return 2;}
+
+ void macro(bool ready) {
+'''
+
+[[answers.macro_flush.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.macro_flush.code_actions.edits]
+"main.cpp" = '''
+
+ void macro(bool ready) {
+-    if (ready) { STEP} else rest();
++    if (ready) STEP else rest();
+ }
+'''

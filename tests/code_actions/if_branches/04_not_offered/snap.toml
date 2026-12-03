@@ -1,0 +1,26 @@
+[answers.consteval]
+code_actions = []
+
+[answers.no_else]
+code_actions = []
+
+[answers.inside]
+code_actions = []
+
+[answers.declared]
+code_actions = []
+
+[answers.macro]
+code_actions = []
+
+[answers.define]
+code_actions = []
+
+[answers.pair]
+code_actions = []
+
+[answers.init_macro]
+code_actions = []
+
+[answers.range_for]
+code_actions = []

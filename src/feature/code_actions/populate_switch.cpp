@@ -7,14 +7,6 @@ import :support.text;
 
 namespace clice::feature::action {
 
-/// Whether a switch body declares something at its own scope, which a
-/// label added after the declaration would jump past.
-static bool declares_in_scope(const clang::CompoundStmt* body) {
-    return ranges::any_of(body->body(), [](const clang::Stmt* statement) {
-        return llvm::isa<clang::DeclStmt>(statement->stripLabelLikeStatements());
-    });
-}
-
 void populate_switch(const Context& ctx, std::vector<CodeAction>& out) {
     auto& unit = ctx.unit;
     const auto* stmt = ctx.node.get<clang::SwitchStmt>();

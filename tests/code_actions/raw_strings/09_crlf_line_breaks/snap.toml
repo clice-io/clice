@@ -1,0 +1,13 @@
+[[answers.lines.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to escaped string literal"
+compiles = true
+
+[answers.lines.code_actions.edits]
+"main.cpp" = '''
+ // A line break written CRLF inside a raw literal is one `\n`.␍
+ ␍
+-const char* lines = R"(first␍
+-second)";␍
++const char* lines = "first\nsecond";␍
+'''

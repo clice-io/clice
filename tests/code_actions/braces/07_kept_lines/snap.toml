@@ -1,0 +1,33 @@
+[[answers.raw.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.raw.code_actions.edits]
+"main.cpp" = '''
+
+ void text() {
+-    {
+-        print(R"(first
++    print(R"(first
+         second)");
+-    }
+     { print("a");
+         print("b"); }
+'''
+
+[[answers.shared.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.shared.code_actions.edits]
+"main.cpp" = '''
+         second)");
+     }
+-    { print("a");
+-        print("b"); }
++    print("a");
++        print("b");
+ }
+'''

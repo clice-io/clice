@@ -1,0 +1,25 @@
+[[answers.regex.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to escaped string literal"
+compiles = true
+
+[answers.regex.code_actions.edits]
+"main.cpp" = '''
+-const char* pattern = R"(\d+\.\d+)";
++const char* pattern = "\\d+\\.\\d+";
+ const char* message = R"(say "hi"
+ 	and leave)";
+'''
+
+[[answers.lines.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to escaped string literal"
+compiles = true
+
+[answers.lines.code_actions.edits]
+"main.cpp" = '''
+ const char* pattern = R"(\d+\.\d+)";
+-const char* message = R"(say "hi"
+-	and leave)";
++const char* message = "say \"hi\"\n\tand leave";
+'''

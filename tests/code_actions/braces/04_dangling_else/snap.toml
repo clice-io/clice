@@ -1,0 +1,21 @@
+[answers.open]
+code_actions = []
+
+[answers.loop]
+code_actions = []
+
+[[answers.last.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.last.code_actions.edits]
+"main.cpp" = '''
+     if (ready) {
+         step();
+-    } else {
++    } else
+         if (done) step();
+-    }
+ }
+'''

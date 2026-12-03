@@ -756,6 +756,24 @@ std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::Source
     return unit.file_content(written->file).substr(written->range.begin, written->range.length());
 }
 
+std::string separated(llvm::StringRef content, LocalSourceRange range, std::string text) {
+    auto identifier = [](char c) {
+        return clang::isAsciiIdentifierContinue(c);
+    };
+    bool before = range.begin > 0 && identifier(content[range.begin - 1]);
+    bool after = range.end < content.size() && identifier(content[range.end]);
+    if(text.empty()) {
+        return before && after ? " " : "";
+    }
+    if(before && identifier(text.front())) {
+        text.insert(text.begin(), ' ');
+    }
+    if(after && identifier(text.back())) {
+        text += ' ';
+    }
+    return text;
+}
+
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset) {
     auto line = content.substr(line_begin(content, offset));
     return line.take_while([](char c) { return c == ' ' || c == '\t'; });
@@ -763,6 +781,38 @@ llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset) {
 
 bool is_cv(TokenKind kind) {
     return kind == clang::tok::kw_const || kind == clang::tok::kw_volatile;
+}
+
+bool declares_in_scope(const clang::CompoundStmt* block) {
+    return ranges::any_of(block->body(), [](const clang::Stmt* statement) {
+        return llvm::isa<clang::DeclStmt>(statement->stripLabelLikeStatements());
+    });
+}
+
+const clang::Stmt* trailing_statement(const clang::Stmt* statement) {
+    if(const auto* if_stmt = llvm::dyn_cast<clang::IfStmt>(statement)) {
+        return if_stmt->getElse() ? if_stmt->getElse() : if_stmt->getThen();
+    }
+    if(const auto* loop = llvm::dyn_cast<clang::WhileStmt>(statement)) {
+        return loop->getBody();
+    }
+    if(const auto* loop = llvm::dyn_cast<clang::ForStmt>(statement)) {
+        return loop->getBody();
+    }
+    if(const auto* loop = llvm::dyn_cast<clang::CXXForRangeStmt>(statement)) {
+        return loop->getBody();
+    }
+    return nullptr;
+}
+
+bool takes_else(const clang::Stmt* statement) {
+    for(; statement; statement = trailing_statement(statement)) {
+        if(const auto* if_stmt = llvm::dyn_cast<clang::IfStmt>(statement);
+           if_stmt && !if_stmt->getElse()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool at_file_scope(const clang::DeclContext* context) {

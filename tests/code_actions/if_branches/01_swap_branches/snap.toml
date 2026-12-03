@@ -1,0 +1,48 @@
+[[answers.blocks.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.blocks.code_actions.edits]
+"main.cpp" = '''
+
+ void sync(bool dirty) {
+-    if (dirty) {
++    if (!dirty) {
++        reset();
++    } else {
+         // write back first
+         save(load());
+-    } else {
+-        reset();
+     }
+     if (dirty) save(1); else reset();
+'''
+
+[[answers.condition.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.condition.code_actions.edits]
+"main.cpp" = '''
+         reset();
+     }
+-    if (dirty) save(1); else reset();
++    if (!dirty) reset(); else save(1);
+ }
+'''
+
+[[answers.statements.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.statements.code_actions.edits]
+"main.cpp" = '''
+         reset();
+     }
+-    if (dirty) save(1); else reset();
++    if (!dirty) reset(); else save(1);
+ }
+'''

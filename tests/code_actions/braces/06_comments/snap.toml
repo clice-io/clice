@@ -1,0 +1,17 @@
+[[answers.inside.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.inside.code_actions.edits]
+"main.cpp" = '''
+
+ void run(bool ready) {
+-    if (ready) { // ready now
++    if (ready) // ready now
+         // the only step
+         step();
+-    } // done
++    // done
+ }
+'''
