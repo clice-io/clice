@@ -61,55 +61,8 @@ compiles = true
      A a;
 -    second::B b;
 +    B b;
-     namespace local = second;
-     local::B c;
+ }
 '''
-
-[answers.local_alias]
-code_actions = []
-
-[[answers.pointer.code_actions]]
-kind = "refactor.rewrite.dropQualifiers"
-title = "Replace 'int*' with 'Pointer'"
-compiles = true
-
-[answers.pointer.code_actions.edits]
-"main.cpp" = '''
- using Pointer = int*;
-
--int* single = nullptr;
-+Pointer single = nullptr;
- int* shared = nullptr, count = 1;
-
-…
- };
-
--using Ints = int*;
-+using Ints = Pointer;
-
- void pointers() {
-'''
-
-[[answers.redeclared_using.code_actions]]
-kind = "refactor.rewrite.dropQualifiers"
-title = "Drop the qualifiers 'using ns::Foo' makes redundant"
-compiles = true
-
-[answers.redeclared_using.code_actions.edits]
-"main.cpp" = '''
- }  // namespace nested
-
--ns::Foo foo;
-+Foo foo;
-
- struct Base {
-'''
-
-[answers.member_using]
-code_actions = []
-
-[answers.const_pointer]
-code_actions = []
 
 [[answers.both_declarators.code_actions]]
 kind = "refactor.rewrite.dropQualifiers"
@@ -174,21 +127,4 @@ compiles = true
 +void scrap(parts::Gear* gear) {
      gear->~Gear();
  }
-'''
-
-[[answers.later_function.code_actions]]
-kind = "refactor.rewrite.removeUsingNamespace"
-title = "Remove 'using namespace defaults' and qualify the names it brings"
-compiles = true
-
-[answers.later_function.code_actions.edits]
-"main.cpp" = '''
-
- namespace sizing {
--using namespace defaults;
-
--int amount = size;
-+int amount = defaults::size;
-
- int size(int);
 '''

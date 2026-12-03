@@ -66,9 +66,8 @@ void designated_initializers(const Context& ctx, std::vector<CodeAction>& out) {
             field = fields[index];
             // An element of a member's own list, its braces elided.
             auto type = field->getType();
-            if(llvm::isa<clang::PackExpansionExpr>(element) ||
-               (type->isAggregateType() && !llvm::isa<clang::InitListExpr>(element) &&
-                !unit.context().hasSameUnqualifiedType(element->getType(), type))) {
+            if(type->isAggregateType() && !llvm::isa<clang::InitListExpr>(element) &&
+               !unit.context().hasSameUnqualifiedType(element->getType(), type)) {
                 return;
             }
         }
@@ -77,10 +76,10 @@ void designated_initializers(const Context& ctx, std::vector<CodeAction>& out) {
         }
         initialized.emplace_back(element, field);
     }
-    // C lets a designator name a member again, which overrides the first.
-    if(designated && ranges::adjacent_find(initialized, [](const auto& left, const auto& right) {
-                         return left.second->getFieldIndex() >= right.second->getFieldIndex();
-                     }) != initialized.end()) {
+    // C lets designators name the members in any order.
+    if(!ranges::is_sorted(initialized, {}, [](const auto& entry) {
+           return entry.second->getFieldIndex();
+       })) {
         return;
     }
 

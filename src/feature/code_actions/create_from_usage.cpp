@@ -88,8 +88,7 @@ std::optional<Usage> usage_at(CompilationUnit& unit,
 }
 
 /// The type a parameter takes an argument of: by value, an array or a
-/// function decayed to a pointer; a class by reference to const in C++,
-/// keeping its `volatile`.
+/// function decayed to a pointer; a class by reference to const in C++.
 clang::QualType parameter_type(clang::ASTContext& context, const clang::Expr* argument) {
     auto type = argument->getType().getUnqualifiedType();
     if(type->isArrayType() || type->isFunctionType()) {
@@ -206,47 +205,19 @@ std::optional<clang::QualType> result_type(CompilationUnit& unit, const Selectio
 }
 
 /// The parameter list declaring the arguments' types in `from`, at `at`,
-/// each named after what it passes when that is free; nullopt when a type
-/// has no spelling there.
+/// each named after what it passes, once; nullopt when a type has no
+/// spelling there.
 std::optional<std::string> parameter_list(CompilationUnit& unit,
                                           llvm::ArrayRef<const clang::Expr*> arguments,
-                                          llvm::StringRef function,
                                           const clang::DeclContext* from,
                                           clang::SourceLocation at) {
     auto& context = unit.context();
-    // No parameter takes a name a type of the list spells, which it would
-    // hide (`int Foo, const Foo& x`), or a template parameter's of the
-    // scope.
-    llvm::StringSet<> taken{function};
-    for(const auto* argument: arguments) {
-        if(argument->containsErrors() || argument->isTypeDependent() ||
-           argument->getType()->isVoidType() || argument->getType()->isPlaceholderType()) {
-            return std::nullopt;
-        }
-        auto spelled = type_name(context, parameter_type(context, argument), from, at);
-        if(!spelled) {
-            return std::nullopt;
-        }
-        llvm::StringRef rest = *spelled;
-        auto identifier = [](char c) {
-            return clang::isAsciiIdentifierContinue(c);
-        };
-        while(!rest.empty()) {
-            rest = rest.drop_until(identifier);
-            auto word = rest.take_while(identifier);
-            taken.insert(word);
-            rest = rest.drop_front(word.size());
-        }
-    }
-    for(const auto* scope = from; scope; scope = scope->getParent()) {
-        if(const auto* params = llvm::cast<clang::Decl>(scope)->getDescribedTemplateParams()) {
-            for(const auto* param: *params) {
-                taken.insert(param->getName());
-            }
-        }
-    }
+    llvm::StringSet<> taken;
     std::string list;
     for(auto [index, argument]: views::enumerate(arguments)) {
+        if(argument->containsErrors() || argument->isTypeDependent()) {
+            return std::nullopt;
+        }
         auto name = suggested_name(argument);
         if(!name.empty() && !taken.insert(name).second) {
             name = {};
@@ -262,38 +233,6 @@ std::optional<std::string> parameter_list(CompilationUnit& unit,
         list += *spelled;
     }
     return list;
-}
-
-/// The qualifiers a member function called on an object of `type` takes.
-std::string qualifiers(clang::QualType type) {
-    std::string qualifiers;
-    if(type.isConstQualified()) {
-        qualifiers += " const";
-    }
-    if(type.isVolatileQualified()) {
-        qualifiers += " volatile";
-    }
-    return qualifiers;
-}
-
-/// Whether the call is evaluated as the program compiles, which a
-/// function only declared cannot be: in a `constexpr` or `constinit`
-/// variable's initializer, a `constexpr` function, a static assertion, a
-/// template argument.
-bool constant_evaluated(const SelectionTree::Node& node) {
-    for(const auto* current = &node; current; current = current->parent) {
-        if(const auto* var = current->get<clang::VarDecl>();
-           var && (var->isConstexpr() || var->hasAttr<clang::ConstInitAttr>())) {
-            return true;
-        }
-        if(const auto* function = current->get<clang::FunctionDecl>()) {
-            return function->isConstexpr();
-        }
-        if(current->get<clang::StaticAssertDecl>() || current->get<clang::TemplateArgumentLoc>()) {
-            return true;
-        }
-    }
-    return false;
 }
 
 }  // namespace
@@ -330,7 +269,7 @@ void create_from_usage(CompilationUnit& unit,
             continue;
         }
         auto result = result_type(unit, *usage->node);
-        if(!result || constant_evaluated(*usage->node)) {
+        if(!result) {
             continue;
         }
 
@@ -352,13 +291,13 @@ void create_from_usage(CompilationUnit& unit,
             // a signature from the call would conflict with it. C's implicit
             // declaration is no written one.
             const auto* from = top->getLexicalDeclContext();
-            if(ranges::any_of(unqualified_lookup(from, &context.Idents.get(name)),
+            if(ranges::any_of(from->getRedeclContext()->lookup(&context.Idents.get(name)),
                               [](const clang::Decl* found) { return !found->isImplicit(); })) {
                 continue;
             }
             auto offset = lines->range.begin;
             auto at = unit.create_location(focus.file(), offset);
-            auto parameters = parameter_list(unit, usage->arguments, name, from, at);
+            auto parameters = parameter_list(unit, usage->arguments, from, at);
             auto returned = type_name(context, *result, from, at);
             if(!parameters || !returned || llvm::StringRef(*returned).contains("(") ||
                !declared_before(unit, *result, at)) {
@@ -398,21 +337,22 @@ void create_from_usage(CompilationUnit& unit,
             record = pattern;
         }
         auto at = record->getBraceRange().getEnd();
-        auto parameters = parameter_list(unit, usage->arguments, name, record, at);
+        auto parameters = parameter_list(unit, usage->arguments, record, at);
         auto returned = type_name(context, *result, record, at);
         if(!parameters || !returned || llvm::StringRef(*returned).contains("(") ||
            !declared_before(unit, *result, at)) {
             continue;
         }
         auto inside = record->Encloses(&usage->node->decl_context());
-        auto member = insert_members(unit,
-                                     record,
-                                     Member{inside ? clang::AS_private : clang::AS_public,
-                                            std::format("{} {}({}){};",
-                                                        *returned,
-                                                        name,
-                                                        *parameters,
-                                                        qualifiers(object_type))});
+        auto member =
+            insert_members(unit,
+                           record,
+                           Member{inside ? clang::AS_private : clang::AS_public,
+                                  std::format("{} {}({}){};",
+                                              *returned,
+                                              name,
+                                              *parameters,
+                                              object_type.isConstQualified() ? " const" : "")});
         if(!member) {
             continue;
         }

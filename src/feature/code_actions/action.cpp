@@ -17,6 +17,19 @@ import :vfs.path;
 
 namespace clice::feature::action {
 
+const clang::Decl* entity_of(const clang::NamedDecl* decl) {
+    decl = decl->getUnderlyingDecl();
+    if(auto* alias = llvm::dyn_cast<clang::NamespaceAliasDecl>(decl)) {
+        decl = alias->getNamespace();
+    } else if(auto* described = llvm::dyn_cast<clang::ClassTemplateDecl>(decl)) {
+        decl = described->getTemplatedDecl();
+    } else if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
+              record && record->isInjectedClassName()) {
+        decl = llvm::cast<clang::CXXRecordDecl>(record->getDeclContext());
+    }
+    return decl->getCanonicalDecl();
+}
+
 namespace {
 
 /// Declarators bind to their type: `T* p`, `const T& r`, never `T *p`.
@@ -115,14 +128,9 @@ std::string record_component(const clang::RecordDecl* record) {
 /// compare as sets.
 using Entities = llvm::SmallVector<const clang::Decl*, 2>;
 
-/// What a lookup finds of `found`: a using-declaration's shadows, never the
-/// using-declaration itself, which sits in the scope's table under the name
-/// it brings.
 void add_found(Entities& entities, clang::DeclContext::lookup_result found) {
     for(const auto* decl: found) {
-        if(!llvm::isa<clang::BaseUsingDecl>(decl)) {
-            entities.push_back(entity_of(decl));
-        }
+        entities.push_back(entity_of(decl));
     }
 }
 
@@ -172,7 +180,7 @@ void add_members(Entities& entities, const clang::DeclContext* scope, clang::Dec
     if(const auto* function = llvm::dyn_cast<clang::FunctionDecl>(scope)) {
         for(const auto* decl: function->decls()) {
             auto* named = llvm::dyn_cast<clang::NamedDecl>(decl);
-            if(named && named->getDeclName() == name && !llvm::isa<clang::BaseUsingDecl>(named)) {
+            if(named && named->getDeclName() == name) {
                 entities.push_back(entity_of(named));
             }
         }
@@ -242,6 +250,34 @@ const clang::DeclContext* enclosing_scope(const clang::DeclContext* scope) {
     return scope->getParent();
 }
 
+/// What an unqualified `name` written in `from` may find: the template
+/// parameters and members of the innermost scope declaring it, together
+/// with what the namespaces nominated by the using-directives of that
+/// scope and those inside it declare, which lookup sees from somewhere at
+/// or above the directive. Declarations later in the file count as seen
+/// too: overcounting only ever keeps a qualifier that was not needed.
+Entities lookup_unqualified(const clang::DeclContext* from, clang::DeclarationName name) {
+    Entities entities;
+    BlockDirectives directives;
+    for(const auto* scope = from; scope && entities.empty(); scope = enclosing_scope(scope)) {
+        if(scope->isTransparentContext()) {
+            continue;
+        }
+        add_template_parameters(entities, scope, name);
+        add_members(entities, scope, name);
+        for(const auto* directive: scope->using_directives()) {
+            add_nominated(directives.nominated, directive->getNominatedNamespace());
+        }
+        if(const auto* function = llvm::dyn_cast<clang::FunctionDecl>(scope)) {
+            directives.TraverseStmt(function->getBody());
+        }
+    }
+    for(const auto* ns: directives.nominated) {
+        add_found(entities, ns->lookup(name));
+    }
+    return normalized(std::move(entities));
+}
+
 /// The declarations a type spells by name. A type is unnameable at `from`
 /// when one of them is: another function's local type, a member type
 /// `access` has no access to (friendship aside), an unnamed or closure
@@ -289,7 +325,7 @@ struct SpelledNames : clang::RecursiveASTVisitor<SpelledNames> {
             return false;
         }
         if(!expr->hasQualifier() && !decl->isTemplateParameter() &&
-           unqualified_lookup(from, decl->getDeclName()) != Entities{entity_of(decl)}) {
+           lookup_unqualified(from, decl->getDeclName()) != Entities{entity_of(decl)}) {
             return nameable = false;
         }
         return true;
@@ -414,11 +450,11 @@ std::optional<std::string> standard_name(clang::ASTContext& context,
     auto* std_name = &context.Idents.get("std");
     auto std_scope = lookup_qualified(context.getTranslationUnitDecl(), std_name);
     auto* ns = std_scope.size() == 1 ? llvm::dyn_cast<clang::NamespaceDecl>(std_scope[0]) : nullptr;
-    if(ns && unqualified_lookup(from, std_name) == std_scope &&
+    if(ns && lookup_unqualified(from, std_name) == std_scope &&
        declares(lookup_qualified(ns, member))) {
         return ("std::" + name).str();
     }
-    if(declares(unqualified_lookup(from, member))) {
+    if(declares(lookup_unqualified(from, member))) {
         return name.str();
     }
     return std::nullopt;
@@ -503,13 +539,13 @@ std::optional<std::string> respell(clang::ASTContext& context,
             }
             auto* name = &context.Idents.get(components[depth]);
             auto expected = lookup_qualified(prefix.back(), name);
-            if(expected.size() == 1 && unqualified_lookup(from, name) == expected) {
+            if(expected.size() == 1 && lookup_unqualified(from, name) == expected) {
                 return joined(depth);
             }
         }
         auto* first = &context.Idents.get(components[0]);
         Entities expected{root->second};
-        if(unqualified_lookup(from, first) == expected) {
+        if(lookup_unqualified(from, first) == expected) {
             return joined(0);
         }
         // Where a variable or function hides the name in its own scope,
@@ -561,7 +597,7 @@ void print_constraint(llvm::raw_ostream& os,
     }
     auto qualifier = qualifier_at(named->getDeclContext(), from);
     if(hidden.contains(root->getName()) ||
-       (from && unqualified_lookup(from, root->getDeclName()) != Entities{entity_of(root)})) {
+       (from && lookup_unqualified(from, root->getDeclName()) != Entities{entity_of(root)})) {
         qualifier = "::" + qualifier_at(named->getDeclContext(), nullptr);
     }
     os << qualifier << named->getName();
@@ -707,55 +743,7 @@ LocalSourceRange removed_lines(llvm::StringRef content, LocalSourceRange lines) 
     return lines;
 }
 
-/// The first token of the `[[...]]` attribute specifier ending right
-/// before token `first`; none for another token.
-std::optional<std::size_t> attribute_before(llvm::ArrayRef<Token> tokens, std::size_t first) {
-    auto previous = code_before(tokens, first);
-    auto second = previous ? code_before(tokens, *previous) : std::nullopt;
-    if(!second || tokens[*previous].kind != clang::tok::r_square ||
-       tokens[*second].kind != clang::tok::r_square) {
-        return std::nullopt;
-    }
-    std::uint32_t depth = 0;
-    auto open = *previous;
-    while(true) {
-        if(tokens[open].kind == clang::tok::r_square) {
-            depth += 1;
-        } else if(tokens[open].kind == clang::tok::l_square) {
-            depth -= 1;
-        }
-        auto earlier = depth == 0 ? std::nullopt : code_before(tokens, open);
-        if(!earlier) {
-            break;
-        }
-        open = *earlier;
-    }
-    auto inner = code_after(tokens, open);
-    if(depth != 0 || !inner || tokens[*inner].kind != clang::tok::l_square) {
-        return std::nullopt;
-    }
-    return open;
-}
-
-/// The `extern "C"` and `export` written without braces around `decl`,
-/// whose text they head (`export extern "C" void f();`), with it.
-const clang::Decl* with_unbraced_wrapper(const clang::Decl* decl) {
-    while(true) {
-        const auto* scope = decl->getLexicalDeclContext();
-        const auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(scope);
-        const auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
-        if(linkage && !linkage->hasBraces()) {
-            decl = linkage;
-        } else if(exported && !exported->hasBraces()) {
-            decl = exported;
-        } else {
-            return decl;
-        }
-    }
-}
-
-/// The classes, enumerations, aliases and templates a type names, and
-/// the declarations its template arguments name, written or deduced.
+/// The classes, enumerations, aliases and templates a type names.
 struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
     bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* type) {
         if(auto* decl = type->getTemplateName().getAsTemplateDecl()) {
@@ -766,10 +754,6 @@ struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
 
     bool VisitTagType(clang::TagType* type) {
         decls.push_back(type->getDecl());
-        if(const auto* specialization =
-               llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(type->getDecl())) {
-            TraverseTemplateArguments(specialization->getTemplateArgs().asArray());
-        }
         return true;
     }
 
@@ -778,70 +762,10 @@ struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
         return true;
     }
 
-    bool TraverseTemplateArgument(const clang::TemplateArgument& argument) {
-        if(argument.getKind() == clang::TemplateArgument::Declaration) {
-            decls.push_back(argument.getAsDecl());
-        }
-        return RecursiveASTVisitor::TraverseTemplateArgument(argument);
-    }
-
     llvm::SmallVector<const clang::NamedDecl*, 4> decls;
 };
 
 }  // namespace
-
-const clang::Decl* entity_of(const clang::NamedDecl* decl) {
-    decl = decl->getUnderlyingDecl();
-    if(auto* alias = llvm::dyn_cast<clang::NamespaceAliasDecl>(decl)) {
-        decl = alias->getNamespace();
-    } else if(auto* described = llvm::dyn_cast<clang::ClassTemplateDecl>(decl)) {
-        decl = described->getTemplatedDecl();
-    } else if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
-              record && record->isInjectedClassName()) {
-        decl = llvm::cast<clang::CXXRecordDecl>(record->getDeclContext());
-    }
-    return decl->getCanonicalDecl();
-}
-
-// Declarations later in the file count as seen: overcounting only ever
-// keeps a qualifier that was not needed. A directive's namespace counts
-// as seen from somewhere at or above the directive.
-llvm::SmallVector<const clang::Decl*, 2> unqualified_lookup(const clang::DeclContext* from,
-                                                            clang::DeclarationName name,
-                                                            LookupOptions options) {
-    Entities entities;
-    BlockDirectives directives;
-    auto keep_scopes = [&] {
-        if(options.before_scope) {
-            llvm::erase_if(entities, [](const clang::Decl* decl) {
-                return !llvm::isa<clang::NamespaceDecl,
-                                  clang::TypeDecl,
-                                  clang::ClassTemplateDecl,
-                                  clang::TypeAliasTemplateDecl,
-                                  clang::TemplateTemplateParmDecl>(decl);
-            });
-        }
-    };
-    for(const auto* scope = from; scope && entities.empty(); scope = enclosing_scope(scope)) {
-        if(scope->isTransparentContext()) {
-            continue;
-        }
-        add_template_parameters(entities, scope, name);
-        add_members(entities, scope, name);
-        keep_scopes();
-        for(const auto* directive: scope->using_directives()) {
-            add_nominated(directives.nominated, directive->getNominatedNamespace());
-        }
-        if(const auto* function = llvm::dyn_cast<clang::FunctionDecl>(scope)) {
-            directives.TraverseStmt(function->getBody());
-        }
-    }
-    for(const auto* ns: directives.nominated) {
-        add_found(entities, ns->lookup(name));
-    }
-    keep_scopes();
-    return normalized(std::move(entities));
-}
 
 std::vector<PrintedName> printed_names(llvm::StringRef text, const clang::LangOptions& dialect) {
     // A copy: the lexer reads up to a NUL terminator, which a slice lacks.
@@ -938,74 +862,18 @@ bool splits_conditional(const LexicalInfo& lexical, LocalSourceRange range) {
 std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
                                                     const LexicalInfo& lexical,
                                                     llvm::ArrayRef<LexicalInfo::Comment> comments,
-                                                    LocalSourceRange range,
-                                                    std::uint32_t name) {
-    // A declaration sharing its statement with another declarator (`void
-    // kept(), removed();`): a comma follows it, or one stands before its name
-    // at the declaration's own level, where a `<` after a name, outside other
-    // brackets and before an initializer's `=`, opens template arguments
-    // (`X<0 < 1> kept(), removed();`, `int kept = a < b, removed();`). A
-    // name inside brackets is a macro's argument (`PAIR(removed, kept)`).
+                                                    LocalSourceRange range) {
     auto end = range.end;
     auto after = lexical.code_from(end);
-    if(after.begin() != after.end() && after.begin()->kind == clang::tok::comma) {
-        return std::nullopt;
-    }
-    // An `extern "C"` or `export` without braces and the attribute
-    // specifiers before it belong to the declaration.
-    llvm::ArrayRef<Token> tokens = lexical.tokens;
-    auto first = static_cast<std::size_t>(lexical.token_at(range.begin));
-    while(auto previous = code_before(tokens, first)) {
-        auto keyword = code_before(tokens, *previous);
-        if(tokens[*previous].text(content) == "export") {
-            first = *previous;
-        } else if(tokens[*previous].kind == clang::tok::string_literal && keyword &&
-                  tokens[*keyword].text(content) == "extern") {
-            first = *keyword;
-        } else if(auto open = attribute_before(tokens, first)) {
-            first = *open;
-        } else {
-            break;
+    if(after.begin() != after.end()) {
+        // A comma after it: it shares its statement with another
+        // declarator (`void removed(), kept();`).
+        if(after.begin()->kind == clang::tok::comma) {
+            return std::nullopt;
         }
-    }
-    range.begin = tokens[first].range.begin;
-    std::int32_t brackets = 0;
-    std::int32_t angles = 0;
-    bool after_name = false;
-    bool initializer = false;
-    for(const auto& token: lexical.code_from(range.begin)) {
-        if(token.range.begin >= name) {
-            break;
+        if(after.begin()->kind == clang::tok::semi) {
+            end = after.begin()->range.end;
         }
-        switch(token.kind) {
-            case clang::tok::l_paren:
-            case clang::tok::l_square:
-            case clang::tok::l_brace: brackets += 1; break;
-            case clang::tok::r_paren:
-            case clang::tok::r_square:
-            case clang::tok::r_brace: brackets -= 1; break;
-            case clang::tok::equal: initializer |= brackets == 0 && angles == 0; break;
-            case clang::tok::less:
-                angles += brackets == 0 && after_name && !initializer ? 1 : 0;
-                break;
-            case clang::tok::greater: angles -= brackets == 0 && angles > 0 ? 1 : 0; break;
-            case clang::tok::greatergreater:
-                angles -= brackets == 0 ? std::min(angles, 2) : 0;
-                break;
-            case clang::tok::comma:
-                if(brackets == 0 && angles == 0) {
-                    return std::nullopt;
-                }
-                break;
-            default: break;
-        }
-        after_name = token.kind == clang::tok::raw_identifier;
-    }
-    if(brackets != 0) {
-        return std::nullopt;
-    }
-    if(after.begin() != after.end() && after.begin()->kind == clang::tok::semi) {
-        end = after.begin()->range.end;
     }
     LocalSourceRange removed{range.begin, end};
     if(auto lines = owned_lines(content, comments, removed);
@@ -1049,8 +917,28 @@ std::optional<FileRange> declaration_extent(CompilationUnit& unit, const clang::
     std::size_t first = code_index(begin);
     const auto* attributed = decl->getAsFunction() ? decl->getAsFunction() : decl;
     while(auto previous = code_before(tokens, first)) {
-        if(auto open = attribute_before(tokens, first)) {
-            first = *open;
+        if(auto second = code_before(tokens, *previous);
+           second && tokens[*previous].kind == clang::tok::r_square &&
+           tokens[*second].kind == clang::tok::r_square) {
+            std::uint32_t depth = 0;
+            auto open = *previous;
+            while(true) {
+                if(tokens[open].kind == clang::tok::r_square) {
+                    depth += 1;
+                } else if(tokens[open].kind == clang::tok::l_square) {
+                    depth -= 1;
+                }
+                auto earlier = depth == 0 ? std::nullopt : code_before(tokens, open);
+                if(!earlier) {
+                    break;
+                }
+                open = *earlier;
+            }
+            auto inner = code_after(tokens, open);
+            if(depth != 0 || !inner || tokens[*inner].kind != clang::tok::l_square) {
+                break;
+            }
+            first = open;
             continue;
         }
         std::optional<clang::SourceLocation> invocation;
@@ -1327,10 +1215,19 @@ void for_each_file_scope_decl(CompilationUnit& unit,
     }
 }
 
-bool shares_statement(const clang::Decl* decl) {
-    return ranges::any_of(decl->getLexicalDeclContext()->decls(), [&](const clang::Decl* other) {
-        return other != decl && !other->isImplicit() && other->getBeginLoc() == decl->getBeginLoc();
-    });
+const clang::Decl* with_unbraced_wrapper(const clang::Decl* decl) {
+    while(true) {
+        const auto* scope = decl->getLexicalDeclContext();
+        const auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(scope);
+        const auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
+        if(linkage && !linkage->hasBraces()) {
+            decl = linkage;
+        } else if(exported && !exported->hasBraces()) {
+            decl = exported;
+        } else {
+            return decl;
+        }
+    }
 }
 
 const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offset) {

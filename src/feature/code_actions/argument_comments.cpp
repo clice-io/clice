@@ -80,10 +80,6 @@ bool same_name(llvm::StringRef left, llvm::StringRef right) {
 struct Call {
     const clang::FunctionDecl* callee = nullptr;
     llvm::ArrayRef<const clang::Expr*> arguments;
-
-    /// Whether the explicit object parameter is passed before the name, out
-    /// of the arguments (`s.draw(10)` calling `draw(this S& self, int)`).
-    bool object_outside = false;
 };
 
 std::optional<Call> call_at(const SelectionTree::Node& node) {
@@ -94,11 +90,10 @@ std::optional<Call> call_at(const SelectionTree::Node& node) {
                !call->getDirectCallee()) {
                 return std::nullopt;
             }
-            llvm::ArrayRef<const clang::Expr*> arguments(call->getArgs(), call->getNumArgs());
-            if(call->usesMemberSyntax()) {
-                arguments = arguments.drop_front();
-            }
-            return Call{call->getDirectCallee(), arguments, call->usesMemberSyntax()};
+            return Call{
+                call->getDirectCallee(),
+                {call->getArgs(), call->getNumArgs()}
+            };
         }
         if(const auto* construct = current->get<clang::CXXConstructExpr>()) {
             const auto* ctor = construct->getConstructor();
@@ -122,11 +117,7 @@ void argument_comments(const Context& ctx, std::vector<CodeAction>& out) {
     if(!call || call->callee->isTemplated()) {
         return;
     }
-    auto forwarded = decls::resolve_forwarding_params(call->callee);
-    llvm::ArrayRef<const clang::ParmVarDecl*> params(forwarded);
-    if(call->object_outside) {
-        params = params.drop_front();
-    }
+    auto params = decls::resolve_forwarding_params(call->callee);
 
     auto content = unit.focus_file().content();
     auto comments = unit.comments(unit.focus_file().file());

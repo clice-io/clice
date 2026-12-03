@@ -1,13 +1,11 @@
-// A member the class's own names would find instead of what they find now
-// is not added, nor one a delegating constructor could not initialize.
-int count = 0;
-
+// A name the class declares already is not taken again, and a delegating
+// constructor initializes no member.
 struct Counter {
-    Counter(int §(shadowing)count, int §(fresh)step) {}
+    Counter(int §(taken)total, int §(fresh)step) {}
     Counter(long §(delegating)start) : Counter(0, 1) {}
 
     int total() const {
-        return count;
+        return 0;
     }
 };
 

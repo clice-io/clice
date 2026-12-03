@@ -11,24 +11,13 @@ namespace {
 /// What the focus file does with an unscoped enumeration that a scoped one
 /// would not allow: the conversions of its values to another type it relies
 /// on — a promotion in arithmetic, a comparison with a number, a condition,
-/// an argument of a numeric parameter, a template argument —, and the names
-/// of its enumerators it writes unqualified, which a scoped one keeps in its
-/// own scope. A comparison of two of its values, and a switch over it whose
-/// labels all name it, need no conversion once it is scoped.
+/// an argument, an array bound, a template argument —, and the names of its
+/// enumerators it writes, which a scoped one keeps in its own scope. A
+/// comparison of two of its values, and a switch over it whose labels all
+/// name it, need no conversion once it is scoped.
 struct Uses : clang::RecursiveASTVisitor<Uses> {
-    /// An enumerator's name, the scope it is written in, and its qualifier:
-    /// none, a name of the enum (`Color::Red`, through an alias `Tone::Red`)
-    /// or another (`Holder::Red`).
-    struct Named {
-        enum class Qualifier : std::uint8_t { None, Enum, Other };
-
-        clang::SourceLocation location;
-        const clang::DeclContext* scope;
-        Qualifier qualifier;
-    };
-
-    Uses(CompilationUnit& unit, const clang::EnumDecl* enumeration) :
-        unit(unit), context(unit.context()), enumeration(enumeration),
+    Uses(clang::ASTContext& context, const clang::EnumDecl* enumeration) :
+        context(context), enumeration(enumeration),
         type(context.getCanonicalType(context.getCanonicalTagType(enumeration))) {}
 
     bool shouldVisitTemplateInstantiations() const {
@@ -69,53 +58,21 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
         if(!condition || !of_type(condition->IgnoreImpCasts())) {
             return true;
         }
-        bool labels_name_it = true;
+        std::vector<const clang::Expr*> labels;
         for(auto* label = statement->getSwitchCaseList(); label;
             label = label->getNextSwitchCase()) {
             if(auto* named = llvm::dyn_cast<clang::CaseStmt>(label)) {
-                labels_name_it &= of_type(named->getLHS()->IgnoreImpCasts()) &&
-                                  (!named->getRHS() || of_type(named->getRHS()->IgnoreImpCasts()));
-            }
-        }
-        if(labels_name_it) {
-            exempt_conversions(condition);
-            for(auto* label = statement->getSwitchCaseList(); label;
-                label = label->getNextSwitchCase()) {
-                if(auto* named = llvm::dyn_cast<clang::CaseStmt>(label)) {
-                    exempt_conversions(named->getLHS());
-                    if(named->getRHS()) {
-                        exempt_conversions(named->getRHS());
-                    }
+                labels.push_back(named->getLHS());
+                if(named->getRHS()) {
+                    labels.push_back(named->getRHS());
                 }
             }
         }
-        return true;
-    }
-
-    bool TraverseDecl(clang::Decl* decl) {
-        auto* scope = llvm::dyn_cast_if_present<clang::DeclContext>(decl);
-        if(scope) {
-            scopes.push_back(scope);
-        }
-        bool result = RecursiveASTVisitor::TraverseDecl(decl);
-        if(scope) {
-            scopes.pop_back();
-        }
-        return result;
-    }
-
-    /// Where a constant expression takes the value as a number without a
-    /// conversion written in the AST: a bit-field's width, an array's bound.
-    bool VisitFieldDecl(clang::FieldDecl* field) {
-        if(field->isBitField() && of_type(field->getBitWidth()->IgnoreImpCasts())) {
-            converted.push_back(field->getBitWidth()->getExprLoc());
-        }
-        return true;
-    }
-
-    bool VisitArrayTypeLoc(clang::ArrayTypeLoc array) {
-        if(const auto* size = array.getSizeExpr(); size && of_type(size->IgnoreImpCasts())) {
-            converted.push_back(size->getExprLoc());
+        if(ranges::all_of(labels, [&](const clang::Expr* label) {
+               return of_type(label->IgnoreImpCasts());
+           })) {
+            exempt_conversions(condition);
+            ranges::for_each(labels, [&](const clang::Expr* label) { exempt_conversions(label); });
         }
         return true;
     }
@@ -127,31 +84,13 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
         return true;
     }
 
-    /// A function template another file defines gets the value as the
-    /// enum's own type and converts it where the editor's compile reads no
-    /// body (`increment(Red)`, `values.emplace_back(Red)`).
-    bool VisitCallExpr(clang::CallExpr* call) {
-        add_template_arguments(call->getDirectCallee(), {call->getArgs(), call->getNumArgs()});
-        return true;
-    }
-
-    bool VisitCXXConstructExpr(clang::CXXConstructExpr* construct) {
-        add_template_arguments(construct->getConstructor(),
-                               {construct->getArgs(), construct->getNumArgs()});
-        return true;
-    }
-
-    void add_template_arguments(const clang::FunctionDecl* callee,
-                                llvm::ArrayRef<const clang::Expr*> arguments) {
-        const auto* primary = callee ? callee->getPrimaryTemplate() : nullptr;
-        if(!primary || unit.focus_file().offset(primary->getLocation())) {
-            return;
+    /// An array's bound and a template argument take the value as a number
+    /// without a conversion the AST writes (`names[Count]`).
+    bool VisitArrayTypeLoc(clang::ArrayTypeLoc array) {
+        if(const auto* size = array.getSizeExpr(); size && of_type(size->IgnoreImpCasts())) {
+            converted.push_back(size->getExprLoc());
         }
-        for(const auto* argument: arguments) {
-            if(of_type(argument->IgnoreParens())) {
-                passed.push_back(argument->getExprLoc());
-            }
-        }
+        return true;
     }
 
     bool TraverseTemplateArgumentLoc(const clang::TemplateArgumentLoc& argument) {
@@ -162,71 +101,25 @@ struct Uses : clang::RecursiveASTVisitor<Uses> {
         return RecursiveASTVisitor::TraverseTemplateArgumentLoc(argument);
     }
 
+    /// An enumerator's name, but one the enum's name qualifies already
+    /// (`Color::Red`).
     bool VisitDeclRefExpr(clang::DeclRefExpr* expr) {
-        if(const auto* enumerator = llvm::dyn_cast<clang::EnumConstantDecl>(expr->getDecl());
-           enumerator && enumerator->getDeclContext() == enumeration) {
-            using enum Named::Qualifier;
-            auto qualifier = expr->getQualifier();
-            auto kind =
-                !qualifier ? None
-                : qualifier.getKind() == clang::NestedNameSpecifier::Kind::Type &&
-                        context.hasSameUnqualifiedType(clang::QualType(qualifier.getAsType(), 0),
-                                                       type)
-                    ? Enum
-                    : Other;
-            named.push_back({
-                expr->getLocation(),
-                scopes.back(),
-                kind,
-            });
+        auto qualifier = expr->getQualifier();
+        if(expr->getDecl()->getDeclContext() == enumeration &&
+           !(qualifier.getKind() == clang::NestedNameSpecifier::Kind::Type &&
+             context.hasSameUnqualifiedType(clang::QualType(qualifier.getAsType(), 0), type))) {
+            named.push_back(expr->getLocation());
         }
         return true;
     }
 
-    /// A scoped enum's enumerator is no member of the class around it,
-    /// which `object.name` asks for.
-    bool VisitMemberExpr(clang::MemberExpr* expr) {
-        if(const auto* enumerator = llvm::dyn_cast<clang::EnumConstantDecl>(expr->getMemberDecl());
-           enumerator && enumerator->getDeclContext() == enumeration) {
-            outside_scope.push_back(expr->getMemberLoc());
-        }
-        return true;
-    }
-
-    /// A using-declaration of an enumerator names it as a member of the
-    /// scope around the enum, which a scoped one is not.
-    bool VisitUsingDecl(clang::UsingDecl* declaration) {
-        for(const auto* shadow: declaration->shadows()) {
-            if(shadow->getTargetDecl()->getDeclContext() == enumeration) {
-                outside_scope.push_back(declaration->getLocation());
-            }
-        }
-        return true;
-    }
-
-    CompilationUnit& unit;
     clang::ASTContext& context;
     const clang::EnumDecl* enumeration;
     clang::QualType type;
     llvm::DenseSet<const clang::Expr*> exempt;
-    std::vector<const clang::DeclContext*> scopes;
     std::vector<clang::SourceLocation> converted;
-    std::vector<clang::SourceLocation> outside_scope;
-    std::vector<clang::SourceLocation> passed;
-    std::vector<Named> named;
+    std::vector<clang::SourceLocation> named;
 };
-
-/// The lines of the focus file holding `locations`, or that they lie
-/// outside it.
-std::string where(CompilationUnit& unit, llvm::ArrayRef<clang::SourceLocation> locations) {
-    llvm::SmallVector<std::uint32_t, 4> offsets;
-    for(auto location: locations) {
-        if(auto offset = unit.focus_file().offset(location)) {
-            offsets.push_back(*offset);
-        }
-    }
-    return offsets.empty() ? "outside this file" : "on " + focus_lines(unit, offsets);
-}
 
 }  // namespace
 
@@ -243,30 +136,12 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
     auto name = enumeration->getName();
     auto subject = std::format("'{}'", name);
 
-    Uses uses(unit, enumeration);
+    Uses uses(context, enumeration);
     for_each_file_scope_decl(unit, [&](const clang::Decl* decl) {
-        uses.scopes.push_back(decl->getDeclContext());
         uses.TraverseDecl(const_cast<clang::Decl*>(decl));
-        uses.scopes.pop_back();
     });
 
     std::vector<Edit> edits;
-    // A scoped enum's underlying type is `int` unless it says another; an
-    // unscoped one not saying it takes what holds its values, which `int`
-    // may not.
-    auto int_width = context.getIntWidth(context.IntTy);
-    if(!enumeration->isFixed() && (enumeration->getNumPositiveBits() >= int_width ||
-                                   enumeration->getNumNegativeBits() > int_width)) {
-        auto name_range = editable_file_range(unit, enumeration->getLocation());
-        if(!name_range) {
-            return;
-        }
-        edits.push_back({
-            name_range->file,
-            {{name_range->range.end, name_range->range.end},
-                    std::format(" : {}", enumeration->getIntegerType().getAsString())}
-        });
-    }
     // `enum` becomes `enum class` in each declaration.
     for(const auto* redecl: enumeration->redecls()) {
         auto keyword = editable_file_range(unit, redecl->getBeginLoc());
@@ -278,28 +153,17 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
             {{keyword->range.end, keyword->range.end}, " class"}
         });
     }
-    // An enumerator's name the scoped enum's own scope takes, but where the
-    // name already says it, or the enumerators' own initializers, in that
-    // scope already. Where nothing qualifies it, the enum's name must find
-    // the enum.
+    // An enumerator's name the scoped enum's own scope takes, but in the
+    // enumerators' own initializers, in that scope already.
     auto own = editable_file_range(unit, enumeration->getSourceRange());
     llvm::DenseSet<std::uint32_t> qualified;
-    for(const auto& use: uses.named) {
-        auto range = editable_range(unit, use.location);
+    for(auto location: uses.named) {
+        auto range = editable_range(unit, location);
         if(!range) {
             return;
         }
-        using enum Uses::Named::Qualifier;
-        if(use.qualifier == Enum ||
-           (own && own->file == focus.file() && own->range.contains(range->begin))) {
+        if(own && own->file == focus.file() && own->range.contains(range->begin)) {
             continue;
-        }
-        if(use.qualifier == None) {
-            auto found =
-                unqualified_lookup(use.scope, enumeration->getDeclName(), {.before_scope = true});
-            if(found != decltype(found){entity_of(enumeration)}) {
-                return;
-            }
         }
         if(qualified.insert(range->begin).second) {
             edits.push_back({
@@ -320,17 +184,12 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
     }
     action.index = std::move(request);
     if(!uses.converted.empty()) {
+        llvm::SmallVector<std::uint32_t, 4> offsets;
+        for(auto location: uses.converted) {
+            offsets.push_back(*focus.offset(location));
+        }
         action.disabled =
-            std::format("{} converts to another type {}", subject, where(unit, uses.converted));
-    } else if(!uses.passed.empty()) {
-        action.disabled =
-            std::format("{} is passed to a template another file defines {}, which may convert it",
-                        subject,
-                        where(unit, uses.passed));
-    } else if(!uses.outside_scope.empty()) {
-        action.disabled = std::format("an enumerator of {} is named as a member of its scope {}",
-                                      subject,
-                                      where(unit, uses.outside_scope));
+            std::format("{} converts to another type on {}", subject, focus_lines(unit, offsets));
     } else {
         add_edits(unit, action, std::move(edits));
     }

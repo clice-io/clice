@@ -15,15 +15,3 @@ code_actions = []
 
 [answers.entry]
 code_actions = []
-
-[answers.specialized]
-code_actions = []
-
-[answers.friend]
-code_actions = []
-
-[answers.used_attribute]
-code_actions = []
-
-[answers.weak]
-code_actions = []

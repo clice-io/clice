@@ -5,14 +5,6 @@ compiles = false
 errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'again'",
     "use of undeclared identifier 'answer'",
     "use of undeclared identifier 'triple'",
 ]
@@ -26,160 +18,6 @@ errors = [
  }
 '''
 
-[[answers.operator.code_actions]]
-kind = "quickfix"
-title = "Move 'inner' out of 'operator()'"
-compiles = false
-errors = [
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'again'",
-    "use of undeclared identifier 'answer'",
-    "use of undeclared identifier 'triple'",
-]
-
-[answers.operator.code_actions.edits]
-"main.cpp" = '''
- }
-
-+void inner() {}
-+
- void Counter::operator()() {
--    void inner() {}
- }
-'''
-
-[[answers.operator.code_actions]]
-kind = "quickfix"
-title = "Turn 'inner' into a lambda"
-compiles = false
-errors = [
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'again'",
-    "use of undeclared identifier 'answer'",
-    "use of undeclared identifier 'triple'",
-]
-
-[answers.operator.code_actions.edits]
-"main.cpp" = '''
-
- void Counter::operator()() {
--    void inner() {}
-+    auto inner = []() -> void {};
- }
-'''
-
-[[answers.macro.code_actions]]
-kind = "quickfix"
-title = "Turn 'read' into a lambda"
-compiles = false
-errors = [
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'again'",
-    "use of undeclared identifier 'answer'",
-    "use of undeclared identifier 'triple'",
-]
-
-[answers.macro.code_actions.edits]
-"main.cpp" = '''
- int outer() {
-     int local = 1;
--    int read() { return VALUE; }
-+    auto read = [&]() -> int { return VALUE; };
-     if(local) void skip() {}
-     int get() const { return 1; }
-'''
-
-[answers.statement]
-code_actions = []
-
-[answers.qualified]
-code_actions = []
-
-[[answers.macro_recursion.code_actions]]
-kind = "quickfix"
-title = "Move 'again' out of 'recursive'"
-compiles = false
-errors = [
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'answer'",
-    "use of undeclared identifier 'triple'",
-]
-
-[answers.macro_recursion.code_actions.edits]
-"main.cpp" = '''
- #define AGAIN again()
-
-+int again() { return AGAIN; }
-+
- int recursive() {
--    int again() { return AGAIN; }
-     return again();
- }
-'''
-
-[answers.redeclared]
-code_actions = []
-
-[[answers.local_directive.code_actions]]
-kind = "quickfix"
-title = "Turn 'turn' into a lambda"
-compiles = false
-errors = [
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'again'",
-    "use of undeclared identifier 'answer'",
-    "use of undeclared identifier 'triple'",
-]
-
-[answers.local_directive.code_actions.edits]
-"main.cpp" = '''
- void workshop() {
-     using namespace tools;
--    int turn(Wrench wrench) { return 0; }
-+    auto turn = [&](Wrench wrench) -> int { return 0; };
- }
-'''
-
 [[answers.callback.code_actions]]
 kind = "quickfix"
 title = "Move 'answer' out of 'callbacks'"
@@ -187,14 +25,6 @@ compiles = false
 errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'again'",
     "use of undeclared identifier 'triple'",
 ]
 
@@ -217,14 +47,6 @@ compiles = false
 errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'again'",
     "use of undeclared identifier 'triple'",
 ]
 
@@ -240,28 +62,43 @@ errors = [
 
 [[answers.macro_inside.code_actions]]
 kind = "quickfix"
-title = "Turn 'triple' into a lambda"
+title = "Move 'triple' out of 'scaled'"
 compiles = false
 errors = [
     "function definition is not allowed here",
     "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "function definition is not allowed here",
-    "use of undeclared identifier 'again'",
     "use of undeclared identifier 'answer'",
 ]
 
 [answers.macro_inside.code_actions.edits]
 "main.cpp" = '''
- #define SCALE 3
+ }
+
++int triple(int value) { return value * SCALE; }
++
+ int scaled() {
      int base = 1;
 -    int triple(int value) { return value * SCALE; }
-+    auto triple = [&](int value) -> int { return value * SCALE; };
+     return triple(base);
+ }
+'''
+
+[[answers.macro_inside.code_actions]]
+kind = "quickfix"
+title = "Turn 'triple' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'answer'",
+]
+
+[answers.macro_inside.code_actions.edits]
+"main.cpp" = '''
+ int scaled() {
+     int base = 1;
+-    int triple(int value) { return value * SCALE; }
++    auto triple = [](int value) -> int { return value * SCALE; };
      return triple(base);
  }
 '''

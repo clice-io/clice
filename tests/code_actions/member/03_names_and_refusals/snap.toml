@@ -1,4 +1,4 @@
-[answers.shadowing]
+[answers.taken]
 code_actions = []
 
 [[answers.fresh.code_actions]]
@@ -8,14 +8,14 @@ compiles = true
 
 [answers.fresh.code_actions.edits]
 "main.cpp" = '''
-
+ // constructor initializes no member.
  struct Counter {
--    Counter(int count, int step) {}
-+    Counter(int count, int step) : step(step) {}
+-    Counter(int total, int step) {}
++    Counter(int total, int step) : step(step) {}
      Counter(long start) : Counter(0, 1) {}
 
 …
-         return count;
+         return 0;
      }
 +    int step;
  };

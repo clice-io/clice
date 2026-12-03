@@ -1,6 +1,6 @@
 // A using-declaration in the namespace brings a name too; a macro's use
-// counts; a using-declaration goes where its target is declared, with a
-// qualifier that names the same there; a declarator's own `*` stays.
+// counts; a using-declaration goes where its target is declared; a
+// destructor's name stays as it is.
 namespace detail {
 struct Widget {};
 }  // namespace detail
@@ -37,44 +37,6 @@ struct B {};
 void place() {
     A a;
     second::§(after_target)B b;
-    namespace local = second;
-    local::§(local_alias)B c;
-}
-
-§(pointer)using Pointer = int*;
-
-int* single = nullptr;
-int* shared = nullptr, count = 1;
-
-namespace ns {
-struct Foo {};
-}  // namespace ns
-
-§(redeclared_using)using ns::Foo;
-
-namespace nested {
-using ns::Foo;
-}  // namespace nested
-
-ns::Foo foo;
-
-struct Base {
-    void f();
-};
-
-struct Derived : Base {
-    §(member_using)using Base::f;
-
-    void g() {
-        Base::f();
-    }
-};
-
-§(const_pointer)using Ints = int*;
-
-void pointers() {
-    int* const first = nullptr, second = 1;
-    int** third = nullptr, fourth = 1;
 }
 
 namespace shapes {
@@ -99,15 +61,3 @@ void scrap(Gear* gear) {
     gear->~Gear();
 }
 }  // namespace workshop
-
-namespace defaults {
-int size = 10;
-}  // namespace defaults
-
-namespace sizing {
-§(later_function)using namespace defaults;
-
-int amount = size;
-
-int size(int);
-}  // namespace sizing

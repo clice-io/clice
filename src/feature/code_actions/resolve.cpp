@@ -254,8 +254,7 @@ std::expected<std::vector<FileEdits>, std::string>
         auto removed = action::declaration_removal(*text,
                                                    scanned.lexical(),
                                                    scanned.comments(),
-                                                   extent->range,
-                                                   relation.range.begin);
+                                                   extent->range);
         if(!removed) {
             error = std::format("the declaration of {} in {} cannot be removed alone",
                                 request.subject,
@@ -324,27 +323,6 @@ ResolvedAction resolve_uses(CodeAction action,
     }
     if(resolved.disabled) {
         return resolved;
-    }
-    // A change of what the symbols are must reach every declaration of
-    // them.
-    if(!request.remove) {
-        for(auto symbol: request.symbols) {
-            for(auto kind: {RelationKind::Declaration, RelationKind::Definition}) {
-                for(auto& site: inputs.query->sites(symbol, inputs.file, kind)) {
-                    auto path = inputs.query->file_table().resolve(site.file);
-                    if(site.file != inputs.file &&
-                       ranges::none_of(resolved.files, [&](const FileEdits& file) {
-                           return file.path == llvm::StringRef(path);
-                       })) {
-                        disable(std::format("{} is declared at {}:{}",
-                                            request.subject,
-                                            path::filename(site.path),
-                                            site.begin.line + 1));
-                        return resolved;
-                    }
-                }
-            }
-        }
     }
     if(auto reason = unknown_uses(*inputs.query, request, inputs)) {
         disable(std::move(*reason));

@@ -1,8 +1,0 @@
-[answers.instantiated]
-code_actions = [
-    {
-        kind = "refactor.rewrite.scopifyEnum",
-        title = "Convert 'Color' to a scoped enum",
-        disabled = "'Color' is passed to a template another file defines on line 8, which may convert it",
-    },
-]
