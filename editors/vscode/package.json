@@ -242,6 +242,11 @@
         "category": "clice"
       },
       {
+        "command": "clice.refactor.rewrite.changeSignature",
+        "title": "Apply New Signature Everywhere",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.rewrite.removeFunction",
         "title": "Remove Unused Function",
         "category": "clice"
@@ -1217,6 +1222,10 @@
         },
         {
           "command": "clice.refactor.rewrite.reorderDefinitions",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.changeSignature",
           "when": "editorLangId in clice.languages"
         },
         {

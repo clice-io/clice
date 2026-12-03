@@ -497,10 +497,12 @@ std::vector<Outdated> outdated_files(const index::IndexQuery& query,
     return outdated;
 }
 
+/// The plan of a rename to `renamed_to`; without one, where the old name
+/// is spelled alone (spelled_name).
 RenamePlan plan_rename(const index::IndexQuery& serving,
                        FileTable& files,
                        const RenameTarget& target,
-                       llvm::StringRef new_name,
+                       std::optional<llvm::StringRef> renamed_to,
                        const RenameScope& scope,
                        const RenameBatch& batch,
                        llvm::ArrayRef<Outdated> outdated) {
@@ -509,18 +511,21 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
     // A rename edits names as the text spells them: a macro's also where
     // the expansions of a body resolve one to it.
     auto query = macro ? serving : serving.written_only();
+    llvm::StringRef new_name = renamed_to.value_or(llvm::StringRef());
     RenamePlan plan{.old_name = written_name(root).str(), .new_name = new_name.str()};
     llvm::StringRef old_name = plan.old_name;
-    if(new_name == old_name) {
-        return plan;
-    }
-    if(auto invalid = invalid_identifier(new_name)) {
-        plan.conflicts.push_back(std::move(*invalid));
-        return plan;
-    }
-    if(macro && new_name == "defined") {
-        plan.conflicts.push_back("`defined` cannot name a macro");
-        return plan;
+    if(renamed_to) {
+        if(new_name == old_name) {
+            return plan;
+        }
+        if(auto invalid = invalid_identifier(new_name)) {
+            plan.conflicts.push_back(std::move(*invalid));
+            return plan;
+        }
+        if(macro && new_name == "defined") {
+            plan.conflicts.push_back("`defined` cannot name a macro");
+            return plan;
+        }
     }
     llvm::DenseSet<index::SymbolHash> group;
     for(auto& member: target.group) {
@@ -609,11 +614,11 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
         }
         plan.outside.push_back(
             scope.outside_folders
-                ? std::format("the rename would change {}, and one from a file outside every "
+                ? std::format("it would change {}, and an edit made from a file outside every "
                               "workspace folder changes that file alone",
                               path)
-                : std::format("the rename would change {}, which is not a source of the project "
-                              "(a system header, a dependency or a generated file)",
+                : std::format("it would change {}, which is not a source of the project (a system "
+                              "header, a dependency or a generated file)",
                               path));
     };
     std::map<std::pair<Fid, std::uint32_t>, RenameEdit> edits;
@@ -629,7 +634,10 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             .line = preview_line(*text.source, offset),
         });
     };
-    auto add_edit = [&](const index::Site& site, std::uint32_t offset) {
+    auto add_edit = [&](const index::Site& site,
+                        std::uint32_t offset,
+                        index::SymbolHash symbol,
+                        RelationKind kind) {
         auto file = site.file;
         auto& text = text_of(file);
         if(auto shared = shared_with(site, offset)) {
@@ -647,24 +655,36 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
                 return;
             }
             auto token = token_site(*text.source, file, site.path, offset, old_name.size());
-            plan.conflicts.push_back(
-                renamed != batch.renamed.end()
-                    ? std::format("the name at {} also refers to `{}`, which another rename "
-                                  "makes `{}`",
-                                  where(token),
-                                  name,
-                                  renamed->second)
-                    : std::format("the name at {} also refers to `{}` in another instantiation "
-                                  "or build configuration: rename both to `{}` in one list of "
-                                  "renames",
-                                  where(token),
-                                  name,
-                                  new_name));
+            if(renamed != batch.renamed.end()) {
+                plan.conflicts.push_back(
+                    std::format("the name at {} also refers to `{}`, which another rename makes "
+                                "`{}`",
+                                where(token),
+                                name,
+                                renamed->second));
+            } else if(renamed_to) {
+                plan.conflicts.push_back(
+                    std::format("the name at {} also refers to `{}` in another instantiation or "
+                                "build configuration: rename both to `{}` in one list of renames",
+                                where(token),
+                                name,
+                                new_name));
+            } else {
+                plan.conflicts.push_back(
+                    std::format("the name at {} also refers to `{}` in another instantiation or "
+                                "build configuration",
+                                where(token),
+                                name));
+            }
             return;
         }
         edits.try_emplace(
             {file, offset},
-            RenameEdit{.site = token_site(*text.source, file, site.path, offset, old_name.size())});
+            RenameEdit{
+                .site = token_site(*text.source, file, site.path, offset, old_name.size()),
+                .symbol = symbol,
+                .kind = kind,
+            });
     };
     // The offsets of the old name a site spells; none when the file's index
     // is not current, or the site spells another name — a keyword (the
@@ -710,7 +730,7 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             for(auto& site: query.sites(member.symbol.hash, member.site.file, kind)) {
                 tied.insert(site.file);
                 for(auto offset: spelled_at(site)) {
-                    add_edit(site, offset);
+                    add_edit(site, offset, member.symbol.hash, kind);
                 }
             }
         }
@@ -730,7 +750,7 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
                 continue;
             }
             for(auto offset: spelled_at(site)) {
-                add_edit(site, offset);
+                add_edit(site, offset, root.hash, RelationKind::Reference);
             }
         }
     } else {
@@ -742,7 +762,7 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             for(auto& site: serving.sites(hash, member.site.file, RelationKind::Reference)) {
                 if(site.origin == index::SiteOrigin::Instantiation) {
                     for(auto offset: spelled_at(site)) {
-                        add_edit(site, offset);
+                        add_edit(site, offset, hash, RelationKind::Reference);
                     }
                 } else if(site.origin == index::SiteOrigin::Expansion && text_of(site.file).text &&
                           !edits.contains({site.file, site.range.begin})) {
@@ -798,6 +818,29 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
     if(scope.units_pending) {
         plan.warnings.push_back(
             "some units of the build are not indexed yet: what they name is not renamed");
+    }
+
+    for(auto& [key, edit]: edits) {
+        plan.edits.push_back(std::move(edit));
+    }
+    ranges::sort(plan.edits, [](const RenameEdit& lhs, const RenameEdit& rhs) {
+        return std::tie(lhs.site.path, lhs.site.range.begin) <
+               std::tie(rhs.site.path, rhs.site.range.begin);
+    });
+    ranges::sort(plan.unconfirmed, [](const RenameNote& lhs, const RenameNote& rhs) {
+        return std::tie(lhs.site.path, lhs.site.range.begin) <
+               std::tie(rhs.site.path, rhs.site.range.begin);
+    });
+    for(auto& entry: stale) {
+        plan.stale.push_back(entry.getKey().str());
+    }
+    ranges::sort(plan.stale);
+    for(auto& entry: unindexed) {
+        plan.unindexed.push_back(entry.getKey().str());
+    }
+    ranges::sort(plan.unindexed);
+    if(!renamed_to) {
+        return plan;
     }
 
     // What the new name would collide with — among the symbols bearing it
@@ -1033,25 +1076,6 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
         }
     }
 
-    for(auto& [key, edit]: edits) {
-        plan.edits.push_back(std::move(edit));
-    }
-    ranges::sort(plan.edits, [](const RenameEdit& lhs, const RenameEdit& rhs) {
-        return std::tie(lhs.site.path, lhs.site.range.begin) <
-               std::tie(rhs.site.path, rhs.site.range.begin);
-    });
-    ranges::sort(plan.unconfirmed, [](const RenameNote& lhs, const RenameNote& rhs) {
-        return std::tie(lhs.site.path, lhs.site.range.begin) <
-               std::tie(rhs.site.path, rhs.site.range.begin);
-    });
-    for(auto& entry: stale) {
-        plan.stale.push_back(entry.getKey().str());
-    }
-    ranges::sort(plan.stale);
-    for(auto& entry: unindexed) {
-        plan.unindexed.push_back(entry.getKey().str());
-    }
-    ranges::sort(plan.unindexed);
     return plan;
 }
 
@@ -1073,19 +1097,26 @@ RenamePlan plan_rename(const index::IndexQuery& query,
                        outdated_files(query, files, scope, names));
 }
 
+RenamePlan spelled_name(const index::IndexQuery& query,
+                        FileTable& files,
+                        const RenameTarget& target,
+                        const RenameScope& scope) {
+    llvm::StringSet<> names{written_name(target.symbol.symbol)};
+    return plan_rename(query,
+                       files,
+                       target,
+                       std::nullopt,
+                       scope,
+                       RenameBatch(),
+                       outdated_files(query, files, scope, names));
+}
+
 std::optional<std::string> outside_refusal(const index::IndexQuery& query,
                                            FileTable& files,
                                            const RenameTarget& target,
                                            const RenameScope& scope) {
-    // Which files a rename changes depends on its old name alone: any new
-    // name plans them.
-    auto plan = plan_rename(query,
-                            files,
-                            target,
-                            std::format("{}_", written_name(target.symbol.symbol)),
-                            scope,
-                            RenameBatch(),
-                            {});
+    // Which files a rename changes depends on its old name alone.
+    auto plan = plan_rename(query, files, target, std::nullopt, scope, RenameBatch(), {});
     if(plan.outside.empty()) {
         return std::nullopt;
     }
