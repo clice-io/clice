@@ -1,13 +1,13 @@
 #include "widget.h"
 
 namespace ui {
-struct Widget::Impl {
-    void run() {}
-};
-
 void Widget::draw() {}
 
 Widget::~Widget() = default;
+
+struct Widget::Impl {
+    void run() {}
+};
 }
 
 int main() {

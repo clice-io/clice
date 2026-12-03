@@ -54,7 +54,9 @@ std::string joined(llvm::ArrayRef<DefinitionPiece> pieces,
 /// the serving index of `file`, in order, in the coordinates that source
 /// guarantees: the relations are read directly, as an open file's own
 /// index knows its definitions before the background index merges them
-/// into the project index.
+/// into the project index. One in the body of a class there, a pimpl's
+/// `struct Widget::Impl { void run() {} };`, ends where text at file
+/// scope cannot go.
 std::vector<index::LineColumn> member_ends(const index::IndexQuery& query,
                                            Fid file,
                                            std::uint64_t container) {
@@ -62,21 +64,31 @@ std::vector<index::LineColumn> member_ends(const index::IndexQuery& query,
     if(!source) {
         return {};
     }
+    std::vector<LocalSourceRange> classes;
     std::vector<index::Site> members;
     source->shard->for_each_relation([&](index::SymbolHash hash, const index::Relation& relation) {
         if(relation.kind != RelationKind::Definition) {
             return true;
         }
         auto symbol = query.symbol_info(hash, source->file);
-        if(!symbol || !index::is_function(symbol->kind) ||
-           ranges::none_of(query.container_chain(hash, source->file),
-                           [&](const index::SymbolInfo& each) { return each.hash == container; })) {
+        auto extent = symbol ? index::extent_of(*source, relation) : std::nullopt;
+        if(!extent) {
             return true;
         }
-        if(auto extent = index::extent_of(*source, relation)) {
+        if(symbol->kind == SymbolKind::Class || symbol->kind == SymbolKind::Struct ||
+           symbol->kind == SymbolKind::Union) {
+            classes.push_back(extent->range);
+        } else if(index::is_function(symbol->kind) &&
+                  ranges::any_of(
+                      query.container_chain(hash, source->file),
+                      [&](const index::SymbolInfo& each) { return each.hash == container; })) {
             members.push_back(std::move(*extent));
         }
         return true;
+    });
+    std::erase_if(members, [&](const index::Site& member) {
+        return ranges::any_of(classes,
+                              [&](LocalSourceRange body) { return body.contains(member.range); });
     });
     ranges::sort(members, {}, [](const index::Site& member) { return member.range.begin; });
     return ranges::to<std::vector>(members | views::transform(&index::Site::end));

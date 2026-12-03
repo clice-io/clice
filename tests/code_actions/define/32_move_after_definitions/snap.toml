@@ -84,7 +84,6 @@ compiles = true
 +}
 +
  Widget::~Widget() = default;
- }
 '''
 "widget.h" = '''
      void draw();
@@ -111,7 +110,6 @@ compiles = true
 +}
 +
  Widget::~Widget() = default;
- }
 '''
 "widget.h" = '''
      }
@@ -138,7 +136,6 @@ compiles = true
 +}
 +
  Widget::~Widget() = default;
- }
 '''
 "widget.h" = '''
      }
