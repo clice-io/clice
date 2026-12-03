@@ -2076,12 +2076,32 @@ A header finds its source across directories, such as `include/` and `src/`.
 A header under `include/` finds its source under `src/`, ahead of another file of the same name that defines none of its declarations
 
 Away from the header's own directory, a file of the same name counts
-only when one of the two includes the other — `tools/shape.cpp` includes
-nothing and is no counterpart — and of those only the nearest:
+only when a compile of one of the two reads the other — `tools/shape.cpp`
+includes nothing and is no counterpart — and of those only the nearest:
 `src/legacy/shape.cpp` lies a directory deeper than `src/shape.cpp`.
 
 ```case
 tests/counterparts/layouts/01_split_directories
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Sources mirroring the headers' directories**
+
+A header under `include/object/` finds its source under `lib/object/`, which includes it only through another header
+
+A file of the same name elsewhere in the project counts when a compile
+of one of the two reads the other, directly or through other headers:
+`lib/object/error.cpp` reaches `include/object/error.h` through
+`internal.h`. It reads `include/support/error.h` too, as near in the
+directory tree as `lib/support/error.cpp`; of equally near files only
+those whose directories end in the same names count, `support/` with
+`support/`.
+
+```case
+tests/counterparts/layouts/02_mirrored_directories
 ```
 
 <!-- END CAPABILITY -->

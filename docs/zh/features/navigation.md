@@ -1910,10 +1910,24 @@ tests/counterparts/basics/03_no_counterpart
 
 `include/` 下的头文件能找到 `src/` 下的源文件，并排在另一个未定义其任何声明的同名文件之前
 
-在头文件自身所在目录之外，同名文件只有在双方存在包含关系时才计入候选（`tools/shape.cpp` 未包含任何文件，因此不算配对文件），且只取目录距离最近的那个：`src/legacy/shape.cpp` 比 `src/shape.cpp` 多深一层目录。
+在头文件自身所在目录之外，同名文件只有在编译其中一方会读到另一方时才计入候选（`tools/shape.cpp` 未包含任何文件，因此不算配对文件），且只取目录距离最近的那个：`src/legacy/shape.cpp` 比 `src/shape.cpp` 多深一层目录。
 
 ```case
 tests/counterparts/layouts/01_split_directories
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**源文件镜像头文件的目录结构**
+
+`include/object/` 下的头文件能找到 `lib/object/` 下的源文件，即使该源文件只经由另一个头文件包含它
+
+项目中其他目录下的同名文件，只要编译其中一方时会直接或经由其他头文件读到另一方，就计入候选：`lib/object/error.cpp` 经由 `internal.h` 读到 `include/object/error.h`。它也会读到 `include/support/error.h`，与后者的目录距离和 `lib/support/error.cpp` 相同；目录距离相同的文件中，只有所在目录以相同名称结尾的才计入，即 `support/` 对应 `support/`。
+
+```case
+tests/counterparts/layouts/02_mirrored_directories
 ```
 
 <!-- END CAPABILITY -->
