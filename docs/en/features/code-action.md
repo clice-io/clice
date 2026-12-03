@@ -1589,8 +1589,12 @@ A member function defined out of its class, which declares no such member, can b
 
 The declaration goes into the class, public or private, wherever the class is written, and the default arguments move to it.
 
-````case
+```case
 tests/code_actions/fix/06_undeclared_member
+```
+
+<!-- END CAPABILITY -->
+
 <!-- BEGIN CAPABILITY: supported clangd#830 -->
 
 **Every fix of a kind**
@@ -1601,7 +1605,7 @@ Here the two unused namespace aliases go, and the extra tokens after `#endif`, o
 
 ```case
 tests/code_actions/fix/07_every_fix_of_a_kind
-````
+```
 
 <!-- END CAPABILITY -->
 

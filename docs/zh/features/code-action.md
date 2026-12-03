@@ -1586,8 +1586,12 @@ tests/code_actions/fix/03_note_fixes
 
 声明可作为 public 或 private 成员放入类中，无论该类写在哪个文件里；默认实参随之移到声明上。
 
-````case
+```case
 tests/code_actions/fix/06_undeclared_member
+```
+
+<!-- END CAPABILITY -->
+
 <!-- BEGIN CAPABILITY: supported clangd#830 -->
 
 **同类诊断的全部修复**
@@ -1598,7 +1602,7 @@ tests/code_actions/fix/06_undeclared_member
 
 ```case
 tests/code_actions/fix/07_every_fix_of_a_kind
-````
+```
 
 <!-- END CAPABILITY -->
 
