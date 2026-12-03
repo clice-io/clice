@@ -290,6 +290,12 @@ namespace path {
 /// directories deeper `other` goes below them.
 std::pair<std::size_t, std::size_t> tree_distance(llvm::StringRef path, llvm::StringRef other);
 
+/// How many directory names the directories of the two files end in alike,
+/// from the innermost out: `include/clang/Sema/Sema.h` and
+/// `lib/Sema/SemaExpr.cpp` share one, as the sources of a part of a project
+/// mirror the directories of its headers.
+std::size_t shared_trailing_directories(llvm::StringRef path, llvm::StringRef other);
+
 /// How configuration and persisted names spell the project root.
 constexpr inline llvm::StringRef workspace_anchor = "${workspace}";
 
