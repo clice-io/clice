@@ -60,7 +60,7 @@ struct Shape {
     SourceText host_source{host_text.str()};
     host_source.set_dialect(unit->lang_options());
     auto actions = feature::resolve_actions(
-        feature::code_actions(*unit, {offset, offset}),
+        feature::code_actions(*unit, {offset, offset}, {}),
         {},
         {
             .query = &opened,

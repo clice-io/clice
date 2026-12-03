@@ -5,7 +5,7 @@
      GENERATED markers by hand — edit the cases' README.md and run
      `pixi run docs-update`. -->
 
-clice offers code actions on a selection: refactorings that generate or reshape code from what the compiler knows about it, quick fixes for names the file does not reach, and the fixes the compiler and clang-tidy attach to their diagnostics. Every action is computed to completion when it is offered, so applying one never waits on a second request; edits carry the document version they were computed for, and an editor refuses them once the buffer moved on. The same actions run headless through `clice inspect code-action`.
+clice offers code actions on a selection: refactorings that generate or reshape code from what the compiler knows about it, quick fixes for names the file does not reach, and the fixes the compiler and clang-tidy attach to their diagnostics, one at a time or all at once. Every action is computed to completion when it is offered, so applying one never waits on a second request; edits carry the document version they were computed for, and an editor refuses them once the buffer moved on. The same actions run headless through `clice inspect code-action`.
 
 An action anchors on the innermost construct the selection covers — a method declaration, a class name, a `switch`, an `auto` — so the list stays short: a click on a method name offers what applies to that method, a click on the class name what applies to the class.
 
@@ -27,6 +27,7 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 | Add the missing enum cases to a switch                                                                                                                   | `refactor.rewrite.populateSwitch`                |
 | Expand a deduced type                                                                                                                                    | `refactor.rewrite.expandDeducedType`             |
 | Reorder definitions by declaration order                                                                                                                 | `refactor.rewrite.reorderDefinitions`            |
+| Apply a function's new signature everywhere                                                                                                              | `refactor.rewrite.changeSignature`               |
 | Extract a variable                                                                                                                                       | `refactor.extract.variable`                      |
 | Inline a variable                                                                                                                                        | `refactor.inline.variable`                       |
 | Extract a function                                                                                                                                       | `refactor.extract.function`                      |
@@ -70,6 +71,15 @@ A kind also covers the kinds below it: given `refactor.rewrite.define`, VS Code'
 
 In Neovim, `:LspCliceRefactor {kind}` does the same.
 
+The action applying every fix of the file has the kind `source.fixAll`, which editors run on save. In VS Code, turn it on in `settings.json`, or run it with the **Fix All** command:
+
+```json
+{
+  "editor.codeActionsOnSave": { "source.fixAll": "explicit" }
+}
+```
+
+In Neovim, `:LspCliceRefactor source.fixAll` applies it.
 An action that cannot be applied — a function still used, an enum whose values the code converts to integers — is offered disabled, with the reason, to an editor that shows such actions: VS Code lists it faded in the refactoring menu, and shows the reason when a key bound to the action asks for it.
 
 ## Defining Functions
@@ -838,6 +848,82 @@ tests/code_actions/reorder/05_dependencies
 
 <!-- END GENERATED ITEMS -->
 
+## Changing Signatures
+
+Edit the parameters of a function where one of its declarations writes them — reorder, add, remove, rename or retype them — then apply **Apply the new signature everywhere** on that declaration, before saving the file. clice compares the parameters with the ones the index recorded for that declaration, and carries the change to the function's other declarations and definitions, to the overrides of a virtual function, and to every call in the project, as one edit. A parameter keeps its identity by its name, an unnamed one by its type, and one whose name changed by its place.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/signature -->
+
+<!-- BEGIN CAPABILITY: supported clangd#460 -->
+
+**Change a signature**
+
+Parameters edited in one declaration reach the function's other declarations and every call in the project
+
+Reorder, add, remove, rename or retype the parameters where the function is declared, then apply the action there before saving: the definition takes the new parameters, and each call passes its arguments in the new order. A new parameter takes its default argument at the calls, which leave it out where they can.
+
+```case
+tests/code_actions/signature/01_parameters_everywhere
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#77 -->
+
+**From the definition**
+
+A definition whose parameters were edited updates its declaration in the header, and its body follows a renamed parameter
+
+```case
+tests/code_actions/signature/02_edit_in_definition
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Default arguments**
+
+A call that leaves a parameter to its default keeps doing so where it can, and is passed the default where it no longer can
+
+The default arguments stay on the declaration that writes them, and one written on the definition moves there. A new parameter needs a default for the calls to pass: write one, apply the action, then remove the default if you want, and the action passes it at every call.
+
+```case
+tests/code_actions/signature/03_default_arguments
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Overrides change with the base**
+
+A virtual function's overrides take its new parameters, and so do the calls through any of them
+
+Each override's declaration takes the new default arguments too, as a call through it reads its own.
+
+```case
+tests/code_actions/signature/04_overrides
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Uses left alone**
+
+What the action cannot change is named in a message once it is applied: a pointer to the function, a call a macro's body writes
+
+The calls through a pointer depend on its type, which the action does not change, and a macro's body may call another function in another expansion.
+
+```case
+tests/code_actions/signature/05_left_alone
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## Removing Functions
 
 A function nothing uses is removed with all its declarations, in every file of the project.
@@ -1451,7 +1537,7 @@ tests/code_actions/nested/01_nested_definition
 
 ## Diagnostic Fixes
 
-A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike. A fix of theirs that would edit inside a macro definition or another file is not offered. A member defined out of its class, which does not declare it, can be declared in the class.
+A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike, and, where the file has others of its kind, a second quick fix applying all their fixes at once. A fix of theirs that would edit inside a macro definition or another file is not offered. A member defined out of its class, which does not declare it, can be declared in the class.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/fix -->
 
@@ -1503,8 +1589,54 @@ A member function defined out of its class, which declares no such member, can b
 
 The declaration goes into the class, public or private, wherever the class is written, and the default arguments move to it.
 
-```case
+````case
 tests/code_actions/fix/06_undeclared_member
+<!-- BEGIN CAPABILITY: supported clangd#830 -->
+
+**Every fix of a kind**
+
+Beside a diagnostic's fix, another fixes every diagnostic of its kind in the file at once
+
+Here the two unused namespace aliases go, and the extra tokens after `#endif`, of another kind, stay.
+
+```case
+tests/code_actions/fix/07_every_fix_of_a_kind
+````
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## Applying Every Fix
+
+One action applies every fix the file's warnings carry, the compiler's and clang-tidy's, as an editor runs it on save. It takes the fixes the warnings carry themselves: not those of their notes, which are alternatives to choose from, nor those of errors, which are the compiler's guess at what was meant. Of two fixes changing the same text, or made at one place, the second waits for the next run, once the file compiled with the first.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/fix_all -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1446 -->
+
+**Apply every fix**
+
+One action applies every fix the file's warnings carry, the compiler's and clang-tidy's, wherever the cursor is
+
+It is the `source.fixAll` action an editor runs on save. A fix a note carries is left out, as clang-tidy's `--fix` leaves it: the unused using-declaration stays, whose removal its note offers.
+
+```case
+tests/code_actions/fix_all/01_every_fix
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1446 -->
+
+**Errors are left alone**
+
+The fixes of errors are not applied with the others: each stays a quick fix to choose
+
+An error's fix is the compiler's guess at what was meant. Here the correction of `totl` to `total` would compile, and could be another name than the one intended.
+
+```case
+tests/code_actions/fix_all/02_errors_left
 ```
 
 <!-- END CAPABILITY -->
@@ -1540,6 +1672,7 @@ tests/code_actions/formatting/01_project_style
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
 - Only a body moved into a declaration is checked, for the declarations it names coming before it; what a using-directive, a macro or the destination's own declarations change is not, and moved code may not compile.
+- Changing a signature works from the file as the index last read it: apply it before saving, with no other unsaved change in the file. It is not offered on constructors, operators or variadic functions.
 - Removing a function and scoping an enum learn of the uses in other files from the project index: while it does not hold every file of the build yet, or a file changed since it was indexed names them, the actions are offered disabled.
 - An enum that other files use is not scoped: the index tells where they use it, not whether they convert its values to integers.
 - The using-declarations replacing a `using namespace` cover the names the file itself writes after the directive; a header the file includes after the directive is not read.

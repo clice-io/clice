@@ -54,6 +54,10 @@ constexpr std::array specs = {
          .reach = Reach::Ancestors,
          .run = reorder_definitions,
          .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::FunctionDecl>(),
+         .reach = Reach::Ancestors,
+         .run = change_signature,
+         .format = false},
     Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::SwitchStmt>(),
          .reach = Reach::Ancestors,
          .run = populate_switch,
@@ -192,8 +196,19 @@ void enumerate(CompilationUnit& unit,
 
 }  // namespace action
 
-auto code_actions(CompilationUnit& unit, LocalSourceRange selection) -> std::vector<CodeAction> {
+auto code_actions(CompilationUnit& unit,
+                  LocalSourceRange selection,
+                  llvm::ArrayRef<protocol::CodeActionKind> only) -> std::vector<CodeAction> {
     std::vector<CodeAction> out;
+    // An editor saving the file asks for this one alone.
+    if(admits(only, protocol::CodeActionKind::SourceFixAll)) {
+        action::fix_all(unit, out);
+    }
+    if(ranges::none_of(code_action_kinds, [&](std::string_view kind) {
+           return kind != protocol::CodeActionKind::SourceFixAll && admits(only, kind);
+       })) {
+        return out;
+    }
     auto path = unit.file_path(unit.focus_file().file());
     bool focus_is_header = is_header_path(path);
     action::fix_its(unit, selection, out);

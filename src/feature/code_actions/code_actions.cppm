@@ -2,12 +2,14 @@ module clice:feature.code_actions;
 
 import :compile.compilation;
 import :feature.counterparts;
+import :feature.rename;
 import :index.query;
 import :index.query.site;
 import :support.prelude;
 import :syntax.dependency_graph;
 import :syntax.source_text;
 import :syntax.token;
+import :vfs.file_table;
 import :vfs.ids;
 import :vfs.path;
 
@@ -15,7 +17,9 @@ namespace clice::feature {
 
 /// One kind per refactoring, below the standard `refactor.rewrite`,
 /// `refactor.extract` and `refactor.inline`, so that a client can ask for
-/// one alone: an editor binds a key to it. Fixes are all `quickfix`.
+/// one alone: an editor binds a key to it. Fixes are all `quickfix`, but
+/// the one applying every fix of the file, `source.fixAll`, which an editor
+/// runs on save.
 namespace action_kind {
 
 constexpr inline std::string_view define_inline = "refactor.rewrite.define.inline";
@@ -31,6 +35,7 @@ constexpr inline std::string_view declare_special_members =
 constexpr inline std::string_view populate_switch = "refactor.rewrite.populateSwitch";
 constexpr inline std::string_view expand_deduced_type = "refactor.rewrite.expandDeducedType";
 constexpr inline std::string_view reorder_definitions = "refactor.rewrite.reorderDefinitions";
+constexpr inline std::string_view change_signature = "refactor.rewrite.changeSignature";
 constexpr inline std::string_view remove_function = "refactor.rewrite.removeFunction";
 constexpr inline std::string_view member_from_parameter = "refactor.rewrite.memberFromParameter";
 constexpr inline std::string_view using_declarations = "refactor.rewrite.usingDeclarations";
@@ -57,6 +62,7 @@ constexpr inline std::string_view expand_macro_one_level = "refactor.inline.macr
 /// request's `only` filter is matched against.
 constexpr inline std::array code_action_kinds = {
     protocol::CodeActionKind::QuickFix,
+    protocol::CodeActionKind::SourceFixAll,
     action_kind::define_inline,
     action_kind::define_out_of_line,
     action_kind::define_missing,
@@ -67,6 +73,7 @@ constexpr inline std::array code_action_kinds = {
     action_kind::populate_switch,
     action_kind::expand_deduced_type,
     action_kind::reorder_definitions,
+    action_kind::change_signature,
     action_kind::remove_function,
     action_kind::member_from_parameter,
     action_kind::using_declarations,
@@ -226,10 +233,57 @@ struct UsesRequest {
     bool remove = false;
 };
 
+/// A parameter's text, its name at `name` — for an unnamed one an empty
+/// range where the name would go.
+struct ParameterText {
+    std::string text;
+    LocalSourceRange name;
+};
+
+/// One parameter as the user wrote it into the edited declaration.
+struct WrittenParameter {
+    /// Where it stands in the focus file, its default argument included.
+    LocalSourceRange range;
+
+    /// As the declaration writes it, its default argument left out.
+    ParameterText written;
+
+    /// The default argument as written, empty for none.
+    std::string default_argument;
+
+    /// As the function's other declarations write it: as written where the
+    /// edited declaration stands in the scope it declares the function in,
+    /// else spelled for that scope.
+    ParameterText declared;
+
+    /// As the other functions of an override hierarchy write it, spelled
+    /// from file scope; nullopt where only the function's scope names its
+    /// type.
+    std::optional<ParameterText> anywhere;
+};
+
+/// The parameters the user wrote into a declaration of the focus file,
+/// which its function's other declarations and calls take on once the
+/// index finds the function as the file was before.
+struct SignatureRequest {
+    std::string function;
+
+    /// Where the declaration spells the function's name.
+    std::uint32_t name = 0;
+
+    /// The text between the parentheses of its parameter list.
+    LocalSourceRange list;
+
+    std::vector<WrittenParameter> parameters;
+};
+
 /// What the project decides, by its index and its modules: resolve_actions
 /// resolves it.
-using IndexRequest =
-    std::variant<DefineRequest, InsertionRequest, UnresolvedNameRequest, UsesRequest>;
+using IndexRequest = std::variant<DefineRequest,
+                                  InsertionRequest,
+                                  UnresolvedNameRequest,
+                                  UsesRequest,
+                                  SignatureRequest>;
 
 struct CodeAction {
     std::string title;
@@ -248,10 +302,14 @@ struct CodeAction {
     std::optional<IndexRequest> index;
 };
 
-/// The code actions available on a selection of the focus file. Every
-/// action is computed to completion against this AST: single-TU actions
-/// carry their edits, the ones needing the project carry their request.
-auto code_actions(CompilationUnit& unit, LocalSourceRange selection) -> std::vector<CodeAction>;
+/// The code actions available on a selection of the focus file, and the
+/// one applying every fix of the file, computed where `only` admits it
+/// (admits): a request for it alone gets nothing else. Every action is
+/// computed to completion against this AST: single-TU actions carry their
+/// edits, the ones needing the project carry their request.
+auto code_actions(CompilationUnit& unit,
+                  LocalSourceRange selection,
+                  llvm::ArrayRef<protocol::CodeActionKind> only) -> std::vector<CodeAction>;
 
 /// Whether a request's kind filter (LSP CodeActionContext.only) admits
 /// `kind`: LSP kinds are hierarchical, a requested "refactor" admits
@@ -278,6 +336,17 @@ struct ResolveInputs {
     /// Null resolves as an empty index would: every definition is kept, no
     /// header declares a name, and no other file of the project is known.
     const index::IndexQuery* query = nullptr;
+
+    /// The index reading the focus file as closed, from the shard of its
+    /// text before the edit, which a change of signature is measured
+    /// against; null changes no signature.
+    const index::IndexQuery* before_edit = nullptr;
+
+    /// The project's files, and where a change of signature may edit
+    /// (SignatureInputs); read with before_edit alone.
+    FileTable* files = nullptr;
+
+    const RenameScope* scope = nullptr;
 
     /// The project's modules; null resolves as a project building none.
     const DependencyGraph* graph = nullptr;
@@ -332,7 +401,15 @@ struct ResolvedAction {
     std::vector<std::string> unplaced;
 
     std::optional<std::string> disabled;
+
+    /// What the action leaves alone, which the user is told once it is
+    /// made.
+    std::string notice;
 };
+
+/// The command telling the user an action's notice (ResolvedAction::
+/// notice), which a client runs once it applied the action's edits.
+constexpr inline std::string_view show_notice_command = "clice.lsp.showNotice";
 
 /// The actions `only` admits, their index requests resolved. A
 /// definition another source defines already is dropped, an action whose
@@ -358,7 +435,8 @@ struct EditedFile {
 /// text `positions` maps, each file's edit naming it as `focus`, another
 /// file's as `edited` finds it by its identity. An action holding text no
 /// file takes is left out, and so is one editing a file `edited` does not
-/// find, or finds holding other text than the edits were made for.
+/// find, or finds holding other text than the edits were made for. One
+/// with a notice runs show_notice_command once applied.
 auto to_protocol(std::vector<ResolvedAction> actions,
                  const PositionMap& positions,
                  PositionEncoding encoding,

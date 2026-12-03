@@ -1,0 +1,23 @@
+[[answers.first.code_actions]]
+kind = "source.fixAll"
+title = "Apply every fix in the file"
+
+[answers.first.code_actions.edits]
+"main.cpp" = '''
++#include <utility>
++
+ // Both fixes add `#include <utility>`, which goes in once.
+
+…
+ struct First {
+     Movable held;
+-    First(const Movable& value) : held(value) {}
++    First(Movable  value) : held(std::move(value)) {}
+ };
+
+ struct Second {
+     Movable held;
+-    Second(const Movable& value) : held(value) {}
++    Second(Movable  value) : held(std::move(value)) {}
+ };
+'''

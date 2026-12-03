@@ -1,0 +1,27 @@
+[[offered.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'area' everywhere"
+notice = '''
+Uses of `area` left alone:
+  ${WS}/main.cpp:2: #define WIDE(height) area(10, height) (inside a #define body, which names something else in another expansion)
+  ${WS}/main.cpp:3: int (*pointer)(int, int) = &area; (named here without a call, which the change leaves alone)
+  ${WS}/main.cpp:4: int main() { return area(2, 3) + WIDE(4); } (the name is written here as `WIDE`)
+'''
+
+[offered.actions.code_actions.edits]
+"main.cpp" = '''
+ #define WIDE(height) area(10, height)
+ int (*pointer)(int, int) = &area;
+-int main() { return area(2, 3) + WIDE(4); }
++int main() { return area(3, 2) + WIDE(4); }
+'''
+
+[told.guidance]
+value = [
+    '''
+Uses of `area` left alone:
+  ${WS}/main.cpp:2: #define WIDE(height) area(10, height) (inside a #define body, which names something else in another expansion)
+  ${WS}/main.cpp:3: int (*pointer)(int, int) = &area; (named here without a call, which the change leaves alone)
+  ${WS}/main.cpp:4: int main() { return area(2, 3) + WIDE(4); } (the name is written here as `WIDE`)
+''',
+]

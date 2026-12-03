@@ -2,6 +2,7 @@ module clice;
 
 import :feature.code_actions;
 import :feature.code_actions.action;
+import :feature.code_actions.change_signature;
 import :feature.formatting;
 import :feature.protocol;
 import :index.query;
@@ -616,6 +617,30 @@ auto resolve_actions(std::vector<CodeAction> actions,
             resolved.push_back(std::move(base));
         } else if(auto* request = std::get_if<InsertionRequest>(&*action.index)) {
             insert(std::move(base), std::move(*request), inputs, resolved);
+        } else if(auto* request = std::get_if<SignatureRequest>(&*action.index)) {
+            if(!inputs.before_edit) {
+                continue;
+            }
+            auto change = plan_signature_change(*request,
+                                                {
+                                                    .query = *inputs.before_edit,
+                                                    .files = *inputs.files,
+                                                    .file = inputs.file,
+                                                    .path = inputs.path,
+                                                    .content = inputs.content,
+                                                    .scope = *inputs.scope,
+                                                    .units_pending = inputs.units_pending,
+                                                });
+            if(!change) {
+                continue;
+            }
+            base.edits = std::move(change->focus);
+            base.files = std::move(change->others);
+            if(!change->refusal.empty()) {
+                base.disabled = std::move(change->refusal);
+            }
+            base.notice = std::move(change->notice);
+            resolved.push_back(std::move(base));
         } else {
             reach_name(std::get<UnresolvedNameRequest>(*action.index),
                        base.kind,
@@ -677,8 +702,21 @@ auto to_protocol(std::vector<ResolvedAction> actions,
         if(!applies || changes.empty()) {
             continue;
         }
-        result.push_back(
-            to_protocol(std::move(action.title), std::move(action.kind), std::move(changes)));
+        auto converted =
+            to_protocol(std::move(action.title), std::move(action.kind), std::move(changes));
+        if(!action.notice.empty()) {
+            auto argument = codec::dyn::to_dyn<ipc::lsp_format>(protocol::ShowMessageParams{
+                .type = protocol::MessageType::Warning,
+                .message = std::move(action.notice),
+            });
+            assert(argument && "a message encodes");
+            converted.command = protocol::Command{
+                .title = "Show what the action left alone",
+                .command = std::string(show_notice_command),
+                .arguments = std::vector{std::move(*argument)},
+            };
+        }
+        result.push_back(std::move(converted));
     }
     return result;
 }
