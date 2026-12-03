@@ -291,15 +291,19 @@ ZEST_CASE(ClosureFollowsForcedIncludes) {
     ZEXPECT(graph.include_closure(Fid{12}).size() == 1u);
 }
 
-ZEST_CASE(CountsDuplicateIncludes) {
-    // One edge per directive, under the configuration with the most.
+ZEST_CASE(ReachesThroughHeadersAndForced) {
+    // Unit 1 includes 10, which includes 12, and forces header 20 in; unit
+    // 2 includes 12 alone.
     clice::DependencyGraph graph;
-    graph.set_includes(Fid{1}, 0, {{Fid{10}}, {Fid{20}}, {Fid{10}}});
-    graph.set_includes(Fid{1}, 1, {{Fid{10}}});
+    graph.set_includes(Fid{1}, 0, {{Fid{10}}});
+    graph.set_includes(Fid{10}, 0, {{Fid{12}}});
+    graph.set_includes(Fid{2}, 0, {{Fid{12}}});
+    graph.add_forced_include(Fid{1}, Fid{20});
 
-    ZEXPECT(graph.count_includes(Fid{1}, Fid{10}) == 2u);
-    ZEXPECT(graph.count_includes(Fid{1}, Fid{20}) == 1u);
-    ZEXPECT(graph.count_includes(Fid{1}, Fid{30}) == 0u);
+    ZEXPECT(graph.reaches(Fid{1}, Fid{12}));
+    ZEXPECT(graph.reaches(Fid{1}, Fid{20}));
+    ZEXPECT(!graph.reaches(Fid{2}, Fid{10}));
+    ZEXPECT(!graph.reaches(Fid{12}, Fid{1}));
 }
 
 ZEST_CASE(ImportReachedThroughForced) {
