@@ -98,9 +98,4 @@ std::string fresh_name(CompilationUnit& unit,
                        LocalSourceRange within,
                        llvm::function_ref<bool(llvm::StringRef)> taken = nullptr);
 
-/// `text` to replace `range` of `content`, a space added on a side where
-/// it would otherwise run into an identifier written flush against the
-/// range.
-std::string separated(llvm::StringRef content, LocalSourceRange range, std::string text);
-
 }  // namespace clice::feature::action
