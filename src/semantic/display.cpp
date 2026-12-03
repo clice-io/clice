@@ -1392,9 +1392,12 @@ bool is_reserved(const clang::Decl& member) {
 
 /// Whether a class summary lists the member: its data and the types it
 /// declares. A type declared twice is listed once, and a specialization of
-/// a member template is left to the template.
+/// a member template is left to the template. A class a member's type names
+/// first, as `class Scope* push();` does, belongs to the namespace around:
+/// the class holds it only lexically.
 bool is_listed(const clang::Decl& member) {
     if(member.isImplicit() || !member.isFirstDecl() || is_reserved(member) ||
+       member.getDeclContext() != member.getLexicalDeclContext() ||
        llvm::isa<clang::ClassTemplateSpecializationDecl, clang::VarTemplateSpecializationDecl>(
            member)) {
         return false;
