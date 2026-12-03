@@ -11,6 +11,15 @@ regression({
             kind: "memory",
         },
         {
+            issue: "11-15#26",
+            why: "a name in a #define body that only the preamble expands gets no highlight from the server, which reads the preamble from its PCH",
+            part: "lldb",
+            kind: "disagree",
+            request: "highlights",
+            file: "lldb/source/Plugins/Process/Utility/RegisterInfoPOSIX_riscv64.cpp",
+            detail: /^-\s+\{ at = "#define FPR_OFFSET\(idx\) \(\(idx\)\*8 \+ sizeof\(⟦RegisterInfoPOSIX_riscv64⟧::GPR\)\)", kind = "text" \},$/m,
+        },
+        {
             issue: "10-24#7",
             why: "in templates and macro arguments the open file's highlights hold more than the unit's own",
             kind: "disagree",
