@@ -1,7 +1,7 @@
 // A member not using the object is static; a void function returning on
 // every path is called, then returned from where code follows; a raw
 // string moves with its lines as written. The function goes before the
-// `extern "C"` beginning the definition.
+// `extern "C"` beginning the definition, and the comment above it.
 
 void report(int value);
 
@@ -44,4 +44,9 @@ Point braced(int a) {
 
 extern "C" int linked(int x) {
     return §(unbraced_linkage)⟦x + 1⟧;
+}
+
+// Adds one.
+extern "C" int documented(int x) {
+    return §(documented_linkage)⟦x + 1⟧;
 }

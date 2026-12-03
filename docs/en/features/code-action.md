@@ -23,27 +23,27 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 | Declare a function in its module's interface                                                                                                             | `refactor.rewrite.declare`                       |
 | Implement pure virtual methods                                                                                                                           | `refactor.rewrite.implementPureVirtuals`         |
 | Generate a memberwise constructor                                                                                                                        | `refactor.rewrite.generateMemberwiseConstructor` |
+| Initialize a member from a constructor parameter                                                                                                         | `refactor.rewrite.memberFromParameter`           |
 | Declare the implicit special members                                                                                                                     | `refactor.rewrite.declareSpecialMembers`         |
 | Add the missing enum cases to a switch                                                                                                                   | `refactor.rewrite.populateSwitch`                |
+| Convert an enum to a scoped enum                                                                                                                         | `refactor.rewrite.scopifyEnum`                   |
 | Expand a deduced type                                                                                                                                    | `refactor.rewrite.expandDeducedType`             |
+| Use designated initializers                                                                                                                              | `refactor.rewrite.designatedInitializers`        |
+| Add argument name comments                                                                                                                               | `refactor.rewrite.argumentComments`              |
 | Reorder definitions by declaration order                                                                                                                 | `refactor.rewrite.reorderDefinitions`            |
 | Apply a function's new signature everywhere                                                                                                              | `refactor.rewrite.changeSignature`               |
+| Remove an unused function                                                                                                                                | `refactor.rewrite.removeFunction`                |
+| Replace `using namespace` with using-declarations                                                                                                        | `refactor.rewrite.usingDeclarations`             |
+| Remove `using namespace`, qualifying the names it brings                                                                                                 | `refactor.rewrite.removeUsingNamespace`          |
+| Add a using-declaration for a qualified name                                                                                                             | `refactor.rewrite.addUsing`                      |
+| Drop the qualifiers a using-declaration or an alias makes redundant                                                                                      | `refactor.rewrite.dropQualifiers`                |
 | Extract a variable                                                                                                                                       | `refactor.extract.variable`                      |
 | Inline a variable                                                                                                                                        | `refactor.inline.variable`                       |
 | Extract a function                                                                                                                                       | `refactor.extract.function`                      |
 | Remove the braces around a statement                                                                                                                     | `refactor.rewrite.removeBraces`                  |
 | Swap the branches of an `if`                                                                                                                             | `refactor.rewrite.swapIfBranches`                |
-| Convert between raw and escaped string literals                                                                                                          | `refactor.rewrite.toggleRawString`               |
-| Remove an unused function                                                                                                                                | `refactor.rewrite.removeFunction`                |
-| Initialize a member from a constructor parameter                                                                                                         | `refactor.rewrite.memberFromParameter`           |
-| Replace `using namespace` with using-declarations                                                                                                        | `refactor.rewrite.usingDeclarations`             |
-| Remove `using namespace`, qualifying the names it brings                                                                                                 | `refactor.rewrite.removeUsingNamespace`          |
-| Add a using-declaration for a qualified name                                                                                                             | `refactor.rewrite.addUsing`                      |
-| Drop the qualifiers a using-declaration or an alias makes redundant                                                                                      | `refactor.rewrite.dropQualifiers`                |
-| Use designated initializers                                                                                                                              | `refactor.rewrite.designatedInitializers`        |
-| Add argument name comments                                                                                                                               | `refactor.rewrite.argumentComments`              |
-| Convert an enum to a scoped enum                                                                                                                         | `refactor.rewrite.scopifyEnum`                   |
 | Swap the operands of a binary operator                                                                                                                   | `refactor.rewrite.swapOperands`                  |
+| Convert between raw and escaped string literals                                                                                                          | `refactor.rewrite.toggleRawString`               |
 | Expand a macro                                                                                                                                           | `refactor.inline.macro`                          |
 | Expand a macro one level                                                                                                                                 | `refactor.inline.macroOneLevel`                  |
 | Add an include, an import or a using-declaration, declare a called function, move a nested definition, fix an argument comment, apply a diagnostic's fix | `quickfix`                                       |
@@ -80,6 +80,7 @@ The action applying every fix of the file has the kind `source.fixAll`, which ed
 ```
 
 In Neovim, `:LspCliceRefactor source.fixAll` applies it.
+
 An action that cannot be applied — a function still used, an enum whose values the code converts to integers — is offered disabled, with the reason, to an editor that shows such actions: VS Code lists it faded in the refactoring menu, and shows the reason when a key bound to the action asks for it.
 
 ## Defining Functions
@@ -780,28 +781,6 @@ tests/code_actions/arguments/03_commented_parameters
 
 <!-- END GENERATED ITEMS -->
 
-## Swapping Operands
-
-The operands of a binary operator trade places where the swap keeps the meaning.
-
-<!-- BEGIN GENERATED ITEMS: code_actions/swap -->
-
-<!-- BEGIN CAPABILITY: supported -->
-
-**Swap the operands**
-
-A binary operator's operands trade places, a relation turning into its mirror: `a < b` becomes `b > a`
-
-Offered for the built-in operators whose operands commute or mirror, when neither operand calls or changes anything; never for `&&` and `||`, whose right operand runs only as the left one lets it. Parentheses keep the grouping where the moved operand would group the other way.
-
-```case
-tests/code_actions/swap/01_swap_operands
-```
-
-<!-- END CAPABILITY -->
-
-<!-- END GENERATED ITEMS -->
-
 ## Reordering Definitions
 
 Out-of-line definitions are reordered to follow the order of their declarations.
@@ -1310,6 +1289,28 @@ The earlier links have no single branch to trade with. An `else` that ends in an
 
 ```case
 tests/code_actions/if_branches/03_else_if_chains
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## Swapping Operands
+
+The operands of a binary operator trade places where the swap keeps the meaning.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/swap -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Swap the operands**
+
+A binary operator's operands trade places, a relation turning into its mirror: `a < b` becomes `b > a`
+
+Offered for the built-in operators whose operands commute or mirror, when neither operand calls or changes anything; never for `&&` and `||`, whose right operand runs only as the left one lets it. Parentheses keep the grouping where the moved operand would group the other way.
+
+```case
+tests/code_actions/swap/01_swap_operands
 ```
 
 <!-- END CAPABILITY -->

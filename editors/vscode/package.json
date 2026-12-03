@@ -227,6 +227,11 @@
         "category": "clice"
       },
       {
+        "command": "clice.refactor.rewrite.memberFromParameter",
+        "title": "Initialize Member from Constructor Parameter",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.rewrite.declareSpecialMembers",
         "title": "Declare Special Members",
         "category": "clice"
@@ -237,8 +242,23 @@
         "category": "clice"
       },
       {
+        "command": "clice.refactor.rewrite.scopifyEnum",
+        "title": "Convert to Scoped Enum",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.rewrite.expandDeducedType",
         "title": "Expand Deduced Type",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.designatedInitializers",
+        "title": "Use Designated Initializers",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.argumentComments",
+        "title": "Add Argument Name Comments",
         "category": "clice"
       },
       {
@@ -254,11 +274,6 @@
       {
         "command": "clice.refactor.rewrite.removeFunction",
         "title": "Remove Unused Function",
-        "category": "clice"
-      },
-      {
-        "command": "clice.refactor.rewrite.memberFromParameter",
-        "title": "Initialize Member from Constructor Parameter",
         "category": "clice"
       },
       {
@@ -282,38 +297,18 @@
         "category": "clice"
       },
       {
-        "command": "clice.refactor.rewrite.designatedInitializers",
-        "title": "Use Designated Initializers",
-        "category": "clice"
-      },
-      {
-        "command": "clice.refactor.rewrite.argumentComments",
-        "title": "Add Argument Name Comments",
-        "category": "clice"
-      },
-      {
-        "command": "clice.refactor.rewrite.scopifyEnum",
-        "title": "Convert to Scoped Enum",
-        "category": "clice"
-      },
-      {
-        "command": "clice.refactor.rewrite.swapOperands",
-        "title": "Swap Operands",
-        "category": "clice"
-      },
-      {
         "command": "clice.refactor.extract.variable",
         "title": "Extract Variable",
         "category": "clice"
       },
       {
-        "command": "clice.refactor.extract.function",
-        "title": "Extract Function",
+        "command": "clice.refactor.inline.variable",
+        "title": "Inline Variable",
         "category": "clice"
       },
       {
-        "command": "clice.refactor.inline.variable",
-        "title": "Inline Variable",
+        "command": "clice.refactor.extract.function",
+        "title": "Extract Function",
         "category": "clice"
       },
       {
@@ -324,6 +319,11 @@
       {
         "command": "clice.refactor.rewrite.swapIfBranches",
         "title": "Swap If and Else Branches",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.swapOperands",
+        "title": "Swap Operands",
         "category": "clice"
       },
       {
@@ -1218,6 +1218,10 @@
           "when": "editorLangId in clice.languages"
         },
         {
+          "command": "clice.refactor.rewrite.memberFromParameter",
+          "when": "editorLangId in clice.languages"
+        },
+        {
           "command": "clice.refactor.rewrite.declareSpecialMembers",
           "when": "editorLangId in clice.languages"
         },
@@ -1226,7 +1230,19 @@
           "when": "editorLangId in clice.languages"
         },
         {
+          "command": "clice.refactor.rewrite.scopifyEnum",
+          "when": "editorLangId in clice.languages"
+        },
+        {
           "command": "clice.refactor.rewrite.expandDeducedType",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.designatedInitializers",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.argumentComments",
           "when": "editorLangId in clice.languages"
         },
         {
@@ -1239,10 +1255,6 @@
         },
         {
           "command": "clice.refactor.rewrite.removeFunction",
-          "when": "editorLangId in clice.languages"
-        },
-        {
-          "command": "clice.refactor.rewrite.memberFromParameter",
           "when": "editorLangId in clice.languages"
         },
         {
@@ -1262,31 +1274,15 @@
           "when": "editorLangId in clice.languages"
         },
         {
-          "command": "clice.refactor.rewrite.designatedInitializers",
-          "when": "editorLangId in clice.languages"
-        },
-        {
-          "command": "clice.refactor.rewrite.argumentComments",
-          "when": "editorLangId in clice.languages"
-        },
-        {
-          "command": "clice.refactor.rewrite.scopifyEnum",
-          "when": "editorLangId in clice.languages"
-        },
-        {
-          "command": "clice.refactor.rewrite.swapOperands",
-          "when": "editorLangId in clice.languages"
-        },
-        {
           "command": "clice.refactor.extract.variable",
           "when": "editorLangId in clice.languages"
         },
         {
-          "command": "clice.refactor.extract.function",
+          "command": "clice.refactor.inline.variable",
           "when": "editorLangId in clice.languages"
         },
         {
-          "command": "clice.refactor.inline.variable",
+          "command": "clice.refactor.extract.function",
           "when": "editorLangId in clice.languages"
         },
         {
@@ -1295,6 +1291,10 @@
         },
         {
           "command": "clice.refactor.rewrite.swapIfBranches",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.swapOperands",
           "when": "editorLangId in clice.languages"
         },
         {

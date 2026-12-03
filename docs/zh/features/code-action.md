@@ -23,27 +23,27 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 | 在所属模块的接口中声明函数                                                                        | `refactor.rewrite.declare`                       |
 | 实现纯虚方法                                                                                      | `refactor.rewrite.implementPureVirtuals`         |
 | 生成逐成员构造函数                                                                                | `refactor.rewrite.generateMemberwiseConstructor` |
+| 以构造函数参数初始化成员                                                                          | `refactor.rewrite.memberFromParameter`           |
 | 声明隐式的特殊成员                                                                                | `refactor.rewrite.declareSpecialMembers`         |
 | 为 switch 补全缺失的枚举分支                                                                      | `refactor.rewrite.populateSwitch`                |
+| 将枚举转为有作用域枚举                                                                            | `refactor.rewrite.scopifyEnum`                   |
 | 展开推导类型                                                                                      | `refactor.rewrite.expandDeducedType`             |
+| 改用指定初始化器（designated initializers）                                                       | `refactor.rewrite.designatedInitializers`        |
+| 添加实参名注释                                                                                    | `refactor.rewrite.argumentComments`              |
 | 按声明顺序重排定义                                                                                | `refactor.rewrite.reorderDefinitions`            |
 | 将函数的新签名应用到各处                                                                          | `refactor.rewrite.changeSignature`               |
+| 删除未使用的函数                                                                                  | `refactor.rewrite.removeFunction`                |
+| 将 `using namespace` 替换为 using 声明（using-declarations）                                      | `refactor.rewrite.usingDeclarations`             |
+| 删除 `using namespace`，并为它引入的名称加上限定                                                  | `refactor.rewrite.removeUsingNamespace`          |
+| 为带限定的名称添加 using 声明                                                                     | `refactor.rewrite.addUsing`                      |
+| 去掉因 using 声明或别名而变得多余的限定符                                                         | `refactor.rewrite.dropQualifiers`                |
 | 提取变量                                                                                          | `refactor.extract.variable`                      |
 | 内联变量                                                                                          | `refactor.inline.variable`                       |
 | 提取函数                                                                                          | `refactor.extract.function`                      |
 | 移除语句外的花括号                                                                                | `refactor.rewrite.removeBraces`                  |
 | 交换 `if` 的两个分支                                                                              | `refactor.rewrite.swapIfBranches`                |
-| 在原始字符串与转义字符串之间转换                                                                  | `refactor.rewrite.toggleRawString`               |
-| 删除未使用的函数                                                                                  | `refactor.rewrite.removeFunction`                |
-| 以构造函数参数初始化成员                                                                          | `refactor.rewrite.memberFromParameter`           |
-| 将 `using namespace` 替换为 using 声明（using-declarations）                                      | `refactor.rewrite.usingDeclarations`             |
-| 删除 `using namespace`，并为它引入的名称加上限定                                                  | `refactor.rewrite.removeUsingNamespace`          |
-| 为带限定的名称添加 using 声明                                                                     | `refactor.rewrite.addUsing`                      |
-| 去掉因 using 声明或别名而变得多余的限定符                                                         | `refactor.rewrite.dropQualifiers`                |
-| 改用指定初始化器（designated initializers）                                                       | `refactor.rewrite.designatedInitializers`        |
-| 添加实参名注释                                                                                    | `refactor.rewrite.argumentComments`              |
-| 将枚举转为有作用域枚举                                                                            | `refactor.rewrite.scopifyEnum`                   |
 | 交换二元运算符的操作数                                                                            | `refactor.rewrite.swapOperands`                  |
+| 在原始字符串与转义字符串之间转换                                                                  | `refactor.rewrite.toggleRawString`               |
 | 展开宏                                                                                            | `refactor.inline.macro`                          |
 | 将宏展开一层                                                                                      | `refactor.inline.macroOneLevel`                  |
 | 添加头文件包含、模块导入或 using 声明，声明被调用的函数，移出嵌套定义，修正实参注释，应用诊断修复 | `quickfix`                                       |
@@ -80,6 +80,7 @@ VS Code 扩展为每种重构提供了一条命令，命令名为 `clice.` 加�
 ```
 
 在 Neovim 中，`:LspCliceRefactor source.fixAll` 会应用该操作。
+
 无法应用的操作——例如仍被使用的函数、其值被代码转换为整数的枚举——会以禁用状态连同原因一起提供给能显示此类操作的编辑器：VS Code 在重构菜单中将其显示为灰色，并在绑定到该操作的快捷键请求它时显示原因。
 
 ## 定义函数
@@ -780,28 +781,6 @@ tests/code_actions/arguments/03_commented_parameters
 
 <!-- END GENERATED ITEMS -->
 
-## 交换操作数
-
-在交换不改变含义的前提下，二元运算符的两个操作数互换位置。
-
-<!-- BEGIN GENERATED ITEMS: code_actions/swap -->
-
-<!-- BEGIN CAPABILITY: supported -->
-
-**交换操作数**
-
-二元运算符的两个操作数互换位置，关系运算随之变为其镜像：`a < b` 变为 `b > a`
-
-只对操作数可交换或可镜像的内置运算符提供，且两个操作数都不能调用或修改任何东西；从不对 `&&` 和 `||` 提供，因为右操作数是否执行取决于左操作数。若移过去的操作数会按另一种方式结合，则加上括号以保持原有分组。
-
-```case
-tests/code_actions/swap/01_swap_operands
-```
-
-<!-- END CAPABILITY -->
-
-<!-- END GENERATED ITEMS -->
-
 ## 重排定义
 
 与声明分开的定义会按声明顺序重排。
@@ -1310,6 +1289,28 @@ tests/code_actions/if_branches/02_negated_conditions
 
 ```case
 tests/code_actions/if_branches/03_else_if_chains
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 交换操作数
+
+在交换不改变含义的前提下，二元运算符的两个操作数互换位置。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/swap -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**交换操作数**
+
+二元运算符的两个操作数互换位置，关系运算随之变为其镜像：`a < b` 变为 `b > a`
+
+只对操作数可交换或可镜像的内置运算符提供，且两个操作数都不能调用或修改任何东西；从不对 `&&` 和 `||` 提供，因为右操作数是否执行取决于左操作数。若移过去的操作数会按另一种方式结合，则加上括号以保持原有分组。
+
+```case
+tests/code_actions/swap/01_swap_operands
 ```
 
 <!-- END CAPABILITY -->

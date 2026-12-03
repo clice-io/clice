@@ -30,28 +30,28 @@ constexpr inline std::string_view implement_pure_virtuals =
     "refactor.rewrite.implementPureVirtuals";
 constexpr inline std::string_view memberwise_constructor =
     "refactor.rewrite.generateMemberwiseConstructor";
+constexpr inline std::string_view member_from_parameter = "refactor.rewrite.memberFromParameter";
 constexpr inline std::string_view declare_special_members =
     "refactor.rewrite.declareSpecialMembers";
 constexpr inline std::string_view populate_switch = "refactor.rewrite.populateSwitch";
+constexpr inline std::string_view scopify_enum = "refactor.rewrite.scopifyEnum";
 constexpr inline std::string_view expand_deduced_type = "refactor.rewrite.expandDeducedType";
+constexpr inline std::string_view designated_initializers =
+    "refactor.rewrite.designatedInitializers";
+constexpr inline std::string_view argument_comments = "refactor.rewrite.argumentComments";
 constexpr inline std::string_view reorder_definitions = "refactor.rewrite.reorderDefinitions";
 constexpr inline std::string_view change_signature = "refactor.rewrite.changeSignature";
 constexpr inline std::string_view remove_function = "refactor.rewrite.removeFunction";
-constexpr inline std::string_view member_from_parameter = "refactor.rewrite.memberFromParameter";
 constexpr inline std::string_view using_declarations = "refactor.rewrite.usingDeclarations";
 constexpr inline std::string_view remove_using_namespace = "refactor.rewrite.removeUsingNamespace";
 constexpr inline std::string_view add_using = "refactor.rewrite.addUsing";
 constexpr inline std::string_view drop_qualifiers = "refactor.rewrite.dropQualifiers";
-constexpr inline std::string_view designated_initializers =
-    "refactor.rewrite.designatedInitializers";
-constexpr inline std::string_view argument_comments = "refactor.rewrite.argumentComments";
-constexpr inline std::string_view scopify_enum = "refactor.rewrite.scopifyEnum";
-constexpr inline std::string_view swap_operands = "refactor.rewrite.swapOperands";
 constexpr inline std::string_view extract_variable = "refactor.extract.variable";
-constexpr inline std::string_view extract_function = "refactor.extract.function";
 constexpr inline std::string_view inline_variable = "refactor.inline.variable";
+constexpr inline std::string_view extract_function = "refactor.extract.function";
 constexpr inline std::string_view remove_braces = "refactor.rewrite.removeBraces";
 constexpr inline std::string_view swap_if_branches = "refactor.rewrite.swapIfBranches";
+constexpr inline std::string_view swap_operands = "refactor.rewrite.swapOperands";
 constexpr inline std::string_view toggle_raw_string = "refactor.rewrite.toggleRawString";
 constexpr inline std::string_view expand_macro = "refactor.inline.macro";
 constexpr inline std::string_view expand_macro_one_level = "refactor.inline.macroOneLevel";
@@ -61,21 +61,36 @@ constexpr inline std::string_view expand_macro_one_level = "refactor.inline.macr
 /// The kinds the actions produce: the advertised capability, and what a
 /// request's `only` filter is matched against.
 constexpr inline std::array code_action_kinds = {
-    protocol::CodeActionKind::QuickFix,   protocol::CodeActionKind::SourceFixAll,
-    action_kind::define_inline,           action_kind::define_out_of_line,
-    action_kind::define_missing,          action_kind::declare,
-    action_kind::implement_pure_virtuals, action_kind::memberwise_constructor,
-    action_kind::declare_special_members, action_kind::populate_switch,
-    action_kind::expand_deduced_type,     action_kind::reorder_definitions,
-    action_kind::change_signature,        action_kind::remove_function,
-    action_kind::member_from_parameter,   action_kind::using_declarations,
-    action_kind::remove_using_namespace,  action_kind::add_using,
-    action_kind::drop_qualifiers,         action_kind::designated_initializers,
-    action_kind::argument_comments,       action_kind::scopify_enum,
-    action_kind::swap_operands,           action_kind::extract_variable,
-    action_kind::extract_function,        action_kind::inline_variable,
-    action_kind::remove_braces,           action_kind::swap_if_branches,
-    action_kind::toggle_raw_string,       action_kind::expand_macro,
+    protocol::CodeActionKind::QuickFix,
+    protocol::CodeActionKind::SourceFixAll,
+    action_kind::define_inline,
+    action_kind::define_out_of_line,
+    action_kind::define_missing,
+    action_kind::declare,
+    action_kind::implement_pure_virtuals,
+    action_kind::memberwise_constructor,
+    action_kind::member_from_parameter,
+    action_kind::declare_special_members,
+    action_kind::populate_switch,
+    action_kind::scopify_enum,
+    action_kind::expand_deduced_type,
+    action_kind::designated_initializers,
+    action_kind::argument_comments,
+    action_kind::reorder_definitions,
+    action_kind::change_signature,
+    action_kind::remove_function,
+    action_kind::using_declarations,
+    action_kind::remove_using_namespace,
+    action_kind::add_using,
+    action_kind::drop_qualifiers,
+    action_kind::extract_variable,
+    action_kind::inline_variable,
+    action_kind::extract_function,
+    action_kind::remove_braces,
+    action_kind::swap_if_branches,
+    action_kind::swap_operands,
+    action_kind::toggle_raw_string,
+    action_kind::expand_macro,
     action_kind::expand_macro_one_level,
 };
 

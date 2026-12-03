@@ -1153,7 +1153,6 @@ std::optional<SignatureChange> Planner::run() {
     if(!match_parameters()) {
         return finish();
     }
-    // Nothing changed: the same parameters, in place, as they were.
     auto& text = indexed->text;
     if(old.size() == request.parameters.size() &&
        ranges::all_of(views::iota(std::size_t(0), old.size()), [&](std::size_t j) {
@@ -1183,12 +1182,8 @@ std::optional<SignatureChange> Planner::run() {
         }
         return inputs.scope.read(path);
     };
-    RenameScope scope{
-        .editable = inputs.scope.editable,
-        .read = read,
-        .units_pending = inputs.units_pending,
-        .outside_folders = inputs.scope.outside_folders,
-    };
+    auto scope = inputs.scope;
+    scope.read = read;
     auto plan = spelled_name(inputs.query, inputs.files, *target, scope);
     refuse_blocked(plan);
     if(!refusals.empty()) {
@@ -1207,7 +1202,6 @@ std::optional<SignatureChange> Planner::run() {
         }
     }
 
-    // The declarations, then the uses.
     std::vector<const RenameEdit*> uses;
     for(auto& edit: plan.edits) {
         if(!edit.kind.declares()) {
@@ -1267,7 +1261,6 @@ std::optional<SignatureChange> Planner::run() {
                 }
             }
         }
-        // Its uses of a parameter it renamed follow the name.
         for(auto [j, i]: views::enumerate(from)) {
             auto& written = request.parameters[j].written;
             auto name = llvm::StringRef(written.text).slice(written.name.begin, written.name.end);
@@ -1360,7 +1353,6 @@ SignatureChange Planner::finish() {
             by_path[inputs.files.display(file)] = {file, std::move(replacements)};
             continue;
         }
-        // The focus file's edits move into its buffer.
         for(auto& replacement: replacements) {
             auto moved = to_buffer(replacement.range);
             if(!moved) {
@@ -1406,7 +1398,7 @@ SignatureChange Planner::finish() {
             .edits = std::move(formatted),
         });
     }
-    if(inputs.units_pending) {
+    if(inputs.scope.units_pending) {
         change.notice = "some units of the build are not indexed yet: their calls are not changed";
     }
     ranges::sort(notes);

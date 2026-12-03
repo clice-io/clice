@@ -3,7 +3,6 @@ module clice;
 import :compile.compilation;
 import :feature.code_actions.action;
 import :semantic.semantics;
-import :support.text;
 import :syntax.lexical_scan;
 
 namespace clice::feature::action {
@@ -58,11 +57,14 @@ std::optional<std::uint32_t> enclosing_branch(CompilationUnit& unit, std::uint32
     return open.back();
 }
 
-/// The lines the definition owns in the focus file (declaration_lines).
+/// The lines the definition owns in the focus file (declaration_lines);
+/// nullopt when a conditional directive splits them, whose text is no block
+/// to move.
 std::optional<LocalSourceRange> definition_lines(CompilationUnit& unit,
                                                  const clang::FunctionDecl* definition) {
+    auto focus = unit.focus_file();
     auto lines = declaration_lines(unit, written_declaration(definition));
-    if(!lines || lines->file != unit.focus_file().file()) {
+    if(!lines || lines->file != focus.file() || splits_conditional(focus.lexical(), lines->range)) {
         return std::nullopt;
     }
     return lines->range;

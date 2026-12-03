@@ -78,22 +78,6 @@ std::string function_name(const clang::FunctionDecl* decl) {
     return display::name_of(decl, {.qualified = false});
 }
 
-/// The declaration's continuation lines carry the indentation of its
-/// original context; drop the first line's indentation from them.
-std::string reindent(llvm::StringRef text, llvm::StringRef indent) {
-    std::string out;
-    bool first = true;
-    for(llvm::StringRef line: llvm::split(text, '\n')) {
-        if(!first) {
-            out += '\n';
-            line.consume_front(indent);
-        }
-        first = false;
-        out += line;
-    }
-    return out;
-}
-
 /// A replacement inside the declaration's text, offsets relative to it.
 struct Patch {
     std::uint32_t begin;
@@ -227,9 +211,15 @@ public:
             return std::nullopt;
         }
 
+        // The continuation lines carry the indentation of the declaration's
+        // own context.
         auto indent = line_indent(unit.file_content(fid), base);
         return template_heads(unit, decl, from) +
-               reindent(apply(source, std::move(patches)) + options.tail.str(), indent) + "\n";
+               reindented(apply(source, std::move(patches)) + options.tail.str(),
+                          indent,
+                          "",
+                          unit.lang_options()) +
+               "\n";
     }
 
     /// The edits of the declaration where it is written, `from` being its
@@ -1100,48 +1090,18 @@ std::optional<const clang::TagDecl*> last_needed_definition(CompilationUnit& uni
     return last;
 }
 
-/// The lines `range` spans when nothing else is written on them, else the
-/// range itself: a declaration removed takes its lines along.
-LocalSourceRange whole_lines(llvm::StringRef content, LocalSourceRange range) {
-    auto end = line_end(content, range.end);
-    if(!begins_line(content, range.begin) || !content.slice(range.end, end).trim().empty()) {
-        return range;
-    }
-    auto begin = line_begin(content, range.begin);
-    // A blank line on both sides keeps one.
-    if(begin > 0 && end < content.size() && begins_line(content, begin - 1) &&
-       content.slice(line_begin(content, begin - 1), begin).trim().empty() &&
-       content.slice(end, line_end(content, end)).trim().empty()) {
-        end = line_end(content, end);
-    }
-    return {begin, end};
-}
-
 /// The text a definition takes up in the focus file, with the `export` or
 /// `extern "C"` written for it alone; nullopt when a macro spells an end,
 /// when a preprocessor directive is written in it, or when a conditional
 /// encloses it, which other configurations compile otherwise.
 std::optional<LocalSourceRange> definition_range(CompilationUnit& unit,
                                                  const clang::FunctionDecl* decl) {
-    auto range = decls::written_range(decl);
-    for(const auto* parent = llvm::cast<clang::Decl>(written_declaration(decl));;) {
-        parent = llvm::cast<clang::Decl>(parent->getLexicalDeclContext());
-        auto* exported = llvm::dyn_cast<clang::ExportDecl>(parent);
-        auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(parent);
-        if((!exported || exported->hasBraces()) && (!linkage || linkage->hasBraces())) {
-            break;
-        }
-        range = parent->getSourceRange();
-    }
-    auto written = editable_range(unit, range);
-    if(!written) {
-        return std::nullopt;
-    }
+    const auto* wrapped = with_unbraced_wrapper(written_declaration(decl));
+    auto written = editable_range(unit,
+                                  wrapped == written_declaration(decl) ? decls::written_range(decl)
+                                                                       : wrapped->getSourceRange());
     const auto& lexical = unit.focus_file().lexical();
-    if(in_conditional(lexical, written->begin) ||
-       ranges::any_of(lexical.directives, [&](const LexicalInfo::Directive& directive) {
-           return written->contains(directive.range.begin);
-       })) {
+    if(!written || in_conditional(lexical, written->begin) || holds_directive(lexical, *written)) {
         return std::nullopt;
     }
     return written;
@@ -1209,7 +1169,7 @@ std::optional<std::vector<TextReplacement>> body_removal(CompilationUnit& unit,
             return std::nullopt;
         }
         return std::vector<TextReplacement>{
-            {whole_lines(content, *written), ""}
+            {removed_text(content, *written), ""}
         };
     }
     std::vector<TextReplacement> edits;
@@ -1407,24 +1367,11 @@ std::optional<std::vector<Edit>> into_declaration(CompilationUnit& unit,
        target->getNumParams() != decl->getNumParams()) {
         return std::nullopt;
     }
-    // The `;` ending the declaration, past its virt-specifiers.
+    // The `;` ending the declaration, whose range takes in its
+    // virt-specifiers.
     auto end = target->getSourceRange().getEnd();
-    if(end.isMacroID()) {
-        return std::nullopt;
-    }
-    std::optional<clang::Token> semicolon;
-    for(auto token = unit.next_token(end); token; token = unit.next_token(token->getLocation())) {
-        if(token->is(clang::tok::semi)) {
-            semicolon = token;
-            break;
-        }
-        auto spelled = unit.token_spelling(token->getLocation());
-        if(!token->is(clang::tok::raw_identifier) ||
-           (spelled != "override" && spelled != "final")) {
-            break;
-        }
-    }
-    if(!semicolon || semicolon->getLocation().isMacroID()) {
+    auto semicolon = end.isMacroID() ? std::nullopt : unit.next_token(end);
+    if(!semicolon || !semicolon->is(clang::tok::semi) || semicolon->getLocation().isMacroID()) {
         return std::nullopt;
     }
     auto point = semicolon->getLocation();
@@ -1503,27 +1450,16 @@ std::optional<std::vector<Edit>> into_declaration(CompilationUnit& unit,
         }
         edits.append_range(std::move(inlined->second));
     }
-    auto target_indent = line_indent(unit.file_content(file), at);
-    std::string moved = " ";
-    bool first = true;
-    for(llvm::StringRef line: llvm::split(*body, '\n')) {
-        if(!first) {
-            moved += '\n';
-            line.consume_front(line_indent(content, written->begin));
-            if(!line.empty()) {
-                moved += target_indent;
-            }
-        }
-        first = false;
-        moved += line;
-    }
     edits.push_back({
         {at, at + 1},
-        std::move(moved)
+        " " + reindented(*body,
+                         line_indent(content, written->begin),
+                         line_indent(unit.file_content(file), at),
+                         unit.lang_options())
     });
     auto edited = focus.contains(file) ? focus.file() : file;
     std::vector<Edit> placed{
-        {focus.file(), {whole_lines(content, *written), ""}}
+        {focus.file(), {removed_text(content, *written), ""}}
     };
     for(auto& edit: edits) {
         placed.push_back({edited, std::move(edit)});

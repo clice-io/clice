@@ -4,8 +4,6 @@ import :compile.compilation;
 import :feature.code_actions.action;
 import :semantic.display;
 import :semantic.identity;
-import :semantic.semantics;
-import :support.text;
 
 namespace clice::feature::action {
 
@@ -58,7 +56,7 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
     auto subject = std::format("'{}'", display::name_of(function, {.qualified = false}));
 
     // The text of each declaration in this file, which goes; one a macro
-    // writes or a conditional directive splits keeps the function.
+    // writes or a directive stands in keeps the function.
     std::vector<LocalSourceRange> removed;
     for(const auto* redecl: function->redecls()) {
         if(!focus.offset(redecl->getLocation())) {
@@ -84,25 +82,13 @@ void remove_function(const Context& ctx, std::vector<CodeAction>& out) {
     // What this file names of the function, but in the function's own
     // bodies.
     llvm::SmallVector<std::uint32_t, 4> used;
-    for(const auto& entry: unit.get<Semantics>().node_entries()) {
-        if(!entry.node.is_ast()) {
-            break;
-        }
-        if(entry.flags.in_instantiation) {
-            continue;
-        }
-        for(auto& reference: resolve_references(entry.node)) {
-            const auto* target = reference.decl->getAsFunction();
-            if(!target || written_function(target)->getCanonicalDecl() != canonical ||
-               reference.kind.declares() || reference.location.isInvalid()) {
-                continue;
-            }
-            auto offset = focus.offset(reference.location);
-            if(offset && ranges::none_of(removed, [&](LocalSourceRange range) {
-                   return range.contains(*offset);
-               })) {
-                used.push_back(*offset);
-            }
+    for(auto& name: written_names(unit, {0, static_cast<std::uint32_t>(content.size())})) {
+        const auto* target = name.reference.decl->getAsFunction();
+        if(target && written_function(target)->getCanonicalDecl() == canonical &&
+           !name.reference.kind.declares() && ranges::none_of(removed, [&](LocalSourceRange range) {
+               return range.contains(name.seen);
+           })) {
+            used.push_back(name.seen);
         }
     }
 

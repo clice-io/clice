@@ -4,6 +4,7 @@ import :compile.compilation;
 import :feature.code_actions.action;
 import :semantic.display;
 import :semantic.selection;
+import :syntax.lexical_scan;
 
 namespace clice::feature::action {
 
@@ -202,6 +203,38 @@ std::optional<clang::QualType> result_type(CompilationUnit& unit, const Selectio
         return truth;
     }
     return std::nullopt;
+}
+
+/// The classes, enumerations, aliases and templates a type names.
+struct NamedTypes : clang::RecursiveASTVisitor<NamedTypes> {
+    bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* type) {
+        if(auto* decl = type->getTemplateName().getAsTemplateDecl()) {
+            decls.push_back(decl);
+        }
+        return true;
+    }
+
+    bool VisitTagType(clang::TagType* type) {
+        decls.push_back(type->getDecl());
+        return true;
+    }
+
+    bool VisitTypedefType(clang::TypedefType* type) {
+        decls.push_back(type->getDecl());
+        return true;
+    }
+
+    llvm::SmallVector<const clang::NamedDecl*, 4> decls;
+};
+
+/// Whether the classes, enumerations, aliases and templates a type names
+/// are declared before `at`, where a declaration spelling the type goes.
+bool declared_before(CompilationUnit& unit, clang::QualType type, clang::SourceLocation at) {
+    NamedTypes named;
+    named.TraverseType(type);
+    return ranges::all_of(named.decls, [&](const clang::NamedDecl* decl) {
+        return unit.before(decl->getCanonicalDecl()->getLocation(), at);
+    });
 }
 
 /// The parameter list declaring the arguments' types in `from`, at `at`,

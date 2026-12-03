@@ -107,6 +107,21 @@ compiles = true
          fail();
 -    if(value)return 1;else{return 2;}
 +    if(!value){return 2;}else return 1;
+     if (value) asm volatile("nop"); else fail();
+     return 0;
+'''
+
+[[answers.assembly.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.assembly.code_actions.edits]
+"main.cpp" = '''
+         fail();
+     if(value)return 1;else{return 2;}
+-    if (value) asm volatile("nop"); else fail();
++    if (!value) fail(); else asm volatile("nop");
      return 0;
  }
 '''
