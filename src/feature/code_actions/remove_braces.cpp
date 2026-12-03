@@ -60,46 +60,6 @@ bool else_follows(const clang::Stmt* child, const SelectionTree::Node* parent) {
     return false;
 }
 
-/// Whether the head of a loop or an `if` declares something: the outermost
-/// block of its body may not declare the name again.
-bool declares_in_head(const clang::Stmt* statement) {
-    if(const auto* if_stmt = llvm::dyn_cast<clang::IfStmt>(statement)) {
-        return llvm::isa_and_present<clang::DeclStmt>(if_stmt->getInit()) ||
-               if_stmt->getConditionVariable();
-    }
-    if(const auto* loop = llvm::dyn_cast<clang::ForStmt>(statement)) {
-        return llvm::isa_and_present<clang::DeclStmt>(loop->getInit()) ||
-               loop->getConditionVariable();
-    }
-    if(const auto* loop = llvm::dyn_cast<clang::WhileStmt>(statement)) {
-        return loop->getConditionVariable();
-    }
-    return llvm::isa<clang::CXXForRangeStmt>(statement);
-}
-
-/// Whether a directive is the first code after `block`: an `else` another
-/// configuration compiles there follows the block as much as one this
-/// compile saw.
-bool directive_follows(CompilationUnit& unit, const clang::CompoundStmt* block) {
-    auto close = editable_range(unit, block->getRBracLoc());
-    if(!close) {
-        return false;
-    }
-    auto after = unit.focus_file().lexical().code_from(close->end);
-    return after.begin() != after.end() && after.begin()->is_directive_hash();
-}
-
-/// Whether a line splice, a `\`, or under `trigraphs` a `??/`, ends the
-/// line before the one starting at `line`.
-bool spliced(llvm::StringRef content, std::uint32_t line, bool trigraphs) {
-    auto before = content.take_front(line);
-    if(!before.consume_back("\n")) {
-        return false;
-    }
-    before = before.rtrim(" \t\v\f\r");
-    return before.ends_with("\\") || (trigraphs && before.ends_with("??/"));
-}
-
 /// The text deleting `brace` takes along: its whole line when nothing
 /// else is on it; the blanks around it when it ends its line; else the
 /// blanks after it.
@@ -122,9 +82,7 @@ LocalSourceRange brace_deletion(llvm::StringRef content, LocalSourceRange brace)
 /// The edits moving the lines after the block's `open` brace, up to
 /// `kept_until`, out by the indentation its first statement has over the
 /// brace's line; none when that statement shares the brace's line. A line
-/// starting inside a token, a raw string's or a comment's, keeps its text,
-/// and so does one a splice continues (a `\`, or a `??/` trigraph, ending
-/// the line before), whose blanks part two tokens.
+/// starting inside a token, a raw string's or a comment's, keeps its text.
 void dedent(CompilationUnit& unit,
             LocalSourceRange open,
             std::uint32_t kept_until,
@@ -142,12 +100,10 @@ void dedent(CompilationUnit& unit,
         return;
     }
     auto extra = static_cast<std::uint32_t>(inner.size() - outer.size());
-    bool trigraphs = unit.lang_options().Trigraphs;
     for(auto line = line_end(content, open.end); line < kept_until;
         line = line_end(content, line)) {
         auto token = lexical.token_at(line);
-        if(spliced(content, line, trigraphs) ||
-           (token < lexical.tokens.size() && lexical.tokens[token].range.begin < line)) {
+        if(token < lexical.tokens.size() && lexical.tokens[token].range.begin < line) {
             continue;
         }
         if(content.drop_front(line).starts_with(inner)) {
@@ -174,40 +130,19 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
 
-    const auto* if_stmt = llvm::dyn_cast<clang::IfStmt>(parent);
-    bool branch =
-        if_stmt || llvm::isa<clang::ForStmt, clang::WhileStmt, clang::CXXForRangeStmt>(parent);
-    if(branch) {
-        // The branches of `if consteval` must be blocks.
-        if(if_stmt && if_stmt->isConsteval()) {
-            return;
-        }
-        // A label closing the block labels nothing written: without the
-        // brace, it would label what follows.
+    if(llvm::isa<clang::IfStmt, clang::ForStmt, clang::WhileStmt, clang::CXXForRangeStmt>(parent)) {
         const auto* single = block->body_front();
-        const auto* last = llvm::dyn_cast<clang::NullStmt>(last_statement(single));
-        const auto* nested = llvm::dyn_cast<clang::CompoundStmt>(single);
-        if(block->size() != 1 ||
-           llvm::isa<clang::DeclStmt, clang::NullStmt>(single->stripLabelLikeStatements()) ||
-           (last && !written_semicolon(unit, last)) ||
-           (nested && declares_in_scope(nested) && declares_in_head(parent)) ||
-           (takes_else(single) && (else_follows(block, owner) || directive_follows(unit, block)))) {
+        if(block->size() != 1 || llvm::isa<clang::DeclStmt, clang::NullStmt>(single) ||
+           (takes_else(single) && else_follows(block, owner))) {
             return;
         }
     } else {
-        const clang::Stmt* member = block;
         const auto* list = owner;
         while(
             llvm::isa_and_present<clang::LabelStmt, clang::SwitchCase>(list->get<clang::Stmt>())) {
-            member = list->get<clang::Stmt>();
             list = list->parent;
         }
-        const auto* enclosing = list->get<clang::CompoundStmt>();
-        if(!enclosing || declares_in_scope(block)) {
-            return;
-        }
-        // A statement expression takes the value of its last statement.
-        if(enclosing->body_back() == member && list->parent->get<clang::StmtExpr>()) {
+        if(!list->get<clang::CompoundStmt>() || declares_in_scope(block)) {
             return;
         }
     }
@@ -218,30 +153,15 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
     // A conditional inside may hold other statements than this compile
-    // saw, and a pragma inside may not stand where a block did.
+    // saw.
     auto focus = unit.focus_file();
-    LocalSourceRange inside{open->end, close->begin};
-    if(has_pragma_operator(unit, inside) ||
-       ranges::any_of(focus.lexical().directives, [&](const LexicalInfo::Directive& directive) {
-           return inside.contains(directive.range.begin);
+    if(ranges::any_of(focus.lexical().directives, [&](const LexicalInfo::Directive& directive) {
+           return LocalSourceRange{open->end, close->begin}.contains(directive.range.begin);
        })) {
         return;
     }
 
-    // A line splice on a brace's line, or ending the line before, would
-    // join what its deletion parts, or keep the part of its token it splits
-    // off.
     auto content = focus.content();
-    bool trigraphs = unit.lang_options().Trigraphs;
-    auto spliced_brace = [&](LocalSourceRange brace) {
-        auto text = content.substr(brace.begin, brace.length());
-        return !ranges::contains(std::array<llvm::StringRef, 4>{"{", "}", "<%", "%>"}, text) ||
-               spliced(content, line_begin(content, brace.begin), trigraphs) ||
-               spliced(content, line_end(content, brace.begin), trigraphs);
-    };
-    if(spliced_brace(*open) || spliced_brace(*close)) {
-        return;
-    }
     auto opening = brace_deletion(content, *open);
     auto closing = brace_deletion(content, *close);
     std::vector<TextReplacement> edits = {
