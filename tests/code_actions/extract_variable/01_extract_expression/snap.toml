@@ -1,0 +1,46 @@
+[[answers.value.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.value.code_actions.edits]
+"main.cpp" = '''
+
+ int f(Grid& grid, int row, int column) {
+-    grid.cells[row * grid.width + column] = 1;
++    auto extracted = row * grid.width + column;
++    grid.cells[extracted] = 1;
+     grid.cells[row * grid.width] += 2;
+     return area(grid.width * 2, row);
+'''
+
+[[answers.element.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.element.code_actions.edits]
+"main.cpp" = '''
+ int f(Grid& grid, int row, int column) {
+     grid.cells[row * grid.width + column] = 1;
+-    grid.cells[row * grid.width] += 2;
++    auto& extracted = grid.cells[row * grid.width];
++    extracted += 2;
+     return area(grid.width * 2, row);
+ }
+'''
+
+[[answers.argument.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.argument.code_actions.edits]
+"main.cpp" = '''
+     grid.cells[row * grid.width + column] = 1;
+     grid.cells[row * grid.width] += 2;
+-    return area(grid.width * 2, row);
++    auto extracted = grid.width * 2;
++    return area(extracted, row);
+ }
+'''

@@ -1,0 +1,46 @@
+[[answers.moved.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.moved.code_actions.edits]
+"main.cpp" = '''
+
+ void f(int n) {
+-    consume(make(n));
++    auto extracted = make(n);
++    consume(std::move(extracted));
+     inspect(make(n));
+     int size = make(n).size();
+'''
+
+[[answers.bound.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.bound.code_actions.edits]
+"main.cpp" = '''
+ void f(int n) {
+     consume(make(n));
+-    inspect(make(n));
++    auto extracted = make(n);
++    inspect(extracted);
+     int size = make(n).size();
+ }
+'''
+
+[[answers.member.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.member.code_actions.edits]
+"main.cpp" = '''
+     consume(make(n));
+     inspect(make(n));
+-    int size = make(n).size();
++    auto extracted = make(n);
++    int size = extracted.size();
+ }
+'''

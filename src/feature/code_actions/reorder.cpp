@@ -64,80 +64,12 @@ std::optional<std::uint32_t> enclosing_branch(CompilationUnit& unit, std::uint32
 std::optional<LocalSourceRange> definition_lines(CompilationUnit& unit,
                                                  const clang::FunctionDecl* definition) {
     auto range = editable_range(unit, written_declaration(definition)->getSourceRange());
-    if(!range) {
+    auto begin = declaration_start(unit, definition);
+    if(!range || !begin) {
         return std::nullopt;
     }
-    auto focus = unit.focus_file();
-    auto content = focus.content();
-    auto begin = range->begin;
-    // Attribute specifiers right before the declaration (`[[deprecated]]`
-    // on a line of its own, or a macro spelling one) lie outside its
-    // range.
-    auto& token_map = focus.tokens();
-    auto tokens = token_map.spelled();
-    std::size_t first = token_map.spelled_at_or_after(begin);
-    while(auto previous = code_before(tokens, first)) {
-        if(auto second = code_before(tokens, *previous);
-           second && tokens[*previous].kind == clang::tok::r_square &&
-           tokens[*second].kind == clang::tok::r_square) {
-            std::uint32_t depth = 0;
-            auto open = *previous;
-            while(true) {
-                if(tokens[open].kind == clang::tok::r_square) {
-                    depth += 1;
-                } else if(tokens[open].kind == clang::tok::l_square) {
-                    depth -= 1;
-                }
-                auto earlier = depth == 0 ? std::nullopt : code_before(tokens, open);
-                if(!earlier) {
-                    break;
-                }
-                open = *earlier;
-            }
-            auto inner = code_after(tokens, open);
-            if(depth != 0 || !inner || tokens[*inner].kind != clang::tok::l_square) {
-                break;
-            }
-            first = open;
-            continue;
-        }
-        std::optional<clang::SourceLocation> invocation;
-        for(const auto* attr: definition->attrs()) {
-            if(attr->getLocation().isMacroID()) {
-                auto expansion = unit.produced_bounds(attr->getLocation());
-                if(focus.offset(expansion.getEnd()) == tokens[*previous].range.begin) {
-                    invocation = expansion.getBegin();
-                }
-            }
-        }
-        if(!invocation) {
-            break;
-        }
-        first = token_map.spelled_at_or_after(unit.seen_at(*invocation).offset);
-    }
-    begin = tokens[first].range.begin;
-    // Comments directly above the definition travel with it: each on
-    // lines of its own, separated from what follows by nothing but
-    // whitespace holding a single line break. A comment trailing the
-    // previous definition's line belongs to that line.
-    auto comments = unit.comments(focus.file());
-    auto it = ranges::lower_bound(comments, begin, {}, [](const LexicalInfo::Comment& comment) {
-        return comment.range.begin;
-    });
-    while(it != comments.begin()) {
-        --it;
-        auto [comment_begin, comment_end] = it->range;
-        auto gap = content.substr(comment_end, begin - comment_end);
-        if(comment_end > begin || !gap.trim().empty() || gap.count('\n') != 1 ||
-           !begins_line(content, comment_begin)) {
-            break;
-        }
-        begin = comment_begin;
-    }
-    if(begins_line(content, begin)) {
-        begin = line_begin(content, begin);
-    }
-    LocalSourceRange lines{begin, line_end(content, range->end - 1)};
+    auto content = unit.focus_file().content();
+    LocalSourceRange lines{*begin, line_end(content, range->end - 1)};
 
     using enum LexicalInfo::Directive::Kind;
     if(ranges::any_of(unit.focus_file().lexical().directives, [&](const auto& directive) {

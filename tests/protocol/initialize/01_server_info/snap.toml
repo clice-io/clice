@@ -52,7 +52,11 @@ value = '''
             "refactor.rewrite.expandDeducedType",
             "refactor.rewrite.reorderDefinitions",
             "refactor.rewrite.changeSignature",
+            "refactor.extract.variable",
+            "refactor.extract.function",
+            "refactor.inline.variable",
             "refactor.inline.macro",
+            "refactor.inline.macroOneLevel",
             "source.clice.context",
             "source.clice.configuration"
         ]

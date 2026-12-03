@@ -1,0 +1,29 @@
+[answers.breaks]
+code_actions = []
+
+[answers.continues]
+code_actions = []
+
+[answers.some_paths]
+code_actions = []
+
+[answers.declared]
+code_actions = []
+
+[answers.template]
+code_actions = []
+
+[answers.into_label]
+code_actions = []
+
+[answers.jumped_into]
+code_actions = []
+
+[answers.split_conditional]
+code_actions = []
+
+[answers.moved_definition]
+code_actions = []
+
+[answers.returned_name]
+code_actions = []
