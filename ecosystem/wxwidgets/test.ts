@@ -8,8 +8,9 @@ regression({
             kind: "disagree",
             request: "semanticTokens",
             file: "3rdparty/pcre/src/pcre2_maketables.c",
-            // The comment's token, and the same with the modifier.
-            detail: /^-\s+\{ at = "#ifdef PCRE2_DFTABLES [^\n]*", type = "comment" \},\n\+\s+\{\n\+\s+at = "#ifdef PCRE2_DFTABLES [^\n]*",\n\+\s+type = "comment",\n\+\s+modifiers = \["inactive"\],\n\+\s+\},$/m,
+            // The comment's token, and the same with the modifier, which the
+            // diff aligns against the next token's opening brace.
+            detail: /^-\s+\{ at = "#ifdef PCRE2_DFTABLES [^\n]*", type = "comment" \},\n {5}\{\n\+\s+at = "#ifdef PCRE2_DFTABLES [^\n]*",\n\+\s+type = "comment",\n\+\s+modifiers = \["inactive"\],\n\+\s+\},\n\+\s+\{$/m,
         },
     ],
 });

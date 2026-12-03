@@ -896,23 +896,24 @@ describe("summary", () => {
     test("the night before, which compared the builds before tonight's, confirms nothing", () => {
         const memory = row("peak memory MB", "553", "32.0", 15, 30, "clice first");
         const before = perf("linux", [{ ...memory, order: "baseline first" }]).perf;
-        const { data } = summaryOf({
-            run: 7,
-            jobs: [perf("linux", [memory])],
-            earlier: new Map(),
-            perfBefore: new Map([
-                [
-                    "perf-q-sessions-linux",
-                    {
-                        ...before,
-                        clice: "j",
-                        binaries: { clice: "c", baseline: "/t/baseline/v0.1.6/clice/bin/clice" },
-                    },
-                ],
-            ]),
-        });
-        expect(data.perf).toEqual([]);
-        expect(data.unconfirmed).toBe(1);
+        // The night before, and a run of a later commit against the same
+        // nightly.
+        for (const other of [
+            {
+                clice: "j",
+                binaries: { clice: "c", baseline: "/t/baseline/v0.1.6/clice/bin/clice" },
+            },
+            { clice: "l" },
+        ]) {
+            const { data } = summaryOf({
+                run: 7,
+                jobs: [perf("linux", [memory])],
+                earlier: new Map(),
+                perfBefore: new Map([["perf-q-sessions-linux", { ...before, ...other }]]),
+            });
+            expect(data.perf).toEqual([]);
+            expect(data.unconfirmed).toBe(1);
+        }
     });
 
     test("a failed job whose results name no failure was cut short", () => {
