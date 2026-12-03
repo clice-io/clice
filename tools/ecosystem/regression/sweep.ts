@@ -152,10 +152,9 @@ export function acceptedDifference(
     )?.case;
 }
 
-/// The clock a compile reads: `__TIME__`, `__DATE__` and `__TIMESTAMP__`
-/// expand to when each client compiled the file, a second or a day apart.
-const CLOCK =
-    /"(?:(?:[A-Z][a-z]{2} ){1,2}[ \d]\d (?:\d{2}:\d{2}:\d{2} )?\d{4}|\d{2}:\d{2}:\d{2})"/g;
+/// The clock a compile reads: `__TIME__` and `__DATE__` expand to when
+/// each client compiled the file, a second or a day apart.
+const CLOCK = /"(?:[A-Z][a-z]{2} [ \d]\d \d{4}|\d{2}:\d{2}:\d{2})"/g;
 
 /// An answer with the clock its compile read left out.
 export function withoutClock(answer: string): string {

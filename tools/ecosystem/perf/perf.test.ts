@@ -3,6 +3,9 @@
 /// compared with the same variant of the other server, and what clice
 /// spends more of than a baseline.
 
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { expect, test } from "vitest";
 import { perfResults } from "../fixtures.ts";
 import { perfReport } from "../report.ts";
@@ -341,6 +344,39 @@ test("the pairs say which server ran first, and the order swaps run by run", () 
         order([1, 2, 3].flatMap((pair) => [start("clice", 30, pair), start("baseline", 20, pair)])),
     ).toEqual(["clice first"]);
     expect(runOrder(["clice", "baseline"], 1, 1)).toEqual(["clice", "baseline"]);
+});
+
+test("a failed run's sessions are kept where clice's rotation leaves them", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "clice-perf-logs-"));
+    try {
+        const logs = path.join(workspace, ".clice", "logs");
+        for (const session of ["2026-12-03_10-00-00_1", "2026-12-03_10-05-00_2"]) {
+            fs.mkdirSync(path.join(logs, session), { recursive: true });
+            fs.writeFileSync(path.join(logs, session, "master.log"), session);
+        }
+        const keep = (session: string, error?: string) => {
+            new Session(
+                { workspace } as PerfContext,
+                run(
+                    "clice",
+                    "index",
+                    {},
+                    { logs: [session], ...(error === undefined ? {} : { error }) },
+                ),
+            ).keepFailedLogs();
+        };
+        keep("2026-12-03_10-00-00_1", "clice exited with code 1");
+        keep("2026-12-03_10-05-00_2");
+        expect(fs.readdirSync(path.join(logs, "failed"))).toEqual(["2026-12-03_10-00-00_1"]);
+        expect(
+            fs.readFileSync(
+                path.join(logs, "failed", "2026-12-03_10-00-00_1", "master.log"),
+                "utf8",
+            ),
+        ).toBe("2026-12-03_10-00-00_1");
+    } finally {
+        fs.rmSync(workspace, { recursive: true, force: true });
+    }
 });
 
 test("a perf job's summary lists what clice spends more of, with the command per scenario", () => {

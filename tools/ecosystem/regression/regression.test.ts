@@ -161,7 +161,6 @@ describe("sweep", () => {
         expect(withoutClock('printf("%s, %s", "Dec  3 2026", "10:31:24");')).toBe(
             'printf("%s, %s", "<clock>", "<clock>");',
         );
-        expect(withoutClock('"Thu Dec  3 10:31:24 2026"')).toBe('"<clock>"');
         expect(withoutClock('"10:31" "Dec 2026" "1:31:24"')).toBe('"10:31" "Dec 2026" "1:31:24"');
     });
 
