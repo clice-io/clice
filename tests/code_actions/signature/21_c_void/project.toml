@@ -1,0 +1,5 @@
+# In C before C23, `()` declares a function taking any arguments: `(void)`
+# one taking none.
+[units]
+"count.c" = ["-std=c17"]
+"main.c" = ["-std=c17"]

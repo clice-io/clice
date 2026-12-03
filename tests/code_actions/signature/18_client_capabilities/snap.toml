@@ -1,0 +1,11 @@
+[disabled.actions]
+code_actions = [
+    {
+        kind = "refactor.rewrite.changeSignature",
+        title = "Apply the new signature of 'scale' everywhere",
+        disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 needs a value for `by`: give it a default argument, which the calls take",
+    },
+]
+
+["left out".actions]
+code_actions = []

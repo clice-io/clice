@@ -53,7 +53,7 @@ struct Shape {
     auto host_path = file("host.cpp");
     bool read = false;
     auto actions =
-        feature::resolve_actions(feature::code_actions(*unit, {offset, offset}),
+        feature::resolve_actions(feature::code_actions(*unit, {offset, offset}, {}),
                                  {},
                                  {
                                      .query = &opened,

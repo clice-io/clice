@@ -1,0 +1,12 @@
+[[test.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'area' everywhere"
+compiles = true
+
+[test.actions.code_actions.edits]
+"main.cpp" = '''
+ using geometry::area;
+
+-int use() { return area(2, 3); }
++int use() { return area(3, 2); }
+'''

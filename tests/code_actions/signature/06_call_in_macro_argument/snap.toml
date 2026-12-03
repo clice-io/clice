@@ -1,0 +1,12 @@
+[[test.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'area' everywhere"
+compiles = true
+
+[test.actions.code_actions.edits]
+"main.cpp" = '''
+ #define CHECK(condition) static_cast<void>(condition)
+ int area(int height, int width) { return width * height; }
+-void check() { CHECK(area(2, 3) == 6); }
++void check() { CHECK(area(3, 2) == 6); }
+'''

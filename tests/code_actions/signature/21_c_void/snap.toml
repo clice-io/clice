@@ -1,0 +1,15 @@
+[[test.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'count' everywhere"
+
+[test.actions.code_actions.edits]
+"count.h" = '''
+ #pragma once
+-int count(int unused);
++int count(void);
+'''
+"main.c" = '''
+ #include "count.h"
+-int main(void) { return count(1); }
++int main(void) { return count(); }
+'''

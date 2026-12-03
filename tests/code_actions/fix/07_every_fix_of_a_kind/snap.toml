@@ -1,0 +1,27 @@
+[[answers.first.code_actions]]
+kind = "quickfix"
+title = "remove 'namespace first = detail;…'"
+compiles = true
+
+[answers.first.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-namespace first = detail;
+ namespace second = detail;
+'''
+
+[[answers.first.code_actions]]
+kind = "quickfix"
+title = "Apply every 'misc-unused-alias-decls' fix in the file"
+compiles = true
+
+[answers.first.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-namespace first = detail;
+-namespace second = detail;
+
+ #if 1
+'''

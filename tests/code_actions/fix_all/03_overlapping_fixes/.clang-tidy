@@ -1,0 +1,3 @@
+Checks: '-*,modernize-use-using,readability-identifier-naming'
+CheckOptions:
+  readability-identifier-naming.TypedefCase: CamelCase

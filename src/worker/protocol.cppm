@@ -586,6 +586,9 @@ struct FoldingRangeParams {
 struct CodeActionParams {
     std::string path;
     LocalSourceRange range;
+
+    /// The client's kind filter (feature::admits).
+    std::vector<protocol::CodeActionKind> only;
 };
 
 /// Request the selection ranges of an open file's AST around byte offsets

@@ -420,15 +420,15 @@ void StatefulWorker::register_handlers() {
     });
 
     // === CodeAction ===
-    peer.on_request(
-        [this](RequestContext& ctx,
-               const worker::CodeActionParams& params) -> RequestResult<worker::CodeActionParams> {
-            return with_ast_or(
-                feature::RequestKind::CodeAction,
-                params,
-                std::vector<feature::CodeAction>{},
-                [&](DocumentEntry& doc) { return feature::code_actions(*doc.unit, params.range); });
-        });
+    peer.on_request([this](RequestContext& ctx, const worker::CodeActionParams& params)
+                        -> RequestResult<worker::CodeActionParams> {
+        return with_ast_or(feature::RequestKind::CodeAction,
+                           params,
+                           std::vector<feature::CodeAction>{},
+                           [&](DocumentEntry& doc) {
+                               return feature::code_actions(*doc.unit, params.range, params.only);
+                           });
+    });
 
     // === SelectionRange ===
     peer.on_request([this](RequestContext& ctx, const worker::SelectionRangeParams& params)

@@ -1,0 +1,4 @@
+# C reserves no `new`: the parameter's name is C++'s keyword.
+[units]
+"list.c" = ["-std=c17"]
+"main.c" = ["-std=c17"]

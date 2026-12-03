@@ -564,6 +564,8 @@ export interface Action {
     /// The errors the file compiles with once the edits apply, for an action
     /// checked so.
     errors?: string[] | undefined;
+    /// What the user is told once it is applied.
+    notice?: string | undefined;
 }
 
 /// Each action with what it does to every file it edits, and, checked,
@@ -582,6 +584,7 @@ export function renderActions(
             : { errors: action.errors }),
         ...(action.host.length === 0 ? {} : { host: action.host }),
         ...(action.disabled === undefined ? {} : { disabled: action.disabled }),
+        ...(action.notice === undefined ? {} : { notice: action.notice }),
     }));
 }
 

@@ -11,10 +11,10 @@ placeholder = "compute"
 '''
 
 ["a declaration beside the file".prepare.prepare_rename]
-error = "cannot rename `scale`: the rename would change ${WS}/lone/scale.h, and one from a file outside every workspace folder changes that file alone"
+error = "cannot rename `scale`: it would change ${WS}/lone/scale.h, and an edit made from a file outside every workspace folder changes that file alone"
 
 ["a declaration beside the file".rename.rename]
-error = "cannot rename `scale`: the rename would change ${WS}/lone/scale.h, and one from a file outside every workspace folder changes that file alone"
+error = "cannot rename `scale`: it would change ${WS}/lone/scale.h, and an edit made from a file outside every workspace folder changes that file alone"
 
 ["a project found for the file".rename.rename.edits]
 "main.cpp" = '''
@@ -25,7 +25,7 @@ error = "cannot rename `scale`: the rename would change ${WS}/lone/scale.h, and 
 '''
 
 ["a declaration outside the project".rename.rename]
-error = "cannot rename `compute`: the rename would change ${WS}/vendor/lib.h, which is not a source of the project (a system header, a dependency or a generated file)"
+error = "cannot rename `compute`: it would change ${WS}/vendor/lib.h, which is not a source of the project (a system header, a dependency or a generated file)"
 
 ["a declaration outside the project, not indexed".rename.rename]
-error = "cannot rename `compute`: the rename would change ${WS}/vendor/lib.h, which is not a source of the project (a system header, a dependency or a generated file)"
+error = "cannot rename `compute`: it would change ${WS}/vendor/lib.h, which is not a source of the project (a system header, a dependency or a generated file)"

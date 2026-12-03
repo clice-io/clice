@@ -1,0 +1,31 @@
+[[types.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'put' everywhere"
+
+[types.actions.code_actions.edits]
+"main.cpp" = '''
+ #include "put.h"
+-int main() { put(1, 2.5); }
++int main() { put(2.5, 1); }
+'''
+"put.cpp" = '''
+ #include "put.h"
+ double stored = 0;
+-void put(int count, double value) { stored = count * value; }
++void put(double value, int count) { stored = count * value; }
+'''
+
+[types.applied]
+diagnostics = []
+
+[types."main.cpp"]
+errors = []
+
+[ambiguous.actions]
+code_actions = [
+    {
+        kind = "refactor.rewrite.changeSignature",
+        title = "Apply the new signature of 'put' everywhere",
+        disabled = "cannot change the signature of `put`: the parameters of type `double` are told apart by their names alone: name them",
+    },
+]

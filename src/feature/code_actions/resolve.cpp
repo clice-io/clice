@@ -2,6 +2,7 @@ module clice;
 
 import :feature.code_actions;
 import :feature.code_actions.action;
+import :feature.code_actions.change_signature;
 import :feature.formatting;
 import :feature.protocol;
 import :index.query;
@@ -450,6 +451,32 @@ auto resolve_actions(std::vector<CodeAction> actions,
                 .kind = std::move(action.kind),
                 .host = std::move(insertion),
             });
+        } else if(auto* request = std::get_if<SignatureRequest>(&*action.index)) {
+            if(!inputs.before_edit) {
+                continue;
+            }
+            auto change = plan_signature_change(*request,
+                                                {
+                                                    .query = *inputs.before_edit,
+                                                    .files = *inputs.files,
+                                                    .file = inputs.file,
+                                                    .path = inputs.path,
+                                                    .content = inputs.content,
+                                                    .scope = *inputs.scope,
+                                                    .units_pending = inputs.units_pending,
+                                                });
+            if(!change) {
+                continue;
+            }
+            resolved.push_back({
+                .title = std::move(action.title),
+                .kind = std::move(action.kind),
+                .edits = std::move(change->focus),
+                .files = std::move(change->others),
+                .disabled = change->refusal.empty() ? std::nullopt
+                                                    : std::optional(std::move(change->refusal)),
+                .notice = std::move(change->notice),
+            });
         } else {
             reach_name(std::get<UnresolvedNameRequest>(*action.index),
                        action.kind,
@@ -520,8 +547,21 @@ auto to_protocol(std::vector<ResolvedAction> actions,
         if(!applies || changes.empty()) {
             continue;
         }
-        result.push_back(
-            to_protocol(std::move(action.title), std::move(action.kind), std::move(changes)));
+        auto converted =
+            to_protocol(std::move(action.title), std::move(action.kind), std::move(changes));
+        if(!action.notice.empty()) {
+            auto argument = codec::dyn::to_dyn<ipc::lsp_format>(protocol::ShowMessageParams{
+                .type = protocol::MessageType::Warning,
+                .message = std::move(action.notice),
+            });
+            assert(argument && "a message encodes");
+            converted.command = protocol::Command{
+                .title = "Show what the action left alone",
+                .command = std::string(show_notice_command),
+                .arguments = std::vector{std::move(*argument)},
+            };
+        }
+        result.push_back(std::move(converted));
     }
     return result;
 }

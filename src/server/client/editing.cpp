@@ -353,6 +353,7 @@ void LSPClient::register_editing() {
                         feature::RequestKind::CodeAction,
                         worker::CodeActionParams{
                             .range = session->positions().offset_range(params.range, encoding),
+                            .only = only,
                         },
                         ctx.cancellation)
                     .or_fail();
@@ -381,43 +382,64 @@ void LSPClient::register_editing() {
             bool asks_uses = ranges::any_of(actions, [](const feature::CodeAction& action) {
                 return action.index && std::holds_alternative<feature::UsesRequest>(*action.index);
             });
-            auto resolved = feature::resolve_actions(
-                std::move(actions),
-                only,
-                {
-                    .query = &query,
-                    .graph = &project.project.dep_graph,
-                    .file = path_id,
-                    .path = shown,
-                    .content = session->text(),
-                    .host = host,
-                    .host_path = host_path,
-                    .host_style_path = host_style_path,
-                    .host_text = [&]() -> SourceText* {
-                        if(host_session) {
-                            return host_session->source.get();
-                        }
-                        auto read = vfs::read_text(host_path);
-                        return read ? &host_disk.emplace(std::move(*read)) : nullptr;
-                    },
-                    .include_argument =
-                        [&](Fid header) {
-                            if(!arguments) {
-                                search = project.search_of(path_id);
-                                arguments.emplace(files,
-                                                  project.project.dep_graph,
-                                                  path_id,
-                                                  *search,
-                                                  scope,
-                                                  project.project.settings.include_delimiters);
+            bool changes_signature = ranges::any_of(actions, [](const feature::CodeAction& action) {
+                return action.index &&
+                       std::holds_alternative<feature::SignatureRequest>(*action.index);
+            });
+            auto resolve = [&](const feature::RenameScope* rename_scope) {
+                // A change of signature is measured against the focus file as
+                // its shard read it, before the edit.
+                auto before_edit = query.closing(path_id);
+                return feature::resolve_actions(
+                    std::move(actions),
+                    only,
+                    {
+                        .query = &query,
+                        .before_edit = rename_scope ? &before_edit : nullptr,
+                        .files = &files,
+                        .scope = rename_scope,
+                        .graph = &project.project.dep_graph,
+                        .file = path_id,
+                        .path = shown,
+                        .content = session->text(),
+                        .host = host,
+                        .host_path = host_path,
+                        .host_style_path = host_style_path,
+                        .host_text = [&]() -> SourceText* {
+                            if(host_session) {
+                                return host_session->source.get();
                             }
-                            return arguments->of(header);
+                            auto read = vfs::read_text(host_path);
+                            return read ? &host_disk.emplace(std::move(*read)) : nullptr;
                         },
-                    .units_pending = asks_uses && project.project.units_pending([&](Fid unit) {
-                        return query.serving(unit).has_value();
-                    }),
-                    .text_of = text_of,
-                });
+                        .include_argument =
+                            [&](Fid header) {
+                                if(!arguments) {
+                                    search = project.search_of(path_id);
+                                    arguments.emplace(files,
+                                                      project.project.dep_graph,
+                                                      path_id,
+                                                      *search,
+                                                      scope,
+                                                      project.project.settings.include_delimiters);
+                                }
+                                return arguments->of(header);
+                            },
+                        .units_pending = (asks_uses || changes_signature) &&
+                                         project.project.units_pending([&](Fid unit) {
+                                             return query.serving(unit).has_value();
+                                         }),
+                        .text_of = text_of,
+                    });
+            };
+            auto resolved = changes_signature
+                                ? with_rename_scope(server,
+                                                    project,
+                                                    path_id,
+                                                    [&](const feature::RenameScope& rename_scope) {
+                                                        return resolve(&rename_scope);
+                                                    })
+                                : resolve(nullptr);
             result = feature::to_protocol(
                 std::move(resolved),
                 session->positions(),

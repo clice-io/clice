@@ -108,7 +108,9 @@ inlay_hints = [
 ]
 
 ["after the compile".actions]
-code_actions = []
+code_actions = [
+    { kind = "refactor.rewrite.removeFunction", title = "Remove 'add'", disabled = "'add' is used on line 9" },
+]
 
 ["after the compile".selection]
 selection_ranges = [

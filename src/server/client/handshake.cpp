@@ -290,7 +290,8 @@ void LSPClient::register_lifecycle() {
         caps.execute_command_provider = protocol::ExecuteCommandOptions{
             .commands = {std::string(switch_context_command),
                          std::string(reset_context_command),
-                         std::string(switch_configuration_command)},
+                         std::string(switch_configuration_command),
+                         std::string(feature::show_notice_command)},
         };
         // No inter-file dependencies: an edit reaches no other document's
         // diagnostics, open buffers are never depended upon (see Session).
