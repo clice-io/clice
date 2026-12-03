@@ -422,7 +422,6 @@ export class Inspect extends Client {
                 only.length === 0 ||
                 only.some((kind) => raw.kind === kind || raw.kind.startsWith(`${kind}.`)),
         );
-        const context = this.context();
         return admitted.map((raw) => {
             const edits = new Map<string, TextEdit[]>();
             const add = (

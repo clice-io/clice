@@ -390,7 +390,7 @@ void LSPClient::register_editing() {
             std::deque<SourceText> disk_texts;
             auto text_of = [&](Fid file) -> SourceText* {
                 if(auto open = server.find_session(file)) {
-                    return open->source.get();
+                    return &project.text_of(*open);
                 }
                 auto read = vfs::read_text(files.display(file));
                 if(!read) {
