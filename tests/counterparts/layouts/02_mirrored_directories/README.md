@@ -2,10 +2,11 @@
 
 A header under `include/object/` finds its source under `lib/object/`, which includes it only through another header
 
-A file of the same name elsewhere in the project counts when a compile
-of one of the two reads the other, directly or through other headers:
-`lib/object/error.cpp` reaches `include/object/error.h` through
-`internal.h`. It reads `include/support/error.h` too, as near in the
-directory tree as `lib/support/error.cpp`; of equally near files only
-those whose directories end in the same names count, `support/` with
-`support/`.
+A file of the same name elsewhere in the project counts when one of the
+two includes the other, or reads it through other headers from a
+directory named as the other's: `lib/object/error.cpp` reaches
+`include/object/error.h` through `internal.h`. It reads
+`include/support/error.h` too, and `tools/driver/compiler.cpp` reads
+`include/support/compiler.h`, both from directories of other names: no
+counterparts, as the headers every source of a project reads are no
+source's.

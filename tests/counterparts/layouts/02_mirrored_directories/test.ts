@@ -5,6 +5,7 @@ answers(
     async (a) => {
         for (const file of [
             "include/support/error.h",
+            "include/support/compiler.h",
             "include/object/error.h",
             "lib/object/error.cpp",
         ]) {

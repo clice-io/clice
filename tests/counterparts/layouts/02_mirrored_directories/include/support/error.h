@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compiler.h"
+
 struct Error {
     int code;
 };

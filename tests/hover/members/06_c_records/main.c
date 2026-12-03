@@ -32,6 +32,15 @@ struct Packed {
 
 struct §(inner_tags)Packed packed;
 
+struct Outer {
+    struct Pair {
+        int a;
+    } x, *y;
+    int count;
+};
+
+struct §(named_nested)Outer outer;
+
 int width(struct Point* point) {
     return point->§(field_use)x;
 }
