@@ -118,6 +118,22 @@ constexpr std::array specs = {
          .reach = Reach::Innermost,
          .run = inline_variable,
          .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::Stmt>(),
+         .reach = Reach::Innermost,
+         .run = remove_braces,
+         .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::IfStmt>(),
+         .reach = Reach::Ancestors,
+         .run = swap_if_branches,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::StringLiteral>(),
+         .reach = Reach::Innermost,
+         .run = toggle_raw_string,
+         .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::UserDefinedLiteral>(),
+         .reach = Reach::Innermost,
+         .run = toggle_raw_string,
+         .format = false},
 };
 
 void format_actions(CompilationUnit& unit, std::vector<CodeAction>& actions, std::size_t from) {

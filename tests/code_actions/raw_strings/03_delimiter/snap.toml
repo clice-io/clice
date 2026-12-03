@@ -1,0 +1,41 @@
+[[answers.code.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.code.code_actions.edits]
+"main.cpp" = '''
+ // delimiter grows until the value no longer holds the closing sequence.
+
+-const char* code = "R\"(x)\"";
++const char* code = R"-(R"(x)")-";
+ const char* both = "R\"(x)\" R\"-(y)-\"";
+ const char* back = R"-(R"(x)")-";
+'''
+
+[[answers.both.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.both.code_actions.edits]
+"main.cpp" = '''
+
+ const char* code = "R\"(x)\"";
+-const char* both = "R\"(x)\" R\"-(y)-\"";
++const char* both = R"--(R"(x)" R"-(y)-")--";
+ const char* back = R"-(R"(x)")-";
+'''
+
+[[answers.back.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to escaped string literal"
+compiles = true
+
+[answers.back.code_actions.edits]
+"main.cpp" = '''
+ const char* code = "R\"(x)\"";
+ const char* both = "R\"(x)\" R\"-(y)-\"";
+-const char* back = R"-(R"(x)")-";
++const char* back = "R\"(x)\"";
+'''

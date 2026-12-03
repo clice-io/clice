@@ -1,0 +1,40 @@
+// Branches of different forms trade places with the `;` ending them; a
+// branch a macro writes moves whole, its own `;` included; a directive in
+// the statement stops the swap; the condition after an init statement is
+// the one negated; a branch moved flush against `else` keeps a space after
+// it; a comparison of operands a template has yet to resolve stays under a
+// `!`.
+
+#define CHECK(x) do { if (!(x)) fail(); } while (0);
+#define READY(x) x == 1
+#define STEP() step()
+
+void fail();
+int step();
+
+int run(int value) {
+    §(mixed)if (value) {
+        step();
+    } else
+        return 1;
+    §(macro_branch)if (value) step(); else CHECK(value)
+    §(macro_call)if (value) STEP(); else fail();
+    §(macro_condition)if (READY(value)) step(); else fail();
+    §(init)if (int next = step(); next > value) step(); else fail();
+    §(attributes)if (value) [[likely]] step(); else [[unlikely]] fail();
+    §(conditional)if (value)
+#ifdef FAST
+        step();
+#else
+        fail();
+#endif
+    else
+        fail();
+    §(flush)if(value)return 1;else{return 2;}
+    return 0;
+}
+
+template <class T>
+void order(T left, T right) {
+    §(dependent)if (left < right) step(); else fail();
+}

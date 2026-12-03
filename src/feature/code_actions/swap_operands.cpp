@@ -80,9 +80,9 @@ void swap_operands(const Context& ctx, std::vector<CodeAction>& out) {
         moved_left = std::format("({})", moved_left);
     }
     std::vector<TextReplacement> edits{
-        {*lhs_range, text(*rhs_range)                                   },
-        {*op_range,  clang::BinaryOperator::getOpcodeStr(*swapped).str()},
-        {*rhs_range, moved_left                                         },
+        {*lhs_range, separated(content, *lhs_range, text(*rhs_range))},
+        {*op_range, clang::BinaryOperator::getOpcodeStr(*swapped).str()},
+        {*rhs_range, separated(content, *rhs_range, moved_left)},
     };
     out.push_back(CodeAction{
         .title = std::format("Swap the operands of '{}'", op->getOpcodeStr()),

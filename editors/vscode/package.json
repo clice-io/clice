@@ -307,6 +307,21 @@
         "category": "clice"
       },
       {
+        "command": "clice.refactor.rewrite.removeBraces",
+        "title": "Remove Braces",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.swapIfBranches",
+        "title": "Swap If and Else Branches",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.toggleRawString",
+        "title": "Toggle Raw String Literal",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.inline.macro",
         "title": "Expand Macro",
         "category": "clice"
@@ -1254,6 +1269,18 @@
         },
         {
           "command": "clice.refactor.inline.variable",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.removeBraces",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.swapIfBranches",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.toggleRawString",
           "when": "editorLangId in clice.languages"
         },
         {
