@@ -61,36 +61,21 @@ constexpr inline std::string_view expand_macro_one_level = "refactor.inline.macr
 /// The kinds the actions produce: the advertised capability, and what a
 /// request's `only` filter is matched against.
 constexpr inline std::array code_action_kinds = {
-    protocol::CodeActionKind::QuickFix,
-    protocol::CodeActionKind::SourceFixAll,
-    action_kind::define_inline,
-    action_kind::define_out_of_line,
-    action_kind::define_missing,
-    action_kind::declare,
-    action_kind::implement_pure_virtuals,
-    action_kind::memberwise_constructor,
-    action_kind::declare_special_members,
-    action_kind::populate_switch,
-    action_kind::expand_deduced_type,
-    action_kind::reorder_definitions,
-    action_kind::change_signature,
-    action_kind::remove_function,
-    action_kind::member_from_parameter,
-    action_kind::using_declarations,
-    action_kind::remove_using_namespace,
-    action_kind::add_using,
-    action_kind::drop_qualifiers,
-    action_kind::designated_initializers,
-    action_kind::argument_comments,
-    action_kind::scopify_enum,
-    action_kind::swap_operands,
-    action_kind::extract_variable,
-    action_kind::extract_function,
-    action_kind::inline_variable,
-    action_kind::remove_braces,
-    action_kind::swap_if_branches,
-    action_kind::toggle_raw_string,
-    action_kind::expand_macro,
+    protocol::CodeActionKind::QuickFix,   protocol::CodeActionKind::SourceFixAll,
+    action_kind::define_inline,           action_kind::define_out_of_line,
+    action_kind::define_missing,          action_kind::declare,
+    action_kind::implement_pure_virtuals, action_kind::memberwise_constructor,
+    action_kind::declare_special_members, action_kind::populate_switch,
+    action_kind::expand_deduced_type,     action_kind::reorder_definitions,
+    action_kind::change_signature,        action_kind::remove_function,
+    action_kind::member_from_parameter,   action_kind::using_declarations,
+    action_kind::remove_using_namespace,  action_kind::add_using,
+    action_kind::drop_qualifiers,         action_kind::designated_initializers,
+    action_kind::argument_comments,       action_kind::scopify_enum,
+    action_kind::swap_operands,           action_kind::extract_variable,
+    action_kind::extract_function,        action_kind::inline_variable,
+    action_kind::remove_braces,           action_kind::swap_if_branches,
+    action_kind::toggle_raw_string,       action_kind::expand_macro,
     action_kind::expand_macro_one_level,
 };
 
@@ -279,11 +264,8 @@ struct SignatureRequest {
 
 /// What the project decides, by its index and its modules: resolve_actions
 /// resolves it.
-using IndexRequest = std::variant<DefineRequest,
-                                  InsertionRequest,
-                                  UnresolvedNameRequest,
-                                  UsesRequest,
-                                  SignatureRequest>;
+using IndexRequest = std::
+    variant<DefineRequest, InsertionRequest, UnresolvedNameRequest, UsesRequest, SignatureRequest>;
 
 struct CodeAction {
     std::string title;
