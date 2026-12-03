@@ -134,8 +134,33 @@ compiles = true
      T value{};
 '''
 
-[answers.peek]
-code_actions = []
+[[answers.peek.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::Box<T>::peek' to its declaration"
+compiles = true
+
+[answers.peek.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-template <class U>
+-U Box<U>::peek() const {
+-    return value;
+-}
+-
+ int scale(int value) {
+     return value * 2;
+'''
+"widget.h" = '''
+ struct Box {
+     T get() const;
+-    T peek() const;
++    T peek() const {
++        return value;
++    }
+     T value{};
+ };
+'''
 
 [[answers.scale.code_actions]]
 kind = "refactor.rewrite.define.inline"

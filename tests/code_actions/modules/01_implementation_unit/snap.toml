@@ -116,13 +116,13 @@ compiles = true
 
 [answers.impl.code_actions.edits]
 "foo.cppm" = '''
+     Impl* impl_ = nullptr;
  };
-
++
 +struct Widget::Impl {
 +};
 +
- struct Never;
- void take_never(Never never);
+ }
 '''
 
 [[answers.impl.code_actions]]
@@ -139,9 +139,6 @@ compiles = true
 +};
  }
 '''
-
-[answers.never]
-code_actions = []
 
 ["moved body compiles"."foo.cppm"]
 diagnostics = []

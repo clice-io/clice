@@ -4,10 +4,7 @@ import { answers, test } from "@clice/tools/testing";
 // scope, `draw`, spelled for the namespace block holding it: not after
 // `run`, in the body of the nested class, nor after `~Widget`, which ends
 // in `= default`. Reopening `ui` declares no other namespace of the name
-// `padded` qualifies with. A definition of `part` or `slot`, and those of
-// the members `Widget` lacks, go past where main.cpp defines `Part` and
-// `Slot`, which they return. clice inspect has no host to send any
-// body to.
+// `padded` qualifies with. clice inspect has no host to send any body to.
 answers(
     "answers",
     {

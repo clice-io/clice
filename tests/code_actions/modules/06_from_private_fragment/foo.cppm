@@ -5,18 +5,9 @@
 export module foo;
 
 export int declared();
-export int uses_helper();
 
 module :private;
 
 int §(defined)declared() {
     return 1;
-}
-
-int helper() {
-    return 2;
-}
-
-int §(uses_helper)uses_helper() {
-    return helper();
 }

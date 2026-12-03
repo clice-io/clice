@@ -83,8 +83,8 @@ compiles = true
 
 [answers.declared.code_actions.edits]
 "solo.cppm" = '''
-
- using namespace extra;
+ };
+ }
 +
 +module :private;
 +
@@ -108,8 +108,8 @@ compiles = true
 
  export int redeclared();
 …
-
- using namespace extra;
+ };
+ }
 +
 +module :private;
 +
@@ -149,8 +149,8 @@ compiles = true
  export struct Holder {
      struct Impl;
 …
-
- using namespace extra;
+ };
+ }
 +
 +module :private;
 +
@@ -166,13 +166,13 @@ compiles = true
 
 [answers.impl.code_actions.edits]
 "solo.cppm" = '''
+     Impl* impl = nullptr;
  };
-
++
 +struct Holder::Impl {
 +};
 +
- export int reads() {
-     return shadowed;
+ }
 '''
 
 [[answers.impl.code_actions]]
@@ -182,41 +182,11 @@ compiles = true
 
 [answers.impl.code_actions.edits]
 "solo.cppm" = '''
-
- using namespace extra;
+ };
+ }
 +
 +module :private;
 +
 +struct solo::Holder::Impl {
 +};
 '''
-
-[answers.shadowed]
-code_actions = []
-
-[[answers.c_api.code_actions]]
-kind = "refactor.rewrite.define.inline"
-title = "Move the body of 'solo::c_api' to its declaration"
-compiles = true
-
-[answers.c_api.code_actions.edits]
-"solo.cppm" = '''
- int shadowed = 2;
-
--export extern "C" int c_api();
--
- export extern "C" int c_api() {
-     return 3;
-'''
-
-[answers.opaque]
-code_actions = []
-
-[answers.again]
-code_actions = []
-
-[answers.versioned]
-code_actions = []
-
-[answers.counts]
-code_actions = []

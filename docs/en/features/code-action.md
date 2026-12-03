@@ -191,7 +191,7 @@ tests/code_actions/define/26_move_to_host
 
 A definition in a source file can move its body into the declaration it defines, in the class or in the header
 
-The declaration takes the names the definition gives the parameters, and a function a header defines out of its class becomes `inline`. A body that uses what the header does not see — a function the source file declares, a name a using-directive there brings in — stays where it is.
+The declaration takes the names the definition gives the parameters, and a function a header defines out of its class becomes `inline`. A body that uses a function or a class the header does not see stays where it is.
 
 ```case
 tests/code_actions/define/27_move_to_declaration
@@ -255,7 +255,7 @@ tests/code_actions/modules/02_private_fragment
 
 A function an implementation unit defines can be declared, exported, in an interface unit of its module
 
-The declaration goes into the interface's block of the function's namespace, the last one past what the declaration names, else at the end of its purview; the default arguments move to it, and a deduced return type is spelled out in both places. A function the implementation unit alone can see, or whose signature names what the interface does not see, is not offered.
+The declaration goes into the interface's last block of the function's namespace, else at the end of its purview; the default arguments move to it, and a deduced return type is spelled out in both places. A function with internal linkage is not offered.
 
 ```case
 tests/code_actions/modules/05_declare_in_interface
@@ -868,5 +868,4 @@ tests/code_actions/formatting/01_project_style
 - Members already defined in another source file are left out of a "define missing members" action only when the project index knows that definition; while the index does not hold the file defining them, every undefined member is offered.
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
-- A body moves into another file only when what it names is seen there through the includes and imports the build knows; a using-directive or using-declaration of the source file keeps a body from moving into a header, whatever the body names. A body is not moved into a file the index knows to declare, at namespace scope, another entity of a name the body uses; one the index holds nothing of, a header it includes that the compile offering the action did not read, or what the file's own using-directives bring in, is not checked. A name a macro would replace where the body goes is checked against the macros of the compile offering the action: one another unit of the module, or a source file the header was not compiled with, defines is not, nor is a name a macro pastes together or one the action spells itself, such as a class's qualifier.
-- A private module fragment is opened only in a primary module interface the build knows no other unit of, as the standard requires. In another file, a definition goes into a namespace block the file's text writes: a block a macro opens, or one whose braces a conditional writes, is not recognized.
+- Only a body moved into a declaration is checked, for the declarations it names coming before it; what a using-directive, a macro or the destination's own declarations change is not, and moved code may not compile.

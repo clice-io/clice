@@ -23,44 +23,6 @@ compiles = true
  }
 '''
 
-[[answers.gadget.code_actions]]
-kind = "refactor.rewrite.declare"
-title = "Declare 'bar::uses_gadget' in foo.cppm"
-compiles = true
-
-[answers.gadget.code_actions.edits]
-"foo.cppm" = '''
-     int value;
- };
-+
-+namespace bar {
-+export int uses_gadget(Gadget);
-+}
-'''
-
-[[answers.sized.code_actions]]
-kind = "refactor.rewrite.declare"
-title = "Declare 'bar::sized' in foo.cppm"
-compiles = true
-
-[answers.sized.code_actions.edits]
-"foo.cpp" = '''
- }
-
--int sized(int n = sizeof(Sized)) {
-+int sized(int n) {
-     return n;
- }
-'''
-"foo.cppm" = '''
-     int value;
- };
-+
-+namespace bar {
-+export int sized(int n = sizeof(Sized));
-+}
-'''
-
 [[answers.in_bar.code_actions]]
 kind = "refactor.rewrite.declare"
 title = "Declare 'bar::in_bar' in foo.cppm"
@@ -82,8 +44,8 @@ compiles = true
 
 [answers.in_baz.code_actions.edits]
 "foo.cppm" = '''
-     int value;
- };
+ export int other();
+ }
 +
 +namespace baz {
 +export int in_baz();
@@ -97,19 +59,13 @@ compiles = true
 
 [answers.global.code_actions.edits]
 "foo.cppm" = '''
-     int value;
- };
+ export int other();
+ }
 +
 +export int global();
 '''
 
 [answers.internal]
-code_actions = []
-
-[answers.uses_local]
-code_actions = []
-
-[answers.hidden]
 code_actions = []
 
 [[answers.fails.code_actions]]
@@ -119,28 +75,14 @@ compiles = true
 
 [answers.fails.code_actions.edits]
 "foo.cppm" = '''
-     int value;
- };
+ export int other();
+ }
 +
 +export [[noreturn]] void fails();
 '''
 
-[answers.boxed]
-code_actions = []
-
-[answers.twice]
-code_actions = []
-
 ["declaration compiles".applied]
-diagnostics = [
-    {
-        at = "⟦namespace alias = aux;⟧",
-        severity = "warning",
-        message = "namespace alias decl 'alias' is unused",
-        source = "clang-tidy",
-        code = "misc-unused-alias-decls",
-    },
-]
+diagnostics = []
 
 ["declaration compiles"."foo.cppm"]
 errors = []

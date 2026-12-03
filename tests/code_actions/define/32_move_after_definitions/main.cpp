@@ -8,13 +8,6 @@ struct Widget::Impl {
 void Widget::draw() {}
 
 Widget::~Widget() = default;
-
-struct Part {};
-
-template <class T>
-struct Slot {
-    T value;
-};
 }
 
 int main() {

@@ -1046,12 +1046,9 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
     const auto& guard = lexical.include_guard;
     std::uint32_t depth = 0;
     std::size_t directive = 0;
-    // The head of the namespace block being read, from its keyword on, and
-    // the brackets of its attributes open there.
+    // The head of the namespace block being read, from its keyword on.
     std::optional<Frame> head;
-    std::uint32_t attribute_nesting = 0;
     bool exporting = false;
-    bool export_conditional = false;
     bool inlining = false;
     std::optional<std::uint32_t> exported_at;
     for(std::uint32_t index = 0; index < tokens.size(); index += 1) {
@@ -1063,9 +1060,6 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
             } else if(!guarding && line.kind == LexicalInfo::Directive::Kind::EndIf && depth > 0) {
                 depth -= 1;
             }
-            // A head a directive interrupts may name another namespace in
-            // another configuration.
-            head.reset();
             index = line.last;
             directive += 1;
             continue;
@@ -1081,19 +1075,6 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
         }
         bool enclosing_exported = !frames.empty() && frames.back().exported;
         if(head) {
-            if(token.kind == clang::tok::l_square || token.kind == clang::tok::l_paren) {
-                attribute_nesting += 1;
-                continue;
-            }
-            if(attribute_nesting > 0) {
-                if(token.kind == clang::tok::r_square || token.kind == clang::tok::r_paren) {
-                    attribute_nesting -= 1;
-                }
-                continue;
-            }
-            if(text == "__attribute__") {
-                continue;
-            }
             if(token.kind == clang::tok::l_brace) {
                 head->opaque |=
                     head->names.empty() ||
@@ -1116,18 +1097,16 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
         if(text == "namespace") {
             head = Frame{
                 .is_namespace = true,
-                .opaque = inlining || export_conditional,
+                .opaque = inlining,
                 .exported = exporting,
                 .begin = exported_at.value_or(token.range.begin),
             };
-            exporting = inlining = export_conditional = false;
+            exporting = inlining = false;
             exported_at.reset();
             continue;
         }
         if(text == "export") {
-            // One a conditional writes exports in some configurations alone.
             exporting = true;
-            export_conditional = depth > 0;
             exported_at = token.range.begin;
             continue;
         }
@@ -1161,7 +1140,7 @@ std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef cont
                 blocks.push_back(std::move(block));
             }
         }
-        exporting = inlining = export_conditional = false;
+        exporting = inlining = false;
         exported_at.reset();
     }
     if(!frames.empty()) {

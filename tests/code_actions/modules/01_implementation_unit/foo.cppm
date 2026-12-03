@@ -23,7 +23,4 @@ private:
     struct §(impl)Impl;
     Impl* impl_ = nullptr;
 };
-
-struct Never;
-void §(never)take_never(Never never);
 }

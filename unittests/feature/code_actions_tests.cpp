@@ -84,33 +84,23 @@ struct Shape {
     ZEXPECT(action->changes[0].edits[0].begin.column == 21u);
 }
 
-/// An edit of another file is placed in the text that file holds now when
-/// it is the text the compile read; the action goes when it is not.
+/// An edit of another file is placed in the text that file holds.
 ZEST_CASE(EditsElsewhere) {
     SourceText header(std::string("struct S {\n};\n"));
-    auto action = [&](std::uint64_t hash) {
-        return feature::CodeAction{
-            .title = "declare",
-            .kind = protocol::CodeActionKind::QuickFix,
-            .elsewhere = {{.path = "/header.h",
-                           .hash = hash,
-                           .edits = {{{11, 11}, "    void f();\n"}}}},
-        };
-    };
-    auto resolve = [&](std::uint64_t hash) {
-        std::vector<feature::CodeAction> actions;
-        actions.push_back(action(hash));
-        return feature::resolve_actions(std::move(actions),
-                                        {},
-                                        {
-                                            .text = [&](llvm::StringRef) { return &header; },
-                                        });
-    };
-    auto placed = resolve(header.hash());
+    std::vector<feature::CodeAction> actions;
+    actions.push_back(feature::CodeAction{
+        .title = "declare",
+        .kind = protocol::CodeActionKind::QuickFix,
+        .elsewhere = {{.path = "/header.h", .edits = {{{11, 11}, "    void f();\n"}}}},
+    });
+    auto placed = feature::resolve_actions(std::move(actions),
+                                           {},
+                                           {
+                                               .text = [&](llvm::StringRef) { return &header; },
+                                           });
     ZASSERT(placed.size() == 1u);
     ZASSERT(placed.front().changes.size() == 1u);
     ZEXPECT(placed.front().changes.front().edits.front().begin.line == 1u);
-    ZEXPECT(resolve(header.hash() + 1).empty());
 }
 
 };  // ZEST_SUITE(resolve_actions)
@@ -164,18 +154,6 @@ struct S {
     ZEXPECT(*found == std::vector<std::string>{"a::b", "c::d", "c", "export e", "export f"});
 }
 
-/// A block's attributes, before or after its name, leave it its name.
-ZEST_CASE(Attributes) {
-    auto found = blocks_of(R"(
-namespace [[gnu::visibility("default")]] m {
-}
-namespace n __attribute__((visibility("default"))) {
-}
-)");
-    ZASSERT(found);
-    ZEXPECT(*found == std::vector<std::string>{"m", "n"});
-}
-
 /// Braces a conditional holds may balance otherwise when it is taken: no
 /// block is read. An include guard is no such conditional.
 ZEST_CASE(Conditionals) {
@@ -195,30 +173,6 @@ namespace a {
 )");
     ZASSERT(guarded);
     ZEXPECT(*guarded == std::vector<std::string>{"a"});
-}
-
-/// A head a conditional writes part of, its name or its `export`, is no
-/// block's: another configuration reads another one.
-ZEST_CASE(ConditionalHeads) {
-    auto named = blocks_of(R"(
-namespace a
-#if X
-::b
-#endif
-{
-}
-)");
-    ZASSERT(named);
-    ZEXPECT(named->empty());
-    auto exported = blocks_of(R"(
-#if X
-export
-#endif
-namespace c {
-}
-)");
-    ZASSERT(exported);
-    ZEXPECT(exported->empty());
 }
 
 /// A block left open leaves the file's braces unbalanced: none is read.

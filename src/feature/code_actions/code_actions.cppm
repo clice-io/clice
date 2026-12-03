@@ -82,21 +82,6 @@ struct DefineRequest {
     std::string opens_fragment_of;
 };
 
-/// A name a text finds at namespace scope, with every entity of that name
-/// the namespaces it is found in declare in the compile: a file declaring
-/// another one may make lookup find it.
-struct UsedName {
-    std::string name;
-    std::vector<std::uint64_t> entities;
-};
-
-/// An offset in a file of the project, the file by identity, as
-/// CompilationUnit::file_path names it.
-struct PathOffset {
-    std::string path;
-    std::uint32_t offset = 0;
-};
-
 /// The files of the project an InsertionRequest's text goes to, which
 /// resolve_actions picks.
 enum class Destination : std::uint8_t {
@@ -135,28 +120,6 @@ struct InsertionRequest {
     std::vector<std::string> scope;
 
     std::vector<DefinitionPiece> pieces;
-
-    /// The files declaring what the text names, or defining the macros it
-    /// expands, that a file the text goes to must read: a header it must
-    /// include, a module unit it must be or import. By identity, as
-    /// CompilationUnit::file_path names them.
-    std::vector<std::string> reads;
-
-    /// The names the text finds at namespace scope: a file declaring
-    /// another entity of one of them there takes no text.
-    std::vector<UsedName> names;
-
-    /// Where the first declaration of a name the text uses ends in a file
-    /// it may go to, the last of them in each: the text goes past it there.
-    std::vector<PathOffset> after;
-
-    /// The classes the text needs complete: in a file it goes to, it goes
-    /// past their definitions there, as its index knows.
-    std::vector<std::uint64_t> complete;
-
-    /// Those of them its compile defines nowhere: a file it goes to
-    /// defines each.
-    std::vector<std::uint64_t> defines;
 };
 
 /// Edits of a file the focus file's compile read other than the focus
@@ -164,10 +127,6 @@ struct InsertionRequest {
 struct FileEdits {
     /// The file's identity, as CompilationUnit::file_path names it.
     std::string path;
-
-    /// The hash of the text the edits are at (vfs::content_hash): another
-    /// text there now drops the action.
-    std::uint64_t hash = 0;
 
     std::vector<TextReplacement> edits;
 };
@@ -326,11 +285,10 @@ struct ResolvedAction {
 /// The actions `only` admits, their index requests resolved. A
 /// definition another source defines already is dropped, an action whose
 /// definitions all are goes; an InsertionRequest becomes one action per
-/// file of its destination, at most three, that reads what its text needs:
-/// after the definitions of its container's members there, else at the end
-/// of a block of its namespace, else at the end; an UnresolvedNameRequest
-/// becomes one action per module or header reaching the name. An action
-/// editing another file whose text is not the one its compile read goes.
+/// file of its destination, at most three: after the definitions of its
+/// container's members there, else at the end of a block of its namespace,
+/// else at the end; an UnresolvedNameRequest becomes one action per module
+/// or header reaching the name.
 auto resolve_actions(std::vector<CodeAction> actions,
                      llvm::ArrayRef<protocol::CodeActionKind> only,
                      const ResolveInputs& inputs) -> std::vector<ResolvedAction>;
