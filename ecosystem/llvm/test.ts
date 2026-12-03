@@ -11,6 +11,15 @@ regression({
             kind: "memory",
         },
         {
+            issue: "12-03#5",
+            why: "a header's compile ends where the header does: variable.h instantiates a template with Expr, which expression.h defines only after including it",
+            part: "flang",
+            kind: "compile",
+            request: "errors",
+            file: "flang/include/flang/Evaluate/variable.h",
+            detail: /^flang\/include\/flang\/Evaluate\/variable\.h:\d+:\d+: In template: implicit instantiation of undefined template 'Fortran::evaluate::Expr<[^\n]*>'$/,
+        },
+        {
             issue: "11-15#26",
             why: "a name in a #define body that only the preamble expands gets no highlight from the server, which reads the preamble from its PCH",
             part: "lldb",
