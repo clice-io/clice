@@ -722,11 +722,14 @@ export class Serve extends Client {
     ): Promise<string[]> {
         const context = this.context();
         const originals = new Map([...edits.keys()].map((rel) => [rel, this.text(rel)]));
+        // A file not open is written and announced: unannounced, a server
+        // whose disk checks are slow trusts its last look (DiskState).
         const put = (rel: string, text: string): void => {
             if (this.documents.has(rel)) {
                 this.edit(rel, { text });
             } else {
                 this.workspace.write(rel, text);
+                this.live().save(this.uri(rel));
             }
         };
         for (const [rel, list] of edits) {
