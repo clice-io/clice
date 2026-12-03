@@ -9,6 +9,7 @@ import :semantic.semantics;
 import :semantic.symbol;
 import :support.text;
 import :syntax.lexer;
+import :syntax.lexical_scan;
 import :syntax.source_text;
 import :syntax.lexical_scan;
 import :vfs.file_system;
@@ -1179,9 +1180,13 @@ std::optional<Edit> insert_members(CompilationUnit& unit,
             text += clang::getAccessSpelling(access);
             text += ":\n";
         }
-        text += indent;
-        text += member.line;
-        text += '\n';
+        for(auto line: llvm::split(member.text, '\n')) {
+            if(!line.empty()) {
+                text += indent;
+            }
+            text += line;
+            text += '\n';
+        }
     }
     if(!own_line) {
         text += record_indent;
@@ -1247,6 +1252,16 @@ bool declared_before(CompilationUnit& unit, clang::QualType type, clang::SourceL
     return ranges::all_of(named.decls, [&](const clang::NamedDecl* decl) {
         return unit.before(decl->getCanonicalDecl()->getLocation(), at);
     });
+}
+
+std::optional<std::uint32_t> declaration_start(CompilationUnit& unit,
+                                               const clang::FunctionDecl* function) {
+    auto extent = declaration_extent(unit, written_declaration(function));
+    auto focus = unit.focus_file();
+    if(!extent || extent->file != focus.file()) {
+        return std::nullopt;
+    }
+    return owned_lines(focus.content(), unit.comments(focus.file()), extent->range).begin;
 }
 
 const clang::Decl* written_declaration(const clang::FunctionDecl* decl) {

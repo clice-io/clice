@@ -20,6 +20,9 @@ struct Context {
     CompilationUnit& unit;
     /// The node the action anchored on.
     const SelectionTree::Node& node;
+    /// The range the request selects, empty at a cursor: what code moves,
+    /// where the node does not tell.
+    LocalSourceRange selection;
     /// Whether the focus file is a header: a definition then belongs in the
     /// host source (the DefineInHostRequest) as much as in the header.
     bool focus_is_header;
@@ -59,6 +62,9 @@ void designated_initializers(const Context& ctx, std::vector<CodeAction>& out);
 void argument_comments(const Context& ctx, std::vector<CodeAction>& out);
 void scopify_enum(const Context& ctx, std::vector<CodeAction>& out);
 void swap_operands(const Context& ctx, std::vector<CodeAction>& out);
+void extract_variable(const Context& ctx, std::vector<CodeAction>& out);
+void extract_function(const Context& ctx, std::vector<CodeAction>& out);
+void inline_variable(const Context& ctx, std::vector<CodeAction>& out);
 
 /// Anchored on the macro expansion under the selection, not on the tree.
 void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out);
@@ -88,6 +94,9 @@ void using_for_correction(CompilationUnit& unit,
                           std::vector<CodeAction>& out);
 
 IncludeInsertion include_insertion(CompilationUnit& unit);
+
+/// Whether `std::move` is declared before `location`.
+bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location);
 
 /// Where a new `import` line goes in `content`: after the last import
 /// ahead of every other declaration, else after the module declaration;
@@ -165,9 +174,6 @@ std::optional<FileRange> declaration_lines(CompilationUnit& unit, const clang::D
 /// "line 4", "lines 4, 8", the first three and "and more" past them.
 std::string focus_lines(CompilationUnit& unit, llvm::ArrayRef<std::uint32_t> offsets);
 
-/// Whether `std::move` is declared before `location`.
-bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location);
-
 /// The entity a found declaration denotes: through using-declarations and
 /// namespace aliases, a class template as its pattern and an injected
 /// class name as its class.
@@ -225,16 +231,17 @@ std::string template_heads(CompilationUnit& unit,
                            const clang::Decl* decl,
                            const clang::DeclContext* from);
 
-/// A member declaration of one line and the access it is declared with.
+/// A member declaration and the access it is declared with: its lines
+/// indented as within the class body, which adds its own indentation.
 struct Member {
     clang::AccessSpecifier access;
-    std::string line;
+    std::string text;
 };
 
-/// `members` appended to the class body in their order, on the body's own
-/// indentation, under an access label wherever the access changes from
-/// the one the body ends in; nullopt when the class head or brace is
-/// spelled by a macro, or lies in a file the user does not edit.
+/// `members` appended to the class body in their order, each line on the
+/// body's own indentation, under an access label wherever the access
+/// changes from the one the body ends in; nullopt when the class head or
+/// brace is spelled by a macro, or lies in a file the user does not edit.
 std::optional<Edit> insert_members(CompilationUnit& unit,
                                    const clang::CXXRecordDecl* record,
                                    llvm::ArrayRef<Member> members);
@@ -266,5 +273,12 @@ std::vector<const clang::FunctionDecl*> out_of_line_definitions(CompilationUnit&
 /// The function's outermost written declaration: the function template
 /// when it is one.
 const clang::Decl* written_declaration(const clang::FunctionDecl* decl);
+
+/// Where the lines of the function's written declaration start: at the
+/// attribute specifiers before it and the comment block directly above
+/// them, at the start of the line when nothing precedes them there;
+/// nullopt when the declaration begins or ends in a macro.
+std::optional<std::uint32_t> declaration_start(CompilationUnit& unit,
+                                               const clang::FunctionDecl* function);
 
 }  // namespace clice::feature::action

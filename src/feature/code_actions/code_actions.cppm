@@ -12,9 +12,9 @@ import :vfs.path;
 
 namespace clice::feature {
 
-/// One kind per refactoring, below the standard `refactor.rewrite` and
-/// `refactor.inline`, so that a client can ask for one alone: an editor
-/// binds a key to it. Fixes are all `quickfix`.
+/// One kind per refactoring, below the standard `refactor.rewrite`,
+/// `refactor.extract` and `refactor.inline`, so that a client can ask for
+/// one alone: an editor binds a key to it. Fixes are all `quickfix`.
 namespace action_kind {
 
 constexpr inline std::string_view define_inline = "refactor.rewrite.define.inline";
@@ -40,7 +40,11 @@ constexpr inline std::string_view designated_initializers =
 constexpr inline std::string_view argument_comments = "refactor.rewrite.argumentComments";
 constexpr inline std::string_view scopify_enum = "refactor.rewrite.scopifyEnum";
 constexpr inline std::string_view swap_operands = "refactor.rewrite.swapOperands";
+constexpr inline std::string_view extract_variable = "refactor.extract.variable";
+constexpr inline std::string_view extract_function = "refactor.extract.function";
+constexpr inline std::string_view inline_variable = "refactor.inline.variable";
 constexpr inline std::string_view expand_macro = "refactor.inline.macro";
+constexpr inline std::string_view expand_macro_one_level = "refactor.inline.macroOneLevel";
 
 }  // namespace action_kind
 
@@ -67,7 +71,11 @@ constexpr inline std::array code_action_kinds = {
     action_kind::argument_comments,
     action_kind::scopify_enum,
     action_kind::swap_operands,
+    action_kind::extract_variable,
+    action_kind::extract_function,
+    action_kind::inline_variable,
     action_kind::expand_macro,
+    action_kind::expand_macro_one_level,
 };
 
 /// One definition the index vets: dropped when any source knows a

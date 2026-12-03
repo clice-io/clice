@@ -1,0 +1,370 @@
+[[answers.wrap.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'WRAP'"
+compiles = true
+
+[answers.wrap.code_actions.edits]
+"main.cpp" = '''
+
+ void f(int a) {
+-    WRAP(a + 1);
++    ((a + 1) + (a + 1));
+     LOG("%d", a);
+     LOG("plain");
+'''
+
+[[answers.wrap.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'WRAP' one level"
+compiles = true
+
+[answers.wrap.code_actions.edits]
+"main.cpp" = '''
+
+ void f(int a) {
+-    WRAP(a + 1);
++    TWICE(a + 1);
+     LOG("%d", a);
+     LOG("plain");
+'''
+
+[[answers.log.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'LOG'"
+compiles = true
+
+[answers.log.code_actions.edits]
+"main.cpp" = '''
+ void f(int a) {
+     WRAP(a + 1);
+-    LOG("%d", a);
++    log_line("%d", a);
+     LOG("plain");
+     GNU_LOG("plain");
+'''
+
+[[answers.log.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'LOG' one level"
+compiles = true
+
+[answers.log.code_actions.edits]
+"main.cpp" = '''
+ void f(int a) {
+     WRAP(a + 1);
+-    LOG("%d", a);
++    EMIT("%d", a);
+     LOG("plain");
+     GNU_LOG("plain");
+'''
+
+[[answers.empty_log.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'LOG'"
+compiles = true
+
+[answers.empty_log.code_actions.edits]
+"main.cpp" = '''
+     WRAP(a + 1);
+     LOG("%d", a);
+-    LOG("plain");
++    log_line("plain");
+     GNU_LOG("plain");
+     SHOW(a + 1);
+'''
+
+[[answers.empty_log.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'LOG' one level"
+compiles = true
+
+[answers.empty_log.code_actions.edits]
+"main.cpp" = '''
+     WRAP(a + 1);
+     LOG("%d", a);
+-    LOG("plain");
++    EMIT("plain");
+     GNU_LOG("plain");
+     SHOW(a + 1);
+'''
+
+[[answers.gnu_log.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'GNU_LOG'"
+compiles = true
+
+[answers.gnu_log.code_actions.edits]
+"main.cpp" = '''
+     LOG("%d", a);
+     LOG("plain");
+-    GNU_LOG("plain");
++    log_line("plain");
+     SHOW(a + 1);
+     CALL_GETTER(size);
+'''
+
+[[answers.gnu_log.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'GNU_LOG' one level"
+compiles = true
+
+[answers.gnu_log.code_actions.edits]
+"main.cpp" = '''
+     LOG("%d", a);
+     LOG("plain");
+-    GNU_LOG("plain");
++    EMIT("plain");
+     SHOW(a + 1);
+     CALL_GETTER(size);
+'''
+
+[[answers.show.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'SHOW'"
+compiles = true
+
+[answers.show.code_actions.edits]
+"main.cpp" = '''
+     LOG("plain");
+     GNU_LOG("plain");
+-    SHOW(a + 1);
++    log_line("a + 1", a + 1);
+     CALL_GETTER(size);
+     int n = NAME;
+'''
+
+[[answers.show.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'SHOW' one level"
+compiles = true
+
+[answers.show.code_actions.edits]
+"main.cpp" = '''
+     LOG("plain");
+     GNU_LOG("plain");
+-    SHOW(a + 1);
++    EMIT("a + 1", a + 1);
+     CALL_GETTER(size);
+     int n = NAME;
+'''
+
+[[answers.getter.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'CALL_GETTER'"
+compiles = true
+
+[answers.getter.code_actions.edits]
+"main.cpp" = '''
+     GNU_LOG("plain");
+     SHOW(a + 1);
+-    CALL_GETTER(size);
++    ((get_size()) + (get_size()));
+     int n = NAME;
+     const char* s = STR(TWICE(a));
+'''
+
+[[answers.getter.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'CALL_GETTER' one level"
+compiles = true
+
+[answers.getter.code_actions.edits]
+"main.cpp" = '''
+     GNU_LOG("plain");
+     SHOW(a + 1);
+-    CALL_GETTER(size);
++    TWICE(get_size());
+     int n = NAME;
+     const char* s = STR(TWICE(a));
+'''
+
+[[answers.object.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'NAME'"
+compiles = true
+
+[answers.object.code_actions.edits]
+"main.cpp" = '''
+     SHOW(a + 1);
+     CALL_GETTER(size);
+-    int n = NAME;
++    int n = foobar;
+     const char* s = STR(TWICE(a));
+     const char* e = COMMA(1,);
+'''
+
+[[answers.object.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'NAME' one level"
+compiles = true
+
+[answers.object.code_actions.edits]
+"main.cpp" = '''
+     SHOW(a + 1);
+     CALL_GETTER(size);
+-    int n = NAME;
++    int n = CAT(foo, bar);
+     const char* s = STR(TWICE(a));
+     const char* e = COMMA(1,);
+'''
+
+[[answers.stringized.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'STR'"
+compiles = true
+
+[answers.stringized.code_actions.edits]
+"main.cpp" = '''
+     CALL_GETTER(size);
+     int n = NAME;
+-    const char* s = STR(TWICE(a));
++    const char* s = "TWICE(a)";
+     const char* e = COMMA(1,);
+     const char* z = ZERO();
+'''
+
+[[answers.empty_variadic.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'COMMA'"
+compiles = true
+
+[answers.empty_variadic.code_actions.edits]
+"main.cpp" = '''
+     int n = NAME;
+     const char* s = STR(TWICE(a));
+-    const char* e = COMMA(1,);
++    const char* e = "1,";
+     const char* z = ZERO();
+ }
+'''
+
+[[answers.empty_variadic.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'COMMA' one level"
+compiles = true
+
+[answers.empty_variadic.code_actions.edits]
+"main.cpp" = '''
+     int n = NAME;
+     const char* s = STR(TWICE(a));
+-    const char* e = COMMA(1,);
++    const char* e = LIST(1, );
+     const char* z = ZERO();
+ }
+'''
+
+[[answers.variadic_only.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'ZERO'"
+compiles = true
+
+[answers.variadic_only.code_actions.edits]
+"main.cpp" = '''
+     const char* s = STR(TWICE(a));
+     const char* e = COMMA(1,);
+-    const char* z = ZERO();
++    const char* z = "0";
+ }
+'''
+
+[[answers.variadic_only.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'ZERO' one level"
+compiles = true
+
+[answers.variadic_only.code_actions.edits]
+"main.cpp" = '''
+     const char* s = STR(TWICE(a));
+     const char* e = COMMA(1,);
+-    const char* z = ZERO();
++    const char* z = LIST(0);
+ }
+'''
+
+[[answers.gnu_args.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'GNU_LOG'"
+compiles = true
+
+[answers.gnu_args.code_actions.edits]
+"main.cpp" = '''
+
+ int g() {
+-    GNU_LOG("%d", 1);
++    log_line("%d", 1);
+     SHOW("quoted");
+     return ALIAS(1);
+'''
+
+[[answers.gnu_args.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'GNU_LOG' one level"
+compiles = true
+
+[answers.gnu_args.code_actions.edits]
+"main.cpp" = '''
+
+ int g() {
+-    GNU_LOG("%d", 1);
++    EMIT("%d", 1);
+     SHOW("quoted");
+     return ALIAS(1);
+'''
+
+[[answers.quoted.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'SHOW'"
+compiles = true
+
+[answers.quoted.code_actions.edits]
+"main.cpp" = '''
+ int g() {
+     GNU_LOG("%d", 1);
+-    SHOW("quoted");
++    log_line("\"quoted\"", "quoted");
+     return ALIAS(1);
+ }
+'''
+
+[[answers.quoted.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'SHOW' one level"
+compiles = true
+
+[answers.quoted.code_actions.edits]
+"main.cpp" = '''
+ int g() {
+     GNU_LOG("%d", 1);
+-    SHOW("quoted");
++    EMIT("\"quoted\"", "quoted");
+     return ALIAS(1);
+ }
+'''
+
+[[answers.alias.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'ALIAS'"
+compiles = true
+
+[answers.alias.code_actions.edits]
+"main.cpp" = '''
+     GNU_LOG("%d", 1);
+     SHOW("quoted");
+-    return ALIAS(1);
++    return 1;
+ }
+'''
+
+[[answers.alias.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'ALIAS' one level"
+compiles = true
+
+[answers.alias.code_actions.edits]
+"main.cpp" = '''
+     GNU_LOG("%d", 1);
+     SHOW("quoted");
+-    return ALIAS(1);
++    return ID(1);
+ }
+'''

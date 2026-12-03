@@ -26,6 +26,9 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 | 为 switch 补全缺失的枚举分支                                                                      | `refactor.rewrite.populateSwitch`                |
 | 展开推导类型                                                                                      | `refactor.rewrite.expandDeducedType`             |
 | 按声明顺序重排定义                                                                                | `refactor.rewrite.reorderDefinitions`            |
+| 提取变量                                                                                          | `refactor.extract.variable`                      |
+| 内联变量                                                                                          | `refactor.inline.variable`                       |
+| 提取函数                                                                                          | `refactor.extract.function`                      |
 | 删除未使用的函数                                                                                  | `refactor.rewrite.removeFunction`                |
 | 以构造函数参数初始化成员                                                                          | `refactor.rewrite.memberFromParameter`           |
 | 将 `using namespace` 替换为 using 声明（using-declarations）                                      | `refactor.rewrite.usingDeclarations`             |
@@ -37,6 +40,7 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 | 将枚举转为有作用域枚举                                                                            | `refactor.rewrite.scopifyEnum`                   |
 | 交换二元运算符的操作数                                                                            | `refactor.rewrite.swapOperands`                  |
 | 展开宏                                                                                            | `refactor.inline.macro`                          |
+| 将宏展开一层                                                                                      | `refactor.inline.macroOneLevel`                  |
 | 添加头文件包含、模块导入或 using 声明，声明被调用的函数，移出嵌套定义，修正实参注释，应用诊断修复 | `quickfix`                                       |
 
 VS Code 扩展为每种重构提供了一条命令，命令名为 `clice.` 加上对应种类，在命令面板中的标题取自该操作（“clice: Add Missing Enum Cases to Switch”）。若只给出一个候选操作则立即应用，否则让你选择。可在 `keybindings.json` 中为其绑定快捷键：
@@ -866,9 +870,173 @@ tests/code_actions/using/06_unresolved_name
 
 <!-- END GENERATED ITEMS -->
 
+## 提取变量
+
+选中的表达式会提取为局部变量，紧接在使用它的语句之前声明。若语句会有条件地或重复地对该表达式求值，则不提供此操作。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/extract_variable -->
+
+<!-- BEGIN CAPABILITY: supported clangd#446 -->
+
+**提取变量**
+
+选中的表达式会变为一个变量，紧接在使用它的语句之前声明
+
+值会拷贝到变量中；表达式指代的对象（如数组元素）则按引用绑定，因此通过该变量写入时，写入的仍是该元素。
+
+```case
+tests/code_actions/extract_variable/01_extract_expression
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#924 -->
+
+**替换每一处出现**
+
+代码块中重复出现同一表达式时，可以用一个变量替换它的每一处出现
+
+只有每一处出现的值都相同时才会提供：表达式不调用任何函数，且它读取的内容在第一处与最后一处出现之间都没有被写入。
+
+```case
+tests/code_actions/extract_variable/02_all_occurrences
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1197 -->
+
+**宏实参中的表达式**
+
+宏实参中的表达式会被提取到调用该宏的语句之前
+
+宏必须只使用该实参一次，且既不将其字符串化也不拼接它，如本例中的 `ADD`；`MAX` 会对实参求值两次，`CHECK` 会将它打印出来，在这些宏中提取变量会改变程序的行为。
+
+```case
+tests/code_actions/extract_variable/03_macro_argument
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 内联变量
+
+若初始化器在每一处使用位置计算出的值都相同，局部变量的各处使用会替换为其初始化器，其声明也会删除。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/inline_variable -->
+
+<!-- BEGIN CAPABILITY: supported clangd#446 -->
+
+**内联变量**
+
+局部变量的各处使用会替换为其初始化器，并删除其声明
+
+在声明处和任意一处使用上都会提供该操作。不调用任何函数的初始化器，只要它读取的内容没有改变，就可以替换任意多处使用；代入时会加上括号，让其中的运算符仍结合在一起。
+
+```case
+tests/code_actions/inline_variable/01_inline_uses
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**调用仍只求值一次**
+
+调用了函数的初始化器只会内联到下一条语句中的唯一一处使用
+
+内联到别处时，调用会执行不止一次，或者排到原本在它之后执行的代码后面。
+
+```case
+tests/code_actions/inline_variable/02_computed_once
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**引用内联为它指代的对象**
+
+引用会替换为指代其对象的表达式，通过引用进行的写入也是如此
+
+该表达式在每处使用时都必须仍指代同一个对象。
+
+```case
+tests/code_actions/inline_variable/04_references
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 提取函数
+
+选中的语句或表达式会变成一个新函数，原处替换为对它的调用。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/extract_function -->
+
+<!-- BEGIN CAPABILITY: supported clangd#698 -->
+
+**将语句提取为函数**
+
+选中的语句会变成一个声明在所在函数之前的函数，原处替换为对它的调用
+
+语句读取的所在函数中的变量会成为参数，按其声明顺序排列：数值和指针按值传递，其余按 const 引用传递，语句写入的变量则按引用传递。
+
+```case
+tests/code_actions/extract_function/01_statements
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#698 -->
+
+**将表达式提取为函数**
+
+选中的表达式会变成一个返回其值的函数，并在表达式原来的位置调用
+
+指代对象而非计算值的表达式按引用返回。
+
+```case
+tests/code_actions/extract_function/02_expression
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#653 -->
+
+**会返回的语句**
+
+在每条路径上都会返回的语句会整体移入新函数，调用处直接返回新函数的返回值
+
+新函数沿用所在函数书写的返回类型：`auto` 仍是 `auto`，因此类型从相同的表达式推导而来。
+
+```case
+tests/code_actions/extract_function/03_return_values
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**使用所属类的代码**
+
+使用当前对象或所属类中名称的代码会变成该类的私有成员
+
+从类内编写的成员函数中提取时，新成员定义在类中；从类外定义的成员函数中提取时，新成员在类中声明，并定义在所在函数之前。所在成员函数为 `const` 时，新成员也是 `const`。
+
+```case
+tests/code_actions/extract_function/04_members
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## 宏
 
-将宏调用替换为它展开后的代码。
+将宏调用替换为它展开后的代码，可以完全展开，也可以一次展开一层。
 
 <!-- BEGIN GENERATED ITEMS: code_actions/macro -->
 
@@ -894,6 +1062,20 @@ tests/code_actions/macro/01_expand_macro
 
 ```case
 tests/code_actions/macro/02_nested_expansion
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#820 -->
+
+**将宏展开一层**
+
+宏调用也可以只替换为它自身的宏体，宏体中调用的其他宏保持原样
+
+实参按原文代入，不会像预处理器那样先行展开，并按宏体的要求字符串化和拼接。
+
+```case
+tests/code_actions/macro/09_one_level
 ```
 
 <!-- END CAPABILITY -->
@@ -1111,3 +1293,5 @@ tests/code_actions/formatting/01_project_style
 - 删除函数和为枚举加上作用域这两项操作从项目索引得知其他文件中的使用：索引尚未收录构建中的全部文件时，或某个自索引以来修改过的文件指名了它们时，这些操作会以禁用状态提供。
 - 其他文件用到的枚举不会加上作用域：索引能指出它们在哪里使用该枚举，却无法说明它们是否将其值转换为整数。
 - 替换 `using namespace` 的 using 声明只涵盖文件本身在该指令之后写出的名称；文件在该指令之后包含的头文件不会读取。
+- 将表达式的每一处出现提取为同一变量，或将变量内联到多处使用时，都假定其间的函数调用不会改变表达式读取的内容。
+- 在函数模板或泛型 Lambda 中不提供提取函数的操作；需要所属类的代码，若所在成员函数的类定义在另一个文件中，也不提供该操作。

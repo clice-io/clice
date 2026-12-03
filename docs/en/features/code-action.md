@@ -26,6 +26,9 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 | Add the missing enum cases to a switch                                                                                                                   | `refactor.rewrite.populateSwitch`                |
 | Expand a deduced type                                                                                                                                    | `refactor.rewrite.expandDeducedType`             |
 | Reorder definitions by declaration order                                                                                                                 | `refactor.rewrite.reorderDefinitions`            |
+| Extract a variable                                                                                                                                       | `refactor.extract.variable`                      |
+| Inline a variable                                                                                                                                        | `refactor.inline.variable`                       |
+| Extract a function                                                                                                                                       | `refactor.extract.function`                      |
 | Remove an unused function                                                                                                                                | `refactor.rewrite.removeFunction`                |
 | Initialize a member from a constructor parameter                                                                                                         | `refactor.rewrite.memberFromParameter`           |
 | Replace `using namespace` with using-declarations                                                                                                        | `refactor.rewrite.usingDeclarations`             |
@@ -37,6 +40,7 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 | Convert an enum to a scoped enum                                                                                                                         | `refactor.rewrite.scopifyEnum`                   |
 | Swap the operands of a binary operator                                                                                                                   | `refactor.rewrite.swapOperands`                  |
 | Expand a macro                                                                                                                                           | `refactor.inline.macro`                          |
+| Expand a macro one level                                                                                                                                 | `refactor.inline.macroOneLevel`                  |
 | Add an include, an import or a using-declaration, declare a called function, move a nested definition, fix an argument comment, apply a diagnostic's fix | `quickfix`                                       |
 
 The VS Code extension has a command for each refactoring, named `clice.` followed by its kind and titled after the action in the Command Palette ("clice: Add Missing Enum Cases to Switch"). It applies the action at once when it is the only one offered, and lets you pick otherwise. Bind a key to it in `keybindings.json`:
@@ -866,9 +870,173 @@ tests/code_actions/using/06_unresolved_name
 
 <!-- END GENERATED ITEMS -->
 
+## Extracting Variables
+
+A selected expression becomes a local variable, declared right before the statement that uses it. It is not offered for an expression the statement evaluates conditionally or repeatedly.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/extract_variable -->
+
+<!-- BEGIN CAPABILITY: supported clangd#446 -->
+
+**Extract a variable**
+
+A selected expression becomes a variable declared right before the statement that uses it
+
+A value is copied into the variable; an object the expression names, such as an array element, is bound by reference, so that writing through the variable still writes the element.
+
+```case
+tests/code_actions/extract_variable/01_extract_expression
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#924 -->
+
+**Replace every occurrence**
+
+When the block repeats the expression, one variable can replace every occurrence of it
+
+This is offered where every occurrence has the same value: the expression calls nothing, and nothing it reads is written between the first occurrence and the last.
+
+```case
+tests/code_actions/extract_variable/02_all_occurrences
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1197 -->
+
+**Inside macro arguments**
+
+An expression in a macro's argument is extracted to before the statement invoking the macro
+
+The macro must use the argument once and neither stringize nor paste it, as `ADD` does here; where `MAX` evaluates it twice, or `CHECK` prints it, the variable would change what the program does.
+
+```case
+tests/code_actions/extract_variable/03_macro_argument
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## Inlining Variables
+
+A local variable is replaced by its initializer wherever it is used, and its declaration removed, where the initializer computes the same value at each use.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/inline_variable -->
+
+<!-- BEGIN CAPABILITY: supported clangd#446 -->
+
+**Inline a variable**
+
+A local variable's uses are replaced by its initializer, and its declaration is removed
+
+The action is offered on the declaration and on any use. An initializer that calls nothing can replace any number of uses while nothing it reads changes; parentheses keep its operators together where it lands.
+
+```case
+tests/code_actions/inline_variable/01_inline_uses
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Calls stay computed once**
+
+An initializer that calls a function is inlined only into a single use in the next statement
+
+Inlined anywhere else, the call would run more than once, or after code it ran before.
+
+```case
+tests/code_actions/inline_variable/02_computed_once
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**References inline as their object**
+
+A reference is replaced by the expression naming its object, writes through it included
+
+That expression must keep naming the same object at every use.
+
+```case
+tests/code_actions/inline_variable/04_references
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## Extracting Functions
+
+Selected statements, or a selected expression, become a new function, and a call to it takes their place.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/extract_function -->
+
+<!-- BEGIN CAPABILITY: supported clangd#698 -->
+
+**Extract statements into a function**
+
+Selected statements become a function declared before the enclosing one, and a call replaces them
+
+What the statements read of the enclosing function become parameters, in the order they are declared: a number or a pointer is passed by value, anything else by reference to const, and what the statements write by reference.
+
+```case
+tests/code_actions/extract_function/01_statements
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#698 -->
+
+**Expression into a function**
+
+A selected expression becomes a function returning its value, called where the expression was
+
+An expression naming an object, rather than computing a value, is returned by reference.
+
+```case
+tests/code_actions/extract_function/02_expression
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#653 -->
+
+**Statements that return**
+
+Statements returning on every path move whole, and the call returns what the new function returns
+
+The new function has the enclosing one's return type as written: an `auto` stays `auto`, so the type is deduced from the same expressions.
+
+```case
+tests/code_actions/extract_function/03_return_values
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Code using its class**
+
+Code using the object or the names of its class becomes a private member of that class
+
+A member written in the class is defined there; one defined out of line gets a declaration in the class and a definition before it. The new member is `const` where the enclosing one is.
+
+```case
+tests/code_actions/extract_function/04_members
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## Macros
 
-A macro invocation is replaced by the code it expands to.
+A macro invocation is replaced by the code it expands to, fully or one level at a time.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/macro -->
 
@@ -894,6 +1062,20 @@ A macro whose body invokes other macros expands to the final tokens
 
 ```case
 tests/code_actions/macro/02_nested_expansion
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#820 -->
+
+**Expand a macro one level**
+
+A macro invocation can also be replaced by its own body alone, the macros that body invokes left as written
+
+The arguments are put in as written, not expanded first as the preprocessor does, and stringized and pasted as the body says.
+
+```case
+tests/code_actions/macro/09_one_level
 ```
 
 <!-- END CAPABILITY -->
@@ -1114,3 +1296,5 @@ tests/code_actions/formatting/01_project_style
 - Removing a function and scoping an enum learn of the uses in other files from the project index: while it does not hold every file of the build yet, or a file changed since it was indexed names them, the actions are offered disabled.
 - An enum that other files use is not scoped: the index tells where they use it, not whether they convert its values to integers.
 - The using-declarations replacing a `using namespace` cover the names the file itself writes after the directive; a header the file includes after the directive is not read.
+- Extracting every occurrence of an expression, or inlining a variable into several uses, assumes that the calls in between leave what the expression reads unchanged.
+- Extracting a function is not offered in a function template or a generic lambda, nor, for code that needs its class, from a member function whose class is defined in another file.

@@ -98,6 +98,26 @@ constexpr std::array specs = {
          .reach = Reach::Ancestors,
          .run = swap_operands,
          .format = false},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::Expr>(),
+         .reach = Reach::Innermost,
+         .run = extract_variable,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::Stmt>(),
+         .reach = Reach::Innermost,
+         .run = extract_function,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::VarDecl>(),
+         .reach = Reach::Innermost,
+         .run = extract_function,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::VarDecl>(),
+         .reach = Reach::Innermost,
+         .run = inline_variable,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::DeclRefExpr>(),
+         .reach = Reach::Innermost,
+         .run = inline_variable,
+         .format = true},
 };
 
 void format_actions(CompilationUnit& unit, std::vector<CodeAction>& actions, std::size_t from) {
@@ -118,6 +138,7 @@ void format_actions(CompilationUnit& unit, std::vector<CodeAction>& actions, std
 /// each spec its innermost matching node, once.
 void enumerate(CompilationUnit& unit,
                const SelectionTree& tree,
+               LocalSourceRange selection,
                bool focus_is_header,
                std::vector<CodeAction>& out) {
     const auto* innermost = tree.common_ancestor();
@@ -135,7 +156,7 @@ void enumerate(CompilationUnit& unit,
             }
             fired[index] = true;
             auto before = out.size();
-            spec.run(Context{unit, *node, focus_is_header}, out);
+            spec.run(Context{unit, *node, selection, focus_is_header}, out);
             if(spec.format) {
                 format_actions(unit, out, before);
             }
@@ -161,7 +182,7 @@ auto code_actions(CompilationUnit& unit, LocalSourceRange selection) -> std::vec
 
     SelectionTree::create_each(unit, selection, [&](SelectionTree tree) {
         auto before = out.size();
-        action::enumerate(unit, tree, focus_is_header, out);
+        action::enumerate(unit, tree, selection, focus_is_header, out);
         return out.size() > before;
     });
 

@@ -60,7 +60,11 @@ value = '''
             "refactor.rewrite.argumentComments",
             "refactor.rewrite.scopifyEnum",
             "refactor.rewrite.swapOperands",
+            "refactor.extract.variable",
+            "refactor.extract.function",
+            "refactor.inline.variable",
             "refactor.inline.macro",
+            "refactor.inline.macroOneLevel",
             "source.clice.context",
             "source.clice.configuration"
         ]
