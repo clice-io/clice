@@ -267,7 +267,7 @@ void Builder::close_instantiation(const clang::NamedDecl* decl,
 
 void Builder::project_bases(const clang::CXXRecordDecl* record) {
     const auto* pattern = record->getTemplateInstantiationPattern();
-    if(!pattern || !record->hasDefinition() ||
+    if(!pattern || !pattern->hasDefinition() || !record->hasDefinition() ||
        ranges::none_of(pattern->bases(), [](const clang::CXXBaseSpecifier& base) {
            return base.getType()->isDependentType();
        })) {
