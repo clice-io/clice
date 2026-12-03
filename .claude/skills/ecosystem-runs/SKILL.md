@@ -20,9 +20,9 @@ It writes `temp/ecosystem/<run>/`:
   its file and the command reproducing it; the jobs cut short or without
   results; the
   regression numbers 1.5× the run before's; every slower perf measure of
-  three pairs of samples or more that another platform or the night before
-  confirms, by ratio, each with its flags, and how many fewer pairs or
-  nothing confirm (in the jobs' `report.md`).
+  three pairs of samples or more that another platform, or the run before
+  over the same two builds, confirms, by ratio, each with its flags, and
+  how many fewer pairs or nothing confirm (in the jobs' `report.md`).
   `summary.json` holds the same.
 - `results/ecosystem-<artifact>/` — the `results.json` and `report.md` of
   every job that uploaded them (one listed without results has none).
@@ -42,8 +42,11 @@ A logs artifact holds, under the runner's directories:
   the same directory: a log's first lines name its version and the commit
   it was built from (`clice 1.1.2026112002 (<target>) starting, …`, then
   `Built from https://github.com/clice-io/clice/tree/<commit>`), and a perf
-  run's `logs` in `results.json` names its sessions. A crashed process's stack is in its own log after
-  `=== CRASH STACK TRACE ===` (symbolize it: the release skill).
+  run's `logs` in `results.json` names its sessions. clice keeps the latest
+  20 sessions; a failed perf run's are copied under `.clice/logs/failed/`
+  too, which its rotation leaves alone. A crashed process's stack is in its
+  own log after `=== CRASH STACK TRACE ===` (symbolize it: the release
+  skill).
 - `_temp/logs/run.log` — what the job printed: the sweep's `sweep <file>`
   lines, a perf run's `[<scenario> <file> #<run> <server>] done`.
 
@@ -88,14 +91,17 @@ The flags in `summary.md`:
 - `≥3×` — more than a day's commits change: the two sides likely did
   different work.
 - `negative` — the framework measured wrong.
-- `the night before too` — the confirmation came from the night before.
+- `the run before too` — the confirmation came from the run before, which
+  compared the same two builds (a run dispatched again).
 - a process with two figures (`SL-0 523 vs 4 MB`) — whose memory differs.
 
 Pitfalls of the A/B:
 
-- **One sample.** A scenario of one run measures its start and its memory
-  once per server, and one cold `initialize` varies severalfold between two
-  runs of the same binary on one machine (68 and 470 ms on a macOS runner):
+- **One sample.** A scenario of one run is one pair for every measure — its
+  start, its memory, and each series of requests, which the state of one
+  session moves together — and one cold `initialize` varies severalfold
+  between two runs of the same binary on one machine (68 and 470 ms on a
+  macOS runner):
   the summary confirms no measure of fewer than three pairs, which a job's
   `report.md` lists all the same.
   Swap the binaries on the same box (`CLICE_EXECUTABLE=<old> … --baseline

@@ -106,8 +106,8 @@ export interface Slower {
     clice: string;
     baseline: string;
     clicePerBaseline: number;
-    /// The pairs of samples compared: the two servers' of one file, one
-    /// run, one place in its series.
+    /// The pairs of samples compared: the two servers' runs of one file,
+    /// each run's series at its median.
     samples: number;
     /// Which server ran first in those pairs; absent in results recorded
     /// before the order was.

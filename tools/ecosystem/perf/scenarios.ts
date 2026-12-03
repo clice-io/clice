@@ -192,6 +192,7 @@ export class Perf {
                 } catch (error) {
                     session.fail(error);
                 }
+                session.keepFailedLogs();
                 this.runs.push(result);
                 console.log(
                     `[${scenario} ${options.file ?? label} #${String(run)} ${server}${options.variant === undefined ? "" : ` ${options.variant}`}] ${result.error ?? "done"}`,
