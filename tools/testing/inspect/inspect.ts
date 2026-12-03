@@ -126,7 +126,10 @@ interface RawCodeAction {
     kind: string;
     /// Replacements of the requested file.
     edits: { range: RawRange; text: string }[];
+    /// Replacements of the other files the compile read, by path.
+    files?: { path: string; edits: { range: RawRange; text: string }[] }[] | null;
     host_definitions?: string[] | null;
+    disabled?: string | null;
 }
 
 /// A semantic token, its kind and modifiers by the names the legend gives
@@ -409,7 +412,8 @@ export class Inspect extends Client {
     ): Promise<Action[]> {
         const raws = ((await this.overRange("code-action", file, selection)) ??
             []) as RawCodeAction[];
-        const source = this.context().file(file);
+        const context = this.context();
+        const source = context.file(file);
         // clice inspect answers every kind: the filter admits a kind and the
         // kinds below it, and an empty one admits every kind, as the server's.
         const admitted = raws.filter(
@@ -419,15 +423,33 @@ export class Inspect extends Client {
                 only.some((kind) => raw.kind === kind || raw.kind.startsWith(`${kind}.`)),
         );
         return admitted.map((raw) => {
-            const edits = raw.edits.map((edit) => ({
-                range: this.range(source, edit.range),
-                newText: edit.text,
-            }));
+            const edits = new Map<string, TextEdit[]>();
+            const add = (
+                edited: string,
+                text: SourceText,
+                replacements: { range: RawRange; text: string }[],
+            ): void => {
+                if (replacements.length !== 0) {
+                    edits.set(
+                        edited,
+                        replacements.map((edit) => ({
+                            range: this.range(text, edit.range),
+                            newText: edit.text,
+                        })),
+                    );
+                }
+            };
+            add(file, source, raw.edits);
+            for (const other of raw.files ?? []) {
+                const relative = context.pathOfFile(other.path);
+                add(relative, context.file(relative), other.edits);
+            }
             return {
                 kind: raw.kind,
                 title: raw.title,
-                edits: new Map(edits.length === 0 ? [] : [[file, edits]]),
+                edits,
                 host: raw.host_definitions ?? [],
+                disabled: raw.disabled ?? undefined,
             };
         });
     }

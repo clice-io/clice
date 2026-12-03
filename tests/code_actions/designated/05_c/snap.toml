@@ -1,0 +1,12 @@
+[[answers.c.code_actions]]
+kind = "refactor.rewrite.designatedInitializers"
+title = "Use designated initializers"
+compiles = true
+
+[answers.c.code_actions.edits]
+"main.c" = '''
+ };
+
+-struct options options = {640};
++struct options options = {.width = 640, .title = 0, .origin = {0}};
+'''

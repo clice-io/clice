@@ -152,11 +152,12 @@ void implement_pure_virtuals(const Context& ctx, std::vector<CodeAction>& out) {
         return left.access < right.access;
     });
     if(auto edit = insert_members(unit, record, members)) {
-        out.push_back(CodeAction{
+        CodeAction action{
             .title = std::format("Implement pure virtual methods of '{}'", record->getName()),
             .kind = action_kind::implement_pure_virtuals,
-            .edits = {std::move(*edit)},
-        });
+        };
+        add_edits(unit, action, {std::move(*edit)});
+        out.push_back(std::move(action));
     }
 }
 

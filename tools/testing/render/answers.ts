@@ -559,11 +559,11 @@ export interface Action {
     /// What a request to define into the host source would place, where the
     /// client has no host to resolve it in.
     host: string[];
+    /// Why the action cannot be applied, which leaves it without edits.
+    disabled?: string | undefined;
     /// The errors the file compiles with once the edits apply, for an action
     /// checked so.
     errors?: string[] | undefined;
-    /// Why the action cannot be applied, for one offered disabled.
-    disabled?: string | undefined;
     /// What the user is told once it is applied.
     notice?: string | undefined;
 }

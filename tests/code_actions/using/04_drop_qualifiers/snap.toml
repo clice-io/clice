@@ -1,0 +1,16 @@
+[[answers.declaration.code_actions]]
+kind = "refactor.rewrite.dropQualifiers"
+title = "Drop the qualifiers 'using geo::Point' makes redundant"
+compiles = true
+
+[answers.declaration.code_actions.edits]
+"main.cpp" = '''
+
+ int walk() {
+-    geo::Point start{0};
+-    ::geo::Point end{1};
++    Point start{0};
++    Point end{1};
+     return start.x + end.x;
+ }
+'''

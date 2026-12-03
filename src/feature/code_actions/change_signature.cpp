@@ -14,6 +14,7 @@ import :semantic.selection;
 import :semantic.symbol;
 import :syntax.lexer;
 import :syntax.source_text;
+import :vfs.file_system;
 import :vfs.file_table;
 
 namespace clice::feature::action {
@@ -621,8 +622,6 @@ private:
 
     /// Which renamings rename the edited definition's parameters.
     std::vector<bool> renames_edited;
-
-    bool units_pending = false;
 };
 
 Text* Planner::text_of(Fid file) {
@@ -1184,11 +1183,10 @@ std::optional<SignatureChange> Planner::run() {
         }
         return inputs.scope.read(path);
     };
-    units_pending = inputs.units_pending();
     RenameScope scope{
         .editable = inputs.scope.editable,
         .read = read,
-        .units_pending = units_pending,
+        .units_pending = inputs.units_pending,
         .outside_folders = inputs.scope.outside_folders,
     };
     auto plan = spelled_name(inputs.query, inputs.files, *target, scope);
@@ -1402,15 +1400,13 @@ SignatureChange Planner::finish() {
             change.focus = std::move(formatted);
             continue;
         }
-        SourceText source(content, dialect());
-        for(auto& replacement: formatted) {
-            auto site = index::site_of(file, path, source.positions(), replacement.range);
-            assert(site && "a formatted edit stays in its text");
-            change.others.push_back(
-                {.site = std::move(*site), .text = std::move(replacement.text)});
-        }
+        change.others.push_back({
+            .path = std::string(inputs.files.resolve(file)),
+            .hash = vfs::content_hash(content),
+            .edits = std::move(formatted),
+        });
     }
-    if(units_pending) {
+    if(inputs.units_pending) {
         change.notice = "some units of the build are not indexed yet: their calls are not changed";
     }
     ranges::sort(notes);
@@ -1430,8 +1426,7 @@ SignatureChange Planner::finish() {
 std::optional<SignatureChange> plan_signature_change(const SignatureRequest& request,
                                                      const SignatureInputs& inputs) {
     auto change = Planner(request, inputs).run();
-    if(change && change->refusal.empty() && change->focus.empty() && change->others.empty() &&
-       change->notice.empty()) {
+    if(change && change->refusal.empty() && change->focus.empty() && change->others.empty()) {
         return std::nullopt;
     }
     return change;

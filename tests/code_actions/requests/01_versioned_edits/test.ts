@@ -24,9 +24,9 @@ test(async (t) => {
     });
     await s.diagnostics("main.cpp");
     const { position } = s.position(t.marker("f"));
-    expect(await versions(s, position.line, position.character)).toEqual([0, 0]);
+    expect(await versions(s, position.line, position.character)).toEqual([0, 0, 0]);
     s.edit("main.cpp", { replace: "int x = 3", with: "int x = 4" });
     await s.diagnostics("main.cpp");
-    expect(await versions(s, position.line, position.character)).toEqual([1, 1]);
+    expect(await versions(s, position.line, position.character)).toEqual([1, 1, 1]);
     await t.show("f", s.codeActions(t.at("main.cpp", "int |f(int x = 4)")));
 });

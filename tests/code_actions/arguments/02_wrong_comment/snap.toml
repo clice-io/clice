@@ -1,0 +1,17 @@
+[[answers.call.code_actions]]
+kind = "quickfix"
+title = "Fix 2 argument name comments"
+compiles = true
+
+[answers.call.code_actions.edits]
+"main.cpp" = '''
+
+ void layout() {
+-    resize(/*height=*/640, /*width=*/480);
+     resize(/*width=*/640, /*height=*/480);
++    resize(/*width=*/640, /*height=*/480);
+ }
+'''
+
+[answers.right]
+code_actions = []

@@ -29,6 +29,19 @@ compiles = true
 +} // namespace app
 '''
 
+[[answers.inherited.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'f'"
+compiles = true
+
+[answers.inherited.code_actions.edits]
+"inherited/main.cpp" = '''
+ namespace app {
+-struct  S {   int   f( ) ;   };
++struct  S {      };
+ }
+'''
+
 [[answers.kept.code_actions]]
 kind = "refactor.rewrite.define.inline"
 title = "Define 'f' inline"
@@ -37,23 +50,36 @@ compiles = true
 [answers.kept.code_actions.edits]
 "kept/main.cpp" = '''
  namespace app {
--struct  S {   int   f( ) ;   };
-+struct  S {   int   f( )  {}   };
+-struct  T {   int   f( ) ;   };
++struct  T {   int   f( )  {}   };
  }
 '''
 
 [[answers.kept.code_actions]]
 kind = "refactor.rewrite.define.outOfLine"
-title = "Define 'S::f' out of line"
+title = "Define 'T::f' out of line"
 compiles = true
 
 [answers.kept.code_actions.edits]
 "kept/main.cpp" = '''
  namespace app {
- struct  S {   int   f( ) ;   };
+ struct  T {   int   f( ) ;   };
 +
-+int   S::f( ) {
++int   T::f( ) {
  }
 +
 +}
+'''
+
+[[answers.kept.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'f'"
+compiles = true
+
+[answers.kept.code_actions.edits]
+"kept/main.cpp" = '''
+ namespace app {
+-struct  T {   int   f( ) ;   };
++struct  T {      };
+ }
 '''

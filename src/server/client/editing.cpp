@@ -370,12 +370,25 @@ void LSPClient::register_editing() {
             std::optional<feature::IncludeArguments> arguments;
             auto query = project.editing_query();
             vfs::Scope scope(files.dirs);
-            // An open unit's own compile indexes its buffer.
-            auto units_pending = [&] {
-                return project.project.units_pending(
-                    [&](Fid unit) { return query.serving(unit).has_value(); });
+            // The other files the actions edit or read, as they are now.
+            std::deque<SourceText> disk_texts;
+            auto text_of = [&](Fid file) -> SourceText* {
+                if(auto open = server.find_session(file)) {
+                    return open->source.get();
+                }
+                auto read = vfs::read_text(files.display(file));
+                return read ? &disk_texts.emplace_back(std::move(*read)) : nullptr;
             };
+            bool asks_uses = ranges::any_of(actions, [](const feature::CodeAction& action) {
+                return action.index && std::holds_alternative<feature::UsesRequest>(*action.index);
+            });
+            bool changes_signature = ranges::any_of(actions, [](const feature::CodeAction& action) {
+                return action.index &&
+                       std::holds_alternative<feature::SignatureRequest>(*action.index);
+            });
             auto resolve = [&](const feature::RenameScope* rename_scope) {
+                // A change of signature is measured against the focus file as
+                // its shard read it, before the edit.
                 auto before_edit = query.closing(path_id);
                 return feature::resolve_actions(
                     std::move(actions),
@@ -385,7 +398,6 @@ void LSPClient::register_editing() {
                         .before_edit = rename_scope ? &before_edit : nullptr,
                         .files = &files,
                         .scope = rename_scope,
-                        .units_pending = units_pending,
                         .graph = &project.project.dep_graph,
                         .file = path_id,
                         .path = shown,
@@ -413,12 +425,13 @@ void LSPClient::register_editing() {
                                 }
                                 return arguments->of(header);
                             },
+                        .units_pending = (asks_uses || changes_signature) &&
+                                         project.project.units_pending([&](Fid unit) {
+                                             return query.serving(unit).has_value();
+                                         }),
+                        .text_of = text_of,
                     });
             };
-            bool changes_signature = ranges::any_of(actions, [](const feature::CodeAction& action) {
-                return action.index &&
-                       std::holds_alternative<feature::SignatureRequest>(*action.index);
-            });
             auto resolved = changes_signature
                                 ? with_rename_scope(server,
                                                     project,
@@ -429,19 +442,29 @@ void LSPClient::register_editing() {
                                 : resolve(nullptr);
             result = feature::to_protocol(
                 std::move(resolved),
-                {
-                    .positions = session->positions(),
-                    .encoding = encoding,
-                    .focus = {.uri = feature::to_uri(path), .version = version},
-                    .host = {.uri = host.valid() ? feature::to_uri(host_path) : std::string(),
-                              .version = host_session ? std::optional(host_session->version)
-                                                     : std::nullopt},
-                    .version_of = [&](Fid file) -> std::optional<int> {
-                        auto open = server.find_session(file);
-                        return open ? std::optional(open->version) : std::nullopt;
-                              },
-                    .disabled = disabled_actions,
-            });
+                session->positions(),
+                encoding,
+                {.uri = feature::to_uri(path), .version = version},
+                {.uri = host.valid() ? feature::to_uri(host_path) : std::string(),
+                 .version = host_session ? std::optional(host_session->version) : std::nullopt},
+                [&](llvm::StringRef identity) -> std::optional<feature::EditedFile> {
+                    auto file = files.intern(Spelling::absolute(identity));
+                    auto* text = text_of(file);
+                    if(!text) {
+                        return std::nullopt;
+                    }
+                    auto open = server.find_session(file);
+                    return feature::EditedFile{
+                        .document = {.uri = feature::to_uri(files.display(file)),
+                                     .version = open ? std::optional(open->version) : std::nullopt},
+                        .text = text,
+                    };
+                });
+            if(!disabled_actions) {
+                std::erase_if(result, [](const protocol::CodeAction& action) {
+                    return action.disabled.has_value();
+                });
+            }
             if(!versioned_edits) {
                 for(auto& action: result) {
                     if(action.edit) {

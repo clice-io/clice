@@ -1,7 +1,0 @@
-[[test.actions.code_actions]]
-kind = "refactor.rewrite.changeSignature"
-title = "Apply the new signature of 'report' everywhere"
-notice = '''
-Uses of `report` left alone:
-  ${WS}/main.cpp:2: void (*handler)(int) = &report; (named here without a call, which the change leaves alone)
-'''

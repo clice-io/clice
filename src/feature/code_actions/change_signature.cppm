@@ -9,6 +9,7 @@
 
 module clice:feature.code_actions.change_signature;
 
+import :feature.code_actions;
 import :feature.rename;
 import :index.query;
 import :support.prelude;
@@ -18,63 +19,12 @@ import :vfs.ids;
 
 namespace clice::feature {
 
-/// A parameter's text, its name at `name` — for an unnamed one an empty
-/// range where the name would go.
-struct ParameterText {
-    std::string text;
-    LocalSourceRange name;
-};
-
-/// One parameter as the user wrote it into the edited declaration.
-struct WrittenParameter {
-    /// Where it stands in the focus file, its default argument included.
-    LocalSourceRange range;
-
-    /// As the declaration writes it, its default argument left out.
-    ParameterText written;
-
-    /// The default argument as written, empty for none.
-    std::string default_argument;
-
-    /// As the function's other declarations write it: as written where the
-    /// edited declaration stands in the scope it declares the function in,
-    /// else spelled for that scope.
-    ParameterText declared;
-
-    /// As the other functions of an override hierarchy write it, spelled
-    /// from file scope; nullopt where only the function's scope names its
-    /// type.
-    std::optional<ParameterText> anywhere;
-};
-
-/// The parameters the user wrote into a declaration of the focus file,
-/// which its function's other declarations and calls take on once the
-/// index finds the function as the file was before.
-struct SignatureRequest {
-    std::string function;
-
-    /// Where the declaration spells the function's name.
-    std::uint32_t name = 0;
-
-    /// The text between the parentheses of its parameter list.
-    LocalSourceRange list;
-
-    std::vector<WrittenParameter> parameters;
-};
-
-/// One replacement of a file's text.
-struct SignatureEdit {
-    index::Site site;
-    std::string text;
-};
-
 struct SignatureChange {
     /// The focus file's edits, at bytes of its buffer.
     std::vector<TextReplacement> focus;
 
-    /// The other files' edits, sorted by file, then offset, at sites of the
-    /// text their index read.
-    std::vector<SignatureEdit> others;
+    /// The other files' edits, at bytes of the text their index read.
+    std::vector<FileEdits> others;
 
     /// Why the change cannot be made; empty when it can.
     std::string refusal;
@@ -96,12 +46,10 @@ struct SignatureInputs {
     llvm::StringRef path;
     llvm::StringRef content;
 
-    /// Its units_pending is not read: `units_pending` tells it, asked once
-    /// there is a change to plan, as an editor asks for actions wherever
-    /// the cursor stops.
+    /// Its units_pending is not read: `units_pending` tells it.
     const RenameScope& scope;
 
-    llvm::function_ref<bool()> units_pending;
+    bool units_pending = false;
 };
 
 /// The change the parameters `request` holds make, measured against the
