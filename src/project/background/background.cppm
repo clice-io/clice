@@ -352,8 +352,10 @@ public:
     /// at most related_limit units still queued lead the queue, and a pass
     /// starts without the idle delay — the file itself, its counterparts
     /// best first, then the units including it, one include level after
-    /// another, nearest in the directory tree first within a level. A
-    /// later call's units lead an earlier one's.
+    /// another. Within a level the nearest in the directory tree lead, and
+    /// of those below the same directory, the ones in directories named as
+    /// the file's: `lib/Sema/` reading `include/clang/Sema/Sema.h` before
+    /// `examples/` reading it. A later call's units lead an earlier one's.
     void index_related_first(Fid file);
 
     /// The last run's skipped-body diagnostics of the file; null for none,

@@ -55,6 +55,21 @@ struct Packed {
 '''
 range = "struct ⟦Packed⟧ packed;"
 
+[answers.named_nested.hover]
+markdown = '''
+**struct** `Outer`
+
+```cpp
+struct Outer {
+  struct Pair x, *y;
+  int count;
+}
+```
+**Size:** 24 bytes (8 bytes padding)
+**Alignment:** 8 bytes
+'''
+range = "struct ⟦Outer⟧ outer;"
+
 [answers.field_use.hover]
 markdown = '''
 **field** `x` · struct `Point`

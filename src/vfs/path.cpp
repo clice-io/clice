@@ -101,4 +101,18 @@ std::pair<std::size_t, std::size_t> path::tree_distance(llvm::StringRef path,
             static_cast<std::size_t>(ranges::count_if(other.substr(shared), separator))};
 }
 
+std::size_t path::shared_trailing_directories(llvm::StringRef path, llvm::StringRef other) {
+    std::size_t shared = 0;
+    auto directory = path::parent(path);
+    auto other_directory = path::parent(other);
+    for(auto name = path::filename(directory);
+        !name.empty() && name == path::filename(other_directory);
+        name = path::filename(directory)) {
+        shared += 1;
+        directory = path::parent(directory);
+        other_directory = path::parent(other_directory);
+    }
+    return shared;
+}
+
 }  // namespace clice

@@ -482,10 +482,19 @@ void BackgroundIndex::index_related_first(Fid file) {
     auto path = files.resolve(file);
     llvm::DenseSet<Fid> seen{file};
     llvm::SmallVector<Fid> level{file};
+    struct Reader {
+        std::pair<std::size_t, std::size_t> distance;
+        std::size_t shared_directories;
+        llvm::StringRef path;
+        Fid file;
+    };
+    auto nearer = [](const Reader& a, const Reader& b) {
+        return std::tuple(a.distance.first, b.shared_directories, a.distance.second, a.path) <
+               std::tuple(b.distance.first, a.shared_directories, b.distance.second, b.path);
+    };
     while(!level.empty() && !full()) {
         llvm::SmallVector<Fid> next;
-        llvm::SmallVector<std::tuple<std::pair<std::size_t, std::size_t>, llvm::StringRef, Fid>>
-            queued_readers;
+        llvm::SmallVector<Reader> queued_readers;
         for(auto current: level) {
             for(auto reader: llvm::concat<const Fid>(graph.get_includers(current),
                                                      graph.get_forcing_units(current))) {
@@ -495,15 +504,18 @@ void BackgroundIndex::index_related_first(Fid file) {
                 next.push_back(reader);
                 if(reindexes.queued(reader)) {
                     auto reader_path = files.resolve(reader);
-                    queued_readers.emplace_back(path::tree_distance(path, reader_path),
-                                                reader_path,
-                                                reader);
+                    queued_readers.push_back({
+                        .distance = path::tree_distance(path, reader_path),
+                        .shared_directories = path::shared_trailing_directories(path, reader_path),
+                        .path = reader_path,
+                        .file = reader,
+                    });
                 }
             }
         }
-        ranges::sort(queued_readers);
-        for(auto reader: views::elements<2>(queued_readers)) {
-            take(reader);
+        ranges::sort(queued_readers, nearer);
+        for(auto& reader: queued_readers) {
+            take(reader.file);
         }
         level = std::move(next);
     }

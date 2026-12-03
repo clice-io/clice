@@ -1,0 +1,14 @@
+[test."node.cpp"]
+diagnostics = []
+
+[test."node.h"]
+wrong = "node.cpp compiles clean: the compiler instantiates make at its end, past the Expr of expr.h, while clice compiles node.h only up to its own end"
+diagnostics = [
+    {
+        at = "return {new ⟦T⟧(static_cast<U&&>(value))};",
+        severity = "error",
+        message = "implicit instantiation of undefined template 'Expr<int>'",
+        source = "clang",
+        code = "err_template_instantiate_undefined",
+    },
+]

@@ -255,7 +255,7 @@ bool Project::choice_holds(Fid file, const ContextChoice& choice) {
         // one, the include graph tells whether the host still includes the
         // file — all but a macro include, which only a tree sees.
         auto occurrences = count_occurrences(host, file);
-        if(occurrences == 0 || (!occurrences && !dep_graph.include_closure(host).contains(file))) {
+        if(occurrences == 0 || (!occurrences && !dep_graph.reaches(host, file))) {
             return false;
         }
         // A chosen occurrence can vanish while other inclusions of the

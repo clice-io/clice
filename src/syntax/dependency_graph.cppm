@@ -77,9 +77,9 @@ public:
     /// headers its commands force in.
     llvm::DenseSet<Fid> include_closure(Fid unit) const;
 
-    /// How many directives of `includer` include `target`, under the
-    /// configuration with the most: one edge per directive.
-    std::uint32_t count_includes(Fid includer, Fid target) const;
+    /// Whether a compile of `file` reads `target`: one of the files of its
+    /// include_closure().
+    bool reaches(Fid file, Fid target) const;
 
     /// Erase every config's include list for a file. Incremental rescans
     /// clear first, then re-add one list per configuration.

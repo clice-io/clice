@@ -148,6 +148,9 @@ struct Device {
         int id;
     } queue[sizeof(struct Request*)], *head;
 };
+struct Bus {
+    friend struct Driver;
+};
 §(declarator_specifiers)Device device;
 }
 

@@ -495,6 +495,13 @@ std::optional<SynthesizedContext>
         if(!open && !is_last) {
             continue;
         }
+        // LIMITATION: the host's text past a cut outside every brace stays
+        // out, so the header's compile ends where the host's goes on. A
+        // template the header instantiates with a type the host defines
+        // only after including it — the compiler instantiates it at the
+        // host's end — reports the type undefined: flang's variable.h,
+        // which expression.h includes before defining Expr. Taking that
+        // rest would compile it again on every edit of the header.
         auto resume = line_end(entry.content, cut.offset);
         auto end = splits && !macro_scope ? braces_close(lexical, entry.content, cut, resume)
                    : open                 ? static_cast<std::uint32_t>(entry.content.size())

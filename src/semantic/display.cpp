@@ -1390,11 +1390,22 @@ bool is_reserved(const clang::Decl& member) {
     return named && clang::isReservedInAllContexts(named->isReserved(member.getLangOpts()));
 }
 
+/// Whether a class named first in a member's type, as `class Scope* push();`
+/// names one, belongs to the scope around: the class holds it only
+/// lexically. C's nested struct definitions belong there too, and are
+/// listed all the same.
+bool named_in_passing(const clang::Decl& member) {
+    const auto* tag = llvm::dyn_cast<clang::TagDecl>(&member);
+    return tag && !tag->isThisDeclarationADefinition() &&
+           tag->getDeclContext() != tag->getLexicalDeclContext();
+}
+
 /// Whether a class summary lists the member: its data and the types it
 /// declares. A type declared twice is listed once, and a specialization of
 /// a member template is left to the template.
 bool is_listed(const clang::Decl& member) {
     if(member.isImplicit() || !member.isFirstDecl() || is_reserved(member) ||
+       named_in_passing(member) ||
        llvm::isa<clang::ClassTemplateSpecializationDecl, clang::VarTemplateSpecializationDecl>(
            member)) {
         return false;

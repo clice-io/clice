@@ -233,6 +233,11 @@ llvm::DenseSet<Fid> DependencyGraph::include_closure(Fid unit) const {
     return closure;
 }
 
+bool DependencyGraph::reaches(Fid file, Fid target) const {
+    llvm::DenseSet<Fid> seen;
+    return walk_closure(file, seen, [&](Fid fid) { return fid == target; });
+}
+
 bool DependencyGraph::walk_closure(Fid unit,
                                    llvm::DenseSet<Fid>& seen,
                                    llvm::function_ref<bool(Fid)> stop) const {
@@ -262,20 +267,6 @@ bool DependencyGraph::walk_closure(Fid unit,
         }
     }
     return false;
-}
-
-std::uint32_t DependencyGraph::count_includes(Fid includer, Fid target) const {
-    std::uint32_t most = 0;
-    auto it = file_configs.find(includer);
-    if(it == file_configs.end()) {
-        return most;
-    }
-    for(auto config_id: it->second) {
-        auto count = ranges::count_if(get_includes(includer, config_id),
-                                      [&](IncludeEdge edge) { return edge.fid == target; });
-        most = std::max(most, static_cast<std::uint32_t>(count));
-    }
-    return most;
 }
 
 void DependencyGraph::add_forced_include(Fid unit, Fid header) {
