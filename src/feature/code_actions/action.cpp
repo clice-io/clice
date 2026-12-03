@@ -980,8 +980,7 @@ std::optional<FileRange> declaration_lines(CompilationUnit& unit, const clang::D
         owned_lines(unit.file_content(extent->file), unit.comments(extent->file), extent->range);
     const auto& directives = unit.lexical(extent->file).directives;
     if(ranges::any_of(directives, [&](const LexicalInfo::Directive& directive) {
-           return directive.opening != LexicalInfo::Directive::none &&
-                  lines.contains(directive.range.begin) &&
+           return directive.opening != LexicalInfo::none && lines.contains(directive.range.begin) &&
                   directives[directive.opening].range.begin < lines.begin;
        })) {
         return std::nullopt;
