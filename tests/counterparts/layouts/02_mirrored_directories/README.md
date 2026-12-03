@@ -9,4 +9,6 @@ directory named as the other's: `lib/object/error.cpp` reaches
 `include/support/error.h` too, and `tools/driver/compiler.cpp` reads
 `include/support/compiler.h`, both from directories of other names: no
 counterparts, as the headers every source of a project reads are no
-source's.
+source's. Of the files including `include/support/error.h` as near as
+`lib/support/error.cpp`, the ones in a directory of another name count no
+more: `tools/check/error.cpp`.

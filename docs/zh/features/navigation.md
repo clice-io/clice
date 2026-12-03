@@ -1924,7 +1924,7 @@ tests/counterparts/layouts/01_split_directories
 
 `include/object/` 下的头文件能找到 `lib/object/` 下的源文件，即使该源文件只经由另一个头文件包含它
 
-项目中其他目录下的同名文件，在其中一方包含另一方，或者从同名目录经由其他头文件读到另一方时，才计入候选：`lib/object/error.cpp` 经由 `internal.h` 读到 `include/object/error.h`。它也会读到 `include/support/error.h`，`tools/driver/compiler.cpp` 也会读到 `include/support/compiler.h`，但两者都来自名称不同的目录，因此都不算配对文件：整个项目的源文件都会读到的头文件，不属于其中任何一个源文件。
+项目中其他目录下的同名文件，在其中一方包含另一方，或者从同名目录经由其他头文件读到另一方时，才计入候选：`lib/object/error.cpp` 经由 `internal.h` 读到 `include/object/error.h`。它也会读到 `include/support/error.h`，`tools/driver/compiler.cpp` 也会读到 `include/support/compiler.h`，但两者都来自名称不同的目录，因此都不算配对文件：整个项目的源文件都会读到的头文件，不属于其中任何一个源文件。与 `lib/support/error.cpp` 同样近、也包含 `include/support/error.h` 的文件中，位于名称不同的目录里的不再计入：`tools/check/error.cpp`。
 
 ```case
 tests/counterparts/layouts/02_mirrored_directories
