@@ -42,3 +42,16 @@ compiles = true
 +    return ID((add<1, 2>()));
  }
 '''
+
+[[answers.one_line.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'total'"
+compiles = true
+
+[answers.one_line.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-int one_line(int a, int b) { int total = a + b; return total * 2; }
++int one_line(int a, int b) { return (a + b) * 2; }
+'''

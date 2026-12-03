@@ -142,7 +142,6 @@ void scopify_enum(const Context& ctx, std::vector<CodeAction>& out) {
     });
 
     std::vector<Edit> edits;
-    // `enum` becomes `enum class` in each declaration.
     for(const auto* redecl: enumeration->redecls()) {
         auto keyword = editable_file_range(unit, redecl->getBeginLoc());
         if(!keyword) {

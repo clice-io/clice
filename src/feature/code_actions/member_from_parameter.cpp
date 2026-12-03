@@ -119,12 +119,8 @@ void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out) {
         std::move(*member),
         {anchor->file, {anchor->range, std::move(text)}},
     };
-    if(moves && !declares_std_move(unit, definition->getBeginLoc())) {
-        auto insertion = include_insertion(unit);
-        edits.push_back({
-            unit.focus_file().file(),
-            {{insertion.offset, insertion.offset}, insertion.text("<utility>")}
-        });
+    if(auto include = moves ? utility_include(unit, definition->getBeginLoc()) : std::nullopt) {
+        edits.push_back({unit.focus_file().file(), std::move(*include)});
     }
     CodeAction action{
         .title = std::format("Initialize member '{}' from '{}'", name, param->getName()),

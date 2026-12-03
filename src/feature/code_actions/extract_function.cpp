@@ -4,7 +4,6 @@ import :compile.compilation;
 import :feature.code_actions.action;
 import :feature.code_actions.body;
 import :support.text;
-import :syntax.lexical_scan;
 
 namespace clice::feature::action {
 
@@ -33,59 +32,10 @@ bool overlaps(LocalSourceRange a, LocalSourceRange b) {
     return a.begin < b.end && b.begin < a.end;
 }
 
-/// Whether `stmt` ends with a `;` its range leaves out: an expression, a
-/// jump, a `do` loop, or a statement ending in one of them.
-bool leaves_out_semi(const clang::Stmt* stmt) {
-    while(true) {
-        if(auto* branch = llvm::dyn_cast<clang::IfStmt>(stmt)) {
-            stmt = branch->getElse() ? branch->getElse() : branch->getThen();
-        } else if(auto* loop = llvm::dyn_cast<clang::WhileStmt>(stmt)) {
-            stmt = loop->getBody();
-        } else if(auto* loop = llvm::dyn_cast<clang::ForStmt>(stmt)) {
-            stmt = loop->getBody();
-        } else if(auto* loop = llvm::dyn_cast<clang::CXXForRangeStmt>(stmt)) {
-            stmt = loop->getBody();
-        } else if(auto* branch = llvm::dyn_cast<clang::SwitchStmt>(stmt)) {
-            stmt = branch->getBody();
-        } else if(auto* label = llvm::dyn_cast<clang::LabelStmt>(stmt)) {
-            stmt = label->getSubStmt();
-        } else if(auto* label = llvm::dyn_cast<clang::SwitchCase>(stmt)) {
-            stmt = label->getSubStmt();
-        } else if(auto* attributed = llvm::dyn_cast<clang::AttributedStmt>(stmt)) {
-            stmt = attributed->getSubStmt();
-        } else {
-            return llvm::isa<clang::Expr,
-                             clang::ReturnStmt,
-                             clang::CoreturnStmt,
-                             clang::BreakStmt,
-                             clang::ContinueStmt,
-                             clang::GotoStmt,
-                             clang::IndirectGotoStmt,
-                             clang::DoStmt>(stmt);
-        }
-    }
-}
-
 /// The text of a statement of a block: what the macros writing it span,
-/// through the `;` ending it when its range stops short of that.
+/// through the `;` ending it.
 std::optional<LocalSourceRange> statement_text(CompilationUnit& unit, const clang::Stmt* stmt) {
-    auto focus = unit.focus_file();
-    auto range = focus.produced_range(stmt->getSourceRange());
-    if(!range) {
-        return std::nullopt;
-    }
-    auto& tokens = focus.tokens();
-    auto spelled = tokens.spelled();
-    auto next = tokens.spelled_at_or_after(range->end);
-    auto last = code_before(spelled, next);
-    auto after = next < spelled.size() && spelled[next].kind == clang::tok::comment
-                     ? code_after(spelled, next)
-                     : std::optional<std::size_t>(next);
-    if(last && spelled[*last].kind != clang::tok::semi && leaves_out_semi(stmt) && after &&
-       *after < spelled.size() && spelled[*after].kind == clang::tok::semi) {
-        range->end = spelled[*after].range.end;
-    }
-    return range;
+    return unit.focus_file().produced_range(with_semicolon(unit, stmt));
 }
 
 /// The text of a statement without the `;` ending it, which a selection
@@ -439,18 +389,6 @@ bool entered_by_goto(const Survey& survey, const clang::Stmt* stmt) {
     });
 }
 
-/// Whether a line of `range` holds a preprocessor directive.
-bool holds_directive(llvm::StringRef content, LocalSourceRange range) {
-    for(auto offset = line_begin(content, range.begin); offset < range.end;) {
-        auto end = line_end(content, offset);
-        if(content.slice(offset, end).ltrim().starts_with("#")) {
-            return true;
-        }
-        offset = end;
-    }
-    return false;
-}
-
 /// Whether every block under `stmt` ends in a brace of its own: one the
 /// file leaves open ends where the parser gave up, and moving its text
 /// would close it elsewhere.
@@ -517,42 +455,6 @@ bool falls_through(const clang::Stmt* stmt) {
     return true;
 }
 
-/// `range` of the focus file with the indentation of its first line taken
-/// off each line and `indent` put on instead; a line a raw string goes on
-/// stays as it is.
-std::string reindented(CompilationUnit& unit, LocalSourceRange range, llvm::StringRef indent) {
-    auto focus = unit.focus_file();
-    auto content = focus.content();
-    auto original = line_indent(content, range.begin);
-    const auto& raw = focus.lexical().raw_strings;
-    std::string text;
-    auto offset = range.begin;
-    bool first = true;
-    for(auto line: llvm::split(content.slice(range.begin, range.end), '\n')) {
-        bool in_raw = ranges::any_of(raw, [&](LocalSourceRange string) {
-            return string.begin < offset && offset < string.end;
-        });
-        auto next = offset + static_cast<std::uint32_t>(line.size()) + 1;
-        if(!first) {
-            text += '\n';
-        }
-        if(in_raw) {
-            text += line;
-        } else {
-            if(!first) {
-                line.consume_front(original);
-            }
-            if(!line.trim().empty()) {
-                text += indent;
-            }
-            text += line;
-        }
-        first = false;
-        offset = next;
-    }
-    return text;
-}
-
 /// Where the code of the function to extract into goes, and how it is
 /// declared.
 enum class Placement : std::uint8_t {
@@ -599,11 +501,10 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     auto selected = select(ctx, body);
     auto focus = unit.focus_file();
     auto content = focus.content();
-    if(!selected || holds_directive(content, selected->range)) {
+    if(!selected || holds_directive(focus.lexical(), selected->range)) {
         return;
     }
 
-    // The statements taken, the expression alone for one.
     const clang::Stmt* expression = selected->expr;
     auto taken_code = selected->expr
                           ? llvm::ArrayRef(expression)
@@ -657,30 +558,15 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     }
     bool is_static = !survey.uses_this || method->isStatic();
 
-    const clang::DeclContext* scope = outer->getLexicalDeclContext();
-    auto insertion = declaration_start(unit, outer);
-    if(!insertion) {
-        return;
-    }
     // The function goes before the `export` or `extern "C"` that begins
     // the declaration; an export block would export it.
-    while(true) {
-        auto* exported = llvm::dyn_cast<clang::ExportDecl>(scope);
-        auto* linkage = llvm::dyn_cast<clang::LinkageSpecDecl>(scope);
-        if(exported && exported->hasBraces()) {
-            return;
-        }
-        if(!exported && !(linkage && !linkage->hasBraces())) {
-            break;
-        }
-        auto keyword = editable_range(unit, llvm::cast<clang::Decl>(scope)->getBeginLoc());
-        if(!keyword) {
-            return;
-        }
-        insertion = begins_line(content, keyword->begin) ? line_begin(content, keyword->begin)
-                                                         : keyword->begin;
-        scope = scope->getLexicalParent();
+    const auto* wrapped = with_unbraced_wrapper(written_declaration(outer));
+    const auto* scope = wrapped->getLexicalDeclContext();
+    auto lines = declaration_lines(unit, wrapped);
+    if(llvm::isa<clang::ExportDecl>(scope) || !lines || lines->file != focus.file()) {
+        return;
     }
+    auto insertion = lines->range.begin;
     auto at = written_declaration(outer)->getBeginLoc();
     auto name = fresh_name(unit, "extracted", {0, static_cast<std::uint32_t>(content.size())});
 
@@ -780,7 +666,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     std::string specifiers = placement != Placement::Free && is_static ? "static " : "";
     specifiers += constant;
 
-    auto indent = line_indent(content, *insertion);
+    auto indent = line_indent(content, insertion);
     auto inner_indent =
         placement == Placement::InClass ? std::string("    ") : indent.str() + "    ";
     std::string code;
@@ -789,7 +675,10 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         code = returned->isVoidType() ? std::format("{}{};", inner_indent, text)
                                       : std::format("{}return {};", inner_indent, text);
     } else {
-        code = reindented(unit, selected->range, inner_indent);
+        code = inner_indent + reindented(content.slice(selected->range.begin, selected->range.end),
+                                         line_indent(content, selected->range.begin),
+                                         inner_indent,
+                                         options);
     }
 
     std::vector<TextReplacement> edits;
@@ -822,7 +711,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         }
         auto heads = placement == Placement::OutOfLine ? template_heads(unit, outer, scope) : "";
         auto definition = define(heads + prefix + constant + *head, indent);
-        if(begins_line(content, *insertion)) {
+        if(begins_line(content, insertion)) {
             definition = std::format("{}{}\n\n", indent, definition);
         } else {
             definition += ' ';
@@ -846,14 +735,14 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
             edits.push_back(std::move(member->replacement));
         }
         edits.push_back({
-            {*insertion, *insertion},
+            {insertion, insertion},
             std::move(definition)
         });
     }
 
     std::string replacement;
     if(selected->expr) {
-        replacement = separated(content, selected->range, call);
+        replacement = separated(unit, selected->range, call);
     } else if(all_return && returned->isVoidType()) {
         bool ends_body = selected->block == outer->getBody() && inner == outer &&
                          selected->last == selected->block->body_back();

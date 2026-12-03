@@ -1,8 +1,8 @@
 module clice;
 
 import :compile.compilation;
-import :feature.code_actions.action;
 import :feature.code_actions;
+import :feature.code_actions.action;
 import :feature.formatting;
 
 namespace clice::feature::action {

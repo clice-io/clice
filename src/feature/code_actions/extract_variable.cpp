@@ -270,18 +270,14 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
             return std::nullopt;
         }
         std::vector<TextReplacement> result;
-        if(declared->moves && !declares_std_move(unit, at)) {
-            auto include = include_insertion(unit);
-            result.push_back({
-                .range = {include.offset, include.offset},
-                .text = include.text("<utility>")
-            });
+        if(auto include = declared->moves ? utility_include(unit, at) : std::nullopt) {
+            result.push_back(std::move(*include));
         }
         result.push_back(std::move(*insertion));
         auto use = declared->moves ? std::format("std::move({})", name) : name;
         for(const auto* occurrence: replaced) {
             auto written = replaceable_range(unit, body, occurrence);
-            result.push_back({*written, separated(content, *written, use)});
+            result.push_back({*written, separated(unit, *written, use)});
         }
         return result;
     };

@@ -266,10 +266,7 @@ std::optional<LocalSourceRange> replaceable_range(CompilationUnit& unit,
     return written;
 }
 
-std::string fresh_name(CompilationUnit& unit,
-                       llvm::StringRef base,
-                       LocalSourceRange within,
-                       llvm::function_ref<bool(llvm::StringRef)> taken) {
+std::string fresh_name(CompilationUnit& unit, llvm::StringRef base, LocalSourceRange within) {
     auto focus = unit.focus_file();
     auto content = focus.content();
     llvm::StringSet<> spelled;
@@ -284,8 +281,7 @@ std::string fresh_name(CompilationUnit& unit,
     auto& identifiers = unit.context().Idents;
     std::string name = base.str();
     for(std::uint32_t suffix = 2;
-        spelled.contains(name) || identifiers.get(name).hadMacroDefinition() ||
-        (taken && taken(name));
+        spelled.contains(name) || identifiers.get(name).hadMacroDefinition();
         suffix += 1) {
         name = std::format("{}{}", base, suffix);
     }

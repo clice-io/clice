@@ -4,7 +4,6 @@ import :compile.compilation;
 import :compile.directive;
 import :feature.code_actions.action;
 import :syntax.lexer;
-import :syntax.lexical_scan;
 
 namespace clice::feature::action {
 
@@ -42,14 +41,6 @@ std::string spaced(llvm::StringRef content, LocalSourceRange invocation, llvm::S
         }
     }
     return llvm::cantFail(clang::tooling::applyAllReplacements(joined, inner));
-}
-
-/// Whether `left` written right before `right` lexes as other tokens:
-/// `-` `-` as a decrement, `/` `*` as a comment, `:` `::` as `::` `:`.
-bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options) {
-    auto text = (left + right).str();
-    Lexer lexer(text, options, {.keep_comments = true});
-    return lexer.advance().range.end != left.size();
 }
 
 /// Whether `text` lexes as a single token, as a `##` paste must form.
@@ -347,7 +338,6 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
     if(touching.empty()) {
         return;
     }
-    const auto& options = unit.lang_options();
     auto content = focus.content();
     auto spelled = tokens.spelled();
     for(const auto& expansion: tokens.expansions_overlapping(touching)) {
@@ -359,38 +349,18 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
         auto begin = name.range.begin;
         auto end = expansion.spelled.back().range.end;
         auto first = static_cast<std::size_t>(expansion.spelled.begin() - spelled.begin());
-        auto gap = [&](std::size_t index) {
-            return content.slice(spelled[index - 1].range.end, spelled[index].range.begin);
-        };
         // Macro references in a directive (`#if GUARD`) expand to nothing
         // in the token stream.
         if(focus.lexical().directive_at(content, begin)) {
             continue;
         }
-        // The text replacing the tokens up to `last` lands between the
-        // tokens written flush against them, which must not run into it
-        // either; the end of a directive on the line before is its line
-        // break, not one of them.
-        std::optional<llvm::StringRef> preceding;
-        if(first > 0 && gap(first).empty() && !spelled[first - 1].is_eod()) {
-            preceding = spelled[first - 1].text(content);
-        }
         auto macro_name = unit.token_spelling(focus.location(name.range.begin));
         auto replacement = [&](llvm::ArrayRef<std::string> words, std::size_t last) {
             LocalSourceRange replaced{begin, spelled[last - 1].range.end};
-            auto text = spaced(content, replaced, llvm::join(words, " "));
-            std::optional<llvm::StringRef> following;
-            if(last < spelled.size() && gap(last).empty()) {
-                following = spelled[last].text(content);
-            }
-            auto head = words.empty() ? following : std::optional<llvm::StringRef>(words.front());
-            if(preceding && head && glues(*preceding, *head, options)) {
-                text.insert(text.begin(), ' ');
-            }
-            if(following && !words.empty() && glues(words.back(), *following, options)) {
-                text += ' ';
-            }
-            return TextReplacement{replaced, std::move(text)};
+            return TextReplacement{
+                replaced,
+                separated(unit, replaced, spaced(content, replaced, llvm::join(words, " "))),
+            };
         };
 
         llvm::SmallVector<std::string> words;

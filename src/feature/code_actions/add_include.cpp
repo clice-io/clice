@@ -289,6 +289,23 @@ IncludeInsertion include_insertion(CompilationUnit& unit) {
     return {.offset = after_leading_comments(content, lexical)};
 }
 
+std::optional<TextReplacement> utility_include(CompilationUnit& unit, clang::SourceLocation at) {
+    auto& context = unit.context();
+    for(auto* decl: context.getTranslationUnitDecl()->lookup(&context.Idents.get("std"))) {
+        auto* ns = llvm::dyn_cast<clang::NamespaceDecl>(decl);
+        if(ns && ranges::any_of(ns->lookup(&context.Idents.get("move")), [&](const auto* move) {
+               return unit.before(move->getLocation(), at);
+           })) {
+            return std::nullopt;
+        }
+    }
+    auto insertion = include_insertion(unit);
+    return TextReplacement{
+        {insertion.offset, insertion.offset},
+        insertion.text("<utility>")
+    };
+}
+
 std::uint32_t import_insertion(llvm::StringRef content, const clang::LangOptions& options) {
     std::uint32_t anchor = 0;
     bool fragment = false;

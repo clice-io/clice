@@ -8,10 +8,10 @@ import :feature.protocol;
 import :index.query;
 import :index.query.locate;
 import :index.query.reach;
-import :index.shard;
 import :index.query.site;
-import :index.symbol;
 import :index.search.locator;
+import :index.shard;
+import :index.symbol;
 import :semantic.symbol;
 import :support.text;
 import :syntax.lexer;
@@ -621,6 +621,8 @@ auto resolve_actions(std::vector<CodeAction> actions,
             if(!inputs.before_edit) {
                 continue;
             }
+            auto scope = *inputs.scope;
+            scope.units_pending = inputs.units_pending;
             auto change = plan_signature_change(*request,
                                                 {
                                                     .query = *inputs.before_edit,
@@ -628,8 +630,7 @@ auto resolve_actions(std::vector<CodeAction> actions,
                                                     .file = inputs.file,
                                                     .path = inputs.path,
                                                     .content = inputs.content,
-                                                    .scope = *inputs.scope,
-                                                    .units_pending = inputs.units_pending,
+                                                    .scope = scope,
                                                 });
             if(!change) {
                 continue;

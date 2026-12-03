@@ -119,8 +119,31 @@ compiles = true
 +static int extracted(int x) {
      return x + 1;
  }
-+
+
 +extern "C" int linked(int x) {
 +    return extracted(x);
 +}
++
+ // Adds one.
+ extern "C" int documented(int x) {
+'''
+
+[[answers.documented_linkage.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.documented_linkage.code_actions.edits]
+"main.cpp" = '''
+ }
+
++static int extracted(int x) {
++    return x + 1;
++}
++
+ // Adds one.
+ extern "C" int documented(int x) {
+-    return x + 1;
++    return extracted(x);
+ }
 '''
