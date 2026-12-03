@@ -402,6 +402,54 @@ query::Result<CounterpartsResult> counterparts(query::Context& ctx,
     return result;
 }
 
+std::vector<ModuleUnit> module_units(query::Context& ctx,
+                                     const DependencyGraph& graph,
+                                     llvm::ArrayRef<Fid> members,
+                                     Fid file,
+                                     llvm::StringRef module) {
+    auto pairing = pairing_of(ctx, graph, members, file);
+    llvm::DenseMap<Fid, ModuleUnit::Kind> units;
+    for(auto& entry: graph.modules()) {
+        auto [owner, partition] = entry.getKey().split(':');
+        if(owner != module) {
+            continue;
+        }
+        for(auto provider: entry.getValue()) {
+            units[provider] = graph.internal_partition(provider)
+                                  ? ModuleUnit::Kind::InternalPartition
+                                  : ModuleUnit::Kind::Interface;
+        }
+    }
+    for(auto unit: members) {
+        auto* scanned = pairing.declaration_of(unit);
+        if(scanned && scanned->is_implementation_unit() && scanned->module_name == module) {
+            units[unit] = ModuleUnit::Kind::Implementation;
+        }
+    }
+    units.erase(file);
+
+    pairing.pair_by_declarations();
+    pairing.pair_by_name();
+    std::vector<CounterpartCandidate> candidates;
+    for(auto [unit, kind]: units) {
+        auto unit_path = pairing.files.resolve(unit);
+        if(!fs::is_file(unit_path)) {
+            continue;
+        }
+        auto candidate = pairing.found.lookup(unit);
+        candidate.file = unit;
+        candidate.path = pairing.files.display(unit);
+        candidate.module = module.str();
+        candidate.distance = pairing.distance_to(unit_path);
+        candidates.push_back(std::move(candidate));
+    }
+    std::vector<ModuleUnit> ranked;
+    for(auto& candidate: rank_counterparts(std::move(candidates)).candidates) {
+        ranked.push_back({.file = candidate.file, .kind = units.lookup(candidate.file)});
+    }
+    return ranked;
+}
+
 llvm::SmallVector<Fid> counterpart_files(query::Context& ctx,
                                          const DependencyGraph& graph,
                                          llvm::ArrayRef<Fid> members,

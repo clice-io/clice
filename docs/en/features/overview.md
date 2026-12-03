@@ -26,7 +26,7 @@ Language Server Protocol features available when using clice as an editor backen
 | [Code Navigation](./navigation.md)        | 125 supported · 1 partial · 6 unsupported |
 | [Rename](./rename.md)                     | 9 supported                               |
 | [Diagnostics](./diagnostics.md)           | 13 supported · 1 partial                  |
-| [Code Action](./code-action.md)           | 92 supported                              |
+| [Code Action](./code-action.md)           | 99 supported                              |
 | [Semantic Tokens](./semantic-tokens.md)   | 61 supported                              |
 | [Inlay Hints](./inlay-hints.md)           | 40 supported                              |
 | [Document Links](./document-links.md)     | 5 supported · 1 partial                   |

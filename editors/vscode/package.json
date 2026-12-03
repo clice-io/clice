@@ -212,6 +212,11 @@
         "category": "clice"
       },
       {
+        "command": "clice.refactor.rewrite.declare",
+        "title": "Declare in Module Interface",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.rewrite.implementPureVirtuals",
         "title": "Implement Pure Virtual Methods",
         "category": "clice"
@@ -1198,6 +1203,10 @@
         },
         {
           "command": "clice.refactor.rewrite.define.missing",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.declare",
           "when": "editorLangId in clice.languages"
         },
         {

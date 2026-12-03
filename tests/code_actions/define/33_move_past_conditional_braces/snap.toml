@@ -1,0 +1,48 @@
+[[answers.inspect.size.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::size'"
+compiles = true
+host = [
+    '''
+int ui::Widget::size() const {
+    return 1;
+}
+''',
+]
+
+[answers.inspect.size.code_actions.edits]
+"widget.h" = '''
+     void draw();
+
+-    int size() const {
+-        return 1;
+-    }
++    int size() const;
+ };
+ }
+'''
+
+[[answers.server.size.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::size' to main.cpp"
+compiles = true
+
+[answers.server.size.code_actions.edits]
+"main.cpp" = '''
+     return widget.size();
+ }
++
++int ui::Widget::size() const {
++    return 1;
++}
+'''
+"widget.h" = '''
+     void draw();
+
+-    int size() const {
+-        return 1;
+-    }
++    int size() const;
+ };
+ }
+'''

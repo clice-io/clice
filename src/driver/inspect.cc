@@ -563,9 +563,10 @@ struct RawCodeAction {
     std::string kind;
     std::vector<TextReplacement> edits;
     std::optional<std::vector<RawFileEdits>> files;
-    /// The definitions a host-source request would place; the request
-    /// itself stays unresolved here, having no host and no index.
-    std::optional<std::vector<std::string>> host_definitions;
+    /// The texts a request for files of the project would place; the
+    /// request itself stays unresolved here, having no project and no
+    /// index.
+    std::optional<std::vector<std::string>> unplaced;
     std::optional<std::string> disabled;
 };
 
@@ -594,8 +595,8 @@ std::optional<codec::raw_value> run_code_action(const FeatureParams& params) {
                 files.push_back({.path = std::move(file.path), .edits = std::move(file.edits)});
             }
         }
-        if(!action.host_definitions.empty()) {
-            out.back().host_definitions = std::move(action.host_definitions);
+        if(!action.unplaced.empty()) {
+            out.back().unplaced = std::move(action.unplaced);
         }
     }
     return to_raw_json(out);

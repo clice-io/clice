@@ -20,6 +20,14 @@ constexpr std::array specs = {
          .format = true},
     Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::CXXRecordDecl>(),
          .reach = Reach::Innermost,
+         .run = define,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::FunctionDecl>(),
+         .reach = Reach::Ancestors,
+         .run = declare,
+         .format = true},
+    Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::CXXRecordDecl>(),
+         .reach = Reach::Innermost,
          .run = define_missing,
          .format = true},
     Spec{.anchor = clang::ASTNodeKind::getFromNodeKind<clang::FunctionDecl>(),
@@ -176,7 +184,7 @@ void enumerate(CompilationUnit& unit,
             }
             fired[index] = true;
             auto before = out.size();
-            spec.run(Context{unit, *node, selection, focus_is_header}, out);
+            spec.run(Context{unit, *node, *innermost, selection, focus_is_header}, out);
             if(spec.format) {
                 format_actions(unit, out, before);
             }

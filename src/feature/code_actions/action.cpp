@@ -1321,6 +1321,204 @@ const clang::Decl* written_declaration(const clang::FunctionDecl* decl) {
     return decl;
 }
 
+llvm::SmallVector<const clang::Decl*, 4> requirements(clang::ASTContext& context,
+                                                      const clang::NamedDecl* decl) {
+    llvm::SmallVector<const clang::Decl*, 4> out{decl->getCanonicalDecl()};
+    auto add = [&](const clang::Decl* definition) {
+        if(definition) {
+            out.push_back(definition);
+        }
+    };
+    auto complete = [&](clang::QualType type) {
+        if(auto* tag = type->getBaseElementTypeUnsafe()->getAsTagDecl()) {
+            add(tag->getDefinition());
+        }
+    };
+    if(auto* described = llvm::dyn_cast<clang::RedeclarableTemplateDecl>(decl)) {
+        decl = described->getTemplatedDecl();
+    }
+    if(auto* tag = llvm::dyn_cast<clang::TagDecl>(decl)) {
+        add(tag->getDefinition());
+    } else if(auto* function = llvm::dyn_cast<clang::FunctionDecl>(decl)) {
+        if(function->isConstexpr() ||
+           function->getDeclaredReturnType()->getContainedDeducedType()) {
+            add(function->getDefinition());
+        }
+        complete(function->getReturnType());
+        for(const auto* parameter: function->parameters()) {
+            complete(parameter->getType());
+        }
+    } else if(auto* variable = llvm::dyn_cast<clang::VarDecl>(decl)) {
+        if(variable->isUsableInConstantExpressions(context)) {
+            add(variable->getInitializingDeclaration());
+        }
+        complete(variable->getType());
+    } else if(auto* alias = llvm::dyn_cast<clang::TypedefNameDecl>(decl)) {
+        complete(alias->getUnderlyingType());
+    }
+    return out;
+}
+
+bool in_conditional(const LexicalInfo& lexical, std::uint32_t offset) {
+    const auto& guard = lexical.include_guard;
+    std::uint32_t depth = 0;
+    for(auto [index, directive]: views::enumerate(lexical.directives)) {
+        if(directive.range.begin >= offset) {
+            break;
+        }
+        if(guard && (static_cast<std::uint32_t>(index) == guard->opening ||
+                     static_cast<std::uint32_t>(index) == guard->closing)) {
+            continue;
+        }
+        using enum LexicalInfo::Directive::Kind;
+        if(directive.kind == If) {
+            depth += 1;
+        } else if(directive.kind == EndIf && depth > 0) {
+            depth -= 1;
+        }
+    }
+    return depth > 0;
+}
+
+std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef content,
+                                                            const LexicalInfo& lexical) {
+    /// A brace open around the tokens read.
+    struct Frame {
+        /// A namespace block's, of the names it opens; else another's.
+        bool is_namespace = false;
+        /// An inline or unnamed namespace's: what is in it is not where its
+        /// names say.
+        bool opaque = false;
+        bool exported = false;
+        /// An `export` block's.
+        bool export_block = false;
+        llvm::SmallVector<llvm::StringRef, 2> names;
+        std::uint32_t begin = 0;
+    };
+
+    std::vector<NamespaceBlock> blocks;
+    llvm::SmallVector<Frame, 8> frames;
+    auto& tokens = lexical.tokens;
+    const auto& guard = lexical.include_guard;
+    std::uint32_t depth = 0;
+    std::size_t directive = 0;
+    // The head of the namespace block being read, from its keyword on.
+    std::optional<Frame> head;
+    bool exporting = false;
+    bool inlining = false;
+    std::optional<std::uint32_t> exported_at;
+    for(std::uint32_t index = 0; index < tokens.size(); index += 1) {
+        if(directive < lexical.directives.size() && index == lexical.directives[directive].first) {
+            const auto& line = lexical.directives[directive];
+            bool guarding = guard && (directive == guard->opening || directive == guard->closing);
+            if(!guarding && line.kind == LexicalInfo::Directive::Kind::If) {
+                depth += 1;
+            } else if(!guarding && line.kind == LexicalInfo::Directive::Kind::EndIf && depth > 0) {
+                depth -= 1;
+            }
+            index = line.last;
+            directive += 1;
+            continue;
+        }
+        const auto& token = tokens[index];
+        if(token.kind == clang::tok::comment || token.is_eod()) {
+            continue;
+        }
+        auto text = token.text(content);
+        bool brace = token.kind == clang::tok::l_brace || token.kind == clang::tok::r_brace;
+        if(brace && depth > 0) {
+            return std::nullopt;
+        }
+        bool enclosing_exported = !frames.empty() && frames.back().exported;
+        if(head) {
+            if(token.kind == clang::tok::l_brace) {
+                head->opaque |=
+                    head->names.empty() ||
+                    (!frames.empty() && (frames.back().opaque || !frames.back().is_namespace) &&
+                     !frames.back().export_block);
+                head->exported |= enclosing_exported;
+                frames.push_back(std::move(*head));
+                head.reset();
+            } else if(text == "inline") {
+                head->opaque = true;
+            } else if(token.is_identifier()) {
+                head->names.push_back(text);
+            } else if(token.kind != clang::tok::coloncolon) {
+                // An alias, `namespace a = b;`, or what is no namespace's
+                // head.
+                head.reset();
+            }
+            continue;
+        }
+        if(text == "namespace") {
+            head = Frame{
+                .is_namespace = true,
+                .opaque = inlining,
+                .exported = exporting,
+                .begin = exported_at.value_or(token.range.begin),
+            };
+            exporting = inlining = false;
+            exported_at.reset();
+            continue;
+        }
+        if(text == "export") {
+            exporting = true;
+            exported_at = token.range.begin;
+            continue;
+        }
+        if(text == "inline") {
+            inlining = true;
+            continue;
+        }
+        if(token.kind == clang::tok::l_brace) {
+            frames.push_back({
+                .exported = exporting || enclosing_exported,
+                .export_block = exporting,
+            });
+        } else if(token.kind == clang::tok::r_brace) {
+            if(frames.empty()) {
+                return std::nullopt;
+            }
+            auto frame = frames.pop_back_val();
+            bool at_file_scope = ranges::all_of(frames, [](const Frame& outer) {
+                return outer.export_block || (outer.is_namespace && !outer.opaque);
+            });
+            if(frame.is_namespace && !frame.opaque && at_file_scope) {
+                NamespaceBlock block{
+                    .begin = frame.begin,
+                    .close = token.range.begin,
+                    .exported = frame.exported,
+                };
+                for(const auto& outer: frames) {
+                    block.names.append(outer.names.begin(), outer.names.end());
+                }
+                block.names.append(frame.names.begin(), frame.names.end());
+                blocks.push_back(std::move(block));
+            }
+        }
+        exporting = inlining = false;
+        exported_at.reset();
+    }
+    if(!frames.empty()) {
+        return std::nullopt;
+    }
+    return blocks;
+}
+
+TextReplacement before_brace(llvm::StringRef content, std::uint32_t close, llvm::StringRef text) {
+    auto begin = line_begin(content, close);
+    if(content.slice(begin, close).trim().empty()) {
+        return {
+            {begin, begin},
+            text.str()
+        };
+    }
+    return {
+        {close, close},
+        "\n" + text.str()
+    };
+}
+
 std::vector<const clang::FunctionDecl*>
     out_of_line_definitions(CompilationUnit& unit, const clang::CXXRecordDecl* record) {
     std::vector<const clang::FunctionDecl*> definitions;
