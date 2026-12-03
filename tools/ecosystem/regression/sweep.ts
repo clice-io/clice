@@ -152,6 +152,16 @@ export function acceptedDifference(
     )?.case;
 }
 
+/// The clock a compile reads: `__TIME__`, `__DATE__` and `__TIMESTAMP__`
+/// expand to when each client compiled the file, a second or a day apart.
+const CLOCK =
+    /"(?:(?:[A-Z][a-z]{2} ){1,2}[ \d]\d (?:\d{2}:\d{2}:\d{2} )?\d{4}|\d{2}:\d{2}:\d{2})"/g;
+
+/// An answer with the clock its compile read left out.
+export function withoutClock(answer: string): string {
+    return answer.replace(CLOCK, '"<clock>"');
+}
+
 /// The name a module declaration declares: the server answers about it from
 /// the index of module interfaces, which inspect does not build.
 const MODULE_NAME = /(?<=^[ \t]*(?:export[ \t]+)?module[ \t]+)[\w.:]+/gm;
@@ -588,7 +598,7 @@ async function sweepFile(
             rendered(left.reply, options.root, ask.label),
             rendered(right.reply, options.root, ask.label),
         ]);
-        if (shownLeft === shownRight) {
+        if (withoutClock(shownLeft) === withoutClock(shownRight)) {
             continue;
         }
         const accepted = acceptedDifference(ask.request, left.value ?? "", right.value ?? "");
