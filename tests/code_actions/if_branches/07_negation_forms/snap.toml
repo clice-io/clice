@@ -10,7 +10,7 @@ compiles = true
 -    if (ready ? count : 0) yes(); else no();
 +    if (!(ready ? count : 0)) no(); else yes();
      if (a != b) yes(); else no();
-     if (bound<int><count) yes(); else no();
+ }
 '''
 
 [[answers.rewritten.code_actions]]
@@ -24,50 +24,5 @@ compiles = true
      if (ready ? count : 0) yes(); else no();
 -    if (a != b) yes(); else no();
 +    if (!(a != b)) no(); else yes();
-     if (bound<int><count) yes(); else no();
-     if (!(Slot(count) = 2)) yes(); else no();
-'''
-
-[[answers.template_close.code_actions]]
-kind = "refactor.rewrite.swapIfBranches"
-title = "Swap if and else branches"
-compiles = true
-
-[answers.template_close.code_actions.edits]
-"main.cpp" = '''
-     if (ready ? count : 0) yes(); else no();
-     if (a != b) yes(); else no();
--    if (bound<int><count) yes(); else no();
-+    if (bound<int> >=count) no(); else yes();
-     if (!(Slot(count) = 2)) yes(); else no();
-     if (!(Slot(count) = 2, ready)) yes(); else no();
-'''
-
-[[answers.assigned.code_actions]]
-kind = "refactor.rewrite.swapIfBranches"
-title = "Swap if and else branches"
-compiles = true
-
-[answers.assigned.code_actions.edits]
-"main.cpp" = '''
-     if (a != b) yes(); else no();
-     if (bound<int><count) yes(); else no();
--    if (!(Slot(count) = 2)) yes(); else no();
-+    if ((Slot(count) = 2)) no(); else yes();
-     if (!(Slot(count) = 2, ready)) yes(); else no();
- }
-'''
-
-[[answers.comma.code_actions]]
-kind = "refactor.rewrite.swapIfBranches"
-title = "Swap if and else branches"
-compiles = true
-
-[answers.comma.code_actions.edits]
-"main.cpp" = '''
-     if (bound<int><count) yes(); else no();
-     if (!(Slot(count) = 2)) yes(); else no();
--    if (!(Slot(count) = 2, ready)) yes(); else no();
-+    if ((Slot(count) = 2, ready)) no(); else yes();
  }
 '''

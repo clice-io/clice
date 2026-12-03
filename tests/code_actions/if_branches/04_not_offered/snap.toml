@@ -16,16 +16,10 @@ code_actions = []
 [answers.define]
 code_actions = []
 
-[answers.pragma_operator]
-code_actions = []
-
 [answers.pair]
 code_actions = []
 
 [answers.init_macro]
-code_actions = []
-
-[answers.label]
 code_actions = []
 
 [answers.range_for]

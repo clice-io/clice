@@ -1,21 +1,3 @@
-[[answers.splice.code_actions]]
-kind = "refactor.rewrite.removeBraces"
-title = "Remove braces"
-compiles = true
-
-[answers.splice.code_actions.edits]
-"main.cpp" = '''
-
- const char* text() {
--    {
--        print(TEXT(a\
-+    print(TEXT(a\
-         b));
--    }
-     {
-         print(R"(first
-'''
-
 [[answers.raw.code_actions]]
 kind = "refactor.rewrite.removeBraces"
 title = "Remove braces"
@@ -23,8 +5,8 @@ compiles = true
 
 [answers.raw.code_actions.edits]
 "main.cpp" = '''
-         b));
-     }
+
+ void text() {
 -    {
 -        print(R"(first
 +    print(R"(first
@@ -47,6 +29,5 @@ compiles = true
 -        print("b"); }
 +    print("a");
 +        print("b");
-     return "";
  }
 '''

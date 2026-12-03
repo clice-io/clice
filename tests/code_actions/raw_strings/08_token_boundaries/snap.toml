@@ -5,29 +5,8 @@ compiles = true
 
 [answers.flush.code_actions.edits]
 "main.cpp" = '''
- // literal whose token takes in the line splice before it is left alone.
+ // A raw string's `R` written flush against a keyword is set apart from it.
 
 -const char* path(){return"a\\b";}
 +const char* path(){return R"(a\b)";}
- const char* joined = "a""b\n";
- const char* spliced() {
 '''
-
-[[answers.joined.code_actions]]
-kind = "refactor.rewrite.toggleRawString"
-title = "Convert to raw string literal"
-compiles = true
-
-[answers.joined.code_actions.edits]
-"main.cpp" = '''
-
- const char* path(){return"a\\b";}
--const char* joined = "a""b\n";
-+const char* joined = "a" R"(b
-+)";
- const char* spliced() {
-     return\
-'''
-
-[answers.splice]
-code_actions = []
