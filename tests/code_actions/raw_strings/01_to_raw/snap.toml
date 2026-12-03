@@ -1,0 +1,29 @@
+[[answers.regex.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.regex.code_actions.edits]
+"main.cpp" = '''
+-const char* pattern = "\\d+\\.\\d+";
++const char* pattern = R"(\d+\.\d+)";
+ const char* message = "say \"hi\"\n\tand leave";
+ const char* plain = "no escapes";
+'''
+
+[[answers.quotes.code_actions]]
+kind = "refactor.rewrite.toggleRawString"
+title = "Convert to raw string literal"
+compiles = true
+
+[answers.quotes.code_actions.edits]
+"main.cpp" = '''
+ const char* pattern = "\\d+\\.\\d+";
+-const char* message = "say \"hi\"\n\tand leave";
++const char* message = R"(say "hi"
++	and leave)";
+ const char* plain = "no escapes";
+'''
+
+[answers.plain]
+code_actions = []
