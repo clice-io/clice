@@ -1,6 +1,7 @@
 // The initializer goes in as one operand: in parentheses unless it is a
 // primary expression or the use takes it whole, a conversion to a class
-// aside, and a macro's argument holding a comma.
+// aside, and a macro's argument holding a comma. A declaration sharing its
+// line goes with the blanks after it.
 
 struct Box {
     Box(int value);
@@ -30,3 +31,5 @@ int macro_argument() {
     int §(macro_argument)total = add<1, 2>();
     return ID(total);
 }
+
+int one_line(int a, int b) { int §(one_line)total = a + b; return total * 2; }

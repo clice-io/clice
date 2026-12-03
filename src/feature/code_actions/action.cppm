@@ -12,7 +12,6 @@ import :index.query.reach;
 import :semantic.selection;
 import :semantic.semantics;
 import :support.prelude;
-import :support.text;
 import :syntax.lexical_scan;
 
 namespace clice::feature::action {
@@ -176,7 +175,7 @@ std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
 
 /// The range removing `range` of `content` takes: its whole lines when
 /// nothing else stands on them, with a blank line after them where one
-/// stands before, else the range itself.
+/// stands before, else the range with the blanks after it.
 LocalSourceRange removed_text(llvm::StringRef content, LocalSourceRange range);
 
 /// The text of a declaration in its file, `decl` its outermost written
@@ -188,7 +187,9 @@ std::optional<FileRange> declaration_extent(CompilationUnit& unit, const clang::
 /// The lines a declaration owns in its file, `decl` its outermost written
 /// declaration (written_declaration): the attribute specifiers and the
 /// comments directly above it through the end of its last line. Nullopt
-/// when it spans a macro or another file.
+/// when it spans a macro or another file, or when a conditional open where
+/// the lines start turns or ends in them: they start in one configuration
+/// alone.
 std::optional<FileRange> declaration_lines(CompilationUnit& unit, const clang::Decl* decl);
 
 /// The lines of the focus file holding `offsets`, as a reason names them:
@@ -233,8 +234,8 @@ const clang::Stmt* trailing_statement(const clang::Stmt* statement);
 bool takes_else(const clang::Stmt* statement);
 
 /// The range of a statement through the `;` ending it, which the range of
-/// an expression, a jump or a `do` loop, or of a statement ending in one,
-/// leaves out.
+/// an expression, an `asm` statement, a jump or a `do` loop, or of a
+/// statement ending in one, leaves out.
 clang::SourceRange with_semicolon(CompilationUnit& unit, const clang::Stmt* statement);
 
 /// Whether a context is a file scope a definition is written at: the

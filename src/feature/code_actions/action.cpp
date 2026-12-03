@@ -739,8 +739,9 @@ LocalSourceRange removed_lines(llvm::StringRef content, LocalSourceRange lines) 
     return lines;
 }
 
-/// Whether `stmt` ends with a `;` its range leaves out: an expression, a
-/// jump, a `do` loop, or a statement ending in one of them.
+/// Whether `stmt` ends with a `;` its range leaves out: an expression, an
+/// `asm` statement, a jump, a `do` loop, or a statement ending in one of
+/// them.
 bool leaves_out_semicolon(const clang::Stmt* stmt) {
     while(true) {
         if(const auto* last = trailing_statement(stmt)) {
@@ -755,8 +756,10 @@ bool leaves_out_semicolon(const clang::Stmt* stmt) {
             stmt = attributed->getSubStmt();
         } else {
             return llvm::isa<clang::Expr,
+                             clang::AsmStmt,
                              clang::ReturnStmt,
                              clang::CoreturnStmt,
+                             clang::SEHLeaveStmt,
                              clang::BreakStmt,
                              clang::ContinueStmt,
                              clang::GotoStmt,
@@ -901,6 +904,8 @@ LocalSourceRange removed_text(llvm::StringRef content, LocalSourceRange range) {
         return removed_lines(content,
                              {line_begin(content, range.begin), line_end(content, range.end)});
     }
+    auto after = content.drop_front(range.end);
+    range.end += static_cast<std::uint32_t>(after.size() - after.ltrim(" \t").size());
     return range;
 }
 
@@ -971,9 +976,17 @@ std::optional<FileRange> declaration_lines(CompilationUnit& unit, const clang::D
     if(!extent) {
         return std::nullopt;
     }
-    return FileRange{
-        extent->file,
-        owned_lines(unit.file_content(extent->file), unit.comments(extent->file), extent->range)};
+    auto lines =
+        owned_lines(unit.file_content(extent->file), unit.comments(extent->file), extent->range);
+    const auto& directives = unit.lexical(extent->file).directives;
+    if(ranges::any_of(directives, [&](const LexicalInfo::Directive& directive) {
+           return directive.opening != LexicalInfo::Directive::none &&
+                  lines.contains(directive.range.begin) &&
+                  directives[directive.opening].range.begin < lines.begin;
+       })) {
+        return std::nullopt;
+    }
+    return FileRange{extent->file, lines};
 }
 
 std::string focus_lines(CompilationUnit& unit, llvm::ArrayRef<std::uint32_t> offsets) {
@@ -1021,7 +1034,6 @@ std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string
        index < tokens.size() && tokens[index].range.begin == range.end) {
         after = tokens[index].text(content);
     }
-    // A token of the two texts lexed together spans the point they meet.
     auto run_together = [&](llvm::StringRef left, llvm::StringRef right) {
         auto joined = (left + right).str();
         Lexer lexer(joined, unit.lang_options(), {.keep_comments = true});

@@ -31,6 +31,7 @@ int run(int value) {
     else
         fail();
     §(flush)if(value)return 1;else{return 2;}
+    §(assembly)if (value) asm volatile("nop"); else fail();
     return 0;
 }
 

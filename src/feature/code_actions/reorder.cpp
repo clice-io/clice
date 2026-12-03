@@ -3,7 +3,6 @@ module clice;
 import :compile.compilation;
 import :feature.code_actions.action;
 import :semantic.semantics;
-import :support.text;
 import :syntax.lexical_scan;
 
 namespace clice::feature::action {

@@ -4,7 +4,6 @@ import :compile.compilation;
 import :compile.directive;
 import :feature.code_actions.action;
 import :syntax.lexer;
-import :syntax.lexical_scan;
 
 namespace clice::feature::action {
 
