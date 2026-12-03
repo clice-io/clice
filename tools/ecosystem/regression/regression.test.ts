@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { describe, expect, test } from "vitest";
 import { compilerErrors, confirms, missingInputs } from "./confirm.ts";
 import { unitsInFlight } from "./index.ts";
-import { acceptedDifference, placesOf, shownPlace } from "./sweep.ts";
+import { acceptedDifference, placesOf, shownPlace, withoutClock } from "./sweep.ts";
 
 describe("confirm", () => {
     test("a command reading what only the build writes cannot be checked", () => {
@@ -155,6 +155,13 @@ describe("sweep", () => {
         expect(
             acceptedDifference("signatureHelp", inspect, answer(["array"], true)),
         ).toBeUndefined();
+    });
+
+    test("the clock a compile reads is left out of its answers", () => {
+        expect(withoutClock('printf("%s, %s", "Dec  3 2026", "10:31:24");')).toBe(
+            'printf("%s, %s", "<clock>", "<clock>");',
+        );
+        expect(withoutClock('"10:31" "Dec 2026" "1:31:24"')).toBe('"10:31" "Dec 2026" "1:31:24"');
     });
 
     test("a place is shown on its line, by its number where the line repeats", () => {

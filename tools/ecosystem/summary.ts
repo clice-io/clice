@@ -1,8 +1,9 @@
 /// A run of the ecosystem workflow read in one place: every job's new
 /// failures, each beside whether earlier runs swept its file, the
 /// regression numbers that moved since the run before, and every perf
-/// measure slower than the baseline that another platform or the night
-/// before confirms, by ratio, with what makes it suspect. The
+/// measure slower than the baseline that another platform, or the run
+/// before over the same two builds, confirms, by ratio, with what makes it
+/// suspect. The
 /// workflow's last job writes it as the run's summary; here it also
 /// downloads the logs of what it flags (the ecosystem-runs skill).
 ///
@@ -97,7 +98,8 @@ export interface SummaryData {
         ratio: number;
     }[];
     broad: string[];
-    /// The slower measures another platform or the night before confirms.
+    /// The slower measures another platform or the run before over the same
+    /// two builds confirms.
     perf: PerfRow[];
     /// The slower measures nothing confirms, or too few pairs of samples
     /// tell, left to the jobs' reports.
@@ -278,10 +280,19 @@ function covers(a: Slower, b: Slower): boolean {
     );
 }
 
-/// The slower measures confirmed by another platform's job or the job the
-/// night before, each with what makes it suspect, and how many nothing
-/// confirms. A measure of fewer than SAMPLES pairs confirms nothing: one
-/// cold sample a side varies severalfold between two runs of one binary.
+/// Whether two results of a job compared the same two builds. The run
+/// before confirms a measure only then: the night before compared the
+/// builds before tonight's, and its clice is tonight's baseline, so a
+/// baseline measured slow one night and fast the next would confirm both.
+function sameBuilds(a: PerfResults, b: PerfResults): boolean {
+    return a.clice === b.clice && baselineOf(a) === baselineOf(b);
+}
+
+/// The slower measures confirmed by another platform's job or the run
+/// before over the same two builds, each with what makes it suspect, and
+/// how many nothing confirms. A measure of fewer than SAMPLES pairs
+/// confirms nothing: one cold sample a side varies severalfold between two
+/// runs of one binary.
 function perfRows(
     jobs: readonly RunJob[],
     before: ReadonlyMap<string, PerfResults>,
@@ -309,10 +320,12 @@ function perfRows(
                         each.samples >= SAMPLES,
                 );
             const on = platforms.filter((other) => same(other.perf) !== undefined);
-            const night = same(before.get(job.artifact));
-            const byNight = night !== undefined && covers(row, night);
+            const previous = before.get(job.artifact);
+            const again =
+                previous !== undefined && sameBuilds(previous, perf) ? same(previous) : undefined;
+            const byRunBefore = again !== undefined && covers(row, again);
             const confirmed =
-                byNight ||
+                byRunBefore ||
                 platforms.some((other) => {
                     const theirs = same(other.perf);
                     return other !== job && theirs !== undefined && covers(row, theirs);
@@ -336,8 +349,8 @@ function perfRows(
             } else if (row.clicePerBaseline >= EXTREME) {
                 flags.push(`≥${String(EXTREME)}×: likely different work on the two sides`);
             }
-            if (byNight) {
-                flags.push("the night before too");
+            if (byRunBefore) {
+                flags.push("the run before too");
             }
             const gap = roleGap(perf, row);
             if (gap !== undefined) {
@@ -531,7 +544,7 @@ export function summaryOf(current: EcosystemRun): { text: string; data: SummaryD
             "",
             `## Perf slower than the baseline, confirmed (${String(rows.length)}), by ratio`,
             "",
-            `A measure is slower in a job when it costs clice 1.2× the baseline and more in so many of the pairs of samples that chance is unlikely, or with fewer than ${String(SAMPLES)} pairs 1.5×. It is listed here when it rests on ${String(SAMPLES)} pairs or more and another platform or the night before finds it slower too, with the servers in the other order. ${String(unconfirmed)} more, on fewer pairs or that nothing confirms, are in the jobs' reports.`,
+            `A measure is slower in a job when it costs clice 1.2× the baseline and more in so many of the pairs of samples that chance is unlikely, or with fewer than ${String(SAMPLES)} pairs 1.5×. It is listed here when it rests on ${String(SAMPLES)} pairs or more and another platform, or the run before over the same two builds, finds it slower too, with the servers in the other order. ${String(unconfirmed)} more, on fewer pairs or that nothing confirms, are in the jobs' reports.`,
             "",
         );
         if (broad.size > 0) {

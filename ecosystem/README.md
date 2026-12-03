@@ -261,8 +261,9 @@ scenario begins, and no wait goes on, past 320 minutes into the job. A
 clangd run that fails, or the baseline's, is listed. Numbers never fail:
 where clice spends more than the baseline (a time, memory, disk or CPU; a
 count or an answer's size is no cost), the summary lists it, with the command
-running its scenario again. The two servers' samples of one thing (one file,
-one run, one place in a series) make a pair. A measure is slower at 1.2× the
+running its scenario again. The two servers' runs of one file make a pair,
+each run's samples taken at their median: the requests of one session move
+together, so thirty in a series are one sample of that session. A measure is slower at 1.2× the
 baseline when clice is the slower of so many pairs that a fair coin would come
 up that often at most one time in eight (all of three, eight of ten); with
 fewer than three pairs it is slower only at 1.5×, since one cold start varies
@@ -293,15 +294,18 @@ per scenario: each measure's median and p90 for every server and the ratio of
 clice's median to the other server's (for a scenario over many files, the
 median of the files' ratios). Each job uploads its whole results as JSON (a
 regression job's with the files it swept), and its logs: every clice
-session's, the baseline's among them, and what the job printed.
+session's, the baseline's among them, and what the job printed. clice keeps
+the latest 20 sessions of a logging directory, so a perf run that fails keeps
+its sessions in `.clice/logs/failed/` as well.
 
 The run's own summary gathers them: every job's new failures, each beside
 whether the runs before swept its file (a file newly sampled points at an
 old bug the sample exposed, one that passed before at a regression), the
 regression numbers half again the run before's, and by ratio every slower
-measure that another platform's job or the job the night before finds slower
-too, with the servers in the other order (a measure one job ran both ways
-needs no other order). The rest stay in the jobs' reports. A row is flagged
+measure that another platform's job, or the job of the run before over the
+same two builds, finds slower too, with the servers in the other order (a
+measure one job ran both ways needs no other order); the night before, which
+compared the builds before tonight's, confirms nothing. The rest stay in the jobs' reports. A row is flagged
 where it looks like the measurement rather than the code: slower on most jobs
 at once, on one platform only, three times the baseline's or more, negative.
 
