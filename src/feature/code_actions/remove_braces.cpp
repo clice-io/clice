@@ -131,8 +131,11 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
     }
 
     if(llvm::isa<clang::IfStmt, clang::ForStmt, clang::WhileStmt, clang::CXXForRangeStmt>(parent)) {
+        // The branches of `if consteval` must be blocks.
+        const auto* if_stmt = llvm::dyn_cast<clang::IfStmt>(parent);
         const auto* single = block->body_front();
-        if(block->size() != 1 || llvm::isa<clang::DeclStmt, clang::NullStmt>(single) ||
+        if((if_stmt && if_stmt->isConsteval()) || block->size() != 1 ||
+           llvm::isa<clang::DeclStmt, clang::NullStmt>(single) ||
            (takes_else(single) && else_follows(block, owner))) {
             return;
         }
