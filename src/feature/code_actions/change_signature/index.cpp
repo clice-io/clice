@@ -1,7 +1,7 @@
 module clice;
 
 import :command.file_kind;
-import :feature.change_signature;
+import :feature.code_actions.change_signature;
 import :feature.formatting;
 import :feature.rename;
 import :index.query;
@@ -38,7 +38,8 @@ struct List {
     std::uint32_t close = 0;
     std::vector<LocalSourceRange> items;
 
-    /// The identifiers its items spell, in the brackets nested in them too.
+    /// The identifiers standing in the list itself, outside every bracket
+    /// nested in it.
     std::vector<LocalSourceRange> names;
 };
 
@@ -177,7 +178,7 @@ std::optional<List> read_list(llvm::StringRef text,
             list.close = open + closing;
             return list;
         }
-        if(kind == clang::tok::identifier) {
+        if(in_list && kind == clang::tok::identifier) {
             list.names.push_back({open + token.range.begin, open + token.range.end});
         }
         item_end = token.range.end;
@@ -245,39 +246,6 @@ std::optional<std::uint32_t> default_of(llvm::StringRef text, LocalSourceRange i
     return std::nullopt;
 }
 
-/// Whether a literal ends in a suffix a literal operator reads (`1_km`,
-/// `1s`, `"text"sv`), which names the operator.
-bool user_literal(llvm::StringRef literal, TokenKind kind) {
-    if(kind != clang::tok::numeric_constant) {
-        return clang::tok::isLiteral(kind) && !literal.ends_with("\"") && !literal.ends_with("'");
-    }
-    // What a number's own digits, exponent and suffixes spell; `bf16` is the
-    // one suffix with a `b`.
-    auto lower = literal.lower();
-    if(lower.starts_with("0x")) {
-        return lower.find_first_not_of("0123456789abcdefpx.'+-ulz") != std::string::npos;
-    }
-    if(lower.starts_with("0b")) {
-        return lower.find_first_not_of("01b'ulz") != std::string::npos;
-    }
-    if(auto at = lower.find("bf16"); at != std::string::npos) {
-        lower.erase(at, 4);
-    }
-    return lower.find_first_not_of("0123456789.'+-eulzf") != std::string::npos;
-}
-
-/// Whether text written at one place means the same at another: it names
-/// nothing, only literals the language reads, keywords and punctuation.
-bool names_nothing(llvm::StringRef text) {
-    std::string owned = text.str();
-    return ranges::none_of(tokens_of(owned, {0, static_cast<std::uint32_t>(owned.size())}),
-                           [&](const auto& token) {
-                               auto& [lexed, kind] = token;
-                               return kind == clang::tok::identifier ||
-                                      user_literal(lexed.text(owned), kind);
-                           });
-}
-
 /// The tokens of `text` one space apart, for telling whether a
 /// parameter's text changed: spaces and comments do not count.
 std::string normalized(llvm::StringRef text) {
@@ -308,152 +276,6 @@ std::string with_name(const ParameterText& parameter, llvm::StringRef name) {
     bool spaced = !bound.empty() && !bound.ends_with("(") &&
                   !(bound.ends_with("*") && bound.drop_back().rtrim().ends_with("("));
     return (bound + (spaced ? " " : "") + name + after).str();
-}
-
-/// A stretch two texts share: where it starts in either, and its length.
-struct Shared {
-    std::uint32_t before = 0;
-    std::uint32_t after = 0;
-    std::uint32_t length = 0;
-};
-
-/// The stretches `before` and `after` share, in order: the lines a
-/// shortest line diff keeps (Myers'), and what the two sides of each change
-/// begin and end with.
-std::vector<Shared> shared_text(llvm::StringRef before, llvm::StringRef after) {
-    auto starts = [](llvm::StringRef text) {
-        std::vector<std::uint32_t> lines;
-        for(std::size_t at = 0; at < text.size();) {
-            lines.push_back(static_cast<std::uint32_t>(at));
-            auto end = text.find('\n', at);
-            at = end == llvm::StringRef::npos ? text.size() : end + 1;
-        }
-        lines.push_back(static_cast<std::uint32_t>(text.size()));
-        return lines;
-    };
-    auto old_lines = starts(before);
-    auto new_lines = starts(after);
-    auto n = static_cast<std::int64_t>(old_lines.size()) - 1;
-    auto m = static_cast<std::int64_t>(new_lines.size()) - 1;
-    auto same = [&](std::int64_t x, std::int64_t y) {
-        return before.slice(old_lines[x], old_lines[x + 1]) ==
-               after.slice(new_lines[y], new_lines[y + 1]);
-    };
-
-    // The furthest line of `before` each diagonal k = x - y reaches after d
-    // changed lines, and a copy of it for every d to walk back through. A
-    // buffer more lines apart from the text the index read than the copies
-    // can afford is one change.
-    constexpr std::int64_t most_changes = 1024;
-    auto limit = std::min(n + m, most_changes);
-    std::vector<std::int64_t> furthest(2 * limit + 3, 0);
-    auto at = [&](std::int64_t k) -> std::int64_t& {
-        return furthest[k + limit + 1];
-    };
-    std::vector<std::vector<std::int64_t>> trace;
-    std::optional<std::int64_t> changes;
-    for(std::int64_t d = 0; d <= limit && !changes; d += 1) {
-        for(std::int64_t k = -d; k <= d; k += 2) {
-            auto x = k == -d || (k != d && at(k - 1) < at(k + 1)) ? at(k + 1) : at(k - 1) + 1;
-            auto y = x - k;
-            while(x < n && y < m && same(x, y)) {
-                x += 1;
-                y += 1;
-            }
-            at(k) = x;
-            if(x >= n && y >= m) {
-                changes = d;
-                break;
-            }
-        }
-        trace.emplace_back(furthest.begin() + (limit + 1 - d), furthest.begin() + (limit + 2 + d));
-    }
-
-    std::vector<std::pair<std::int64_t, std::int64_t>> kept;
-    if(changes) {
-        auto x = n;
-        auto y = m;
-        for(auto d = *changes; d > 0; d -= 1) {
-            auto& previous = trace[d - 1];
-            auto reached = [&](std::int64_t k) {
-                return previous[k + d - 1];
-            };
-            auto k = x - y;
-            bool inserted = k == -d || (k != d && reached(k - 1) < reached(k + 1));
-            auto from = inserted ? k + 1 : k - 1;
-            auto from_x = reached(from);
-            for(auto step_x = inserted ? from_x : from_x + 1; x > step_x; x -= 1, y -= 1) {
-                kept.emplace_back(x - 1, y - 1);
-            }
-            x = from_x;
-            y = from_x - from;
-        }
-        for(; x > 0; x -= 1, y -= 1) {
-            kept.emplace_back(x - 1, y - 1);
-        }
-        ranges::reverse(kept);
-    }
-
-    std::vector<Shared> shared;
-    auto add = [&](std::uint32_t old_begin, std::uint32_t new_begin, std::uint32_t length) {
-        if(length == 0) {
-            return;
-        }
-        if(!shared.empty() && shared.back().before + shared.back().length == old_begin &&
-           shared.back().after + shared.back().length == new_begin) {
-            shared.back().length += length;
-            return;
-        }
-        shared.push_back({.before = old_begin, .after = new_begin, .length = length});
-    };
-    std::int64_t x = 0;
-    std::int64_t y = 0;
-    auto change = [&](std::int64_t old_end, std::int64_t new_end) {
-        auto old_text = before.slice(old_lines[x], old_lines[old_end]);
-        auto new_text = after.slice(new_lines[y], new_lines[new_end]);
-        auto bound = std::min(old_text.size(), new_text.size());
-        std::size_t prefix = 0;
-        while(prefix < bound && old_text[prefix] == new_text[prefix]) {
-            prefix += 1;
-        }
-        std::size_t suffix = 0;
-        while(suffix < bound - prefix &&
-              old_text[old_text.size() - 1 - suffix] == new_text[new_text.size() - 1 - suffix]) {
-            suffix += 1;
-        }
-        // Neither ends within a name or a number the change goes on with.
-        auto continues = [](llvm::StringRef text, std::size_t at) {
-            return at < text.size() &&
-                   (is_identifier_char(text[at]) || text[at] == '.' || text[at] == '\'');
-        };
-        while(prefix > 0 && is_identifier_char(old_text[prefix - 1]) &&
-              (continues(old_text, prefix) || continues(new_text, prefix))) {
-            prefix -= 1;
-        }
-        while(suffix > 0 && is_identifier_char(old_text[old_text.size() - suffix]) &&
-              (continues(old_text, old_text.size() - suffix - 1) ||
-               continues(new_text, new_text.size() - suffix - 1))) {
-            suffix -= 1;
-        }
-        add(old_lines[x], new_lines[y], static_cast<std::uint32_t>(prefix));
-        add(old_lines[old_end] - static_cast<std::uint32_t>(suffix),
-            new_lines[new_end] - static_cast<std::uint32_t>(suffix),
-            static_cast<std::uint32_t>(suffix));
-    };
-    for(auto [old_line, new_line]: kept) {
-        if(old_line != x || new_line != y) {
-            change(old_line, new_line);
-        }
-        add(old_lines[old_line],
-            new_lines[new_line],
-            old_lines[old_line + 1] - old_lines[old_line]);
-        x = old_line + 1;
-        y = new_line + 1;
-    }
-    if(x != n || y != m) {
-        change(n, m);
-    }
-    return shared;
 }
 
 /// A parameter as a declaration the index holds writes it.
@@ -517,19 +339,8 @@ private:
 
     /// What keeps a rename the change makes from being made.
     void refuse_blocked(const RenamePlan& plan) {
-        for(auto& reason: plan.conflicts) {
-            refuse(reason);
-        }
-        for(auto& reason: plan.outside) {
-            refuse(reason);
-        }
-        if(!plan.stale.empty()) {
-            refuse(std::format("these files changed since they were indexed: {}",
-                               llvm::join(plan.stale, ", ")));
-        }
-        if(!plan.unindexed.empty()) {
-            refuse(std::format("these files are not indexed yet: {}",
-                               llvm::join(plan.unindexed, ", ")));
+        if(plan.blocked()) {
+            refuse(refusal(plan));
         }
     }
 
@@ -542,42 +353,6 @@ private:
     /// A use the change leaves alone, at `offset` of the text the index
     /// read.
     void note(const index::Site& site, std::uint32_t offset, llvm::StringRef reason);
-
-    /// The tokens before `name` of `file` in the declaration or statement
-    /// naming it: from past the `;`, `{` or `}` before it.
-    std::vector<std::pair<Token, TokenKind>> leading(Fid file, std::uint32_t name) {
-        llvm::StringRef text = text_of(file)->text;
-        auto start = text.find_last_of(";{}", name);
-        start = start == llvm::StringRef::npos ? 0 : start + 1;
-        return tokens_of(text, {static_cast<std::uint32_t>(start), name});
-    }
-
-    /// Whether the declaration naming the function at `name` declares a
-    /// friend.
-    bool befriends(Fid file, std::uint32_t name) {
-        return ranges::any_of(leading(file, name), [](const auto& token) {
-            return token.second == clang::tok::kw_friend;
-        });
-    }
-
-    /// Whether the name at `name` is of an explicit instantiation: a
-    /// `template` no `<` follows, nor names a member template.
-    bool instantiates(Fid file, std::uint32_t name) {
-        auto tokens = leading(file, name);
-        for(std::size_t i = 0; i < tokens.size(); i += 1) {
-            if(tokens[i].second != clang::tok::kw_template) {
-                continue;
-            }
-            bool opens = i + 1 < tokens.size() && tokens[i + 1].second == clang::tok::less;
-            bool member = i > 0 && (tokens[i - 1].second == clang::tok::coloncolon ||
-                                    tokens[i - 1].second == clang::tok::period ||
-                                    tokens[i - 1].second == clang::tok::arrow);
-            if(!opens && !member) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     /// What a `<` after the identifier at `offset` of `file` does.
     Angle angle(Fid file, std::uint32_t offset);
@@ -600,44 +375,21 @@ private:
     /// The parameter's text without its name, as normalized compares it.
     std::string shape_of(Fid file, const OldParameter& parameter);
 
-    /// The stretch of the focus file holding `offset` of the text the index
-    /// read, its edges included.
-    const Shared* stretch_at(std::uint32_t offset) const {
-        auto next = ranges::upper_bound(shared, offset, {}, &Shared::before);
-        if(next == shared.begin()) {
-            return nullptr;
-        }
-        auto& stretch = *std::prev(next);
-        return offset <= stretch.before + stretch.length ? &stretch : nullptr;
-    }
-
-    /// The buffer offset of the focus file's `offset` in the text the index
-    /// read; nullopt inside what the user changed since.
-    std::optional<std::uint32_t> buffer_offset(std::uint32_t offset) const {
-        auto* stretch = stretch_at(offset);
-        return stretch ? std::optional(offset - stretch->before + stretch->after) : std::nullopt;
-    }
-
     /// Where a range of the focus file's text the index read lies in its
-    /// buffer, to be edited there: within one stretch the two share, and off
-    /// its edges where the user changed the text — what they wrote against
-    /// the range (a sign before a number, a term after it) may be part of
-    /// it.
+    /// buffer; nullopt where the user changed the text since, or right
+    /// against what they changed, where an edit could go on either side of
+    /// their change.
     std::optional<LocalSourceRange> to_buffer(LocalSourceRange range) const {
-        auto* stretch = stretch_at(range.begin);
-        if(!stretch) {
+        if(range.end < prefix) {
+            return range;
+        }
+        if(range.begin <= indexed_size - suffix) {
             return std::nullopt;
         }
-        auto end = stretch->before + stretch->length;
-        bool opens = stretch->before == 0 && stretch->after == 0;
-        bool closes =
-            end == indexed_size && stretch->after + stretch->length == inputs.content.size();
-        if(range.end > end || (range.begin == stretch->before && !opens) ||
-           (range.end == end && !closes)) {
-            return std::nullopt;
-        }
-        return LocalSourceRange{range.begin - stretch->before + stretch->after,
-                                range.end - stretch->before + stretch->after};
+        auto shift = [&](std::uint32_t offset) {
+            return static_cast<std::uint32_t>(offset + inputs.content.size() - indexed_size);
+        };
+        return LocalSourceRange{shift(range.begin), shift(range.end)};
     }
 
     bool match_parameters();
@@ -652,34 +404,22 @@ private:
 
     void rewrite_declaration(const Declaration& declaration);
 
-    /// A parameter the change removes that `declaration` still uses — a
-    /// definition's body, a trailing return type, a macro's expansion
-    /// among them — cannot go.
+    /// A parameter the change removes that `declaration` still uses cannot
+    /// go.
     void refuse_removed_uses(const Declaration& declaration);
 
     /// The symbol of a parameter a declaration names.
     index::IndexQuery::Located parameter_symbol(Fid file, const OldParameter& parameter);
 
-    /// Whether `macro`, or a macro its body expands, passes a comma no
-    /// parentheses hold.
-    bool expands_comma(Fid file, index::SymbolHash macro, llvm::DenseSet<index::SymbolHash>& seen);
+    /// Whether `macro`'s body passes a comma no parentheses hold.
+    bool expands_comma(Fid file, index::SymbolHash macro);
 
-    /// Whether `macro`'s body, or that of a macro it expands, spells `name`.
-    bool macro_spells(Fid file,
-                      index::SymbolHash macro,
-                      llvm::StringRef name,
-                      llvm::DenseSet<index::SymbolHash>& seen);
-
-    /// The uses of `parameter` in `declaration` — a definition's body, a
-    /// trailing return type — follow its new name.
+    /// The uses of `parameter` in `declaration` follow its new name.
     void rename_uses(const Declaration& declaration,
                      const OldParameter& parameter,
                      llvm::StringRef name);
 
     void rewrite_call(const RenameEdit& use, std::uint32_t open);
-
-    /// Whether the body of the definition `declaration` names `name`.
-    bool body_names(const Declaration& declaration, llvm::StringRef name);
 
     void add_edit(Fid file, LocalSourceRange range, std::string text) {
         edits[file].push_back({range, std::move(text)});
@@ -698,8 +438,11 @@ private:
 
     llvm::DenseMap<Fid, std::unique_ptr<Text>> texts;
 
-    /// What the focus file's text the index read and its buffer share.
-    std::vector<Shared> shared;
+    /// How the focus file's text the index read and its buffer agree: from
+    /// their start, from their end.
+    std::uint32_t prefix = 0;
+
+    std::uint32_t suffix = 0;
 
     std::uint32_t indexed_size = 0;
 
@@ -754,8 +497,8 @@ Text* Planner::text_of(Fid file) {
 
 std::uint32_t Planner::line_of(Fid file, std::uint32_t offset) {
     if(file == inputs.file) {
-        if(auto moved = buffer_offset(offset)) {
-            return buffer_source.positions().position(*moved, PositionEncoding::UTF8)->line;
+        if(auto moved = to_buffer({offset, offset})) {
+            return buffer_source.positions().position(moved->begin, PositionEncoding::UTF8)->line;
         }
     }
     return text_of(file)->source.positions().position(offset, PositionEncoding::UTF8)->line;
@@ -767,8 +510,8 @@ std::string Planner::where(Fid file, std::uint32_t offset) {
 
 void Planner::note(const index::Site& site, std::uint32_t offset, llvm::StringRef reason) {
     auto file = site.file;
-    auto moved = file == inputs.file ? buffer_offset(offset) : std::nullopt;
-    auto line = moved ? index::line_at(buffer_source.positions(), *moved)
+    auto moved = file == inputs.file ? to_buffer({offset, offset}) : std::nullopt;
+    auto line = moved ? index::line_at(buffer_source.positions(), moved->begin)
                       : index::line_at(text_of(file)->source.positions(), offset);
     notes.emplace_back(site.path,
                        line_of(file, offset),
@@ -977,14 +720,7 @@ std::optional<std::string> Planner::new_default(index::SymbolHash symbol, std::s
                   llvm::StringRef(text_of(inputs.file)->text).slice(value->begin, value->end).str())
             : std::nullopt;
     // Unchanged where the user wrote it, a default stays as it is.
-    if(edited == written_default) {
-        return old_default(symbol, i);
-    }
-    // An override with a default of its own keeps it.
-    if(symbol != function && old_default(symbol, i) != old_default(function, i)) {
-        return old_default(symbol, i);
-    }
-    return written_default;
+    return edited == written_default ? old_default(symbol, i) : written_default;
 }
 
 void Planner::rewrite_list(Fid file, const List& list, llvm::ArrayRef<std::string> items) {
@@ -1012,81 +748,6 @@ void Planner::rewrite_list(Fid file, const List& list, llvm::ArrayRef<std::strin
     }
 }
 
-bool Planner::body_names(const Declaration& declaration, llvm::StringRef name) {
-    auto file = declaration.site.file;
-    auto& text = text_of(file)->text;
-    auto end = static_cast<std::uint32_t>(text.size());
-    for(auto& definition: query.definitions(declaration.symbol, file)) {
-        if(definition.site.file == file && definition.site.range == declaration.site.range) {
-            end = definition.extent.range.end;
-        }
-    }
-    // From the first block outside parentheses to the definition's end: the
-    // body, a function-try-block's handlers and what they catch, a
-    // requires-expression's; a trailing return type's braces stand in its
-    // `decltype(...)`.
-    std::int32_t parens = 0;
-    bool body = false;
-    bool named = false;
-    for_each_token(text, declaration.list.close + 1, [&](const Token& token, TokenKind kind) {
-        if(token.range.begin >= end) {
-            return false;
-        }
-        if(kind == clang::tok::l_paren) {
-            parens += 1;
-        } else if(kind == clang::tok::r_paren) {
-            parens -= 1;
-        } else if(parens == 0 && kind == clang::tok::l_brace) {
-            body = true;
-        } else if(body && kind == clang::tok::identifier) {
-            named = token.text(text) == name;
-            // A macro's expansion names what its body spells.
-            if(auto cursor = named ? std::nullopt : query.symbol_at(file, token.range.begin)) {
-                llvm::DenseSet<index::SymbolHash> seen;
-                named = ranges::any_of(cursor->symbols, [&](index::SymbolHash symbol) {
-                    return macro_spells(file, symbol, name, seen);
-                });
-            }
-            return !named;
-        }
-        return true;
-    });
-    return named;
-}
-
-bool Planner::macro_spells(Fid file,
-                           index::SymbolHash macro,
-                           llvm::StringRef name,
-                           llvm::DenseSet<index::SymbolHash>& seen) {
-    auto info = query.symbol_info(macro, file);
-    if(!info || info->kind != SymbolKind::Macro || !seen.insert(macro).second) {
-        return false;
-    }
-    for(auto& definition: query.definitions(macro, file)) {
-        auto defined = definition.extent.file;
-        auto* source = text_of(defined);
-        if(!source) {
-            continue;
-        }
-        for(auto& [token, kind]:
-            tokens_of(source->text, {definition.site.range.end, definition.extent.range.end})) {
-            if(kind != clang::tok::identifier) {
-                continue;
-            }
-            if(token.text(source->text) == name) {
-                return true;
-            }
-            auto inner = inputs.query.symbol_at(defined, token.range.begin);
-            if(inner && ranges::any_of(inner->symbols, [&](index::SymbolHash symbol) {
-                   return macro_spells(defined, symbol, name, seen);
-               })) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 index::IndexQuery::Located Planner::parameter_symbol(Fid file, const OldParameter& parameter) {
     auto named = query.resolve_at(*query.symbol_at(file, parameter.name->begin));
     return *ranges::find_if(named, [](const index::IndexQuery::Located& located) {
@@ -1097,14 +758,7 @@ index::IndexQuery::Located Planner::parameter_symbol(Fid file, const OldParamete
 void Planner::rename_uses(const Declaration& declaration,
                           const OldParameter& parameter,
                           llvm::StringRef name) {
-    auto file = declaration.site.file;
-    if(declaration.defines && body_names(declaration, name)) {
-        refuse(std::format("the definition at {} names `{}` already",
-                           where(file, declaration.site.range.begin),
-                           name));
-        return;
-    }
-    if(auto target = rename_target(query, parameter_symbol(file, parameter))) {
+    if(auto target = rename_target(query, parameter_symbol(declaration.site.file, parameter))) {
         renamings.push_back({.target = std::move(*target), .new_name = name.str()});
         renames_edited.push_back(declaration.edited);
     }
@@ -1136,25 +790,25 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
     llvm::StringRef text = text_of(file)->text;
     auto symbol = declaration.symbol;
     bool own = symbol == function;
-    auto at = where(file, declaration.site.range.begin);
     bool writes_defaults = &declarations[defaulting.at(symbol)] == &declaration;
 
-    refuse_removed_uses(declaration);
-
     std::vector<std::string> items;
-    llvm::StringSet<> names;
-    auto named = [&](llvm::StringRef name) {
-        if(!name.empty() && !names.insert(name).second) {
-            refuse(std::format("the declaration at {} would name two parameters `{}`", at, name));
-        }
-    };
     for(std::size_t j = 0; j < request.parameters.size(); j += 1) {
         auto& written = request.parameters[j];
         auto written_name = llvm::StringRef(written.written.text)
                                 .slice(written.written.name.begin, written.written.name.end);
         auto spelled = own ? std::optional(written.declared) : written.anywhere;
-        std::string item;
-        if(auto i = from[j]) {
+        auto i = from[j];
+        bool retyped = !i || shape_of(inputs.file, old[*i]) !=
+                                 without_name(written.written.text, written.written.name);
+        if(retyped && !spelled) {
+            refuse(std::format("the type of `{}` cannot be spelled in the override at {}",
+                               written_name,
+                               where(file, declaration.site.range.begin)));
+            return;
+        }
+        std::string item = spelled ? spelled->text : "";
+        if(i) {
             auto& mine = declaration.parameters[*i];
             auto my_name = name_of(file, mine);
             // A new name reaches the declarations naming it as the edited one
@@ -1163,53 +817,21 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
             bool renamed = !edited_name.empty() && !written_name.empty() &&
                            my_name == edited_name && written_name != my_name;
             auto name = renamed ? written_name : my_name;
-            named(name);
-            if(shape_of(inputs.file, old[*i]) ==
-               without_name(written.written.text, written.written.name)) {
+            if(retyped) {
+                item = with_name(*spelled, name);
+            } else {
                 // Retyped nowhere: the declaration keeps its own text.
                 item = renamed ? (text.slice(mine.declarator.begin, mine.name->begin) + name +
                                   text.slice(mine.name->end, mine.declarator.end))
                                      .str()
                                : text.slice(mine.declarator.begin, mine.declarator.end).str();
-            } else if(spelled) {
-                item = with_name(*spelled, name);
-            } else {
-                refuse(std::format("the type of `{}` cannot be spelled in the override at {}",
-                                   written_name,
-                                   at));
-                return;
             }
             if(renamed) {
                 rename_uses(declaration, mine, name);
             }
-        } else if(spelled) {
-            item = spelled->text;
-            named(written_name);
-            if(declaration.defines && body_names(declaration, written_name)) {
-                refuse(std::format("the definition at {} names `{}` already", at, written_name));
-            }
-        } else {
-            refuse(std::format("the type of `{}` cannot be spelled in the override at {}",
-                               written_name,
-                               at));
-            return;
         }
-        if(writes_defaults) {
-            if(auto value = new_default(symbol, j)) {
-                // The user's default goes where they did not write it: what it
-                // names may be another entity there, or none.
-                auto mine = from[j] ? old_default(symbol, *from[j]) : std::nullopt;
-                if(value != mine && !names_nothing(*value)) {
-                    refuse(
-                        std::format("`{}`, the default argument of `{}`, would go to the "
-                                    "declaration at {}, which may not see what it names: "
-                                    "write it there",
-                                    *value,
-                                    written_name,
-                                    at));
-                }
-                item += " = " + *value;
-            }
+        if(auto value = writes_defaults ? new_default(symbol, j) : std::nullopt) {
+            item += " = " + *value;
         }
         items.push_back(std::move(item));
     }
@@ -1229,15 +851,13 @@ void Planner::rewrite_declaration(const Declaration& declaration) {
     rewrite_list(file, declaration.list, items);
 }
 
-bool Planner::expands_comma(Fid file,
-                            index::SymbolHash macro,
-                            llvm::DenseSet<index::SymbolHash>& seen) {
+bool Planner::expands_comma(Fid file, index::SymbolHash macro) {
     auto info = query.symbol_info(macro, file);
-    if(!info || info->kind != SymbolKind::Macro || !seen.insert(macro).second) {
+    if(!info || info->kind != SymbolKind::Macro) {
         return false;
     }
-    // LIMITATION: a macro the command line defines (`-DPAIR=1,2`) is taken
-    // for one argument: its value is in no file.
+    // LIMITATION: a macro the command line defines (`-DPAIR=1,2`), or one
+    // reaching a comma through another macro, is taken for one argument.
     for(auto& definition: query.definitions(macro, file)) {
         auto defined = definition.extent.file;
         auto* source = text_of(defined);
@@ -1259,19 +879,6 @@ bool Planner::expands_comma(Fid file,
                 depth -= 1;
             } else if(depth == 0 && kind == clang::tok::comma) {
                 return true;
-            } else if(depth == 0 && kind == clang::tok::identifier) {
-                // What a variadic macro substitutes may hold commas.
-                if(token.text(source->text) == "__VA_ARGS__" ||
-                   token.text(source->text) == "__VA_OPT__") {
-                    return true;
-                }
-                // What a body names, each expansion resolves.
-                auto inner = inputs.query.symbol_at(defined, token.range.begin);
-                if(inner && ranges::any_of(inner->symbols, [&](index::SymbolHash symbol) {
-                       return expands_comma(defined, symbol, seen);
-                   })) {
-                    return true;
-                }
             }
         }
     }
@@ -1303,15 +910,14 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
         return;
     }
     // A macro expanding to a comma passes more arguments than its call
-    // writes, the argument of a macro passing it on (`ID(PAIR)`) included.
+    // writes.
     for(auto name: arguments->names) {
         auto cursor = query.symbol_at(file, name.begin);
         if(!cursor) {
             continue;
         }
         for(auto symbol: cursor->symbols) {
-            llvm::DenseSet<index::SymbolHash> seen;
-            if(expands_comma(file, symbol, seen)) {
+            if(expands_comma(file, symbol)) {
                 refuse(std::format("the call at {} passes arguments through the macro `{}`",
                                    at,
                                    text.slice(name.begin, name.end)));
@@ -1330,23 +936,6 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
     }
     while(!values.empty() && !values.back() && new_default(symbol, values.size() - 1)) {
         values.pop_back();
-    }
-    // A call leaving parameters out takes their defaults where it sees them:
-    // before it in its file, or in a header.
-    if(values.size() < from.size()) {
-        auto& defaults = declarations[defaulting.at(symbol)].site;
-        bool seen = defaults.file == file ? defaults.range.begin < use.site.range.begin
-                                          : is_header_path(inputs.files.resolve(defaults.file));
-        if(!seen) {
-            auto& parameter = request.parameters[values.size()].written;
-            refuse(std::format(
-                "the call at {} leaves `{}` out, whose default argument only the "
-                "declaration at {} gives",
-                at,
-                llvm::StringRef(parameter.text).slice(parameter.name.begin, parameter.name.end),
-                where(defaults.file, defaults.range.begin)));
-            return;
-        }
     }
     std::vector<std::string> items;
     for(auto [j, written]: views::enumerate(values)) {
@@ -1368,15 +957,6 @@ void Planner::rewrite_call(const RenameEdit& use, std::uint32_t open) {
                             name));
             return;
         }
-        if(!names_nothing(*value)) {
-            refuse(
-                std::format("the call at {} would pass `{}`, the default argument of `{}`, "
-                            "which may name something else there",
-                            at,
-                            *value,
-                            name));
-            return;
-        }
         items.push_back(std::move(*value));
     }
     rewrite_list(file, *arguments, items);
@@ -1392,13 +972,19 @@ std::optional<SignatureChange> Planner::run() {
     if(before == after) {
         return std::nullopt;
     }
+    indexed_size = static_cast<std::uint32_t>(before.size());
+    auto bound = static_cast<std::uint32_t>(std::min(before.size(), after.size()));
+    while(prefix < bound && before[prefix] == after[prefix]) {
+        prefix += 1;
+    }
+    while(suffix < bound - prefix &&
+          before[before.size() - 1 - suffix] == after[after.size() - 1 - suffix]) {
+        suffix += 1;
+    }
     // The parameter list is where the buffer first differs from the text.
-    auto first = ranges::mismatch(before, after).in1 - before.begin();
-    if(first < request.list.begin || first > request.list.end) {
+    if(prefix < request.list.begin || prefix > request.list.end) {
         return std::nullopt;
     }
-    shared = shared_text(before, after);
-    indexed_size = static_cast<std::uint32_t>(before.size());
 
     auto cursor = query.symbol_at(inputs.file, request.name);
     if(!cursor) {
@@ -1444,15 +1030,6 @@ std::optional<SignatureChange> Planner::run() {
     auto target = rename_target(inputs.query, *declared);
     if(!target) {
         refuse(std::move(target.error()));
-        return finish();
-    }
-    if(ranges::any_of(target->group, [](const index::IndexQuery::Located& member) {
-           return index::has_flag(member.symbol.flags, index::SymbolFlags::Specialization);
-       })) {
-        refuse(
-            std::format("`{}` has explicit specializations, whose parameters this does not "
-                        "write",
-                        request.function));
         return finish();
     }
 
@@ -1517,66 +1094,26 @@ std::optional<SignatureChange> Planner::run() {
         });
     }
     // Each function's default arguments live on one declaration: the one
-    // writing them, else the first one the calls see: in a header, which
-    // other files include, else the first in its file.
+    // writing them, else the first in a header, which the calls see, else
+    // the first.
     llvm::DenseMap<index::SymbolHash, llvm::SmallVector<std::size_t, 2>> by_function;
     for(auto [index, declaration]: views::enumerate(declarations)) {
         by_function[declaration.symbol].push_back(static_cast<std::size_t>(index));
     }
     for(auto& [symbol, indices]: by_function) {
-        auto writing =
-            ranges::to<std::vector<std::size_t>>(indices | views::filter([&](std::size_t index) {
-                                                     return declarations[index].defaults();
-                                                 }));
-        if(writing.size() > 1) {
-            refuse(std::format("the default arguments of `{}` are written at {} and at {}",
-                               request.function,
-                               where(declarations[writing[0]].site.file,
-                                     declarations[writing[0]].site.range.begin),
-                               where(declarations[writing[1]].site.file,
-                                     declarations[writing[1]].site.range.begin)));
-            return finish();
-        }
-        if(!writing.empty()) {
-            defaulting[symbol] = writing.front();
-            continue;
-        }
-        // A friend declaration gives default arguments only as the one
-        // declaration of the function.
-        auto may_default = [&](std::size_t index) {
-            auto& declaration = declarations[index];
-            return indices.size() == 1 ||
-                   !befriends(declaration.site.file, declaration.site.range.begin);
-        };
-        // LIMITATION: a source declaring the function itself and calling it
-        // before it includes the header sees no default there.
-        auto first = ranges::find_if(indices, [&](std::size_t index) {
-            return may_default(index) &&
-                   is_header_path(inputs.files.resolve(declarations[index].site.file));
+        auto writing = ranges::find_if(indices, [&](std::size_t index) {
+            return declarations[index].defaults();
         });
-        if(first == indices.end()) {
-            first = ranges::find_if(indices, may_default);
-        }
-        defaulting[symbol] = first != indices.end() ? *first : indices.front();
-    }
-    // A default argument never precedes a parameter without one.
-    for(auto& [symbol, indices]: by_function) {
-        bool defaulted = false;
-        for(std::size_t j = 0; j < request.parameters.size(); j += 1) {
-            auto has = new_default(symbol, j).has_value();
-            if(defaulted && !has) {
-                auto& parameter = request.parameters[j].written;
-                refuse(
-                    std::format("`{}` would follow a parameter with a default argument without one",
-                                llvm::StringRef(parameter.text)
-                                    .slice(parameter.name.begin, parameter.name.end)));
-                return finish();
-            }
-            defaulted = defaulted || has;
-        }
+        auto header = ranges::find_if(indices, [&](std::size_t index) {
+            return is_header_path(inputs.files.resolve(declarations[index].site.file));
+        });
+        defaulting[symbol] = writing != indices.end()  ? *writing
+                             : header != indices.end() ? *header
+                                                       : indices.front();
     }
 
     for(auto& declaration: declarations) {
+        refuse_removed_uses(declaration);
         if(!declaration.edited) {
             rewrite_declaration(declaration);
             continue;
@@ -1590,7 +1127,6 @@ std::optional<SignatureChange> Planner::run() {
                 }
             }
         }
-        refuse_removed_uses(declaration);
         // Its uses of a parameter it renamed follow the name.
         for(auto [j, i]: views::enumerate(from)) {
             auto& written = request.parameters[j].written;
@@ -1608,13 +1144,6 @@ std::optional<SignatureChange> Planner::run() {
         auto file = use->site.file;
         auto open = after_name(file, use->site);
         auto& source = text_of(file)->text;
-        if(instantiates(file, use->site.range.begin)) {
-            refuse(
-                std::format("the explicit instantiation at {} names the parameters' types, "
-                            "which the change does not write",
-                            where(file, use->site.range.begin)));
-            continue;
-        }
         if(open && source[*open] == '(') {
             rewrite_call(*use, *open);
             continue;
@@ -1684,13 +1213,7 @@ SignatureChange Planner::finish() {
     for(auto& replacement: edited_uses) {
         if(auto moved = to_buffer(replacement.range)) {
             focus.second.push_back({*moved, std::move(replacement.text)});
-            continue;
         }
-        notes.emplace_back(std::string(inputs.path),
-                           line_of(inputs.file, replacement.range.begin),
-                           std::format("a use of the parameter now named `{}`, in what the file "
-                                       "changed since it was indexed, is left as it is",
-                                       replacement.text));
     }
     for(auto& [file, replacements]: edits) {
         if(file != inputs.file) {

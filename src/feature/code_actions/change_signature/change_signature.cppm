@@ -7,7 +7,7 @@
 /// read as the index holds them, which their open buffers' own compiles
 /// describe: an open file's unsaved edits never reach another's compile.
 
-module clice:feature.change_signature;
+module clice:feature.code_actions.change_signature;
 
 import :feature.rename;
 import :index.query;

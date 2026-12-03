@@ -48,8 +48,7 @@ title = "Apply the new signature of 'scale' everywhere"
 +int scale(int value, int factor, int offset) { return value * factor; }
 '''
 "scale.h" = '''
- constexpr int operator""_steps(unsigned long long steps) { return static_cast<int>(steps); }
- constexpr int operator""_steps(wchar_t steps) { return static_cast<int>(steps); }
+ #pragma once
 -int scale(int value, int factor = 2);
 +int scale(int value, int factor = 2, int offset = 0);
 '''
@@ -68,52 +67,3 @@ code_actions = [
         disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 needs a value for `offset`: give it a default argument, which the calls take",
     },
 ]
-
-["named default".actions]
-code_actions = [
-    {
-        kind = "refactor.rewrite.changeSignature",
-        title = "Apply the new signature of 'scale' everywhere",
-        disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 would pass `base`, the default argument of `offset`, which may name something else there",
-    },
-]
-
-["literal operator".actions]
-code_actions = [
-    {
-        kind = "refactor.rewrite.changeSignature",
-        title = "Apply the new signature of 'scale' everywhere",
-        disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 would pass `1_steps`, the default argument of `offset`, which may name something else there",
-    },
-]
-
-["character literal operator".actions]
-code_actions = [
-    {
-        kind = "refactor.rewrite.changeSignature",
-        title = "Apply the new signature of 'scale' everywhere",
-        disabled = "cannot change the signature of `scale`: the call at ${WS}/main.cpp:2 would pass `L'a'_steps`, the default argument of `offset`, which may name something else there",
-    },
-]
-
-[["commented default".actions.code_actions]]
-kind = "refactor.rewrite.changeSignature"
-title = "Apply the new signature of 'scale' everywhere"
-
-["commented default".actions.code_actions.edits]
-"main.cpp" = '''
- #include "scale.h"
--int main() { return scale(1) + scale(1, 3); }
-+int main() { return scale(1) + scale(1, 0, 3); }
-'''
-"scale.cpp" = '''
- #include "scale.h"
--int scale(int value, int factor) { return value * factor; }
-+int scale(int value, int offset, int factor) { return value * factor; }
-'''
-
-["commented default".applied]
-diagnostics = []
-
-["commented default"."main.cpp"]
-errors = []

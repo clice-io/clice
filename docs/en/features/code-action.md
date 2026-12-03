@@ -623,7 +623,7 @@ tests/code_actions/signature/02_edit_in_definition
 
 A call that leaves a parameter to its default keeps doing so where it can, and is passed the default where it no longer can
 
-The default arguments stay on the declaration that writes them, and one written on the definition moves there. A new parameter needs a default for the calls to pass: write one, apply the action, then remove the default if you want, and the action passes it at every call. A default that names something is not copied to the calls, whose scope may see another.
+The default arguments stay on the declaration that writes them, and one written on the definition moves there. A new parameter needs a default for the calls to pass: write one, apply the action, then remove the default if you want, and the action passes it at every call.
 
 ```case
 tests/code_actions/signature/03_default_arguments
@@ -836,7 +836,7 @@ tests/code_actions/fix/07_every_fix_of_a_kind
 
 ## Applying Every Fix
 
-One action applies every fix the file's warnings carry, the compiler's and clang-tidy's, as an editor runs it on save. It takes the fixes the warnings carry themselves: not those of their notes, which are alternatives to choose from, nor those of errors, which are the compiler's guess at what was meant. Of two fixes changing the same text, or made at one place, the second waits for the next run, once the file compiled with the first; includes that several fixes add at one place all go in at once.
+One action applies every fix the file's warnings carry, the compiler's and clang-tidy's, as an editor runs it on save. It takes the fixes the warnings carry themselves: not those of their notes, which are alternatives to choose from, nor those of errors, which are the compiler's guess at what was meant. Of two fixes changing the same text, or made at one place, the second waits for the next run, once the file compiled with the first.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/fix_all -->
 
@@ -898,6 +898,4 @@ tests/code_actions/formatting/01_project_style
 - Members already defined in another source file are left out of a "define missing members" action only when the project index knows that definition; while the index does not hold the file defining them, every undefined member is offered.
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
-- A new signature is measured against the file as the index last read it: once the file is saved and indexed again, the old parameters are gone and the action is no longer offered, so apply it before saving (with VS Code's `files.autoSave` set to `afterDelay`, right after editing). Other unsaved changes above the declaration keep it from being offered too.
-- Changing a signature is not offered on constructors, operators, variadic functions and parameter packs, and refused for a function template with explicit specializations. A parameter whose name and place both change is taken for one removed and another added.
-- A parameter's type is written into the other declarations as the edited one spells it, or spelled for the function's scope where that declaration stands outside it: a type only the edited file's includes declare does not compile in a header that does not see it, and a template redeclared under other names for its template parameters keeps the edited declaration's names.
+- Changing a signature works from the file as the index last read it: apply it before saving, with no other unsaved change in the file. It is not offered on constructors, operators or variadic functions.

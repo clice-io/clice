@@ -45,16 +45,14 @@ std::string fix_title(llvm::StringRef content, const Diagnostic& diagnostic) {
 /// A fix's edits as the focus file takes them. clang-tidy inserts an
 /// include into a file without one at its first byte, which in a module
 /// unit is before its declaration, where no directive may go: there it
-/// goes where an added include goes, the first one of an action opening
-/// the global module fragment (`insertion`, shared by the fixes an action
-/// applies together). And a check whose fix removes code counts on the
-/// cleanup clang-tidy does as it applies the fix.
+/// goes where an added include goes. And a check whose fix removes code
+/// counts on the cleanup clang-tidy does as it applies the fix.
 std::vector<TextReplacement> fix_edits(CompilationUnit& unit,
                                        const Diagnostic& main,
-                                       llvm::ArrayRef<TextReplacement> fix,
-                                       std::optional<IncludeInsertion>& insertion) {
+                                       llvm::ArrayRef<TextReplacement> fix) {
     std::vector<TextReplacement> edits(fix.begin(), fix.end());
     if(unit.is_named_module()) {
+        std::optional<IncludeInsertion> insertion;
         for(auto& edit: edits) {
             llvm::StringRef header = edit.text;
             if(edit.range.begin == 0 && edit.range.length() == 0 &&
@@ -83,68 +81,34 @@ std::vector<TextReplacement> fix_edits(CompilationUnit& unit,
                          std::move(edits));
 }
 
-std::vector<TextReplacement> fix_edits(CompilationUnit& unit,
-                                       const Diagnostic& main,
-                                       llvm::ArrayRef<TextReplacement> fix) {
-    std::optional<IncludeInsertion> insertion;
-    return fix_edits(unit, main, fix, insertion);
-}
-
-/// The line an edit adds when it adds an include, whether it opens the
-/// global module fragment for it or not; nullopt for any other edit.
-std::optional<llvm::StringRef> added_include(const TextReplacement& edit) {
-    llvm::StringRef text = edit.text;
-    text.consume_front("module;\n");
-    if(edit.range.length() != 0 || !text.starts_with("#include ")) {
-        return std::nullopt;
-    }
-    return text;
-}
-
-/// Whether two edits of fixes computed apart cannot apply together: they
-/// change the same text, or are made at one place, which leaves their
-/// order to a guess. Includes added at one place all go there.
-bool clash(const TextReplacement& kept, const TextReplacement& edit) {
-    auto& one = kept.range;
-    auto& other = edit.range;
-    if(added_include(kept) && added_include(edit)) {
-        return false;
-    }
-    return (one.begin < other.end && other.begin < one.end) || one.begin == other.begin;
-}
-
 /// The main fixes of `diagnostics` applied together, in the file's order:
-/// a fix clashing with an earlier one is left for the next time, once the
-/// file compiles again with the earlier one in place; an edit another fix
-/// makes alike is made once.
+/// a fix changing the text an earlier one changes, or at the place it
+/// does, which leaves their order to a guess, is left for the next time,
+/// once the file compiles again with the earlier one in place; an edit
+/// another fix makes alike (the include two fixes add) is made once.
 std::vector<TextReplacement> merged_fixes(CompilationUnit& unit,
                                           llvm::ArrayRef<const Diagnostic*> diagnostics) {
     std::vector<const Diagnostic*> ordered(diagnostics.begin(), diagnostics.end());
     ranges::stable_sort(ordered, {}, [](const Diagnostic* diagnostic) {
         return diagnostic->range.begin;
     });
-
-    auto same = [](const TextReplacement& kept, const TextReplacement& edit) {
-        if(kept.range != edit.range) {
-            return false;
-        }
-        auto line = added_include(edit);
-        return line ? added_include(kept) == line : kept.text == edit.text;
-    };
-    std::optional<IncludeInsertion> insertion;
     std::vector<TextReplacement> merged;
     for(const auto* diagnostic: ordered) {
-        auto opened = insertion;
-        auto edits = fix_edits(unit, *diagnostic, diagnostic->fix, opened);
+        auto edits = fix_edits(unit, *diagnostic, diagnostic->fix);
         std::erase_if(edits, [&](const TextReplacement& edit) {
-            return ranges::any_of(merged, [&](const auto& kept) { return same(kept, edit); });
+            return ranges::any_of(merged, [&](const TextReplacement& kept) {
+                return kept.range == edit.range && kept.text == edit.text;
+            });
         });
         if(ranges::any_of(edits, [&](const TextReplacement& edit) {
-               return ranges::any_of(merged, [&](const auto& kept) { return clash(kept, edit); });
+               return ranges::any_of(merged, [&](const TextReplacement& kept) {
+                   return (kept.range.begin < edit.range.end &&
+                           edit.range.begin < kept.range.end) ||
+                          kept.range.begin == edit.range.begin;
+               });
            })) {
             continue;
         }
-        insertion = opened;
         merged.append_range(std::move(edits));
     }
     ranges::stable_sort(merged, {}, [](const TextReplacement& edit) { return edit.range.begin; });

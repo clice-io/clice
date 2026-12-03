@@ -1,7 +1,7 @@
 module clice:feature.code_actions;
 
 import :compile.compilation;
-import :feature.change_signature;
+import :feature.code_actions.change_signature;
 import :feature.rename;
 import :index.query;
 import :index.query.site;

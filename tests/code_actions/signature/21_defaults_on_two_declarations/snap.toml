@@ -1,8 +1,0 @@
-[test.actions]
-code_actions = [
-    {
-        kind = "refactor.rewrite.changeSignature",
-        title = "Apply the new signature of 'area' everywhere",
-        disabled = "cannot change the signature of `area`: the default arguments of `area` are written at ${WS}/main.cpp:4 and at ${WS}/main.cpp:5",
-    },
-]

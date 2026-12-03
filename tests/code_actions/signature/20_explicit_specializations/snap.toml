@@ -1,8 +1,0 @@
-[test.actions]
-code_actions = [
-    {
-        kind = "refactor.rewrite.changeSignature",
-        title = "Apply the new signature of 'area' everywhere",
-        disabled = "cannot change the signature of `area`: `area` has explicit specializations, whose parameters this does not write",
-    },
-]

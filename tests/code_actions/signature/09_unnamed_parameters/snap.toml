@@ -5,18 +5,14 @@ title = "Apply the new signature of 'put' everywhere"
 [types.actions.code_actions.edits]
 "main.cpp" = '''
  #include "put.h"
- int main() {
--    put(1, 2.5);
-+    put(2.5, 1);
-     mark(1, 2.5);
- }
+-int main() { put(1, 2.5); }
++int main() { put(2.5, 1); }
 '''
 "put.cpp" = '''
  #include "put.h"
  double stored = 0;
 -void put(int count, double value) { stored = count * value; }
 +void put(double value, int count) { stored = count * value; }
- void mark([[maybe_unused]] int const count, double value) { stored = value; }
 '''
 
 [types.applied]
@@ -33,28 +29,3 @@ code_actions = [
         disabled = "cannot change the signature of `put`: the parameters of type `double` are told apart by their names alone: name them",
     },
 ]
-
-[[qualified.actions.code_actions]]
-kind = "refactor.rewrite.changeSignature"
-title = "Apply the new signature of 'mark' everywhere"
-
-[qualified.actions.code_actions.edits]
-"main.cpp" = '''
- int main() {
-     put(1, 2.5);
--    mark(1, 2.5);
-+    mark(2.5, 1);
- }
-'''
-"put.cpp" = '''
- double stored = 0;
- void put(int count, double value) { stored = count * value; }
--void mark([[maybe_unused]] int const count, double value) { stored = value; }
-+void mark(double value, [[maybe_unused]] int const count) { stored = value; }
-'''
-
-[qualified.applied]
-diagnostics = []
-
-[qualified."main.cpp"]
-errors = []

@@ -1,8 +1,8 @@
 module clice;
 
-import :feature.change_signature;
 import :feature.code_actions;
 import :feature.code_actions.action;
+import :feature.code_actions.change_signature;
 import :feature.formatting;
 import :feature.protocol;
 import :index.query;
