@@ -49,26 +49,16 @@ constexpr inline std::string_view expand_macro_one_level = "refactor.inline.macr
 /// The kinds the actions produce: the advertised capability, and what a
 /// request's `only` filter is matched against.
 constexpr inline std::array code_action_kinds = {
-    protocol::CodeActionKind::QuickFix,
-    protocol::CodeActionKind::SourceFixAll,
-    action_kind::define_inline,
-    action_kind::define_out_of_line,
-    action_kind::define_missing,
-    action_kind::implement_pure_virtuals,
-    action_kind::memberwise_constructor,
-    action_kind::declare_special_members,
-    action_kind::populate_switch,
-    action_kind::expand_deduced_type,
-    action_kind::reorder_definitions,
-    action_kind::change_signature,
-    action_kind::extract_variable,
-    action_kind::extract_function,
-    action_kind::inline_variable,
-    action_kind::remove_braces,
-    action_kind::swap_if_branches,
-    action_kind::toggle_raw_string,
-    action_kind::expand_macro,
-    action_kind::expand_macro_one_level,
+    protocol::CodeActionKind::QuickFix,  protocol::CodeActionKind::SourceFixAll,
+    action_kind::define_inline,          action_kind::define_out_of_line,
+    action_kind::define_missing,         action_kind::implement_pure_virtuals,
+    action_kind::memberwise_constructor, action_kind::declare_special_members,
+    action_kind::populate_switch,        action_kind::expand_deduced_type,
+    action_kind::reorder_definitions,    action_kind::change_signature,
+    action_kind::extract_variable,       action_kind::extract_function,
+    action_kind::inline_variable,        action_kind::remove_braces,
+    action_kind::swap_if_branches,       action_kind::toggle_raw_string,
+    action_kind::expand_macro,           action_kind::expand_macro_one_level,
 };
 
 /// One definition the index vets: dropped when any source knows a
