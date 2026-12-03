@@ -18,7 +18,8 @@ struct Context {
     CompilationUnit& unit;
     /// The node the action anchored on.
     const SelectionTree::Node& node;
-    /// The selection the actions are asked for.
+    /// The range the request selects, empty at a cursor: what code moves,
+    /// where the node does not tell.
     LocalSourceRange selection;
     /// Whether the focus file is a header: a definition then belongs in the
     /// host source (the DefineInHostRequest) as much as in the header.
@@ -50,6 +51,9 @@ void special_members(const Context& ctx, std::vector<CodeAction>& out);
 void populate_switch(const Context& ctx, std::vector<CodeAction>& out);
 void expand_deduced_type(const Context& ctx, std::vector<CodeAction>& out);
 void reorder_definitions(const Context& ctx, std::vector<CodeAction>& out);
+void extract_variable(const Context& ctx, std::vector<CodeAction>& out);
+void extract_function(const Context& ctx, std::vector<CodeAction>& out);
+void inline_variable(const Context& ctx, std::vector<CodeAction>& out);
 void remove_braces(const Context& ctx, std::vector<CodeAction>& out);
 void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out);
 void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out);
@@ -65,6 +69,9 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
 void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out);
 
 IncludeInsertion include_insertion(CompilationUnit& unit);
+
+/// Whether `std::move` is declared before `location`.
+bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location);
 
 /// Where a new `import` line goes in `content`: after the last import
 /// ahead of every other declaration, else after the module declaration;
@@ -91,15 +98,11 @@ std::optional<LocalSourceRange> editable_range(CompilationUnit& unit, clang::Sou
 /// whichever file it lies but a builtin buffer.
 std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::SourceRange range);
 
-/// Whether `left` written right before `right` lexes as other tokens:
-/// `-` `-` as a decrement, `/` `*` as a comment, `:` `::` as `::` `:`.
-bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options);
-
-/// `text` as the replacement of `range` in the focus file, after a space
-/// where it would run into the token written flush before the range:
-/// `else` and a `return` moved next to it. An empty `text` becomes a space
-/// where the tokens flush on both sides would run into each other.
-std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string text);
+/// `text` to replace `range` of `content`, a space added on a side where
+/// it would otherwise run into an identifier written flush against the
+/// range; an empty `text` is a space when the identifiers on both sides
+/// would run together.
+std::string separated(llvm::StringRef content, LocalSourceRange range, std::string text);
 
 /// The whitespace opening the line containing `offset`.
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset);
@@ -166,16 +169,17 @@ std::string template_heads(CompilationUnit& unit,
                            const clang::Decl* decl,
                            const clang::DeclContext* from);
 
-/// A member declaration of one line and the access it is declared with.
+/// A member declaration and the access it is declared with: its lines
+/// indented as within the class body, which adds its own indentation.
 struct Member {
     clang::AccessSpecifier access;
-    std::string line;
+    std::string text;
 };
 
-/// `members` appended to the class body in their order, on the body's own
-/// indentation, under an access label wherever the access changes from
-/// the one the body ends in; nullopt when the class head or brace is
-/// spelled by a macro.
+/// `members` appended to the class body in their order, each line on the
+/// body's own indentation, under an access label wherever the access
+/// changes from the one the body ends in; nullopt when the class head or
+/// brace is spelled by a macro.
 std::optional<TextReplacement> insert_members(CompilationUnit& unit,
                                               const clang::CXXRecordDecl* record,
                                               llvm::ArrayRef<Member> members);
@@ -194,5 +198,12 @@ std::vector<const clang::FunctionDecl*> out_of_line_definitions(CompilationUnit&
 /// The function's outermost written declaration: the function template
 /// when it is one.
 const clang::Decl* written_declaration(const clang::FunctionDecl* decl);
+
+/// Where the lines of the function's written declaration start: at the
+/// attribute specifiers before it and the comment block directly above
+/// them, at the start of the line when nothing precedes them there;
+/// nullopt when the declaration begins or ends in a macro.
+std::optional<std::uint32_t> declaration_start(CompilationUnit& unit,
+                                               const clang::FunctionDecl* function);
 
 }  // namespace clice::feature::action

@@ -82,7 +82,8 @@ void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out) {
 
     // The spelling is an encoding prefix, an `R` for a raw literal, the
     // quoted text, and a user-defined suffix.
-    auto spelling = unit.focus_file().content().substr(token->begin, token->length());
+    auto content = unit.focus_file().content();
+    auto spelling = content.substr(token->begin, token->length());
     auto open = spelling.find('"');
     auto close = spelling.rfind('"');
     auto prefix = spelling.take_front(open);
@@ -117,7 +118,7 @@ void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out) {
     out.push_back(CodeAction{
         .title = std::move(title),
         .kind = action_kind::toggle_raw_string,
-        .edits = {{*token, separated(unit, *token, std::move(text))}},
+        .edits = {{*token, separated(content, *token, std::move(text))}},
     });
 }
 

@@ -756,30 +756,22 @@ std::optional<llvm::StringRef> spelled_text(CompilationUnit& unit, clang::Source
     return unit.file_content(written->file).substr(written->range.begin, written->range.length());
 }
 
-bool glues(llvm::StringRef left, llvm::StringRef right, const clang::LangOptions& options) {
-    auto text = (left + right).str();
-    Lexer lexer(text, options, {.keep_comments = true});
-    return lexer.advance().range.end != left.size();
-}
-
-std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string text) {
-    auto focus = unit.focus_file();
-    auto content = focus.content();
-    const auto& lexical = focus.lexical();
-    const auto& tokens = lexical.tokens;
-    auto before = lexical.token_at(range.begin);
-    if(before == 0 || tokens[before - 1].range.end != range.begin) {
-        return text;
-    }
-    llvm::StringRef right = text;
+std::string separated(llvm::StringRef content, LocalSourceRange range, std::string text) {
+    auto identifier = [](char c) {
+        return clang::isAsciiIdentifierContinue(c);
+    };
+    bool before = range.begin > 0 && identifier(content[range.begin - 1]);
+    bool after = range.end < content.size() && identifier(content[range.end]);
     if(text.empty()) {
-        auto after = lexical.token_at(range.end);
-        if(after == tokens.size() || tokens[after].range.begin != range.end) {
-            return text;
-        }
-        right = tokens[after].text(content);
+        return before && after ? " " : "";
     }
-    return glues(tokens[before - 1].text(content), right, unit.lang_options()) ? " " + text : text;
+    if(before && identifier(text.front())) {
+        text.insert(text.begin(), ' ');
+    }
+    if(after && identifier(text.back())) {
+        text += ' ';
+    }
+    return text;
 }
 
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset) {
@@ -972,9 +964,13 @@ std::optional<TextReplacement> insert_members(CompilationUnit& unit,
             text += clang::getAccessSpelling(access);
             text += ":\n";
         }
-        text += indent;
-        text += member.line;
-        text += '\n';
+        for(auto line: llvm::split(member.text, '\n')) {
+            if(!line.empty()) {
+                text += indent;
+            }
+            text += line;
+            text += '\n';
+        }
     }
     if(!own_line) {
         text += record_indent;
@@ -1006,6 +1002,97 @@ void for_each_file_scope_decl(CompilationUnit& unit,
         visit(decl);
         i = node.subtree_end;
     }
+}
+
+bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location) {
+    auto& context = unit.context();
+    for(auto* decl: context.getTranslationUnitDecl()->lookup(&context.Idents.get("std"))) {
+        if(auto* ns = llvm::dyn_cast<clang::NamespaceDecl>(decl)) {
+            return ranges::any_of(ns->lookup(&context.Idents.get("move")), [&](const auto* move) {
+                return unit.before(move->getLocation(), location);
+            });
+        }
+    }
+    return false;
+}
+
+std::optional<std::uint32_t> declaration_start(CompilationUnit& unit,
+                                               const clang::FunctionDecl* function) {
+    auto range = editable_range(unit, written_declaration(function)->getSourceRange());
+    if(!range) {
+        return std::nullopt;
+    }
+    auto focus = unit.focus_file();
+    auto content = focus.content();
+    auto begin = range->begin;
+    // Attribute specifiers right before the declaration (`[[deprecated]]`
+    // on a line of its own, or a macro spelling one) lie outside its
+    // range.
+    auto& token_map = focus.tokens();
+    auto tokens = token_map.spelled();
+    std::size_t first = token_map.spelled_at_or_after(begin);
+    while(auto previous = code_before(tokens, first)) {
+        if(auto second = code_before(tokens, *previous);
+           second && tokens[*previous].kind == clang::tok::r_square &&
+           tokens[*second].kind == clang::tok::r_square) {
+            std::uint32_t depth = 0;
+            auto open = *previous;
+            while(true) {
+                if(tokens[open].kind == clang::tok::r_square) {
+                    depth += 1;
+                } else if(tokens[open].kind == clang::tok::l_square) {
+                    depth -= 1;
+                }
+                auto earlier = depth == 0 ? std::nullopt : code_before(tokens, open);
+                if(!earlier) {
+                    break;
+                }
+                open = *earlier;
+            }
+            auto inner = code_after(tokens, open);
+            if(depth != 0 || !inner || tokens[*inner].kind != clang::tok::l_square) {
+                break;
+            }
+            first = open;
+            continue;
+        }
+        std::optional<clang::SourceLocation> invocation;
+        for(const auto* attr: function->attrs()) {
+            if(attr->getLocation().isMacroID()) {
+                auto expansion = unit.produced_bounds(attr->getLocation());
+                if(focus.offset(expansion.getEnd()) == tokens[*previous].range.begin) {
+                    invocation = expansion.getBegin();
+                }
+            }
+        }
+        if(!invocation) {
+            break;
+        }
+        first = token_map.spelled_at_or_after(unit.seen_at(*invocation).offset);
+    }
+    begin = tokens[first].range.begin;
+    // Comments directly above the definition travel with it: each on
+    // lines of its own, separated from what follows by nothing but
+    // whitespace holding a single line break. A comment trailing the
+    // previous definition's line belongs to that line.
+    auto comments = unit.comments(focus.file());
+    auto it = ranges::lower_bound(comments, begin, {}, [](const LexicalInfo::Comment& comment) {
+        return comment.range.begin;
+    });
+    while(it != comments.begin()) {
+        --it;
+        auto [comment_begin, comment_end] = it->range;
+        auto gap = content.substr(comment_end, begin - comment_end);
+        if(comment_end > begin || !gap.trim().empty() || gap.count('\n') != 1 ||
+           !begins_line(content, comment_begin)) {
+            break;
+        }
+        begin = comment_begin;
+    }
+    if(begins_line(content, begin)) {
+        begin = line_begin(content, begin);
+    }
+    return begin;
 }
 
 const clang::Decl* written_declaration(const clang::FunctionDecl* decl) {

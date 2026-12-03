@@ -50,10 +50,14 @@ value = '''
             "refactor.rewrite.populateSwitch",
             "refactor.rewrite.expandDeducedType",
             "refactor.rewrite.reorderDefinitions",
+            "refactor.extract.variable",
+            "refactor.extract.function",
+            "refactor.inline.variable",
             "refactor.rewrite.removeBraces",
             "refactor.rewrite.swapIfBranches",
             "refactor.rewrite.toggleRawString",
             "refactor.inline.macro",
+            "refactor.inline.macroOneLevel",
             "source.clice.context",
             "source.clice.configuration"
         ]

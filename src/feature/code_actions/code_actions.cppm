@@ -12,9 +12,9 @@ import :vfs.path;
 
 namespace clice::feature {
 
-/// One kind per refactoring, below the standard `refactor.rewrite` and
-/// `refactor.inline`, so that a client can ask for one alone: an editor
-/// binds a key to it. Fixes are all `quickfix`.
+/// One kind per refactoring, below the standard `refactor.rewrite`,
+/// `refactor.extract` and `refactor.inline`, so that a client can ask for
+/// one alone: an editor binds a key to it. Fixes are all `quickfix`.
 namespace action_kind {
 
 constexpr inline std::string_view define_inline = "refactor.rewrite.define.inline";
@@ -29,10 +29,14 @@ constexpr inline std::string_view declare_special_members =
 constexpr inline std::string_view populate_switch = "refactor.rewrite.populateSwitch";
 constexpr inline std::string_view expand_deduced_type = "refactor.rewrite.expandDeducedType";
 constexpr inline std::string_view reorder_definitions = "refactor.rewrite.reorderDefinitions";
+constexpr inline std::string_view extract_variable = "refactor.extract.variable";
+constexpr inline std::string_view extract_function = "refactor.extract.function";
+constexpr inline std::string_view inline_variable = "refactor.inline.variable";
 constexpr inline std::string_view remove_braces = "refactor.rewrite.removeBraces";
 constexpr inline std::string_view swap_if_branches = "refactor.rewrite.swapIfBranches";
 constexpr inline std::string_view toggle_raw_string = "refactor.rewrite.toggleRawString";
 constexpr inline std::string_view expand_macro = "refactor.inline.macro";
+constexpr inline std::string_view expand_macro_one_level = "refactor.inline.macroOneLevel";
 
 }  // namespace action_kind
 
@@ -49,10 +53,14 @@ constexpr inline std::array code_action_kinds = {
     action_kind::populate_switch,
     action_kind::expand_deduced_type,
     action_kind::reorder_definitions,
+    action_kind::extract_variable,
+    action_kind::extract_function,
+    action_kind::inline_variable,
     action_kind::remove_braces,
     action_kind::swap_if_branches,
     action_kind::toggle_raw_string,
     action_kind::expand_macro,
+    action_kind::expand_macro_one_level,
 };
 
 /// One definition the index vets: dropped when any source knows a

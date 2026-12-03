@@ -1,0 +1,40 @@
+[[answers.argument.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.argument.code_actions.edits]
+"main.cpp" = '''
+
+ int f(Point p) {
+-    int sum = ADD(p.x(), p.y());
++    auto extracted = p.x();
++    int sum = ADD(extracted, p.y());
+     int most = MAX(p.x(), 0);
+     CHECK(p.y() > 0);
+'''
+
+[answers.twice]
+code_actions = []
+
+[answers.stringized]
+code_actions = []
+
+[[answers.expansion.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.expansion.code_actions.edits]
+"main.cpp" = '''
+     int most = MAX(p.x(), 0);
+     CHECK(p.y() > 0);
+-    int area = SQUARE(sum) + 1;
++    auto extracted = SQUARE(sum);
++    int area = extracted + 1;
+     return ADD(sum, most) * 2 + area;
+ }
+'''
+
+[answers.partial]
+code_actions = []

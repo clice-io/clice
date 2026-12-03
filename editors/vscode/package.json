@@ -242,6 +242,21 @@
         "category": "clice"
       },
       {
+        "command": "clice.refactor.extract.variable",
+        "title": "Extract Variable",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.extract.function",
+        "title": "Extract Function",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.inline.variable",
+        "title": "Inline Variable",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.rewrite.removeBraces",
         "title": "Remove Braces",
         "category": "clice"
@@ -259,6 +274,11 @@
       {
         "command": "clice.refactor.inline.macro",
         "title": "Expand Macro",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.inline.macroOneLevel",
+        "title": "Expand Macro One Level",
         "category": "clice"
       },
       {
@@ -1150,6 +1170,18 @@
           "when": "editorLangId in clice.languages"
         },
         {
+          "command": "clice.refactor.extract.variable",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.extract.function",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.inline.variable",
+          "when": "editorLangId in clice.languages"
+        },
+        {
           "command": "clice.refactor.rewrite.removeBraces",
           "when": "editorLangId in clice.languages"
         },
@@ -1163,6 +1195,10 @@
         },
         {
           "command": "clice.refactor.inline.macro",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.inline.macroOneLevel",
           "when": "editorLangId in clice.languages"
         },
         {

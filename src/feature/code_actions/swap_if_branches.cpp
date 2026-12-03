@@ -140,8 +140,8 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
         .edits =
             {
                     {*condition, negation(unit, stmt->getCond(), *condition)},
-                    {*then_text, separated(unit, *then_text, spelled(*else_text))},
-                    {*else_text, separated(unit, *else_text, spelled(*then_text))},
+                    {*then_text, separated(content, *then_text, spelled(*else_text))},
+                    {*else_text, separated(content, *else_text, spelled(*then_text))},
                     },
     });
 }
