@@ -291,7 +291,7 @@ ZEST_CASE(ClosureFollowsForcedIncludes) {
     ZEXPECT(graph.include_closure(Fid{12}).size() == 1u);
 }
 
-ZEST_CASE(ReachesThroughHeadersAndForced) {
+ZEST_CASE(ReachesThroughIncludes) {
     // Unit 1 includes 10, which includes 12, and forces header 20 in; unit
     // 2 includes 12 alone.
     clice::DependencyGraph graph;
