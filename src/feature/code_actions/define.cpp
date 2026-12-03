@@ -1499,6 +1499,11 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
     if(is_header_path(path) && !llvm::isa<clang::CXXMethodDecl>(target) &&
        !target->isInlineSpecified() && !target->isTemplated() && !target->isConstexpr() &&
        target->isExternallyVisible()) {
+        // A C inline definition provides no external one: callers in other
+        // files would fail to link.
+        if(!unit.lang_options().CPlusPlus) {
+            return std::nullopt;
+        }
         auto inlined = Transform(unit,
                                  target,
                                  target->getLexicalDeclContext(),
