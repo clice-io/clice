@@ -155,12 +155,8 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
     if(!open || !close) {
         return;
     }
-    // A conditional inside may hold other statements than this compile
-    // saw.
     auto focus = unit.focus_file();
-    if(ranges::any_of(focus.lexical().directives, [&](const LexicalInfo::Directive& directive) {
-           return LocalSourceRange{open->end, close->begin}.contains(directive.range.begin);
-       })) {
+    if(holds_directive(focus.lexical(), {open->end, close->begin})) {
         return;
     }
 
@@ -168,12 +164,12 @@ void remove_braces(const Context& ctx, std::vector<CodeAction>& out) {
     auto opening = brace_deletion(content, *open);
     auto closing = brace_deletion(content, *close);
     std::vector<TextReplacement> edits = {
-        {opening, separated(content, opening, "")}
+        {opening, separated(unit, opening, "")}
     };
     if(llvm::isa<clang::CompoundStmt>(parent)) {
         dedent(unit, *open, closing.begin, edits);
     }
-    edits.push_back({closing, separated(content, closing, "")});
+    edits.push_back({closing, separated(unit, closing, "")});
     out.push_back(CodeAction{
         .title = "Remove braces",
         .kind = action_kind::remove_braces,

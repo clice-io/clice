@@ -2,7 +2,6 @@ module clice;
 
 import :compile.compilation;
 import :feature.code_actions.action;
-import :syntax.lexical_scan;
 
 namespace clice::feature::action {
 
@@ -22,21 +21,7 @@ std::optional<LocalSourceRange> whole_text(CompilationUnit& unit, clang::SourceR
 
 /// The text of a branch: its statement through the `;` ending it.
 std::optional<LocalSourceRange> branch_text(CompilationUnit& unit, const clang::Stmt* branch) {
-    auto range = branch->getSourceRange();
-    const auto* last = branch;
-    while(const auto* next = trailing_statement(last)) {
-        last = next;
-    }
-    if(!llvm::isa<clang::CompoundStmt, clang::NullStmt, clang::DeclStmt, clang::CXXTryStmt>(last)) {
-        const auto& tokens = unit.focus_file().tokens();
-        auto spanned = tokens.expanded(range);
-        if(spanned.empty() || spanned.end() == tokens.expanded().end() ||
-           spanned.end()->kind() != clang::tok::semi) {
-            return std::nullopt;
-        }
-        range.setEnd(spanned.end()->location());
-    }
-    return whole_text(unit, range);
+    return whole_text(unit, with_semicolon(unit, branch));
 }
 
 /// The text replacing `range`, which spells `condition`, with its
@@ -121,12 +106,8 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
     if(!condition || !then_text || !else_text) {
         return;
     }
-    // A directive would move past the code of the other branch, which
-    // other configurations compile otherwise.
     auto focus = unit.focus_file();
-    if(ranges::any_of(focus.lexical().directives, [&](const LexicalInfo::Directive& directive) {
-           return LocalSourceRange{keyword->begin, else_text->end}.contains(directive.range.begin);
-       })) {
+    if(holds_directive(focus.lexical(), {keyword->begin, else_text->end})) {
         return;
     }
 
@@ -140,8 +121,8 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
         .edits =
             {
                     {*condition, negation(unit, stmt->getCond(), *condition)},
-                    {*then_text, separated(content, *then_text, spelled(*else_text))},
-                    {*else_text, separated(content, *else_text, spelled(*then_text))},
+                    {*then_text, separated(unit, *then_text, spelled(*else_text))},
+                    {*else_text, separated(unit, *else_text, spelled(*then_text))},
                     },
     });
 }

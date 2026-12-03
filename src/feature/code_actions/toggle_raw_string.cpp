@@ -118,7 +118,7 @@ void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out) {
     out.push_back(CodeAction{
         .title = std::move(title),
         .kind = action_kind::toggle_raw_string,
-        .edits = {{*token, separated(content, *token, std::move(text))}},
+        .edits = {{*token, separated(unit, *token, std::move(text))}},
     });
 }
 

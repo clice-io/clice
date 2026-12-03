@@ -3,7 +3,6 @@ module clice;
 import :compile.compilation;
 import :feature.code_actions.action;
 import :feature.code_actions.body;
-import :support.text;
 
 namespace clice::feature::action {
 
@@ -196,24 +195,9 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         open_comma |= token.kind == clang::tok::comma && depth == 0;
     }
 
-    std::vector<TextReplacement> edits;
-    auto line = line_begin(content, removed->begin);
-    auto after = line_end(content, removed->end);
-    if(begins_line(content, removed->begin) && content.slice(removed->end, after).trim().empty()) {
-        edits.push_back({
-            {line, after},
-            ""
-        });
-    } else {
-        auto end = removed->end;
-        while(end < content.size() && content[end] == ' ') {
-            end += 1;
-        }
-        edits.push_back({
-            {removed->begin, end},
-            ""
-        });
-    }
+    std::vector<TextReplacement> edits{
+        {removed_text(content, *removed), ""}
+    };
     auto comma = llvm::isa<clang::BinaryOperator>(value) &&
                  llvm::cast<clang::BinaryOperator>(value)->getOpcode() == clang::BO_Comma;
     for(const auto* use: names.found) {
@@ -222,7 +206,7 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         bool bare = !(open_comma && use->getBeginLoc().isMacroID()) &&
                     (self_contained(value) || (!comma && takes_whole(body, use)));
         edits.push_back(
-            {range, separated(content, range, bare ? text.str() : std::format("({})", text))});
+            {range, separated(unit, range, bare ? text.str() : std::format("({})", text))});
     }
     out.push_back(CodeAction{
         .title = std::format("Inline variable '{}'", var->getName()),

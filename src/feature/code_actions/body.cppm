@@ -91,11 +91,7 @@ std::optional<LocalSourceRange> replaceable_range(CompilationUnit& unit,
                                                   const clang::Expr* expr);
 
 /// `base`, else `base2`, `base3`…: the first name no identifier of the
-/// focus file's text in `within` spells, no macro was ever defined as and
-/// `taken` does not report.
-std::string fresh_name(CompilationUnit& unit,
-                       llvm::StringRef base,
-                       LocalSourceRange within,
-                       llvm::function_ref<bool(llvm::StringRef)> taken = nullptr);
+/// focus file's text in `within` spells and no macro was ever defined as.
+std::string fresh_name(CompilationUnit& unit, llvm::StringRef base, LocalSourceRange within);
 
 }  // namespace clice::feature::action

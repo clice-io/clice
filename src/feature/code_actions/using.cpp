@@ -12,42 +12,6 @@ namespace clice::feature::action {
 
 namespace {
 
-/// A name the focus file writes for a declaration, outside instantiations:
-/// the reference, the node writing it, and the offset of its token, which a
-/// name a macro expansion writes has none of.
-struct WrittenName {
-    Reference reference;
-    const SemanticNode* node;
-    std::optional<std::uint32_t> offset;
-};
-
-/// Every name the focus file writes in `range`, as its token or a macro's
-/// expansion shows it there.
-std::vector<WrittenName> written_names(CompilationUnit& unit, LocalSourceRange range) {
-    auto focus = unit.focus_file();
-    std::vector<WrittenName> names;
-    for(const auto& entry: unit.get<Semantics>().node_entries()) {
-        if(!entry.node.is_ast()) {
-            break;
-        }
-        if(entry.flags.in_instantiation) {
-            continue;
-        }
-        for(auto& reference: resolve_references(entry.node)) {
-            if(reference.location.isInvalid() || reference.later_piece) {
-                continue;
-            }
-            auto seen = focus.offset(reference.location);
-            if(!seen || !range.contains(*seen)) {
-                continue;
-            }
-            auto offset = reference.location.isFileID() ? seen : std::nullopt;
-            names.push_back({reference, &entry.node, offset});
-        }
-    }
-    return names;
-}
-
 /// The written qualifier right before the name token at `offset`: the
 /// namespaces and the `::` after each, a leading `::` included. Nullopt
 /// for none, or one naming a template's specialization (`vector<T>::`).

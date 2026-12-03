@@ -46,10 +46,7 @@ struct SignatureInputs {
     llvm::StringRef path;
     llvm::StringRef content;
 
-    /// Its units_pending is not read: `units_pending` tells it.
     const RenameScope& scope;
-
-    bool units_pending = false;
 };
 
 /// The change the parameters `request` holds make, measured against the

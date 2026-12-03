@@ -212,12 +212,8 @@ void memberwise_constructor(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
     std::vector<Edit> edits;
-    if(moves_any && !declares_std_move(unit, record->getBeginLoc())) {
-        auto insertion = include_insertion(unit);
-        edits.push_back({
-            unit.focus_file().file(),
-            {{insertion.offset, insertion.offset}, insertion.text("<utility>")}
-        });
+    if(auto include = moves_any ? utility_include(unit, record->getBeginLoc()) : std::nullopt) {
+        edits.push_back({unit.focus_file().file(), std::move(*include)});
     }
     edits.push_back(std::move(*members));
     CodeAction action{

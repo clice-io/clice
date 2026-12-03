@@ -93,9 +93,7 @@ std::optional<Skipped> skipped_at(CompilationUnit& unit, std::size_t body) {
             continue;
         }
         LocalSourceRange range{tokens[first].range.begin, tokens[end].range.end};
-        if(ranges::any_of(lexical.directives, [&](const auto& directive) {
-               return range.contains(directive.range.begin);
-           })) {
+        if(holds_directive(lexical, range)) {
             return std::nullopt;
         }
         return Skipped{range, first, *name, open, close, body, end};
@@ -166,24 +164,6 @@ const clang::DeclContext* scope_at(CompilationUnit& unit, std::uint32_t offset) 
     }
     const auto* scope = &node->decl_context();
     return scope->isFunctionOrMethod() ? scope : nullptr;
-}
-
-/// The text without the indentation its first line has, from each line
-/// that has it, which `indent` replaces.
-std::string reindented(llvm::StringRef text, llvm::StringRef old_indent, llvm::StringRef indent) {
-    std::string result;
-    bool first = true;
-    for(auto line: llvm::split(text, '\n')) {
-        if(!first) {
-            result += '\n';
-            if(line.consume_front(old_indent) || !line.trim().empty()) {
-                result += indent;
-            }
-        }
-        first = false;
-        result += line;
-    }
-    return result;
 }
 
 }  // namespace
@@ -259,7 +239,8 @@ void nested_definition(CompilationUnit& unit,
         const auto* destination = outer->getLexicalDeclContext()->getRedeclContext();
         if(!names_scope && destination->lookup(&context.Idents.get(name)).empty()) {
             auto indent = line_indent(content, lines->range.begin);
-            auto moved = indent.str() + reindented(text, old_indent, indent) + "\n\n";
+            auto moved =
+                indent.str() + reindented(text, old_indent, indent, unit.lang_options()) + "\n\n";
             out.push_back(CodeAction{
                 .title = std::format("Move '{}'{}", name, title_scope),
                 .kind = protocol::CodeActionKind::QuickFix,

@@ -10,6 +10,7 @@ import :compile.compilation;
 import :feature.code_actions;
 import :index.query.reach;
 import :semantic.selection;
+import :semantic.semantics;
 import :support.prelude;
 import :support.text;
 import :syntax.lexical_scan;
@@ -48,29 +49,29 @@ struct Spec {
 };
 
 void define(const Context& ctx, std::vector<CodeAction>& out);
-void declare(const Context& ctx, std::vector<CodeAction>& out);
 void define_missing(const Context& ctx, std::vector<CodeAction>& out);
+void declare(const Context& ctx, std::vector<CodeAction>& out);
 void implement_pure_virtuals(const Context& ctx, std::vector<CodeAction>& out);
 void memberwise_constructor(const Context& ctx, std::vector<CodeAction>& out);
+void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out);
 void special_members(const Context& ctx, std::vector<CodeAction>& out);
 void populate_switch(const Context& ctx, std::vector<CodeAction>& out);
+void scopify_enum(const Context& ctx, std::vector<CodeAction>& out);
 void expand_deduced_type(const Context& ctx, std::vector<CodeAction>& out);
+void designated_initializers(const Context& ctx, std::vector<CodeAction>& out);
+void argument_comments(const Context& ctx, std::vector<CodeAction>& out);
 void reorder_definitions(const Context& ctx, std::vector<CodeAction>& out);
 void change_signature(const Context& ctx, std::vector<CodeAction>& out);
 void remove_function(const Context& ctx, std::vector<CodeAction>& out);
-void member_from_parameter(const Context& ctx, std::vector<CodeAction>& out);
 void using_directive(const Context& ctx, std::vector<CodeAction>& out);
 void add_using(const Context& ctx, std::vector<CodeAction>& out);
 void drop_qualifiers(const Context& ctx, std::vector<CodeAction>& out);
-void designated_initializers(const Context& ctx, std::vector<CodeAction>& out);
-void argument_comments(const Context& ctx, std::vector<CodeAction>& out);
-void scopify_enum(const Context& ctx, std::vector<CodeAction>& out);
-void swap_operands(const Context& ctx, std::vector<CodeAction>& out);
 void extract_variable(const Context& ctx, std::vector<CodeAction>& out);
-void extract_function(const Context& ctx, std::vector<CodeAction>& out);
 void inline_variable(const Context& ctx, std::vector<CodeAction>& out);
+void extract_function(const Context& ctx, std::vector<CodeAction>& out);
 void remove_braces(const Context& ctx, std::vector<CodeAction>& out);
 void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out);
+void swap_operands(const Context& ctx, std::vector<CodeAction>& out);
 void toggle_raw_string(const Context& ctx, std::vector<CodeAction>& out);
 
 /// Anchored on the macro expansion under the selection, not on the tree.
@@ -89,6 +90,7 @@ void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<Code
 /// error's, no note's, which is an alternative, and of fixes clashing with
 /// one another the first alone.
 void fix_all(CompilationUnit& unit, std::vector<CodeAction>& out);
+
 /// Anchored on a call the compiler diagnosed as naming no function.
 void create_from_usage(CompilationUnit& unit,
                        LocalSourceRange selection,
@@ -108,8 +110,9 @@ void using_for_correction(CompilationUnit& unit,
 
 IncludeInsertion include_insertion(CompilationUnit& unit);
 
-/// Whether `std::move` is declared before `location`.
-bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location);
+/// The edit including `<utility>` for a `std::move` written at `at`; none
+/// where `std::move` is declared before it.
+std::optional<TextReplacement> utility_include(CompilationUnit& unit, clang::SourceLocation at);
 
 /// Where a new `import` line goes in `content`: after the last import
 /// ahead of every other declaration, else after the module declaration;
@@ -127,9 +130,10 @@ std::optional<Importer> importer_of(CompilationUnit& unit);
 std::optional<std::string> import_line(const index::ModuleReach& reach, const Importer& importer);
 
 /// The focus-file text a range spells when neither end is in a macro.
-/// Code actions edit only such text: a macro argument may be expanded
-/// more than once, a comma an edit brings into it splits it, and the
-/// macro's own tokens around it change what the edit means.
+/// Code actions edit only such text, but where they check an argument the
+/// way replaceable_range does: a macro argument may be expanded more than
+/// once, a comma an edit brings into it splits it, and the macro's own
+/// tokens around it change what the edit means.
 std::optional<LocalSourceRange> editable_range(CompilationUnit& unit, clang::SourceRange range);
 
 /// The text a source range spells when neither end is in a macro, in
@@ -149,6 +153,11 @@ struct Edit {
 /// `edits` as `action` carries them: the focus file's in its edits, every
 /// other file's in its file edits, at the text the compile read.
 void add_edits(CompilationUnit& unit, CodeAction& action, std::vector<Edit> edits);
+
+/// Whether a preprocessor directive stands in `range` of the text `lexical`
+/// scanned: a conditional there holds code other configurations compile,
+/// and any other directive reaches past the code around it.
+bool holds_directive(const LexicalInfo& lexical, LocalSourceRange range);
 
 /// Whether a conditional directive (`#if`, `#else`, `#endif`) stands in
 /// `range` of the text `lexical` scanned: its text is no block to move or
@@ -179,8 +188,7 @@ std::optional<FileRange> declaration_extent(CompilationUnit& unit, const clang::
 /// The lines a declaration owns in its file, `decl` its outermost written
 /// declaration (written_declaration): the attribute specifiers and the
 /// comments directly above it through the end of its last line. Nullopt
-/// when it spans a macro, another file or a conditional directive, whose
-/// text is no block of lines.
+/// when it spans a macro or another file.
 std::optional<FileRange> declaration_lines(CompilationUnit& unit, const clang::Decl* decl);
 
 /// The lines of the focus file holding `offsets`, as a reason names them:
@@ -192,14 +200,22 @@ std::string focus_lines(CompilationUnit& unit, llvm::ArrayRef<std::uint32_t> off
 /// class name as its class.
 const clang::Decl* entity_of(const clang::NamedDecl* decl);
 
-/// `text` to replace `range` of `content`, a space added on a side where
-/// it would otherwise run into an identifier written flush against the
-/// range; an empty `text` is a space when the identifiers on both sides
-/// would run together.
-std::string separated(llvm::StringRef content, LocalSourceRange range, std::string text);
+/// `text` to replace `range` of the focus file, a space added on a side
+/// where it would otherwise run into the token written flush against the
+/// range (`a` `b`, `-` `-`, `/` `*`); an empty `text` is a space when the
+/// tokens on both sides would run together.
+std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string text);
 
 /// The whitespace opening the line containing `offset`.
 llvm::StringRef line_indent(llvm::StringRef content, std::uint32_t offset);
+
+/// `text`, code in `dialect`, with each line after its first moved from
+/// the indentation `from` to `to`: `from` taken off its start and `to` put
+/// on unless the line is blank. A line a raw string goes on stays as it is.
+std::string reindented(llvm::StringRef text,
+                       llvm::StringRef from,
+                       llvm::StringRef to,
+                       const clang::LangOptions& dialect);
 
 bool is_cv(TokenKind kind);
 
@@ -215,6 +231,11 @@ const clang::Stmt* trailing_statement(const clang::Stmt* statement);
 /// Whether an `else` written right after `statement` would belong to an
 /// `if` inside it: it ends with an `if` that has no `else`.
 bool takes_else(const clang::Stmt* statement);
+
+/// The range of a statement through the `;` ending it, which the range of
+/// an expression, a jump or a `do` loop, or of a statement ending in one,
+/// leaves out.
+clang::SourceRange with_semicolon(CompilationUnit& unit, const clang::Stmt* statement);
 
 /// Whether a context is a file scope a definition is written at: the
 /// translation unit, a namespace, a linkage specification or an export
@@ -284,6 +305,20 @@ std::optional<Edit> insert_members(CompilationUnit& unit,
 void for_each_file_scope_decl(CompilationUnit& unit,
                               llvm::function_ref<void(const clang::Decl*)> visit);
 
+/// A name the focus file writes for a declaration, outside instantiations:
+/// the reference, the node writing it, where the user sees it, and the
+/// offset of its token, which a name a macro expansion writes has none of.
+struct WrittenName {
+    Reference reference;
+    const SemanticNode* node;
+    std::uint32_t seen;
+    std::optional<std::uint32_t> offset;
+};
+
+/// Every name the focus file writes in `range`, as its token or a macro's
+/// expansion shows it there.
+std::vector<WrittenName> written_names(CompilationUnit& unit, LocalSourceRange range);
+
 /// `decl` with the `extern "C"` and `export` written without braces
 /// around it, whose text they head (`export extern "C" void f();`).
 const clang::Decl* with_unbraced_wrapper(const clang::Decl* decl);
@@ -292,10 +327,6 @@ const clang::Decl* with_unbraced_wrapper(const clang::Decl* decl);
 /// (for_each_file_scope_decl), with its unbraced wrapper; null outside
 /// every one.
 const clang::Decl* file_scope_decl_at(CompilationUnit& unit, std::uint32_t offset);
-
-/// Whether the classes, enumerations, aliases and templates a type names
-/// are declared before `at`, where a declaration spelling the type goes.
-bool declared_before(CompilationUnit& unit, clang::QualType type, clang::SourceLocation at);
 
 /// The definitions of `record`'s member functions written out of line at
 /// file scope in the focus file, in file order.
@@ -347,12 +378,5 @@ bool in_conditional(const LexicalInfo& lexical, std::uint32_t offset);
 /// `close` goes: at the start of the brace's line when nothing else is
 /// on it before the brace, else at the brace on a line of its own.
 TextReplacement before_brace(llvm::StringRef content, std::uint32_t close, llvm::StringRef text);
-
-/// Where the lines of the function's written declaration start: at the
-/// attribute specifiers before it and the comment block directly above
-/// them, at the start of the line when nothing precedes them there;
-/// nullopt when the declaration begins or ends in a macro.
-std::optional<std::uint32_t> declaration_start(CompilationUnit& unit,
-                                               const clang::FunctionDecl* function);
 
 }  // namespace clice::feature::action
