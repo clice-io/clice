@@ -27,16 +27,7 @@ const clang::Stmt* chosen_block(const Context& ctx) {
         }
         return if_stmt->getThen();
     }
-    if(const auto* loop = llvm::dyn_cast<clang::ForStmt>(stmt)) {
-        return loop->getBody();
-    }
-    if(const auto* loop = llvm::dyn_cast<clang::WhileStmt>(stmt)) {
-        return loop->getBody();
-    }
-    if(const auto* loop = llvm::dyn_cast<clang::CXXForRangeStmt>(stmt)) {
-        return loop->getBody();
-    }
-    return nullptr;
+    return trailing_statement(stmt);
 }
 
 /// Whether an `else` follows `child`, a statement of `parent`: it ends the

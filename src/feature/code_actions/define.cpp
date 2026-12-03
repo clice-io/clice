@@ -1367,24 +1367,11 @@ std::optional<std::vector<Edit>> into_declaration(CompilationUnit& unit,
        target->getNumParams() != decl->getNumParams()) {
         return std::nullopt;
     }
-    // The `;` ending the declaration, past its virt-specifiers.
+    // The `;` ending the declaration, whose range takes in its
+    // virt-specifiers.
     auto end = target->getSourceRange().getEnd();
-    if(end.isMacroID()) {
-        return std::nullopt;
-    }
-    std::optional<clang::Token> semicolon;
-    for(auto token = unit.next_token(end); token; token = unit.next_token(token->getLocation())) {
-        if(token->is(clang::tok::semi)) {
-            semicolon = token;
-            break;
-        }
-        auto spelled = unit.token_spelling(token->getLocation());
-        if(!token->is(clang::tok::raw_identifier) ||
-           (spelled != "override" && spelled != "final")) {
-            break;
-        }
-    }
-    if(!semicolon || semicolon->getLocation().isMacroID()) {
+    auto semicolon = end.isMacroID() ? std::nullopt : unit.next_token(end);
+    if(!semicolon || !semicolon->is(clang::tok::semi) || semicolon->getLocation().isMacroID()) {
         return std::nullopt;
     }
     auto point = semicolon->getLocation();
