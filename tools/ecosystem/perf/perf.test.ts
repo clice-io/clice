@@ -260,22 +260,43 @@ test("a measure sampled once a side is slower only past 1.5× the baseline", () 
 });
 
 test("with three pairs or more, slower past 1.2× in so many pairs that chance is unlikely", () => {
-    const edits = (clice: number[], baseline: number[]) =>
+    const opens = (clice: number[], baseline: number[]) =>
         slower(
-            results([
-                run("clice", "editLoop", { edit: clice }),
-                run("baseline", "editLoop", { edit: baseline }),
-            ]),
+            results(
+                clice.flatMap((ms, index) => [
+                    run("clice", "coldStart", { open: [ms] }, { run: index + 1 }),
+                    run(
+                        "baseline",
+                        "coldStart",
+                        { open: [baseline[index] ?? 0] },
+                        { run: index + 1 },
+                    ),
+                ]),
+            ),
         ).map(({ measure, samples }) => [measure, samples]);
     const base = [10, 10, 10, 10, 10];
-    expect(edits([12, 13, 11, 14, 12], base)).toEqual([["edit", 5]]);
+    expect(opens([12, 13, 11, 14, 12], base)).toEqual([["open", 5]]);
     // Five pairs need all five: four of five a coin shows too often.
-    expect(edits([12, 13, 9, 14, 12], base)).toEqual([]);
-    expect(edits([11, 11, 11, 11, 11], base)).toEqual([]);
+    expect(opens([12, 13, 9, 14, 12], base)).toEqual([]);
+    expect(opens([11, 11, 11, 11, 11], base)).toEqual([]);
     // Ten pairs need eight.
     const ten = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10];
-    expect(edits([13, 13, 13, 13, 13, 13, 13, 13, 9, 9], ten)).toEqual([["edit", 10]]);
-    expect(edits([13, 13, 13, 13, 13, 13, 13, 9, 9, 9], ten)).toEqual([]);
+    expect(opens([13, 13, 13, 13, 13, 13, 13, 13, 9, 9], ten)).toEqual([["open", 10]]);
+    expect(opens([13, 13, 13, 13, 13, 13, 13, 9, 9, 9], ten)).toEqual([]);
+});
+
+test("a run's series is one pair, its samples taken at their median", () => {
+    const repeats = (clice: number, baseline: number) =>
+        slower(
+            results([
+                run("clice", "warmRequests", { hover: Array<number>(30).fill(clice) }),
+                run("baseline", "warmRequests", { hover: Array<number>(30).fill(baseline) }),
+            ]),
+        ).map(({ measure, samples }) => [measure, samples]);
+    // One session of a binary can be slower than another of the same binary
+    // in every request it asks, as on macOS runners.
+    expect(repeats(13.7, 10)).toEqual([]);
+    expect(repeats(16, 10)).toEqual([["hover", 1]]);
 });
 
 test("runs that failed on either side pair with nothing", () => {

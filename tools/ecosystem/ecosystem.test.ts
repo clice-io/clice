@@ -822,7 +822,7 @@ describe("summary", () => {
         },
     });
 
-    test("perf rows another platform or the night before confirms, by ratio", () => {
+    test("perf rows another platform or the run before over the same builds confirms, by ratio", () => {
         const memory = row("peak memory MB", "553", "32.0", 15, 30, "clice first");
         // One cold sample a side, slower on both platforms all the same.
         const initialize = row("initialize", "90", "30", 3, 1);
@@ -870,7 +870,7 @@ describe("summary", () => {
                 [
                     "linux only",
                     "≥3×: likely different work on the two sides",
-                    "the night before too",
+                    "the run before too",
                     "SL-0 520 vs 4 MB",
                 ],
             ],
@@ -879,7 +879,7 @@ describe("summary", () => {
             ["macos", "open", ["every platform"]],
             ["linux", "open", ["every platform"]],
         ]);
-        // open_edit ran with clice first on both platforms and both nights,
+        // open_edit ran with clice first on both platforms and both runs,
         // the settle once; initialize rests on one pair on each, and so does
         // index on macos, which confirms linux's none.
         expect(data.unconfirmed).toBe(7);
@@ -891,6 +891,28 @@ describe("summary", () => {
         expect(text).toContain(
             "| q/sessions | linux | sample 2 files | peak memory MB | 553 | 32.0 | 15.00× |",
         );
+    });
+
+    test("the night before, which compared the builds before tonight's, confirms nothing", () => {
+        const memory = row("peak memory MB", "553", "32.0", 15, 30, "clice first");
+        const before = perf("linux", [{ ...memory, order: "baseline first" }]).perf;
+        const { data } = summaryOf({
+            run: 7,
+            jobs: [perf("linux", [memory])],
+            earlier: new Map(),
+            perfBefore: new Map([
+                [
+                    "perf-q-sessions-linux",
+                    {
+                        ...before,
+                        clice: "j",
+                        binaries: { clice: "c", baseline: "/t/baseline/v0.1.6/clice/bin/clice" },
+                    },
+                ],
+            ]),
+        });
+        expect(data.perf).toEqual([]);
+        expect(data.unconfirmed).toBe(1);
     });
 
     test("a failed job whose results name no failure was cut short", () => {
