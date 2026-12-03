@@ -77,6 +77,31 @@ query::Result<CounterpartsResult> counterparts(query::Context& ctx,
                                                llvm::ArrayRef<Fid> members,
                                                const Spelling& path);
 
+/// A unit of a module, as another unit of it sees it.
+struct ModuleUnit {
+    enum class Kind : std::uint8_t {
+        /// The primary interface unit or an interface partition.
+        Interface,
+        /// `module M;`, which imports the primary interface.
+        Implementation,
+        /// `module M:part;`.
+        InternalPartition,
+    };
+
+    Fid file;
+    Kind kind = Kind::Interface;
+};
+
+/// The units of `module` but `file`, as the build knows them: the
+/// interfaces `graph` finds and the implementation units among `members`.
+/// Ranked as counterparts() ranks the files `file` pairs with, a module
+/// pairing each one with it.
+std::vector<ModuleUnit> module_units(query::Context& ctx,
+                                     const DependencyGraph& graph,
+                                     llvm::ArrayRef<Fid> members,
+                                     Fid file,
+                                     llvm::StringRef module);
+
 /// The files counterparts() lists for `file`, best first.
 llvm::SmallVector<Fid> counterpart_files(query::Context& ctx,
                                          const DependencyGraph& graph,

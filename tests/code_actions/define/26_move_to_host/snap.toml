@@ -1,0 +1,269 @@
+[[answers.inspect.constructor.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::Widget'"
+compiles = true
+host = ["ns::Widget::Widget(int id) : id_(id) {}"]
+
+[answers.inspect.constructor.code_actions.edits]
+"widget.h" = '''
+ class Widget {
+ public:
+-    Widget(int id) : id_(id) {}
++    Widget(int id);
+
+     int id() const {
+'''
+
+[[answers.inspect.id.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::id'"
+compiles = true
+host = [
+    '''
+int ns::Widget::id() const {
+    return id_;
+}
+''',
+]
+
+[answers.inspect.id.code_actions.edits]
+"widget.h" = '''
+     Widget(int id) : id_(id) {}
+
+-    int id() const {
+-        return id_;
+-    }
++    int id() const;
+
+     auto twice() const {
+'''
+
+[[answers.inspect.twice.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::twice'"
+compiles = true
+host = [
+    '''
+int ns::Widget::twice() const {
+    return id_ * 2;
+}
+''',
+]
+
+[answers.inspect.twice.code_actions.edits]
+"widget.h" = '''
+     }
+
+-    auto twice() const {
+-        return id_ * 2;
+-    }
++    int twice() const;
+
+     void resize(int width, int height = 1) {
+'''
+
+[[answers.inspect.resize.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::resize'"
+compiles = true
+host = [
+    '''
+void ns::Widget::resize(int width, int height) {
+    id_ = width * height;
+}
+''',
+]
+
+[answers.inspect.resize.code_actions.edits]
+"widget.h" = '''
+     }
+
+-    void resize(int width, int height = 1) {
+-        id_ = width * height;
+-    }
++    void resize(int width, int height = 1);
+
+     template <class T>
+'''
+
+[answers.inspect.visit]
+code_actions = []
+
+[answers.inspect.touch]
+code_actions = []
+
+[[answers.inspect.scale.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::scale'"
+compiles = true
+host = [
+    '''
+int ns::scale(int value) {
+    return value * 2;
+}
+''',
+]
+
+[answers.inspect.scale.code_actions.edits]
+"widget.h" = '''
+ };
+
+-int scale(int value) {
+-    return value * 2;
++int scale(int value);
+ }
+-}
+'''
+
+[[answers.server.constructor.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::Widget' to main.cpp"
+compiles = true
+
+[answers.server.constructor.code_actions.edits]
+"main.cpp" = '''
+     return widget.id() * widget.id();
+ }
++
++Widget::Widget(int id) : id_(id) {}
+ }
+'''
+"widget.h" = '''
+ class Widget {
+ public:
+-    Widget(int id) : id_(id) {}
++    Widget(int id);
+
+     int id() const {
+'''
+
+[[answers.server.id.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::id' to main.cpp"
+compiles = true
+
+[answers.server.id.code_actions.edits]
+"main.cpp" = '''
+     return widget.id() * widget.id();
+ }
++
++int Widget::id() const {
++    return id_;
+ }
++}
+
+ int main() {
+'''
+"widget.h" = '''
+     Widget(int id) : id_(id) {}
+
+-    int id() const {
+-        return id_;
+-    }
++    int id() const;
+
+     auto twice() const {
+'''
+
+[[answers.server.twice.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::twice' to main.cpp"
+compiles = true
+
+[answers.server.twice.code_actions.edits]
+"main.cpp" = '''
+     return widget.id() * widget.id();
+ }
++
++int Widget::twice() const {
++    return id_ * 2;
+ }
++}
+
+ int main() {
+'''
+"widget.h" = '''
+     }
+
+-    auto twice() const {
+-        return id_ * 2;
+-    }
++    int twice() const;
+
+     void resize(int width, int height = 1) {
+'''
+
+[[answers.server.resize.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::Widget::resize' to main.cpp"
+compiles = true
+
+[answers.server.resize.code_actions.edits]
+"main.cpp" = '''
+     return widget.id() * widget.id();
+ }
++
++void Widget::resize(int width, int height) {
++    id_ = width * height;
+ }
++}
+
+ int main() {
+'''
+"widget.h" = '''
+     }
+
+-    void resize(int width, int height = 1) {
+-        id_ = width * height;
+-    }
++    void resize(int width, int height = 1);
+
+     template <class T>
+'''
+
+[answers.server.visit]
+code_actions = []
+
+[answers.server.touch]
+code_actions = []
+
+[[answers.server.scale.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ns::scale' to main.cpp"
+compiles = true
+
+[answers.server.scale.code_actions.edits]
+"main.cpp" = '''
+     return widget.id() * widget.id();
+ }
++
++int scale(int value) {
++    return value * 2;
+ }
++}
+
+ int main() {
+'''
+"widget.h" = '''
+ };
+
+-int scale(int value) {
+-    return value * 2;
++int scale(int value);
+ }
+-}
+'''
+
+["moved body compiles"."widget.h"]
+diagnostics = [
+    {
+        at = "int ⟦scale⟧(int value) {",
+        severity = "warning",
+        message = "function 'scale' defined in a header file; function definitions in header files can lead to ODR violations",
+        source = "clang-tidy",
+        code = "misc-definitions-in-headers",
+    },
+]
+
+["moved body compiles"."main.cpp"]
+errors = []

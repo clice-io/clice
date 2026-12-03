@@ -17,9 +17,10 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 
 | Action                                                                                                                                                   | Kind                                             |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| Define a method inline                                                                                                                                   | `refactor.rewrite.define.inline`                 |
-| Define a function out of line, or in the host source                                                                                                     | `refactor.rewrite.define.outOfLine`              |
+| Define a method inline, move a body to its declaration                                                                                                   | `refactor.rewrite.define.inline`                 |
+| Define a function or move its body to another place                                                                                                      | `refactor.rewrite.define.outOfLine`              |
 | Define the missing members of a class                                                                                                                    | `refactor.rewrite.define.missing`                |
+| Declare a function in its module's interface                                                                                                             | `refactor.rewrite.declare`                       |
 | Implement pure virtual methods                                                                                                                           | `refactor.rewrite.implementPureVirtuals`         |
 | Generate a memberwise constructor                                                                                                                        | `refactor.rewrite.generateMemberwiseConstructor` |
 | Declare the implicit special members                                                                                                                     | `refactor.rewrite.declareSpecialMembers`         |
@@ -27,26 +28,6 @@ Each refactoring has its own code action kind, so an editor can ask for one alon
 | Expand a deduced type                                                                                                                                    | `refactor.rewrite.expandDeducedType`             |
 | Reorder definitions by declaration order                                                                                                                 | `refactor.rewrite.reorderDefinitions`            |
 | Apply a function's new signature everywhere                                                                                                              | `refactor.rewrite.changeSignature`               |
-| Extract a variable                                                                                                                                       | `refactor.extract.variable`                      |
-| Inline a variable                                                                                                                                        | `refactor.inline.variable`                       |
-| Extract a function                                                                                                                                       | `refactor.extract.function`                      |
-| Remove the braces around a statement                                                                                                                     | `refactor.rewrite.removeBraces`                  |
-| Swap the branches of an `if`                                                                                                                             | `refactor.rewrite.swapIfBranches`                |
-| Convert between raw and escaped string literals                                                                                                          | `refactor.rewrite.toggleRawString`               |
-| Expand a macro                                                                                                                                           | `refactor.inline.macro`                          |
-| Expand a macro one level                                                                                                                                 | `refactor.inline.macroOneLevel`                  |
-| Add an include or an import, apply a diagnostic's fix                                                                                                    | `quickfix`                                       |
-| Action                                                                                                                                                   | Kind                                             |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| Define a method inline                                                                                                                                   | `refactor.rewrite.define.inline`                 |
-| Define a function out of line, or in the host source                                                                                                     | `refactor.rewrite.define.outOfLine`              |
-| Define the missing members of a class                                                                                                                    | `refactor.rewrite.define.missing`                |
-| Implement pure virtual methods                                                                                                                           | `refactor.rewrite.implementPureVirtuals`         |
-| Generate a memberwise constructor                                                                                                                        | `refactor.rewrite.generateMemberwiseConstructor` |
-| Declare the implicit special members                                                                                                                     | `refactor.rewrite.declareSpecialMembers`         |
-| Add the missing enum cases to a switch                                                                                                                   | `refactor.rewrite.populateSwitch`                |
-| Expand a deduced type                                                                                                                                    | `refactor.rewrite.expandDeducedType`             |
-| Reorder definitions by declaration order                                                                                                                 | `refactor.rewrite.reorderDefinitions`            |
 | Extract a variable                                                                                                                                       | `refactor.extract.variable`                      |
 | Inline a variable                                                                                                                                        | `refactor.inline.variable`                       |
 | Extract a function                                                                                                                                       | `refactor.extract.function`                      |
@@ -103,7 +84,7 @@ An action that cannot be applied — a function still used, an enum whose values
 
 ## Defining Functions
 
-A declared function can be defined inline, after its class, or in the source file a header is compiled with. On a class name, every member still missing a definition is defined at once.
+A declared function can be defined inline, after its class, or in the source file a header is compiled with. A defined one can move its body between its declaration and that source file, the declaration staying. On a class name, every member still missing a definition is defined at once.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/define -->
 
@@ -215,6 +196,98 @@ The definition is fully qualified and joins the class's other definitions in tha
 
 ```case
 tests/code_actions/define/11_host_source
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#445 -->
+
+**Move bodies to the source**
+
+A function defined in a header can move its body to the source file the header is compiled with
+
+The header keeps the declaration, with its default arguments; a deduced return type is spelled out in both places. The definition goes after the class's other definitions in the source file, else into the source file's block of the function's namespace, else at its end. Templates, inline functions and functions other files cannot see keep their bodies in the header.
+
+```case
+tests/code_actions/define/26_move_to_host
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#445 -->
+
+**Move bodies into declarations**
+
+A definition in a source file can move its body into the declaration it defines, in the class or in the header
+
+The declaration takes the names the definition gives the parameters, and a function a header defines out of its class becomes `inline`. A body that uses a function or a class the header does not see stays where it is.
+
+```case
+tests/code_actions/define/27_move_to_declaration
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Define a nested class**
+
+A class a class declares without defining can be defined out of line, or in the source file the header is compiled with
+
+The definition names the class through its enclosing classes, the shape a private implementation class (`struct Impl;`) takes.
+
+```case
+tests/code_actions/define/28_nested_class
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## Module Units
+
+In a module, a function an interface declares can be defined, or have its body moved, in an implementation unit of the module, or in the interface's private module fragment; a function an implementation unit defines can be declared in an interface. Each implementation unit or interface is offered apart, those sharing the most with the file first, then one of the same name.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/modules -->
+
+<!-- BEGIN CAPABILITY: supported clice#1162 -->
+
+**Define in the implementation unit**
+
+A module interface's declaration can be defined in an implementation unit of its module, and a definition there can move its body to one
+
+The definition goes into the implementation unit's block of the function's namespace, else at its end. The interface keeps the declaration and its default arguments, and a deduced return type is spelled out in both places. With an implementation unit beside it, the interface takes no private module fragment.
+
+```case
+tests/code_actions/modules/01_implementation_unit
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1162 -->
+
+**Define in the private fragment**
+
+A primary module interface that is its module's only unit can define its functions in its private module fragment
+
+The fragment is opened at the end of the file when it has none; one it has takes the definition into its block of the function's namespace.
+
+```case
+tests/code_actions/modules/02_private_fragment
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1162 -->
+
+**Declare in the interface**
+
+A function an implementation unit defines can be declared, exported, in an interface unit of its module
+
+The declaration goes into the interface's last block of the function's namespace, else at the end of its purview; the default arguments move to it, and a deduced return type is spelled out in both places. A function with internal linkage is not offered.
+
+```case
+tests/code_actions/modules/05_declare_in_interface
 ```
 
 <!-- END CAPABILITY -->
@@ -1464,7 +1537,7 @@ tests/code_actions/nested/01_nested_definition
 
 ## Diagnostic Fixes
 
-A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike, and, where the file has others of its kind, a second quick fix applying all their fixes at once. A fix that would edit inside a macro definition or another file is not offered.
+A diagnostic under the selection offers its fix as a quick fix, the compiler's and clang-tidy's alike, and, where the file has others of its kind, a second quick fix applying all their fixes at once. A fix of theirs that would edit inside a macro definition or another file is not offered. A member defined out of its class, which does not declare it, can be declared in the class.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/fix -->
 
@@ -1504,6 +1577,20 @@ Each note that carries a fix offers it as a quick fix, titled by the note
 
 ```case
 tests/code_actions/fix/03_note_fixes
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#2454 -->
+
+**Declare a defined member**
+
+A member function defined out of its class, which declares no such member, can be declared in the class
+
+The declaration goes into the class, public or private, wherever the class is written, and the default arguments move to it.
+
+```case
+tests/code_actions/fix/06_undeclared_member
 ```
 
 <!-- END CAPABILITY -->
@@ -1584,10 +1671,11 @@ tests/code_actions/formatting/01_project_style
 
 ## Known Limitations
 
-- A definition placed in the host source goes after the last definition of the class's members the index knows in that file, or at the end of the file when it holds none. Which source file hosts a header follows the header's compilation context.
+- A definition placed in the host source, or in another unit of a module, goes after the last definition of the class's members the index knows in that file, else into that file's block of the function's namespace, else at the end of the file. Which source file hosts a header follows the header's compilation context.
 - Members already defined in another source file are left out of a "define missing members" action only when the project index knows that definition; while the index does not hold the file defining them, every undefined member is offered.
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
+- Only a body moved into a declaration is checked, for the declarations it names coming before it; what a using-directive, a macro or the destination's own declarations change is not, and moved code may not compile.
 - Changing a signature works from the file as the index last read it: apply it before saving, with no other unsaved change in the file. It is not offered on constructors, operators or variadic functions.
 - Removing a function and scoping an enum learn of the uses in other files from the project index: while it does not hold every file of the build yet, or a file changed since it was indexed names them, the actions are offered disabled.
 - An enum that other files use is not scoped: the index tells where they use it, not whether they convert its values to integers.

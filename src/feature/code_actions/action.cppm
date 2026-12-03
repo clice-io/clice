@@ -20,11 +20,13 @@ struct Context {
     CompilationUnit& unit;
     /// The node the action anchored on.
     const SelectionTree::Node& node;
+    /// The innermost node the selection covers, `node` or one below it.
+    const SelectionTree::Node& innermost;
     /// The range the request selects, empty at a cursor: what code moves,
     /// where the node does not tell.
     LocalSourceRange selection;
     /// Whether the focus file is a header: a definition then belongs in the
-    /// host source (the DefineInHostRequest) as much as in the header.
+    /// host source (Destination::Host) as much as in the header.
     bool focus_is_header;
 };
 
@@ -46,6 +48,7 @@ struct Spec {
 };
 
 void define(const Context& ctx, std::vector<CodeAction>& out);
+void declare(const Context& ctx, std::vector<CodeAction>& out);
 void define_missing(const Context& ctx, std::vector<CodeAction>& out);
 void implement_pure_virtuals(const Context& ctx, std::vector<CodeAction>& out);
 void memberwise_constructor(const Context& ctx, std::vector<CodeAction>& out);
@@ -302,6 +305,48 @@ std::vector<const clang::FunctionDecl*> out_of_line_definitions(CompilationUnit&
 /// The function's outermost written declaration: the function template
 /// when it is one.
 const clang::Decl* written_declaration(const clang::FunctionDecl* decl);
+
+/// The declarations a use of `decl` needs ahead of it: its first
+/// declaration, and its definition when the use may need what only the
+/// definition says — a complete type, a deduced return type, a value for
+/// constant evaluation — along with the definitions of the class types
+/// it passes or holds by value, in arrays too, or an alias names.
+llvm::SmallVector<const clang::Decl*, 4> requirements(clang::ASTContext& context,
+                                                      const clang::NamedDecl* decl);
+
+/// A namespace's block written at file scope: `namespace a::b {`, or the
+/// innermost of nested blocks `namespace a { namespace b {`.
+struct NamespaceBlock {
+    /// The names of the namespaces it is in from file scope, its own last.
+    llvm::SmallVector<llvm::StringRef, 2> names;
+
+    /// The offsets of its `namespace` keyword, or of the `export` before
+    /// it, and of its closing brace.
+    std::uint32_t begin = 0;
+    std::uint32_t close = 0;
+
+    /// What it declares is exported: written `export namespace`, or in an
+    /// `export` block or an exported namespace.
+    bool exported = false;
+};
+
+/// The namespace blocks a file's text writes at file scope, in the order
+/// they close; an inline or unnamed one and those inside it left out. The
+/// text alone decides: nullopt when its braces do not balance outside its
+/// conditionals, an include guard's aside — one a conditional or a macro
+/// writes may have opened elsewhere.
+std::optional<std::vector<NamespaceBlock>> namespace_blocks(llvm::StringRef content,
+                                                            const LexicalInfo& lexical);
+
+/// Whether a conditional other than the include guard is open at
+/// `offset` of a file's text: what is written there is compiled in some
+/// configurations alone.
+bool in_conditional(const LexicalInfo& lexical, std::uint32_t offset);
+
+/// Where text inserted at the end of a block whose closing brace is at
+/// `close` goes: at the start of the brace's line when nothing else is
+/// on it before the brace, else at the brace on a line of its own.
+TextReplacement before_brace(llvm::StringRef content, std::uint32_t close, llvm::StringRef text);
 
 /// Where the lines of the function's written declaration start: at the
 /// attribute specifiers before it and the comment block directly above

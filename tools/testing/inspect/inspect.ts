@@ -128,7 +128,7 @@ interface RawCodeAction {
     edits: { range: RawRange; text: string }[];
     /// Replacements of the other files the compile read, by path.
     files?: { path: string; edits: { range: RawRange; text: string }[] }[] | null;
-    host_definitions?: string[] | null;
+    unplaced?: string[] | null;
     disabled?: string | null;
 }
 
@@ -448,7 +448,7 @@ export class Inspect extends Client {
                 kind: raw.kind,
                 title: raw.title,
                 edits,
-                host: raw.host_definitions ?? [],
+                host: raw.unplaced ?? [],
                 disabled: raw.disabled ?? undefined,
             };
         });

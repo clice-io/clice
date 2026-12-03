@@ -1,0 +1,48 @@
+[[answers.say_hello.code_actions]]
+kind = "quickfix"
+title = "Declare public 'say_hello' in 'Widget'"
+compiles = true
+
+[answers.say_hello.code_actions.edits]
+"main.cpp" = '''
+ Widget::Widget() {}
+
+-int Widget::say_hello(int times = 1) {
++int Widget::say_hello(int times) {
+     return id_ * times;
+ }
+'''
+"widget.h" = '''
+ private:
+     int id_ = 0;
++public:
++    int say_hello(int times = 1);
+ };
+'''
+
+[[answers.say_hello.code_actions]]
+kind = "quickfix"
+title = "Declare private 'say_hello' in 'Widget'"
+compiles = true
+
+[answers.say_hello.code_actions.edits]
+"main.cpp" = '''
+ Widget::Widget() {}
+
+-int Widget::say_hello(int times = 1) {
++int Widget::say_hello(int times) {
+     return id_ * times;
+ }
+'''
+"widget.h" = '''
+ private:
+     int id_ = 0;
++    int say_hello(int times = 1);
+ };
+'''
+
+["declared member compiles"."main.cpp"]
+diagnostics = []
+
+["declared member compiles".errors]
+errors = []

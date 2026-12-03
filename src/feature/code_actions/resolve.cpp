@@ -13,6 +13,7 @@ import :index.query.site;
 import :index.symbol;
 import :index.search.locator;
 import :semantic.symbol;
+import :support.text;
 import :syntax.lexer;
 import :syntax.lexical_scan;
 import :syntax.source_text;
@@ -24,53 +25,245 @@ namespace clice::feature {
 
 namespace {
 
-/// The texts of the definitions no other source defines yet: this TU
-/// proved nothing defines them here, another TU may.
-std::vector<std::string> kept_definitions(llvm::ArrayRef<DefinitionPiece> pieces,
-                                          const index::IndexQuery* query,
-                                          Fid file) {
-    std::vector<std::string> kept;
-    for(const auto& piece: pieces) {
-        if(!query || !query->first_site(piece.entity, file, RelationKind::Definition)) {
-            kept.push_back(piece.text);
-        }
-    }
-    return kept;
+/// The pieces no other source defines yet: this TU proved nothing defines
+/// them here, another TU may. A piece without an entity is kept.
+std::vector<DefinitionPiece> kept_pieces(std::vector<DefinitionPiece> pieces,
+                                         const index::IndexQuery* query,
+                                         Fid file) {
+    std::erase_if(pieces, [&](const DefinitionPiece& piece) {
+        return piece.entity != 0 && query &&
+               query->first_site(piece.entity, file, RelationKind::Definition);
+    });
+    return pieces;
 }
 
-/// The end of the last definition of a member of `container` in the
-/// host's serving index, in the coordinates that source guarantees: the
-/// relations are read directly, as an open host's own index knows its
-/// definitions before the background index merges them into the project
-/// index.
-std::optional<index::LineColumn> after_members(const index::IndexQuery& query,
-                                               Fid host,
-                                               std::uint64_t container) {
-    auto source = query.serving(host);
-    if(!source) {
-        return std::nullopt;
+/// The pieces' texts joined by blank lines: their scoped texts, each
+/// prefixed by `prefix`, or their file scope ones.
+std::string joined(llvm::ArrayRef<DefinitionPiece> pieces,
+                   bool scoped,
+                   llvm::StringRef prefix = {}) {
+    std::string text;
+    for(const auto& piece: pieces) {
+        if(!text.empty()) {
+            text += '\n';
+        }
+        text += prefix;
+        text += scoped ? piece.scoped : piece.text;
     }
-    std::optional<index::LineColumn> after;
+    return text;
+}
+
+/// The ends of the function definitions of the members of `container` in
+/// the serving index of `file`, in order, in the coordinates that source
+/// guarantees: the relations are read directly, as an open file's own
+/// index knows its definitions before the background index merges them
+/// into the project index. One in the body of a class there, a pimpl's
+/// `struct Widget::Impl { void run() {} };`, ends where text at file
+/// scope cannot go.
+std::vector<index::LineColumn> member_ends(const index::IndexQuery& query,
+                                           Fid file,
+                                           std::uint64_t container) {
+    auto source = query.serving(file);
+    if(!source) {
+        return {};
+    }
+    std::vector<LocalSourceRange> classes;
+    std::vector<index::Site> members;
     source->shard->for_each_relation([&](index::SymbolHash hash, const index::Relation& relation) {
         if(relation.kind != RelationKind::Definition) {
             return true;
         }
-        auto chain = query.container_chain(hash, source->file);
-        if(ranges::none_of(chain,
-                           [&](const index::SymbolInfo& each) { return each.hash == container; })) {
-            return true;
-        }
-        auto extent = index::extent_of(*source, relation);
+        auto symbol = query.symbol_info(hash, source->file);
+        auto extent = symbol ? index::extent_of(*source, relation) : std::nullopt;
         if(!extent) {
             return true;
         }
-        auto end = extent->end;
-        if(!after || std::pair(end.line, end.column) > std::pair(after->line, after->column)) {
-            after = end;
+        if(symbol->kind == SymbolKind::Class || symbol->kind == SymbolKind::Struct ||
+           symbol->kind == SymbolKind::Union) {
+            classes.push_back(extent->range);
+        } else if(index::is_function(symbol->kind) &&
+                  ranges::any_of(
+                      query.container_chain(hash, source->file),
+                      [&](const index::SymbolInfo& each) { return each.hash == container; })) {
+            members.push_back(std::move(*extent));
         }
         return true;
     });
-    return after;
+    std::erase_if(members, [&](const index::Site& member) {
+        return ranges::any_of(classes,
+                              [&](LocalSourceRange body) { return body.contains(member.range); });
+    });
+    ranges::sort(members, {}, [](const index::Site& member) { return member.range.begin; });
+    return ranges::to<std::vector>(members | views::transform(&index::Site::end));
+}
+
+/// Where an InsertionRequest's pieces go in `target`, shown and formatted
+/// as `other` says: after the last definition of a member of its
+/// container with a body, at file scope or in a block of its namespace,
+/// past the file's includes, else at the end of the last block of its
+/// namespace past them, in a module's purview, else at the end of the file
+/// or of the purview.
+std::optional<FileEdits> placement_in(const InsertionRequest& request,
+                                      llvm::ArrayRef<DefinitionPiece> pieces,
+                                      Fid target,
+                                      llvm::StringRef path,
+                                      const OtherFile& other,
+                                      const ResolveInputs& inputs) {
+    auto format = [&](std::string text) {
+        return format_snippet(other.style_path, text);
+    };
+    auto* read = inputs.text_of(target);
+    if(!read) {
+        return std::nullopt;
+    }
+    auto& text = *read;
+    auto content = text.text();
+    const auto& lexical = text.lexical();
+    auto positions = text.positions();
+    auto insertion = [&](std::uint32_t offset, std::string inserted) {
+        return FileEdits{
+            .path = path.str(),
+            .hash = vfs::content_hash(content),
+            .edits = {{{offset, offset}, std::move(inserted)}},
+        };
+    };
+    auto blocks = action::namespace_blocks(content, lexical);
+    auto members = request.container != 0 ? member_ends(*inputs.query, target, request.container)
+                                          : std::vector<index::LineColumn>();
+    // The text goes past the file's includes and a module's declaration,
+    // and not out of a module's purview.
+    std::uint32_t after = 0;
+    auto end = static_cast<std::uint32_t>(content.size());
+    for(const auto& module: lexical.modules) {
+        if(module.kind == LexicalInfo::ModuleDeclaration::Kind::Declaration) {
+            after = module.keyword.end;
+        } else if(module.kind == LexicalInfo::ModuleDeclaration::Kind::PrivateFragment) {
+            end = module.keyword.begin;
+        }
+    }
+    for(const auto& directive: lexical.directives) {
+        if(directive.kind == LexicalInfo::Directive::Kind::Include) {
+            after = std::max(after, directive.range.end);
+        }
+    }
+    // After the last definition with a body, one `= default` ending before
+    // its `;`, that every configuration compiles. The text is spelled for
+    // the scope there, the file's or a block of the namespace it is spelled
+    // for.
+    for(const auto& member_end: views::reverse(members)) {
+        auto offset =
+            positions.offset(member_end.position(PositionEncoding::UTF8), PositionEncoding::UTF8);
+        if(!offset || *offset == 0 || *offset < after || content[*offset - 1] != '}' ||
+           action::in_conditional(lexical, *offset)) {
+            continue;
+        }
+        const action::NamespaceBlock* in = nullptr;
+        if(!request.scope.empty()) {
+            if(!blocks) {
+                break;
+            }
+            for(const auto& block: *blocks) {
+                if(block.begin < *offset && *offset <= block.close &&
+                   (!in || in->begin < block.begin)) {
+                    in = &block;
+                }
+            }
+            if(in && !ranges::equal(in->names, request.scope)) {
+                continue;
+            }
+        }
+        // The definition it follows ends in its own line break.
+        return insertion(
+            *offset,
+            "\n\n" + llvm::StringRef(format(joined(pieces, in != nullptr))).rtrim('\n').str());
+    }
+    const action::NamespaceBlock* block = nullptr;
+    if(!request.scope.empty() && blocks) {
+        for(const auto& each: *blocks) {
+            if(each.begin > after && each.close < end && ranges::equal(each.names, request.scope)) {
+                block = &each;
+            }
+        }
+    }
+    bool declares = request.destination == Destination::InterfaceUnits;
+    if(block) {
+        auto inserted = action::before_brace(
+            content,
+            block->close,
+            "\n" + format(joined(pieces, true, declares && !block->exported ? "export " : "")));
+        return insertion(inserted.range.begin, std::move(inserted.text));
+    }
+    auto text_end = static_cast<std::uint32_t>(content.size());
+    if(end < text_end) {
+        return insertion(line_begin(content, end), format(joined(pieces, false)) + "\n");
+    }
+    return insertion(text_end,
+                     (content.empty() || content.ends_with('\n') ? "\n" : "\n\n") +
+                         format(joined(pieces, false)));
+}
+
+/// The files an InsertionRequest's destination names, best first.
+std::vector<Fid> destinations(const InsertionRequest& request, const ResolveInputs& inputs) {
+    std::vector<Fid> files;
+    if(request.destination == Destination::Host) {
+        if(inputs.host.valid()) {
+            files.push_back(inputs.host);
+        }
+        return files;
+    }
+    auto kind = request.destination == Destination::ImplementationUnits
+                    ? ModuleUnit::Kind::Implementation
+                    : ModuleUnit::Kind::Interface;
+    for(const auto& unit: inputs.module_units(request.module)) {
+        if(unit.kind == kind) {
+            files.push_back(unit.file);
+        }
+    }
+    return files;
+}
+
+/// The actions an InsertionRequest resolves to: one per file of its
+/// destination, the first three, each with the action's own edits.
+void insert(ResolvedAction action,
+            InsertionRequest request,
+            const ResolveInputs& inputs,
+            std::vector<ResolvedAction>& resolved) {
+    auto pieces = kept_pieces(std::move(request.pieces), inputs.query, inputs.file);
+    if(pieces.empty()) {
+        return;
+    }
+    // A run without a project knows no file to place them in.
+    bool known = inputs.query && (request.destination == Destination::Host
+                                      ? inputs.host.valid()
+                                      : static_cast<bool>(inputs.module_units));
+    if(!known) {
+        for(const auto& piece: pieces) {
+            action.unplaced.push_back(piece.text);
+        }
+        resolved.push_back(std::move(action));
+        return;
+    }
+    constexpr std::size_t limit = 3;
+    std::size_t placed = 0;
+    for(auto target: destinations(request, inputs)) {
+        if(placed == limit) {
+            break;
+        }
+        auto path = inputs.query->file_table().resolve(target).str();
+        auto other = inputs.other(path);
+        auto edit = placement_in(request, pieces, target, path, other, inputs);
+        if(!edit) {
+            continue;
+        }
+        auto each = action;
+        each.title = std::format("{} {} {}",
+                                 action.title,
+                                 request.moves ? "to" : "in",
+                                 path::filename(other.shown));
+        each.files.push_back(std::move(*edit));
+        resolved.push_back(std::move(each));
+        placed += 1;
+    }
 }
 
 /// The actions an UnresolvedNameRequest resolves to, but the lines `seen`
@@ -386,71 +579,44 @@ auto resolve_actions(std::vector<CodeAction> actions,
         if(!admits(only, action.kind)) {
             continue;
         }
-        if(!action.index) {
-            resolved.push_back({
-                .title = std::move(action.title),
-                .kind = std::move(action.kind),
-                .edits = std::move(action.edits),
-                .files = std::move(action.files),
-                .disabled = std::move(action.disabled),
-            });
-            continue;
-        }
-        if(auto* request = std::get_if<UsesRequest>(&*action.index)) {
+        if(auto* request = action.index ? std::get_if<UsesRequest>(&*action.index) : nullptr) {
             auto uses = std::move(*request);
             resolved.push_back(resolve_uses(std::move(action), uses, inputs));
             continue;
         }
+        ResolvedAction base{
+            .title = std::move(action.title),
+            .kind = std::move(action.kind),
+            .edits = std::move(action.edits),
+            .files = std::move(action.files),
+            .disabled = std::move(action.disabled),
+        };
+        if(!action.index) {
+            resolved.push_back(std::move(base));
+            continue;
+        }
         if(auto* request = std::get_if<DefineRequest>(&*action.index)) {
-            auto kept = kept_definitions(request->pieces, inputs.query, inputs.file);
+            auto kept = kept_pieces(std::move(request->pieces), inputs.query, inputs.file);
             if(kept.empty()) {
                 continue;
             }
-            auto text = request->before + llvm::join(kept, "\n") + request->after;
-            resolved.push_back({
-                .title = std::move(action.title),
-                .kind = std::move(action.kind),
-                .edits = format_edits(inputs.path, inputs.content, {{request->range, text}}
-                    ),
+            if(!request->opens_fragment_of.empty() && inputs.module_units &&
+               !inputs.module_units(request->opens_fragment_of).empty()) {
+                continue;
+            }
+            // Formatted on their own, the text and the edits around it
+            // would each reformat the lines they share.
+            base.edits.push_back({
+                request->range,
+                request->before + joined(kept, false) + request->after,
             });
-        } else if(auto* request = std::get_if<DefineInHostRequest>(&*action.index)) {
-            auto kept = kept_definitions(request->pieces, inputs.query, inputs.file);
-            if(kept.empty()) {
-                continue;
-            }
-            if(!inputs.host.valid()) {
-                resolved.push_back({
-                    .title = std::move(action.title),
-                    .kind = std::move(action.kind),
-                    .host_definitions = std::move(kept),
-                });
-                continue;
-            }
-            auto text = format_snippet(inputs.host_style_path, llvm::join(kept, "\n"));
-            std::optional<HostInsertion> insertion;
-            if(auto after = inputs.query && request->container != 0
-                                ? after_members(*inputs.query, inputs.host, request->container)
-                                : std::nullopt) {
-                // The definition it follows ends in its own line break.
-                insertion = HostInsertion{
-                    .at = *after,
-                    .text = "\n\n" + llvm::StringRef(text).rtrim('\n').str(),
-                };
-            } else if(auto* host_text = inputs.host_text()) {
-                auto content = host_text->text();
-                insertion = HostInsertion{
-                    .at = *index::line_column(host_text->positions(),
-                                              static_cast<std::uint32_t>(content.size())),
-                    .text = (content.empty() || content.ends_with('\n') ? "\n" : "\n\n") + text,
-                };
-            } else {
-                continue;
-            }
-            resolved.push_back({
-                .title = std::format("{} in {}", action.title, path::filename(inputs.host_path)),
-                .kind = std::move(action.kind),
-                .host = std::move(insertion),
+            base.edits = format_edits(inputs.path, inputs.content, std::move(base.edits));
+            ranges::sort(base.edits, {}, [](const TextReplacement& edit) {
+                return edit.range.begin;
             });
+            resolved.push_back(std::move(base));
+        } else if(auto* request = std::get_if<InsertionRequest>(&*action.index)) {
+            insert(std::move(base), std::move(*request), inputs, resolved);
         } else if(auto* request = std::get_if<SignatureRequest>(&*action.index)) {
             if(!inputs.before_edit) {
                 continue;
@@ -468,18 +634,16 @@ auto resolve_actions(std::vector<CodeAction> actions,
             if(!change) {
                 continue;
             }
-            resolved.push_back({
-                .title = std::move(action.title),
-                .kind = std::move(action.kind),
-                .edits = std::move(change->focus),
-                .files = std::move(change->others),
-                .disabled = change->refusal.empty() ? std::nullopt
-                                                    : std::optional(std::move(change->refusal)),
-                .notice = std::move(change->notice),
-            });
+            base.edits = std::move(change->focus);
+            base.files = std::move(change->others);
+            if(!change->refusal.empty()) {
+                base.disabled = std::move(change->refusal);
+            }
+            base.notice = std::move(change->notice);
+            resolved.push_back(std::move(base));
         } else {
             reach_name(std::get<UnresolvedNameRequest>(*action.index),
-                       action.kind,
+                       base.kind,
                        inputs,
                        reached,
                        resolved);
@@ -492,7 +656,6 @@ auto to_protocol(std::vector<ResolvedAction> actions,
                  const PositionMap& positions,
                  PositionEncoding encoding,
                  const protocol::OptionalVersionedTextDocumentIdentifier& focus,
-                 const protocol::OptionalVersionedTextDocumentIdentifier& host,
                  llvm::function_ref<std::optional<EditedFile>(llvm::StringRef path)> edited)
     -> std::vector<protocol::CodeAction> {
     std::vector<protocol::CodeAction> result;
@@ -505,7 +668,7 @@ auto to_protocol(std::vector<ResolvedAction> actions,
             });
             continue;
         }
-        if(!action.host_definitions.empty()) {
+        if(!action.unplaced.empty()) {
             continue;
         }
         std::vector<protocol::TextDocumentEdit> changes;
@@ -517,14 +680,6 @@ auto to_protocol(std::vector<ResolvedAction> actions,
                 change.edits.emplace_back(std::move(edit));
             }
         };
-        if(action.host) {
-            auto at = action.host->at.position(encoding);
-            add(host,
-                {
-                    protocol::TextEdit{.range = {at, at},
-                                       .new_text = std::move(action.host->text)}
-            });
-        }
         if(!action.edits.empty()) {
             auto edits = to_protocol(action.edits, positions, encoding);
             if(!edits) {

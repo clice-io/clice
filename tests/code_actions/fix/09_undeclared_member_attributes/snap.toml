@@ -1,0 +1,26 @@
+[[answers.fails.code_actions]]
+kind = "quickfix"
+title = "Declare public 'fails' in 'Local'"
+compiles = true
+
+[answers.fails.code_actions.edits]
+"main.cpp" = '''
+ struct Local {
+     int value = 0;
++    [[noreturn]] void fails();
+ };
+'''
+
+[[answers.fails.code_actions]]
+kind = "quickfix"
+title = "Declare private 'fails' in 'Local'"
+compiles = true
+
+[answers.fails.code_actions.edits]
+"main.cpp" = '''
+ struct Local {
+     int value = 0;
++private:
++    [[noreturn]] void fails();
+ };
+'''

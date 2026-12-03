@@ -3,6 +3,8 @@ module clice;
 import :command.search_config;
 import :feature.code_actions;
 import :feature.code_completion;
+import :feature.counterparts;
+import :feature.query;
 import :feature.protocol;
 import :feature.rename;
 import :feature.signature_help;
@@ -360,24 +362,44 @@ void LSPClient::register_editing() {
 
             auto shown = files.display(path_id);
             Fid host = project.host_of(path_id);
-            auto host_session = host.valid() ? server.find_session(host) : nullptr;
-            auto host_path = host.valid() ? files.display(host) : std::string();
-            // A closed host formats as the build spells it.
-            auto host_style_path =
-                host_session || !host.valid() ? host_path : files.spelling(host).str();
-            std::optional<SourceText> host_disk;
+            auto query = project.editing_query();
+            // How the other files the actions edit show, and format: a closed
+            // one as the build spells it.
+            auto other = [&](llvm::StringRef identity) {
+                auto file = files.intern(Spelling::absolute(identity));
+                auto display = files.display(file);
+                auto style = server.find_session(file) ? display : files.spelling(file).str();
+                return feature::OtherFile{.shown = std::move(display),
+                                          .style_path = std::move(style)};
+            };
+            auto module_units = [&](llvm::StringRef module) {
+                feature::query::Context context{
+                    .query = query,
+                    .root = project.project.root,
+                    .documentation = project.project.settings.documentation,
+                };
+                return feature::module_units(context,
+                                             project.project.dep_graph,
+                                             project.project.members(),
+                                             path_id,
+                                             module);
+            };
             std::optional<SearchConfig> search;
             std::optional<feature::IncludeArguments> arguments;
-            auto query = project.editing_query();
             vfs::Scope scope(files.dirs);
             // The other files the actions edit or read, as they are now.
             std::deque<SourceText> disk_texts;
             auto text_of = [&](Fid file) -> SourceText* {
                 if(auto open = server.find_session(file)) {
-                    return open->source.get();
+                    return &project.text_of(*open);
                 }
                 auto read = vfs::read_text(files.display(file));
-                return read ? &disk_texts.emplace_back(std::move(*read)) : nullptr;
+                if(!read) {
+                    return nullptr;
+                }
+                auto& text = disk_texts.emplace_back(std::move(*read));
+                text.set_dialect(project.dialect(file));
+                return &text;
             };
             bool asks_uses = ranges::any_of(actions, [](const feature::CodeAction& action) {
                 return action.index && std::holds_alternative<feature::UsesRequest>(*action.index);
@@ -403,15 +425,8 @@ void LSPClient::register_editing() {
                         .path = shown,
                         .content = session->text(),
                         .host = host,
-                        .host_path = host_path,
-                        .host_style_path = host_style_path,
-                        .host_text = [&]() -> SourceText* {
-                            if(host_session) {
-                                return host_session->source.get();
-                            }
-                            auto read = vfs::read_text(host_path);
-                            return read ? &host_disk.emplace(std::move(*read)) : nullptr;
-                        },
+                        .module_units = module_units,
+                        .other = other,
                         .include_argument =
                             [&](Fid header) {
                                 if(!arguments) {
@@ -445,8 +460,6 @@ void LSPClient::register_editing() {
                 session->positions(),
                 encoding,
                 {.uri = feature::to_uri(path), .version = version},
-                {.uri = host.valid() ? feature::to_uri(host_path) : std::string(),
-                 .version = host_session ? std::optional(host_session->version) : std::nullopt},
                 [&](llvm::StringRef identity) -> std::optional<feature::EditedFile> {
                     auto file = files.intern(Spelling::absolute(identity));
                     auto* text = text_of(file);

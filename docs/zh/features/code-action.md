@@ -17,9 +17,10 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 
 | 操作                                                                                              | 种类                                             |
 | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| 就地定义方法                                                                                      | `refactor.rewrite.define.inline`                 |
-| 在类外定义函数，或定义到宿主源文件中                                                              | `refactor.rewrite.define.outOfLine`              |
+| 就地定义方法，或将函数体移入其声明                                                                | `refactor.rewrite.define.inline`                 |
+| 定义函数，或将其函数体移到别处                                                                    | `refactor.rewrite.define.outOfLine`              |
 | 定义类中缺失的成员                                                                                | `refactor.rewrite.define.missing`                |
+| 在所属模块的接口中声明函数                                                                        | `refactor.rewrite.declare`                       |
 | 实现纯虚方法                                                                                      | `refactor.rewrite.implementPureVirtuals`         |
 | 生成逐成员构造函数                                                                                | `refactor.rewrite.generateMemberwiseConstructor` |
 | 声明隐式的特殊成员                                                                                | `refactor.rewrite.declareSpecialMembers`         |
@@ -27,26 +28,6 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 | 展开推导类型                                                                                      | `refactor.rewrite.expandDeducedType`             |
 | 按声明顺序重排定义                                                                                | `refactor.rewrite.reorderDefinitions`            |
 | 将函数的新签名应用到各处                                                                          | `refactor.rewrite.changeSignature`               |
-| 提取变量                                                                                          | `refactor.extract.variable`                      |
-| 内联变量                                                                                          | `refactor.inline.variable`                       |
-| 提取函数                                                                                          | `refactor.extract.function`                      |
-| 移除语句外的花括号                                                                                | `refactor.rewrite.removeBraces`                  |
-| 交换 `if` 的两个分支                                                                              | `refactor.rewrite.swapIfBranches`                |
-| 在原始字符串与转义字符串之间转换                                                                  | `refactor.rewrite.toggleRawString`               |
-| 展开宏                                                                                            | `refactor.inline.macro`                          |
-| 将宏展开一层                                                                                      | `refactor.inline.macroOneLevel`                  |
-| 添加头文件包含或模块导入、应用诊断修复                                                            | `quickfix`                                       |
-| 操作                                                                                              | 种类                                             |
-| ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| 就地定义方法                                                                                      | `refactor.rewrite.define.inline`                 |
-| 在类外定义函数，或定义到宿主源文件中                                                              | `refactor.rewrite.define.outOfLine`              |
-| 定义类中缺失的成员                                                                                | `refactor.rewrite.define.missing`                |
-| 实现纯虚方法                                                                                      | `refactor.rewrite.implementPureVirtuals`         |
-| 生成逐成员构造函数                                                                                | `refactor.rewrite.generateMemberwiseConstructor` |
-| 声明隐式的特殊成员                                                                                | `refactor.rewrite.declareSpecialMembers`         |
-| 为 switch 补全缺失的枚举分支                                                                      | `refactor.rewrite.populateSwitch`                |
-| 展开推导类型                                                                                      | `refactor.rewrite.expandDeducedType`             |
-| 按声明顺序重排定义                                                                                | `refactor.rewrite.reorderDefinitions`            |
 | 提取变量                                                                                          | `refactor.extract.variable`                      |
 | 内联变量                                                                                          | `refactor.inline.variable`                       |
 | 提取函数                                                                                          | `refactor.extract.function`                      |
@@ -103,7 +84,7 @@ VS Code 扩展为每种重构提供了一条命令，命令名为 `clice.` 加�
 
 ## 定义函数
 
-已声明的函数可以就地定义、在所属类之后定义，或定义到与头文件一同编译的源文件中。在类名上执行操作时，所有尚未定义的成员会一次性生成定义。
+已声明的函数可以就地定义、在所属类之后定义，或定义到与头文件一同编译的源文件中。已定义的函数可以将函数体在声明处与该源文件之间来回移动，声明本身保留。在类名上执行操作时，所有尚未定义的成员会一次性生成定义。
 
 <!-- BEGIN GENERATED ITEMS: code_actions/define -->
 
@@ -215,6 +196,98 @@ tests/code_actions/define/10_missing_from_definition
 
 ```case
 tests/code_actions/define/11_host_source
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#445 -->
+
+**将函数体移到源文件**
+
+头文件中定义的函数可以将函数体移到与该头文件一同编译的源文件中
+
+头文件保留声明及其默认实参；推导的返回类型在两处都会展开为具体类型。定义放在源文件中该类其他定义之后；若没有，则放入源文件中该函数所属命名空间的块内；再没有则放在文件末尾。模板、内联函数以及对其他文件不可见的函数，函数体仍留在头文件中。
+
+```case
+tests/code_actions/define/26_move_to_host
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#445 -->
+
+**将函数体移入声明**
+
+源文件中的定义可以将函数体移入它所定义的那条声明，无论声明位于类中还是头文件中
+
+声明会改用定义为形参取的名字；头文件在类外定义的函数会标上 `inline`。函数体若用到了头文件看不到的函数或类，则留在原处。
+
+```case
+tests/code_actions/define/27_move_to_declaration
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**定义嵌套类**
+
+类中只声明而未定义的类，可以在类外定义，或定义到与头文件一同编译的源文件中
+
+定义经由外围类逐层限定该类的名称，私有实现类（`struct Impl;`）正是这种形式。
+
+```case
+tests/code_actions/define/28_nested_class
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 模块单元
+
+在模块中，接口声明的函数可以定义到该模块的某个实现单元或接口的私有模块片段中，已有的函数体也可以移到那里；实现单元定义的函数可以在接口中声明。每个实现单元或接口各自作为一个操作提供：与当前文件共享内容最多的排在最前，其次是与它同名的那个。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/modules -->
+
+<!-- BEGIN CAPABILITY: supported clice#1162 -->
+
+**定义到实现单元中**
+
+模块接口中的声明可以定义到所属模块的某个实现单元中，接口中的定义也可以将函数体移到实现单元
+
+定义放入实现单元中该函数所属命名空间的块内，否则放在文件末尾。接口保留声明及其默认实参，推导的返回类型在两处都会展开为具体类型。接口旁已有实现单元时，就不会再为它开启私有模块片段。
+
+```case
+tests/code_actions/modules/01_implementation_unit
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1162 -->
+
+**定义到私有模块片段中**
+
+作为模块唯一单元的主模块接口，可以在其私有模块片段中定义自己的函数
+
+文件中还没有私有模块片段时，会在文件末尾开启一个；已有的片段则将定义放入其中该函数所属命名空间的块内。
+
+```case
+tests/code_actions/modules/02_private_fragment
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1162 -->
+
+**在接口中声明**
+
+实现单元定义的函数可以在所属模块的接口单元中声明并导出
+
+声明放入接口中该函数所属命名空间的最后一个块内，否则放在其模块辖域（purview）的末尾；默认实参随之移到声明上，推导的返回类型在两处都会展开为具体类型。具有内部链接的函数不提供此操作。
+
+```case
+tests/code_actions/modules/05_declare_in_interface
 ```
 
 <!-- END CAPABILITY -->
@@ -1461,7 +1534,7 @@ tests/code_actions/nested/01_nested_definition
 
 ## 诊断修复
 
-选区下的诊断会将其附带的修复作为快速修复提供，编译器和 clang-tidy 的诊断均如此；若文件中还有同类诊断，还会再提供一个快速修复，一次应用它们全部的修复。需要修改宏定义内部或其他文件的修复不会提供。
+选区下的诊断会将其附带的修复作为快速修复提供，编译器和 clang-tidy 的诊断均如此；若文件中还有同类诊断，还会再提供一个快速修复，一次应用它们全部的修复。其中需要修改宏定义内部或其他文件的修复不会提供。在类外定义、但类中并未声明的成员，可以在类中补上声明。
 
 <!-- BEGIN GENERATED ITEMS: code_actions/fix -->
 
@@ -1501,6 +1574,20 @@ tests/code_actions/fix/02_tidy_fix
 
 ```case
 tests/code_actions/fix/03_note_fixes
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#2454 -->
+
+**声明已定义的成员**
+
+在类外定义、而类中没有相应声明的成员函数，可以在类中补上声明
+
+声明可作为 public 或 private 成员放入类中，无论该类写在哪个文件里；默认实参随之移到声明上。
+
+```case
+tests/code_actions/fix/06_undeclared_member
 ```
 
 <!-- END CAPABILITY -->
@@ -1581,10 +1668,11 @@ tests/code_actions/formatting/01_project_style
 
 ## 已知限制
 
-- 放入宿主源文件的定义会排在索引已知的、该文件中该类成员的最后一个定义之后；若文件中尚无任何成员定义，则放在文件末尾。哪个源文件充当头文件的宿主，取决于该头文件的编译上下文。
+- 放入宿主源文件或模块其他单元的定义，会排在索引已知的、该文件中该类成员的最后一个定义之后；若没有，则放入该文件中该函数所属命名空间的块内；再没有则放在文件末尾。哪个源文件充当头文件的宿主，取决于该头文件的编译上下文。
 - 已在另一个源文件中定义的成员，只有在项目索引记录了该定义时才会从“定义缺失的成员”操作中排除；只要索引尚未收录定义它们的文件，所有未定义的成员仍会全部列出。
 - 在类模板中，只有参数直接指名类本身时，“声明隐式的特殊成员”操作才能识别类已声明的拷贝或移动操作：若参数类型要到实例化后才成为该类（如 `std::pair` 的条件拷贝赋值），或其后跟着参数包（parameter pack），该操作会被再次声明，导致类无法通过编译。它声明的拷贝操作接受 `const` 参数，若某个实例化的成员只能从非 const 对象拷贝（如 `std::auto_ptr`），该实例化就会删除这些拷贝操作。
 - 缺失头文件的候选来自标准库映射以及项目索引见过的头文件；未被任何已索引源文件包含过的头文件不会出现在建议中。
+- 只有移入声明的函数体会受检查，且只检查它指名的声明是否出现在该声明之前；using 指令、宏或目标位置自身的声明带来的变化不在检查之列，移动后的代码可能无法编译。
 - 修改签名以索引上次读取的文件为准：要在保存前应用，且文件中不能有其他未保存的修改。构造函数、运算符和可变参数函数上不提供此操作。
 - 删除函数和为枚举加上作用域这两项操作从项目索引得知其他文件中的使用：索引尚未收录构建中的全部文件时，或某个自索引以来修改过的文件指名了它们时，这些操作会以禁用状态提供。
 - 其他文件用到的枚举不会加上作用域：索引能指出它们在哪里使用该枚举，却无法说明它们是否将其值转换为整数。

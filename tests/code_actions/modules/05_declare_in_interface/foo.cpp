@@ -1,0 +1,39 @@
+module foo;
+
+namespace foo {
+int §(existing)existing() {
+    return 0;
+}
+
+auto §(fresh)fresh(int x = 42) {
+    return x;
+}
+}
+
+namespace bar {
+int other() {
+    return 1;
+}
+
+int §(in_bar)in_bar() {
+    return 2;
+}
+}
+
+namespace baz {
+int §(in_baz)in_baz() {
+    return 3;
+}
+}
+
+int §(global)global() {
+    return 1;
+}
+
+static int §(internal)internal() {
+    return 2;
+}
+
+[[noreturn]] void §(fails)fails() {
+    __builtin_trap();
+}

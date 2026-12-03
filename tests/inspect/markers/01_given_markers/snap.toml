@@ -200,7 +200,7 @@ stdout = '''
               }
             ],
             "files": null,
-            "host_definitions": null,
+            "unplaced": null,
             "disabled": null
           }
         ],
@@ -218,7 +218,7 @@ stdout = '''
               }
             ],
             "files": null,
-            "host_definitions": null,
+            "unplaced": null,
             "disabled": null
           }
         ]

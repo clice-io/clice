@@ -1,0 +1,46 @@
+[[answers.inspect.level.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'Gauge::level'"
+compiles = true
+host = [
+    '''
+int Gauge::level() const {
+    return 1;
+}
+''',
+]
+
+[answers.inspect.level.code_actions.edits]
+"widget.h" = '''
+     void extra();
+
+-    int level() const {
+-        return 1;
+-    }
++    int level() const;
+ };
+'''
+
+[[answers.server.level.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'Gauge::level' to main.cpp"
+compiles = true
+
+[answers.server.level.code_actions.edits]
+"main.cpp" = '''
+     return gauge.level();
+ }
++
++int Gauge::level() const {
++    return 1;
++}
+'''
+"widget.h" = '''
+     void extra();
+
+-    int level() const {
+-        return 1;
+-    }
++    int level() const;
+ };
+'''
