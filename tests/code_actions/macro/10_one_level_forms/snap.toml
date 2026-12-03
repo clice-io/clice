@@ -53,7 +53,7 @@ compiles = true
  void f(int a) {
      WRAP(a + 1);
 -    LOG("%d", a);
-+    EMIT("%d" , a);
++    EMIT("%d", a);
      LOG("plain");
      GNU_LOG("plain");
 '''
@@ -83,7 +83,7 @@ compiles = true
      WRAP(a + 1);
      LOG("%d", a);
 -    LOG("plain");
-+    EMIT("plain" );
++    EMIT("plain");
      GNU_LOG("plain");
      SHOW(a + 1);
 '''
@@ -190,7 +190,7 @@ compiles = true
 -    int n = NAME;
 +    int n = foobar;
      const char* s = STR(TWICE(a));
-     const char* q = QUOTE(a+1);
+     const char* e = COMMA(1,);
 '''
 
 [[answers.object.code_actions]]
@@ -205,7 +205,7 @@ compiles = true
 -    int n = NAME;
 +    int n = CAT(foo, bar);
      const char* s = STR(TWICE(a));
-     const char* q = QUOTE(a+1);
+     const char* e = COMMA(1,);
 '''
 
 [[answers.stringized.code_actions]]
@@ -219,66 +219,6 @@ compiles = true
      int n = NAME;
 -    const char* s = STR(TWICE(a));
 +    const char* s = "TWICE(a)";
-     const char* q = QUOTE(a+1);
-     const char* p = PLUS(0, 1);
-'''
-
-[[answers.spacing.code_actions]]
-kind = "refactor.inline.macro"
-title = "Expand macro 'QUOTE'"
-compiles = true
-
-[answers.spacing.code_actions.edits]
-"main.cpp" = '''
-     int n = NAME;
-     const char* s = STR(TWICE(a));
--    const char* q = QUOTE(a+1);
-+    const char* q = "a+1";
-     const char* p = PLUS(0, 1);
-     const char* e = COMMA(1,);
-'''
-
-[[answers.spacing.code_actions]]
-kind = "refactor.inline.macroOneLevel"
-title = "Expand macro 'QUOTE' one level"
-compiles = true
-
-[answers.spacing.code_actions.edits]
-"main.cpp" = '''
-     int n = NAME;
-     const char* s = STR(TWICE(a));
--    const char* q = QUOTE(a+1);
-+    const char* q = STR(a+1);
-     const char* p = PLUS(0, 1);
-     const char* e = COMMA(1,);
-'''
-
-[[answers.optional_spacing.code_actions]]
-kind = "refactor.inline.macro"
-title = "Expand macro 'PLUS'"
-compiles = true
-
-[answers.optional_spacing.code_actions.edits]
-"main.cpp" = '''
-     const char* s = STR(TWICE(a));
-     const char* q = QUOTE(a+1);
--    const char* p = PLUS(0, 1);
-+    const char* p = "(0) + 1";
-     const char* e = COMMA(1,);
-     const char* z = ZERO();
-'''
-
-[[answers.optional_spacing.code_actions]]
-kind = "refactor.inline.macroOneLevel"
-title = "Expand macro 'PLUS' one level"
-compiles = true
-
-[answers.optional_spacing.code_actions.edits]
-"main.cpp" = '''
-     const char* s = STR(TWICE(a));
-     const char* q = QUOTE(a+1);
--    const char* p = PLUS(0, 1);
-+    const char* p = QUOTE((0) + 1);
      const char* e = COMMA(1,);
      const char* z = ZERO();
 '''
@@ -290,12 +230,12 @@ compiles = true
 
 [answers.empty_variadic.code_actions.edits]
 "main.cpp" = '''
-     const char* q = QUOTE(a+1);
-     const char* p = PLUS(0, 1);
+     int n = NAME;
+     const char* s = STR(TWICE(a));
 -    const char* e = COMMA(1,);
 +    const char* e = "1,";
      const char* z = ZERO();
-     const char* b = BANG();
+ }
 '''
 
 [[answers.empty_variadic.code_actions]]
@@ -305,12 +245,12 @@ compiles = true
 
 [answers.empty_variadic.code_actions.edits]
 "main.cpp" = '''
-     const char* q = QUOTE(a+1);
-     const char* p = PLUS(0, 1);
+     int n = NAME;
+     const char* s = STR(TWICE(a));
 -    const char* e = COMMA(1,);
-+    const char* e = LIST(1,);
++    const char* e = LIST(1, );
      const char* z = ZERO();
-     const char* b = BANG();
+ }
 '''
 
 [[answers.variadic_only.code_actions]]
@@ -320,12 +260,11 @@ compiles = true
 
 [answers.variadic_only.code_actions.edits]
 "main.cpp" = '''
-     const char* p = PLUS(0, 1);
+     const char* s = STR(TWICE(a));
      const char* e = COMMA(1,);
 -    const char* z = ZERO();
 +    const char* z = "0";
-     const char* b = BANG();
-     const char* i = INNER(0, 1);
+ }
 '''
 
 [[answers.variadic_only.code_actions]]
@@ -335,69 +274,10 @@ compiles = true
 
 [answers.variadic_only.code_actions.edits]
 "main.cpp" = '''
-     const char* p = PLUS(0, 1);
+     const char* s = STR(TWICE(a));
      const char* e = COMMA(1,);
 -    const char* z = ZERO();
 +    const char* z = LIST(0);
-     const char* b = BANG();
-     const char* i = INNER(0, 1);
-'''
-
-[[answers.empty_argument.code_actions]]
-kind = "refactor.inline.macro"
-title = "Expand macro 'BANG'"
-compiles = true
-
-[answers.empty_argument.code_actions.edits]
-"main.cpp" = '''
-     const char* e = COMMA(1,);
-     const char* z = ZERO();
--    const char* b = BANG();
-+    const char* b = "+ !";
-     const char* i = INNER(0, 1);
- }
-'''
-
-[[answers.empty_argument.code_actions]]
-kind = "refactor.inline.macroOneLevel"
-title = "Expand macro 'BANG' one level"
-compiles = true
-
-[answers.empty_argument.code_actions.edits]
-"main.cpp" = '''
-     const char* e = COMMA(1,);
-     const char* z = ZERO();
--    const char* b = BANG();
-+    const char* b = STR(+ !);
-     const char* i = INNER(0, 1);
- }
-'''
-
-[[answers.inner_spacing.code_actions]]
-kind = "refactor.inline.macro"
-title = "Expand macro 'INNER'"
-compiles = true
-
-[answers.inner_spacing.code_actions.edits]
-"main.cpp" = '''
-     const char* z = ZERO();
-     const char* b = BANG();
--    const char* i = INNER(0, 1);
-+    const char* i = "(0) + 1";
- }
-'''
-
-[[answers.inner_spacing.code_actions]]
-kind = "refactor.inline.macroOneLevel"
-title = "Expand macro 'INNER' one level"
-compiles = true
-
-[answers.inner_spacing.code_actions.edits]
-"main.cpp" = '''
-     const char* z = ZERO();
-     const char* b = BANG();
--    const char* i = INNER(0, 1);
-+    const char* i = QUOTE((0) + 1);
  }
 '''
 
@@ -426,7 +306,7 @@ compiles = true
 
  int g() {
 -    GNU_LOG("%d", 1);
-+    EMIT("%d",1);
++    EMIT("%d", 1);
      SHOW("quoted");
      return ALIAS(1);
 '''

@@ -28,12 +28,6 @@ compiles = true
  }
 '''
 
-[answers.macro_shadowed]
-code_actions = []
-
-[answers.redefined]
-code_actions = []
-
 [[answers.macro_argument.code_actions]]
 kind = "refactor.inline.variable"
 title = "Inline variable 'total'"
@@ -48,24 +42,3 @@ compiles = true
 +    return ID((add<1, 2>()));
  }
 '''
-
-[answers.later_macro]
-code_actions = []
-
-[[answers.hex_operand.code_actions]]
-kind = "refactor.inline.variable"
-title = "Inline variable 'mask'"
-compiles = true
-
-[answers.hex_operand.code_actions.edits]
-"main.cpp" = '''
-
- int hex_operand() {
--    int mask = 0xfe;
--    return mask+1;
-+    return 0xfe +1;
- }
-'''
-
-[answers.directive_between]
-code_actions = []

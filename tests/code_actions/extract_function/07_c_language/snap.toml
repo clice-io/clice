@@ -23,15 +23,3 @@ compiles = true
 +    return sum + extracted(count);
  }
 '''
-
-[answers.aliased]
-code_actions = []
-
-[answers.cleaned]
-code_actions = []
-
-[answers.literal_address]
-code_actions = []
-
-[answers.variadic_start]
-code_actions = []

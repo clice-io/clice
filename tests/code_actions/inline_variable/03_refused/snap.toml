@@ -4,9 +4,6 @@ code_actions = []
 [answers.changed]
 code_actions = []
 
-[answers.shadowed]
-code_actions = []
-
 [answers.captured]
 code_actions = []
 

@@ -11,7 +11,7 @@ errors = ["expected '}'", "expected '}'", "expected expression", "use of undecla
 "main.cpp" = '''
  int g(int value);
 
-+static void extracted(const int& x) {
++static void extracted(int x) {
 +    g(x);
 +}
 +

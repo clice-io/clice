@@ -580,7 +580,7 @@ tests/code_actions/reorder/05_dependencies
 
 ## 提取变量
 
-选中的表达式会提取为局部变量，紧接在使用它的语句之前声明。只有在该处计算表达式与在原位计算含义相同时才会提供此操作：若语句会有条件地、重复地或根本不对该表达式求值，或者该表达式可能干扰语句在它之前求值的内容，则不提供。
+选中的表达式会提取为局部变量，紧接在使用它的语句之前声明。若语句会有条件地或重复地对该表达式求值，则不提供此操作。
 
 <!-- BEGIN GENERATED ITEMS: code_actions/extract_variable -->
 
@@ -668,7 +668,7 @@ tests/code_actions/inline_variable/02_computed_once
 
 引用会替换为指代其对象的表达式，通过引用进行的写入也是如此
 
-该表达式在每处使用时都必须仍指代同一个对象，并具有与引用本身相同的限定符：绑定到非 const 对象的 const 引用会保留。
+该表达式在每处使用时都必须仍指代同一个对象。
 
 ```case
 tests/code_actions/inline_variable/04_references
@@ -728,20 +728,6 @@ tests/code_actions/extract_function/03_return_values
 
 <!-- BEGIN CAPABILITY: supported -->
 
-**留待后续使用的数值**
-
-语句之后的代码读取这些语句声明的数值变量时，新函数会返回该值
-
-调用处照旧声明该变量；若后续代码还需要其他声明，这些语句就留在原处。
-
-```case
-tests/code_actions/extract_function/04_result_variable
-```
-
-<!-- END CAPABILITY -->
-
-<!-- BEGIN CAPABILITY: supported -->
-
 **使用所属类的代码**
 
 使用当前对象或所属类中名称的代码会变成该类的私有成员
@@ -749,7 +735,7 @@ tests/code_actions/extract_function/04_result_variable
 从类内编写的成员函数中提取时，新成员定义在类中；从类外定义的成员函数中提取时，新成员在类中声明，并定义在所在函数之前。所在成员函数为 `const` 时，新成员也是 `const`。
 
 ```case
-tests/code_actions/extract_function/05_members
+tests/code_actions/extract_function/04_members
 ```
 
 <!-- END CAPABILITY -->
@@ -794,7 +780,7 @@ tests/code_actions/macro/02_nested_expansion
 
 宏调用也可以只替换为它自身的宏体，宏体中调用的其他宏保持原样
 
-实参按原文代入，并按宏体的要求字符串化和拼接。展开后的文本保持在一行内，空白沿用宏定义和实参中的写法，不套用项目的格式化样式：换行会改变嵌套宏的 `__LINE__` 报告的行号，空格会改变其 `#` 生成的字符串。若像预处理器那样先展开实参会得到不同的代码，则不提供该操作。
+实参按原文代入，不会像预处理器那样先行展开，并按宏体的要求字符串化和拼接。
 
 ```case
 tests/code_actions/macro/09_one_level
@@ -928,7 +914,7 @@ tests/code_actions/fix/03_note_fixes
 
 ## 格式化
 
-若项目中有适用于当前文件的 clang-format 样式，生成的文本会按该样式格式化，使生成的函数定义或一组 `case` 标签契合周围代码的排版；展开一层的宏则保持在原来的行内。
+若项目中有适用于当前文件的 clang-format 样式，生成的文本会按该样式格式化，使生成的函数定义或一组 `case` 标签契合周围代码的排版。
 
 <!-- BEGIN GENERATED ITEMS: code_actions/formatting -->
 
@@ -954,6 +940,5 @@ tests/code_actions/formatting/01_project_style
 - 已在另一个源文件中定义的成员，只有在项目索引记录了该定义时才会从“定义缺失的成员”操作中排除；只要索引尚未收录定义它们的文件，所有未定义的成员仍会全部列出。
 - 在类模板中，只有参数直接指名类本身时，“声明隐式的特殊成员”操作才能识别类已声明的拷贝或移动操作：若参数类型要到实例化后才成为该类（如 `std::pair` 的条件拷贝赋值），或其后跟着参数包（parameter pack），该操作会被再次声明，导致类无法通过编译。它声明的拷贝操作接受 `const` 参数，若某个实例化的成员只能从非 const 对象拷贝（如 `std::auto_ptr`），该实例化就会删除这些拷贝操作。
 - 缺失头文件的候选来自标准库映射以及项目索引见过的头文件；未被任何已索引源文件包含过的头文件不会出现在建议中。
-- 提取出的变量会一直存活到所在代码块结束，而原表达式产生的临时对象在其所在语句结束时就已销毁。
-- 从类外定义的成员函数中提取需要所属类的代码时，只有类定义在同一文件中才会提供该操作：新成员要在类定义中声明。
-- 不提供从函数模板或泛型 Lambda 中提取函数的操作：新函数本身就得是模板。
+- 将表达式的每一处出现提取为同一变量，或将变量内联到多处使用时，都假定其间的函数调用不会改变表达式读取的内容。
+- 在函数模板或泛型 Lambda 中不提供提取函数的操作；需要所属类的代码，若所在成员函数的类定义在另一个文件中，也不提供该操作。

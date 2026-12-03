@@ -20,17 +20,8 @@ compiles = true
 +        auto extracted = g(i);
 +        total += extracted;
      }
-     total += sizeof(next());
+     return g(total) + next();
 '''
-
-[answers.unevaluated]
-code_actions = []
-
-[answers.sequenced]
-code_actions = []
-
-[answers.written]
-code_actions = []
 
 [[answers.first.code_actions]]
 kind = "refactor.extract.variable"
@@ -39,8 +30,8 @@ compiles = true
 
 [answers.first.code_actions.edits]
 "main.cpp" = '''
-     total = (next(), next() + 1);
-     total = (total += 1, total * 2);
+         total += g(i);
+     }
 -    return g(total) + next();
 +    auto extracted = g(total);
 +    return extracted + next();

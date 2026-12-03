@@ -580,7 +580,7 @@ tests/code_actions/reorder/05_dependencies
 
 ## Extracting Variables
 
-A selected expression becomes a local variable, declared right before the statement that uses it. It is offered only where computing the expression there means the same as computing it in place: not for an expression the statement evaluates conditionally, repeatedly or not at all, nor for one that could interfere with what the statement evaluates before it.
+A selected expression becomes a local variable, declared right before the statement that uses it. It is not offered for an expression the statement evaluates conditionally or repeatedly.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/extract_variable -->
 
@@ -668,7 +668,7 @@ tests/code_actions/inline_variable/02_computed_once
 
 A reference is replaced by the expression naming its object, writes through it included
 
-That expression must keep naming the same object at every use, and have the reference's own qualifiers: a reference to const of a non-const object stays.
+That expression must keep naming the same object at every use.
 
 ```case
 tests/code_actions/inline_variable/04_references
@@ -728,20 +728,6 @@ tests/code_actions/extract_function/03_return_values
 
 <!-- BEGIN CAPABILITY: supported -->
 
-**A number computed for later**
-
-When the code after the statements reads a number they declare, the new function returns it
-
-The call declares the variable as before; any other declaration the later code needs keeps the statements where they are.
-
-```case
-tests/code_actions/extract_function/04_result_variable
-```
-
-<!-- END CAPABILITY -->
-
-<!-- BEGIN CAPABILITY: supported -->
-
 **Code using its class**
 
 Code using the object or the names of its class becomes a private member of that class
@@ -749,7 +735,7 @@ Code using the object or the names of its class becomes a private member of that
 A member written in the class is defined there; one defined out of line gets a declaration in the class and a definition before it. The new member is `const` where the enclosing one is.
 
 ```case
-tests/code_actions/extract_function/05_members
+tests/code_actions/extract_function/04_members
 ```
 
 <!-- END CAPABILITY -->
@@ -794,7 +780,7 @@ tests/code_actions/macro/02_nested_expansion
 
 A macro invocation can also be replaced by its own body alone, the macros that body invokes left as written
 
-The arguments are put in as written, stringized and pasted as the body says. The text stays on one line, spaced as the definition and the arguments are, without the project's formatting: a line break would change the line a nested macro's `__LINE__` reports, a space the string its `#` makes. The action is not offered where expanding the arguments first, as the preprocessor does, would give other code.
+The arguments are put in as written, not expanded first as the preprocessor does, and stringized and pasted as the body says.
 
 ```case
 tests/code_actions/macro/09_one_level
@@ -931,7 +917,7 @@ tests/code_actions/fix/03_note_fixes
 
 ## Formatting
 
-Generated text is formatted with the project's clang-format style when one applies to the file, so a definition or a block of `case` labels lands in the surrounding code's layout; a macro expanded one level stays on its line.
+Generated text is formatted with the project's clang-format style when one applies to the file, so a definition or a block of `case` labels lands in the surrounding code's layout.
 
 <!-- BEGIN GENERATED ITEMS: code_actions/formatting -->
 
@@ -957,6 +943,5 @@ tests/code_actions/formatting/01_project_style
 - Members already defined in another source file are left out of a "define missing members" action only when the project index knows that definition; while the index does not hold the file defining them, every undefined member is offered.
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
-- An extracted variable lives until the end of its block, where the temporary the expression made ended with its statement.
-- Code that needs its class, extracted from a member function defined outside the class, is offered only when the class is defined in the same file: the new member is declared there.
-- Extracting a function from a function template, or from a generic lambda, is not offered: the new function would have to be a template of its own.
+- Extracting every occurrence of an expression, or inlining a variable into several uses, assumes that the calls in between leave what the expression reads unchanged.
+- Extracting a function is not offered in a function template or a generic lambda, nor, for code that needs its class, from a member function whose class is defined in another file.

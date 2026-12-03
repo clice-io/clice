@@ -132,7 +132,9 @@ auto code_actions(CompilationUnit& unit, LocalSourceRange selection) -> std::vec
         return out.size() > before;
     });
 
+    auto before = out.size();
     action::expand_macro(unit, selection, out);
+    action::format_actions(unit, out, before);
     assert(ranges::all_of(out, [](const CodeAction& action) {
         return ranges::any_of(code_action_kinds,
                               [&](llvm::StringRef kind) { return kind == action.kind; });

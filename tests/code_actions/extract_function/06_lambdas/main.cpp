@@ -1,7 +1,6 @@
 // Code in a lambda moves before the function holding the lambda; what it
-// reads of the lambda and of the function become parameters, those the
-// lambda shares by reference passed by reference to const. A lambda in the
-// code capturing what the code declares takes nothing from outside.
+// reads of the lambda and of the function become parameters. A lambda in
+// the code capturing what the code declares takes nothing from outside.
 
 int g(int value);
 

@@ -44,6 +44,3 @@ compiles = true
      return z + w;
  }
 '''
-
-[answers.local_type]
-code_actions = []

@@ -7,7 +7,7 @@ compiles = true
 "main.cpp" = '''
  int g(int value);
 
-+static int extracted(const int& base, const int& offset, int x) {
++static int extracted(int base, int offset, int x) {
 +    return g(x + base) * offset;
 +}
 +

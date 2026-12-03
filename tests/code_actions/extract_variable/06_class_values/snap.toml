@@ -24,7 +24,7 @@ compiles = true
  void f(int n) {
      consume(make(n));
 -    inspect(make(n));
-+    const auto extracted = make(n);
++    auto extracted = make(n);
 +    inspect(extracted);
      int size = make(n).size();
  }

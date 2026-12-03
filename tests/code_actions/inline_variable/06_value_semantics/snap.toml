@@ -1,9 +1,3 @@
-[answers.through_pointer]
-code_actions = []
-
-[answers.ref_qualified]
-code_actions = []
-
 [[answers.member.code_actions]]
 kind = "refactor.inline.variable"
 title = "Inline variable 'token'"
@@ -34,33 +28,6 @@ compiles = true
  }
 '''
 
-[answers.static_local]
-code_actions = []
-
-[answers.bit_reference]
-code_actions = []
-
-[answers.jumped_back]
-code_actions = []
-
-[answers.destroyed]
-code_actions = []
-
-[answers.field_overload]
-code_actions = []
-
-[answers.mutable_through_const]
-code_actions = []
-
-[answers.converted]
-code_actions = []
-
-[answers.const_variable]
-code_actions = []
-
-[answers.guarded]
-code_actions = []
-
 [[answers.returned.code_actions]]
 kind = "refactor.inline.variable"
 title = "Inline variable 'next'"
@@ -75,18 +42,3 @@ compiles = true
 +    return a + 1;
  }
 '''
-
-[answers.cleaned]
-code_actions = []
-
-[answers.aliased_copy]
-code_actions = []
-
-[answers.constant_initializer]
-code_actions = []
-
-[answers.const_initializer]
-code_actions = []
-
-[answers.pointer_into]
-code_actions = []
