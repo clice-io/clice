@@ -1852,7 +1852,7 @@ tests/workspace_symbols/projects/03_worktree_copies
 
 打开与当前文件配对的文件：头文件对应的源文件、源文件对应的头文件、模块接口对应的实现单元，或实现单元对应的模块接口。在 VS Code 中，可在编辑器右键菜单选择 **Switch Header and Source (Module Interface and Implementation)**、按快捷键 `Alt+O`，或在命令面板运行 **clice: Switch Header and Source (Module Interface and Implementation)**；在 Neovim 中可运行 `:LspCliceSwitchSourceHeader`；命令行下运行 `clice query counterparts <file>` 也会返回相同的结果。Zed 不支持由扩展注册命令，其内置的 _switch source header_ 仅支持 clangd。
 
-候选文件直接取自构建和索引已知的信息，无需为此触发任何编译，来源包括：另一侧的同名文件（位于当前文件所在目录，或位于项目其他目录、但编译其中一方时会直接或经由其他头文件读到另一方）、一方声明而另一方定义的共享声明，以及模块声明关系。每个候选文件都附有入选理由。当只有一个候选文件，或最佳候选胜过其余每一个候选时，编辑器会直接打开它——所谓胜过另一候选，是指在“共享声明”与“同名”两项理由上对方具备的它都具备，共享声明数量不少于对方，并且满足以下至少一条：多出一项理由；双方都有共享声明且数量至少是对方的两倍；或双方都没有共享声明，但具备对方所没有的模块配对关系。否则，编辑器会列出所有候选文件供用户选择。
+候选文件直接取自构建和索引已知的信息，无需为此触发任何编译，来源包括：另一侧的同名文件（位于当前文件所在目录，或位于项目其他目录、但其中一方直接包含另一方，或者从同名目录经由其他头文件读到另一方）、一方声明而另一方定义的共享声明，以及模块声明关系。每个候选文件都附有入选理由。当只有一个候选文件，或最佳候选胜过其余每一个候选时，编辑器会直接打开它——所谓胜过另一候选，是指在“共享声明”与“同名”两项理由上对方具备的它都具备，共享声明数量不少于对方，并且满足以下至少一条：多出一项理由；双方都有共享声明且数量至少是对方的两倍；或双方都没有共享声明，但具备对方所没有的模块配对关系。否则，编辑器会列出所有候选文件供用户选择。
 
 ### 头文件与源文件
 
@@ -1910,7 +1910,7 @@ tests/counterparts/basics/03_no_counterpart
 
 `include/` 下的头文件能找到 `src/` 下的源文件，并排在另一个未定义其任何声明的同名文件之前
 
-在头文件自身所在目录之外，同名文件只有在编译其中一方会读到另一方时才计入候选（`tools/shape.cpp` 未包含任何文件，因此不算配对文件），且只取目录距离最近的那个：`src/legacy/shape.cpp` 比 `src/shape.cpp` 多深一层目录。
+在头文件自身所在目录之外，同名文件只有在双方存在包含关系时才计入候选（`tools/shape.cpp` 未包含任何文件，因此不算配对文件），且只取目录距离最近的那个：`src/legacy/shape.cpp` 比 `src/shape.cpp` 多深一层目录。
 
 ```case
 tests/counterparts/layouts/01_split_directories
@@ -1924,7 +1924,7 @@ tests/counterparts/layouts/01_split_directories
 
 `include/object/` 下的头文件能找到 `lib/object/` 下的源文件，即使该源文件只经由另一个头文件包含它
 
-项目中其他目录下的同名文件，只要编译其中一方时会直接或经由其他头文件读到另一方，就计入候选：`lib/object/error.cpp` 经由 `internal.h` 读到 `include/object/error.h`。它也会读到 `include/support/error.h`，与后者的目录距离和 `lib/support/error.cpp` 相同；目录距离相同的文件中，只有所在目录以相同名称结尾的才计入，即 `support/` 对应 `support/`。
+项目中其他目录下的同名文件，在其中一方包含另一方，或者从同名目录经由其他头文件读到另一方时，才计入候选：`lib/object/error.cpp` 经由 `internal.h` 读到 `include/object/error.h`。它也会读到 `include/support/error.h`，`tools/driver/compiler.cpp` 也会读到 `include/support/compiler.h`，但两者都来自名称不同的目录，因此都不算配对文件：整个项目的源文件都会读到的头文件，不属于其中任何一个源文件。
 
 ```case
 tests/counterparts/layouts/02_mirrored_directories

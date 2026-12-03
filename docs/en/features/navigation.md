@@ -2017,7 +2017,7 @@ tests/workspace_symbols/projects/03_worktree_copies
 
 Open the file the current one pairs with: a header's source, a source's header, a module interface's implementation units, an implementation unit's interface. In VS Code it is **Switch Header and Source (Module Interface and Implementation)** in the editor's right-click menu, `Alt+O`, or **clice: Switch Header and Source (Module Interface and Implementation)** in the Command Palette; Neovim runs it as `:LspCliceSwitchSourceHeader`, and `clice query counterparts <file>` answers the same on the command line. Zed lets no extension add a command, and its own _switch source header_ works with clangd only.
 
-The candidates come from what the build and the index already know, so nothing is compiled for the answer: the files of the same name on the other side — in the file's own directory, or elsewhere in the project when a compile of one reads the other, directly or through other headers —, the declarations one holds that the other defines, and module declarations. Each candidate carries its reasons. The editor opens the best one directly when it is the only candidate or beats every other: it has each of the other's reasons among shared declarations and the same name, at least as many shared declarations, and either a reason more, twice the shared declarations when both share some, or — neither sharing any — a module pairing the other lacks. Otherwise it lists the candidates to pick from.
+The candidates come from what the build and the index already know, so nothing is compiled for the answer: the files of the same name on the other side — in the file's own directory, or elsewhere in the project when one includes the other, or reads it through other headers from a directory of the same name —, the declarations one holds that the other defines, and module declarations. Each candidate carries its reasons. The editor opens the best one directly when it is the only candidate or beats every other: it has each of the other's reasons among shared declarations and the same name, at least as many shared declarations, and either a reason more, twice the shared declarations when both share some, or — neither sharing any — a module pairing the other lacks. Otherwise it lists the candidates to pick from.
 
 ### Headers and Sources
 
@@ -2076,8 +2076,8 @@ A header finds its source across directories, such as `include/` and `src/`.
 A header under `include/` finds its source under `src/`, ahead of another file of the same name that defines none of its declarations
 
 Away from the header's own directory, a file of the same name counts
-only when a compile of one of the two reads the other — `tools/shape.cpp`
-includes nothing and is no counterpart — and of those only the nearest:
+only when one of the two includes the other — `tools/shape.cpp` includes
+nothing and is no counterpart — and of those only the nearest:
 `src/legacy/shape.cpp` lies a directory deeper than `src/shape.cpp`.
 
 ```case
@@ -2092,13 +2092,14 @@ tests/counterparts/layouts/01_split_directories
 
 A header under `include/object/` finds its source under `lib/object/`, which includes it only through another header
 
-A file of the same name elsewhere in the project counts when a compile
-of one of the two reads the other, directly or through other headers:
-`lib/object/error.cpp` reaches `include/object/error.h` through
-`internal.h`. It reads `include/support/error.h` too, as near in the
-directory tree as `lib/support/error.cpp`; of equally near files only
-those whose directories end in the same names count, `support/` with
-`support/`.
+A file of the same name elsewhere in the project counts when one of the
+two includes the other, or reads it through other headers from a
+directory named as the other's: `lib/object/error.cpp` reaches
+`include/object/error.h` through `internal.h`. It reads
+`include/support/error.h` too, and `tools/driver/compiler.cpp` reads
+`include/support/compiler.h`, both from directories of other names: no
+counterparts, as the headers every source of a project reads are no
+source's.
 
 ```case
 tests/counterparts/layouts/02_mirrored_directories
