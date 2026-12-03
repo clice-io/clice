@@ -177,6 +177,9 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
     // what other configurations compile. Any other directive, or a pragma
     // operator, would move past the code of the other branch: a macro
     // defined in one branch and used in the other.
+    // LIMITATION: a pragma operator in a conditional block this compile
+    // skipped goes unseen: it moves with its branch, past the code of the
+    // other, in the configurations that compile it.
     const auto& lexical = focus.lexical();
     if(ranges::any_of(lexical.directives,
                       [&](const LexicalInfo::Directive& directive) {
@@ -193,6 +196,8 @@ void swap_if_branches(const Context& ctx, std::vector<CodeAction>& out) {
         return;
     }
 
+    // LIMITATION: `__COUNTER__` and `__LINE__` in a moved branch expand to
+    // the values of its new place; code reading them as data sees others.
     auto content = focus.content();
     auto spelled = [&](LocalSourceRange range) {
         return content.substr(range.begin, range.length()).str();
