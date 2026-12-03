@@ -19,6 +19,7 @@
 #define PLUS(x, ...) QUOTE((x) __VA_OPT__(+ 1))
 #define LIST(...) #__VA_ARGS__
 #define COMMA(x, ...) LIST(x, ##__VA_ARGS__)
+#define ZERO(...) LIST(0, ##__VA_ARGS__)
 #define BANG(x) STR(+ x!)
 #define INNER(x, ...) QUOTE((x)__VA_OPT__( + 1))
 
@@ -38,6 +39,7 @@ void f(int a) {
     const char* q = §(spacing)QUOTE(a+1);
     const char* p = §(optional_spacing)PLUS(0, 1);
     const char* e = §(empty_variadic)COMMA(1,);
+    const char* z = §(variadic_only)ZERO();
     const char* b = §(empty_argument)BANG();
     const char* i = §(inner_spacing)INNER(0, 1);
 }

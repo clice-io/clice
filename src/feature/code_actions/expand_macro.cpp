@@ -224,7 +224,13 @@ private:
             }
             arguments[current].push_back(token);
         }
-        variadic_omitted = macro.isVariadic() && current + 1 < arguments.size();
+        // A macro whose arguments are all variadic gets none from `()`, but
+        // in strict C, which keeps the comma.
+        const auto& options = unit.lang_options();
+        variadic_omitted =
+            macro.isVariadic() &&
+            (arguments.size() > 1 ? current + 1 < arguments.size()
+                                  : arguments.back().empty() && !(options.C99 && !options.GNUMode));
         return true;
     }
 
@@ -460,7 +466,8 @@ private:
     /// Blanks before an argument that produced nothing part the next token.
     bool pending_space = false;
 
-    /// The invocation leaves the variadic argument out, not even empty.
+    /// The invocation leaves the variadic argument out, not even empty: a
+    /// `, ##` before it drops the comma.
     bool variadic_omitted = false;
 };
 

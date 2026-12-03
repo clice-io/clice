@@ -258,3 +258,23 @@ compiles = true
 +    return extracted(flags) < -1;
  }
 '''
+
+[[answers.binding_alias.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.binding_alias.code_actions.edits]
+"main.cpp" = '''
+ void bump(Cell& cell);
+
++static int extracted(Cell& cell, const int& x) {
++    return (bump(cell), x);
++}
++
+ int binding_alias(Cell& cell) {
+     auto& [x] = cell;
+-    return (bump(cell), x);
++    return extracted(cell, x);
+ }
+'''

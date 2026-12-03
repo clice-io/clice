@@ -1250,8 +1250,12 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         auto type = local.decl->getType();
         auto* var = llvm::dyn_cast<clang::VarDecl>(local.decl);
         bool changed = local.use != Use::Read || ranges::contains(referenced, local.decl);
+        // A binding of a reference decomposition names what the reference
+        // does.
+        auto* binding = llvm::dyn_cast<clang::BindingDecl>(local.decl);
         bool shared = aliased.contains(local.decl) || (var && var->isStaticLocal()) ||
-                      type.isVolatileQualified();
+                      type.isVolatileQualified() ||
+                      (binding && binding->getDecomposedDecl()->getType()->isReferenceType());
         if(!options.CPlusPlus) {
             if(changed || shared || type->isArrayType()) {
                 return;

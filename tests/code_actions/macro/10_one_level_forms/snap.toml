@@ -265,7 +265,7 @@ compiles = true
 -    const char* p = PLUS(0, 1);
 +    const char* p = "(0) + 1";
      const char* e = COMMA(1,);
-     const char* b = BANG();
+     const char* z = ZERO();
 '''
 
 [[answers.optional_spacing.code_actions]]
@@ -280,7 +280,7 @@ compiles = true
 -    const char* p = PLUS(0, 1);
 +    const char* p = QUOTE((0) + 1);
      const char* e = COMMA(1,);
-     const char* b = BANG();
+     const char* z = ZERO();
 '''
 
 [[answers.empty_variadic.code_actions]]
@@ -294,8 +294,8 @@ compiles = true
      const char* p = PLUS(0, 1);
 -    const char* e = COMMA(1,);
 +    const char* e = "1,";
+     const char* z = ZERO();
      const char* b = BANG();
-     const char* i = INNER(0, 1);
 '''
 
 [[answers.empty_variadic.code_actions]]
@@ -309,6 +309,36 @@ compiles = true
      const char* p = PLUS(0, 1);
 -    const char* e = COMMA(1,);
 +    const char* e = LIST(1,);
+     const char* z = ZERO();
+     const char* b = BANG();
+'''
+
+[[answers.variadic_only.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'ZERO'"
+compiles = true
+
+[answers.variadic_only.code_actions.edits]
+"main.cpp" = '''
+     const char* p = PLUS(0, 1);
+     const char* e = COMMA(1,);
+-    const char* z = ZERO();
++    const char* z = "0";
+     const char* b = BANG();
+     const char* i = INNER(0, 1);
+'''
+
+[[answers.variadic_only.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'ZERO' one level"
+compiles = true
+
+[answers.variadic_only.code_actions.edits]
+"main.cpp" = '''
+     const char* p = PLUS(0, 1);
+     const char* e = COMMA(1,);
+-    const char* z = ZERO();
++    const char* z = LIST(0);
      const char* b = BANG();
      const char* i = INNER(0, 1);
 '''
@@ -320,8 +350,8 @@ compiles = true
 
 [answers.empty_argument.code_actions.edits]
 "main.cpp" = '''
-     const char* p = PLUS(0, 1);
      const char* e = COMMA(1,);
+     const char* z = ZERO();
 -    const char* b = BANG();
 +    const char* b = "+ !";
      const char* i = INNER(0, 1);
@@ -335,8 +365,8 @@ compiles = true
 
 [answers.empty_argument.code_actions.edits]
 "main.cpp" = '''
-     const char* p = PLUS(0, 1);
      const char* e = COMMA(1,);
+     const char* z = ZERO();
 -    const char* b = BANG();
 +    const char* b = STR(+ !);
      const char* i = INNER(0, 1);
@@ -350,7 +380,7 @@ compiles = true
 
 [answers.inner_spacing.code_actions.edits]
 "main.cpp" = '''
-     const char* e = COMMA(1,);
+     const char* z = ZERO();
      const char* b = BANG();
 -    const char* i = INNER(0, 1);
 +    const char* i = "(0) + 1";
@@ -364,7 +394,7 @@ compiles = true
 
 [answers.inner_spacing.code_actions.edits]
 "main.cpp" = '''
-     const char* e = COMMA(1,);
+     const char* z = ZERO();
      const char* b = BANG();
 -    const char* i = INNER(0, 1);
 +    const char* i = QUOTE((0) + 1);

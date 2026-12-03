@@ -105,3 +105,14 @@ struct Flags {
 bool promoted(Flags&& flags) {
     return §(promoted_bits)⟦static_cast<Flags&&>(flags).count⟧ < -1;
 }
+
+struct Cell {
+    int x;
+};
+
+void bump(Cell& cell);
+
+int binding_alias(Cell& cell) {
+    auto& [x] = cell;
+    return §(binding_alias)⟦(bump(cell), x)⟧;
+}
