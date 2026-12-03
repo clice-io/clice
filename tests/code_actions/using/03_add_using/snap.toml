@@ -1,0 +1,17 @@
+[[answers.qualified.code_actions]]
+kind = "refactor.rewrite.addUsing"
+title = "Add a using-declaration for 'geo::Line'"
+compiles = true
+
+[answers.qualified.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace geo
+
++using geo::Line;
++
+ int walk() {
+-    geo::Line line{{0}};
++    Line line{{0}};
+     geo::Line other{{1}};
+     return line.from.x + other.from.x;
+'''

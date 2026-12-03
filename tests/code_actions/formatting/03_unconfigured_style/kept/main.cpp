@@ -1,3 +1,3 @@
 namespace app {
-struct  S {   int   §(kept)f( ) ;   };
+struct  T {   int   §(kept)f( ) ;   };
 }

@@ -1,0 +1,4 @@
+[answers.used]
+code_actions = [
+    { kind = "refactor.rewrite.removeFunction", title = "Remove 'twice'", disabled = "'twice' is used on line 6" },
+]

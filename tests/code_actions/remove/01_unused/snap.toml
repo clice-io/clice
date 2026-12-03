@@ -1,0 +1,23 @@
+[[answers.declaration.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'scale'"
+compiles = true
+
+[answers.declaration.code_actions.edits]
+"main.cpp" = '''
+ int keep(int value);
+
+-/// Scales a value, a helper nothing calls any more.
+-int scale(int value, int factor);
+-
+ int keep(int value) {
+     return value + 1;
+ }
+
+-int scale(int value, int factor) {
+-    return value * factor;
+-}
+-
+ int main() {
+     return keep(1);
+'''
