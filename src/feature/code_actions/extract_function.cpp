@@ -803,10 +803,10 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         }
         auto member =
             insert_members(unit, record, Member{clang::AS_private, define(specifiers + *head, "")});
-        if(!member || !unit.focus_file().contains(member->first)) {
+        if(!member || member->file != unit.focus_file().file()) {
             return;
         }
-        edits.push_back(std::move(member->second));
+        edits.push_back(std::move(member->replacement));
     } else {
         std::string prefix;
         if(placement == Placement::Free) {
@@ -840,10 +840,10 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
                                record,
                                Member{clang::AS_private,
                                       std::format("{}{}{};", specifiers, *declared, qualifiers)});
-            if(!member || !unit.focus_file().contains(member->first)) {
+            if(!member || member->file != unit.focus_file().file()) {
                 return;
             }
-            edits.push_back(std::move(member->second));
+            edits.push_back(std::move(member->replacement));
         }
         edits.push_back({
             {*insertion, *insertion},

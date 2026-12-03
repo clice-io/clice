@@ -15,27 +15,37 @@ clice 针对选区提供代码操作：依据编译器掌握的信息生成或�
 
 每种重构都有各自的代码操作种类（kind），编辑器可以只请求其中一种：
 
-| 操作                                   | 种类                                             |
-| -------------------------------------- | ------------------------------------------------ |
-| 就地定义方法，或将函数体移入其声明     | `refactor.rewrite.define.inline`                 |
-| 定义函数，或将其函数体移到别处         | `refactor.rewrite.define.outOfLine`              |
-| 定义类中缺失的成员                     | `refactor.rewrite.define.missing`                |
-| 在所属模块的接口中声明函数             | `refactor.rewrite.declare`                       |
-| 实现纯虚方法                           | `refactor.rewrite.implementPureVirtuals`         |
-| 生成逐成员构造函数                     | `refactor.rewrite.generateMemberwiseConstructor` |
-| 声明隐式的特殊成员                     | `refactor.rewrite.declareSpecialMembers`         |
-| 为 switch 补全缺失的枚举分支           | `refactor.rewrite.populateSwitch`                |
-| 展开推导类型                           | `refactor.rewrite.expandDeducedType`             |
-| 按声明顺序重排定义                     | `refactor.rewrite.reorderDefinitions`            |
-| 提取变量                               | `refactor.extract.variable`                      |
-| 内联变量                               | `refactor.inline.variable`                       |
-| 提取函数                               | `refactor.extract.function`                      |
-| 移除语句外的花括号                     | `refactor.rewrite.removeBraces`                  |
-| 交换 `if` 的两个分支                   | `refactor.rewrite.swapIfBranches`                |
-| 在原始字符串与转义字符串之间转换       | `refactor.rewrite.toggleRawString`               |
-| 展开宏                                 | `refactor.inline.macro`                          |
-| 将宏展开一层                           | `refactor.inline.macroOneLevel`                  |
-| 添加头文件包含或模块导入、应用诊断修复 | `quickfix`                                       |
+| 操作                                                                                              | 种类                                             |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| 就地定义方法，或将函数体移入其声明                                                                | `refactor.rewrite.define.inline`                 |
+| 定义函数，或将其函数体移到别处                                                                    | `refactor.rewrite.define.outOfLine`              |
+| 定义类中缺失的成员                                                                                | `refactor.rewrite.define.missing`                |
+| 在所属模块的接口中声明函数                                                                        | `refactor.rewrite.declare`                       |
+| 实现纯虚方法                                                                                      | `refactor.rewrite.implementPureVirtuals`         |
+| 生成逐成员构造函数                                                                                | `refactor.rewrite.generateMemberwiseConstructor` |
+| 声明隐式的特殊成员                                                                                | `refactor.rewrite.declareSpecialMembers`         |
+| 为 switch 补全缺失的枚举分支                                                                      | `refactor.rewrite.populateSwitch`                |
+| 展开推导类型                                                                                      | `refactor.rewrite.expandDeducedType`             |
+| 按声明顺序重排定义                                                                                | `refactor.rewrite.reorderDefinitions`            |
+| 提取变量                                                                                          | `refactor.extract.variable`                      |
+| 内联变量                                                                                          | `refactor.inline.variable`                       |
+| 提取函数                                                                                          | `refactor.extract.function`                      |
+| 移除语句外的花括号                                                                                | `refactor.rewrite.removeBraces`                  |
+| 交换 `if` 的两个分支                                                                              | `refactor.rewrite.swapIfBranches`                |
+| 在原始字符串与转义字符串之间转换                                                                  | `refactor.rewrite.toggleRawString`               |
+| 删除未使用的函数                                                                                  | `refactor.rewrite.removeFunction`                |
+| 以构造函数参数初始化成员                                                                          | `refactor.rewrite.memberFromParameter`           |
+| 将 `using namespace` 替换为 using 声明（using-declarations）                                      | `refactor.rewrite.usingDeclarations`             |
+| 删除 `using namespace`，并为它引入的名称加上限定                                                  | `refactor.rewrite.removeUsingNamespace`          |
+| 为带限定的名称添加 using 声明                                                                     | `refactor.rewrite.addUsing`                      |
+| 去掉因 using 声明或别名而变得多余的限定符                                                         | `refactor.rewrite.dropQualifiers`                |
+| 改用指定初始化器（designated initializers）                                                       | `refactor.rewrite.designatedInitializers`        |
+| 添加实参名注释                                                                                    | `refactor.rewrite.argumentComments`              |
+| 将枚举转为有作用域枚举                                                                            | `refactor.rewrite.scopifyEnum`                   |
+| 交换二元运算符的操作数                                                                            | `refactor.rewrite.swapOperands`                  |
+| 展开宏                                                                                            | `refactor.inline.macro`                          |
+| 将宏展开一层                                                                                      | `refactor.inline.macroOneLevel`                  |
+| 添加头文件包含、模块导入或 using 声明，声明被调用的函数，移出嵌套定义，修正实参注释，应用诊断修复 | `quickfix`                                       |
 
 VS Code 扩展为每种重构提供了一条命令，命令名为 `clice.` 加上对应种类，在命令面板中的标题取自该操作（“clice: Add Missing Enum Cases to Switch”）。若只给出一个候选操作则立即应用，否则让你选择。可在 `keybindings.json` 中为其绑定快捷键：
 
@@ -59,6 +69,8 @@ VS Code 扩展为每种重构提供了一条命令，命令名为 `clice.` 加�
 ```
 
 在 Neovim 中，`:LspCliceRefactor {kind}` 的效果相同。
+
+无法应用的操作——例如仍被使用的函数、其值被代码转换为整数的枚举——会以禁用状态连同原因一起提供给能显示此类操作的编辑器：VS Code 在重构菜单中将其显示为灰色，并在绑定到该操作的快捷键请求它时显示原因。
 
 ## 定义函数
 
@@ -376,6 +388,28 @@ tests/code_actions/constructor/07_move_only_fields
 
 <!-- END GENERATED ITEMS -->
 
+## 参数转为成员
+
+构造函数的参数转为类的成员，并由该参数初始化。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/member -->
+
+<!-- BEGIN CAPABILITY: supported clangd#454 -->
+
+**将参数转为成员**
+
+构造函数的参数转为类的成员，并在成员初始化列表中由该参数初始化
+
+按值或按右值引用接收的类类型参数若没有其他地方读取，会移动进成员，否则拷贝；按 `const` 引用接收的参数会被拷贝，标量也是如此。成员放在类的末尾，在 `class` 中位于 `private:` 之下，并遵循该类字段的命名约定：尾随 `_` 或前缀 `m_`。
+
+```case
+tests/code_actions/member/01_parameter_to_member
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## 特殊成员
 
 编译器为类隐式声明的默认构造函数、拷贝操作和移动操作，会显式写进类中：写作 `= default`，编译器删除的写作 `= delete`；编译器抑制或删除的移动操作则不予声明。
@@ -540,6 +574,42 @@ tests/code_actions/switch_cases/04_complete_switch
 
 <!-- END GENERATED ITEMS -->
 
+## 有作用域枚举
+
+无作用域的 `enum` 转为 `enum class`，其枚举项的各处使用都加上枚举名限定。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/scopify -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**为枚举加上作用域**
+
+无作用域的 `enum` 转为 `enum class`，枚举项的每处使用都加上枚举名限定
+
+已带限定的使用保持不变，枚举项自身的初始化式也一样。比较该枚举的两个值，以及标签全部指名该枚举的 switch，在加上作用域后都照常工作。
+
+```case
+tests/code_actions/scopify/01_scopify
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**有转换的枚举保持不变**
+
+代码将其值转换为整数的枚举保持无作用域：操作会指出转换发生在哪里
+
+有作用域枚举不会隐式转换为任何类型，因此 `Read | Write` 和 `flag == 1` 将无法再通过编译。其他文件中的使用通过项目索引查找，索引能给出位置，却无法说明它们如何使用这些值：因此其他文件用到的枚举同样不会转换。
+
+```case
+tests/code_actions/scopify/02_conversions
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## 推导类型
 
 将 `auto` 或 `decltype` 替换为其所代表的类型，并采用在书写位置能够指代该类型的写法。
@@ -628,6 +698,100 @@ tests/code_actions/deduced_type/07_standard_names
 
 <!-- END GENERATED ITEMS -->
 
+## 指定初始化器
+
+聚合类型的花括号初始化器写明每个元素所初始化的成员，并列出它省略的成员。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/designated -->
+
+<!-- BEGIN CAPABILITY: supported clangd#2559 -->
+
+**指定初始化器**
+
+聚合类型的花括号初始化器写明它初始化的每个成员，并列出它省略的成员，全部按声明顺序排列
+
+省略的成员写作 `.member = {}`，其初始化效果与省略时相同；带默认成员初始化器的成员仍然省略，因为它取的正是该初始化器的值。此操作在 C++20 及以后的标准和 C 中提供。
+
+```case
+tests/code_actions/designated/01_designated_initializers
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 实参注释
+
+调用的各实参会标上所传参数的名称，指错参数的标注会被修正。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/arguments -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1971 -->
+
+**实参名注释**
+
+调用的各实参按所传参数的名称加上 `/*name=*/` 注释
+
+已有注释的实参，或本身写的就是参数名的实参，保持不变；调用中省略的默认实参也是如此。
+
+```case
+tests/code_actions/arguments/01_argument_comments
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1971 -->
+
+**错误的实参注释**
+
+`/*name=*/` 注释指名的参数与其实参所传的参数不符时，会给出改正该名称的修复
+
+名称的比较方式与 clang-tidy 的 `bugprone-argument-comment` 相同：不区分大小写，也不计首尾的下划线。
+
+```case
+tests/code_actions/arguments/02_wrong_comment
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1877 -->
+
+**取自参数注释的名称**
+
+未命名的参数以写在其位置上的注释为名，许多头文件都这样为参数命名
+
+`int /* depth */` 将参数命名为 `depth`。
+
+```case
+tests/code_actions/arguments/03_commented_parameters
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 交换操作数
+
+在交换不改变含义的前提下，二元运算符的两个操作数互换位置。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/swap -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**交换操作数**
+
+二元运算符的两个操作数互换位置，关系运算随之变为其镜像：`a < b` 变为 `b > a`
+
+只对操作数可交换或可镜像的内置运算符提供，且两个操作数都不能调用或修改任何东西；从不对 `&&` 和 `||` 提供，因为右操作数是否执行取决于左操作数。若移过去的操作数会按另一种方式结合，则加上括号以保持原有分组。
+
+```case
+tests/code_actions/swap/01_swap_operands
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## 重排定义
 
 与声明分开的定义会按声明顺序重排。
@@ -668,6 +832,134 @@ tests/code_actions/reorder/03_free_functions
 
 ```case
 tests/code_actions/reorder/05_dependencies
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 删除函数
+
+没有任何地方使用的函数会连同它在项目各个文件中的所有声明一起删除。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/remove -->
+
+<!-- BEGIN CAPABILITY: supported clangd#2580 clangd#448 -->
+
+**删除未使用的函数**
+
+没有任何地方使用的函数会连同它的每个声明和定义一起删除，其上方的注释也一并删除
+
+该操作在函数名上提供，声明和定义中的函数名均可。其他文件中的声明和定义也会一并删除，位置由项目索引确定。
+
+```case
+tests/code_actions/remove/01_unused
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#2580 -->
+
+**仍被使用的函数保留**
+
+仍被使用的函数不会删除：操作会指出它在哪里被使用
+
+按名称请求该操作时，编辑器会显示原因，VS Code 的重构菜单就是如此；灯泡中则不列出该操作。其他文件中的使用通过项目索引查找。不写出名称的使用看不到，例如指名该函数的 `alias` 属性。
+
+```case
+tests/code_actions/remove/02_used
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## using 声明
+
+`using namespace` 可以改为 using 声明或带限定的名称，带限定的名称可以获得一条 using 声明，using 声明或类型别名则会取代因它而变得多余的写法。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/using -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1067 -->
+
+**以 using 声明替换指令**
+
+`using namespace` 改为 using 声明，文件用到的该命名空间中每个名称各一条
+
+经由该指令使用的命名空间会获得一个命名空间别名。也可以删除该指令，并为它引入的每个名称加上限定，如下一个示例所示。using 声明会让命名空间外的函数重载不再可见，而该指令原本让它们保持可见。
+
+```case
+tests/code_actions/using/01_using_declarations
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**删除 using namespace**
+
+删除 `using namespace`，并为它引入其作用域的每个名称加上限定
+
+块中的指令只作用于该块的剩余部分。名称无法加上限定的地方不提供删除操作：依赖调用、字面量运算符，以及由宏写出的名称。运算符保持原样，由其操作数所属的命名空间找到。
+
+```case
+tests/code_actions/using/02_remove_using_namespace
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**添加 using 声明**
+
+带限定的名称获得一条 using 声明，光标处名称的限定符随之去掉
+
+using 声明放在文件中位于该使用之前的最后一条 using 声明之后，若没有则放在包含该使用的声明之前。头文件的全局作用域中不会添加：它会波及每个包含该头文件的文件。
+
+```case
+tests/code_actions/using/03_add_using
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1619 -->
+
+**去掉多余的限定符**
+
+在 using 声明上，其后因它而变得多余的限定符会被去掉
+
+类名限定符会保留：`Base::f()` 不会调用重写版本。若离某处使用更近的另一条声明与它同名，去掉限定符后的名称会找到那条声明。
+
+```case
+tests/code_actions/using/04_drop_qualifiers
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#1619 -->
+
+**使用类型别名**
+
+在类型别名上，其后每处写出它所指类型的地方都替换为该别名
+
+只替换同一类型且写法相同之处：`geo::Grid<long>` 保持不变。
+
+```case
+tests/code_actions/using/05_alias
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#976 -->
+
+**纠正名称时的 using 声明**
+
+编译器只能以带限定形式找到的名称，除带限定的写法外还会给出一条 using 声明
+
+编译器的纠正会在使用处写上限定符；using 声明则让使用处保持原样。
+
+```case
+tests/code_actions/using/06_unresolved_name
 ```
 
 <!-- END CAPABILITY -->
@@ -1096,6 +1388,64 @@ tests/code_actions/include/25_module_imports
 
 <!-- END GENERATED ITEMS -->
 
+## 根据使用生成声明
+
+调用未声明的函数或方法时，会给出它的声明，其类型取自该调用。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/create -->
+
+<!-- BEGIN CAPABILITY: supported clangd#467 -->
+
+**声明被调用的函数**
+
+调用未声明的函数时会给出它的声明，参数类型取自实参
+
+声明放在包含该调用的函数之前，位于同一命名空间。参数以传给它的变量命名，类类型按 `const` 引用接收。返回类型取决于使用方式：单独成句的调用为 `void`，用于初始化变量时为该变量的类型，用作条件时为 `bool`，被函数返回时为该函数的返回类型。若使用方式无法确定返回类型，例如 `auto made = make();`，则不提供操作；若文件在调用之后才声明该函数，同样不提供操作，此时应把已有的声明移到调用之前。
+
+```case
+tests/code_actions/create/01_free_function
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clangd#467 -->
+
+**声明被调用的方法**
+
+调用类中缺少的方法时，会在类中给出它的声明
+
+在 `const` 对象上调用时，方法声明为 `const`。从类外调用时声明在 `public:` 之下，由类自身的方法调用时声明在 `private:` 之下；若类定义在头文件中，声明会写进该头文件。
+
+```case
+tests/code_actions/create/02_member
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+## 嵌套定义
+
+定义在另一个函数体内的函数可以移出该函数，或改为 Lambda。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/nested -->
+
+<!-- BEGIN CAPABILITY: supported clangd#996 -->
+
+**嵌套的函数定义**
+
+写在另一个函数体内的函数定义不为语言所允许，可以移到该函数之前，或改为 Lambda
+
+只要它的代码没有指名外层函数中的任何内容，且它的名称在目标位置未被占用，就提供移出操作；宏不算指名外层函数的内容，无论它展开成什么。Lambda 用到所在作用域中的任何名称时按引用捕获，否则不捕获任何内容，以便仍能转换为函数指针；除非该函数调用自身，否则都提供改为 Lambda 的操作，因为 Lambda 无法通过自己的名称调用自身。
+
+```case
+tests/code_actions/nested/01_nested_definition
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## 诊断修复
 
 选区下的诊断会将其附带的修复作为快速修复提供，编译器和 clang-tidy 的诊断均如此。其中需要修改宏定义内部或其他文件的修复不会提供。在类外定义、但类中并未声明的成员，可以在类中补上声明。
@@ -1187,5 +1537,8 @@ tests/code_actions/formatting/01_project_style
 - 在类模板中，只有参数直接指名类本身时，“声明隐式的特殊成员”操作才能识别类已声明的拷贝或移动操作：若参数类型要到实例化后才成为该类（如 `std::pair` 的条件拷贝赋值），或其后跟着参数包（parameter pack），该操作会被再次声明，导致类无法通过编译。它声明的拷贝操作接受 `const` 参数，若某个实例化的成员只能从非 const 对象拷贝（如 `std::auto_ptr`），该实例化就会删除这些拷贝操作。
 - 缺失头文件的候选来自标准库映射以及项目索引见过的头文件；未被任何已索引源文件包含过的头文件不会出现在建议中。
 - 只有移入声明的函数体会受检查，且只检查它指名的声明是否出现在该声明之前；using 指令、宏或目标位置自身的声明带来的变化不在检查之列，移动后的代码可能无法编译。
+- 删除函数和为枚举加上作用域这两项操作从项目索引得知其他文件中的使用：索引尚未收录构建中的全部文件时，或某个自索引以来修改过的文件指名了它们时，这些操作会以禁用状态提供。
+- 其他文件用到的枚举不会加上作用域：索引能指出它们在哪里使用该枚举，却无法说明它们是否将其值转换为整数。
+- 替换 `using namespace` 的 using 声明只涵盖文件本身在该指令之后写出的名称；文件在该指令之后包含的头文件不会读取。
 - 将表达式的每一处出现提取为同一变量，或将变量内联到多处使用时，都假定其间的函数调用不会改变表达式读取的内容。
 - 在函数模板或泛型 Lambda 中不提供提取函数的操作；需要所属类的代码，若所在成员函数的类定义在另一个文件中，也不提供该操作。

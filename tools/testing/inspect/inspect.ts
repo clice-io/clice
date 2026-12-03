@@ -126,9 +126,10 @@ interface RawCodeAction {
     kind: string;
     /// Replacements of the requested file.
     edits: { range: RawRange; text: string }[];
-    /// Edits of other files, by absolute path.
-    changes?: { path: string; edits: { range: proto.Range; text: string }[] }[] | null;
+    /// Replacements of the other files the compile read, by path.
+    files?: { path: string; edits: { range: RawRange; text: string }[] }[] | null;
     unplaced?: string[] | null;
+    disabled?: string | null;
 }
 
 /// A semantic token, its kind and modifiers by the names the legend gives
@@ -411,7 +412,8 @@ export class Inspect extends Client {
     ): Promise<Action[]> {
         const raws = ((await this.overRange("code-action", file, selection)) ??
             []) as RawCodeAction[];
-        const source = this.context().file(file);
+        const context = this.context();
+        const source = context.file(file);
         // clice inspect answers every kind: the filter admits a kind and the
         // kinds below it, and an empty one admits every kind, as the server's.
         const admitted = raws.filter(
@@ -423,26 +425,32 @@ export class Inspect extends Client {
         const context = this.context();
         return admitted.map((raw) => {
             const edits = new Map<string, TextEdit[]>();
-            if (raw.edits.length > 0) {
-                edits.set(
-                    file,
-                    raw.edits.map((edit) => ({
-                        range: this.range(source, edit.range),
-                        newText: edit.text,
-                    })),
-                );
-            }
-            for (const change of raw.changes ?? []) {
-                edits.set(
-                    context.pathOfFile(change.path),
-                    change.edits.map((edit) => ({ range: edit.range, newText: edit.text })),
-                );
+            const add = (
+                edited: string,
+                text: SourceText,
+                replacements: { range: RawRange; text: string }[],
+            ): void => {
+                if (replacements.length !== 0) {
+                    edits.set(
+                        edited,
+                        replacements.map((edit) => ({
+                            range: this.range(text, edit.range),
+                            newText: edit.text,
+                        })),
+                    );
+                }
+            };
+            add(file, source, raw.edits);
+            for (const other of raw.files ?? []) {
+                const relative = context.pathOfFile(other.path);
+                add(relative, context.file(relative), other.edits);
             }
             return {
                 kind: raw.kind,
                 title: raw.title,
                 edits,
                 host: raw.unplaced ?? [],
+                disabled: raw.disabled ?? undefined,
             };
         });
     }

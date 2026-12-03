@@ -1,0 +1,42 @@
+[answers.taken]
+code_actions = []
+
+[[answers.fresh.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'step' from 'step'"
+compiles = true
+
+[answers.fresh.code_actions.edits]
+"main.cpp" = '''
+ // constructor initializes no member.
+ struct Counter {
+-    Counter(int total, int step) {}
++    Counter(int total, int step) : step(step) {}
+     Counter(long start) : Counter(0, 1) {}
+
+…
+         return 0;
+     }
++    int step;
+ };
+'''
+
+[answers.delegating]
+code_actions = []
+
+[[answers.prefixed.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'm_value' from 'value'"
+compiles = true
+
+[answers.prefixed.code_actions.edits]
+"main.cpp" = '''
+
+ struct Prefixed {
+-    Prefixed(int value) {}
++    Prefixed(int value) : m_value(value) {}
+
+     int m_other = 0;
++    int m_value;
+ };
+'''

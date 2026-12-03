@@ -1,0 +1,42 @@
+[[answers.relation.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '<'"
+compiles = true
+
+[answers.relation.code_actions.edits]
+"main.cpp" = '''
+ bool check(int limit, int count, int offset) {
+-    bool below = limit < count;
++    bool below = count > limit;
+     int total = count + offset + limit;
+     return below && total == 0;
+'''
+
+[[answers.sum.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '+'"
+compiles = true
+
+[answers.sum.code_actions.edits]
+"main.cpp" = '''
+ bool check(int limit, int count, int offset) {
+     bool below = limit < count;
+-    int total = count + offset + limit;
++    int total = limit + (count + offset);
+     return below && total == 0;
+ }
+'''
+
+[[answers.equality.code_actions]]
+kind = "refactor.rewrite.swapOperands"
+title = "Swap the operands of '=='"
+compiles = true
+
+[answers.equality.code_actions.edits]
+"main.cpp" = '''
+     bool below = limit < count;
+     int total = count + offset + limit;
+-    return below && total == 0;
++    return below && 0 == total;
+ }
+'''

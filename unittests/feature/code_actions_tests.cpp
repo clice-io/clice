@@ -72,42 +72,44 @@ struct Shape {
                 [&](llvm::StringRef) {
                     return feature::OtherFile{.shown = host_path, .style_path = host_path};
                 },
-            .text = [&](llvm::StringRef) { return &host_source; },
+            .text_of = [&](Fid) { return &host_source; },
         });
     auto action = ranges::find_if(actions, [](const feature::ResolvedAction& action) {
         return action.title == "Define 'Shape::draw' in host.cpp";
     });
     ZASSERT(action != actions.end());
-    ZASSERT(action->changes.size() == 1u);
-    ZASSERT(action->changes[0].edits.size() == 1u);
-    ZEXPECT(action->changes[0].edits[0].begin.line == 1u);
-    ZEXPECT(action->changes[0].edits[0].begin.column == 21u);
+    ZASSERT(action->files.size() == 1u);
+    ZASSERT(action->files[0].edits.size() == 1u);
+    ZEXPECT(action->files[0].edits[0].range.begin == host_text.find("{}") + 2);
 }
 
-/// An edit of another file is placed in the text that file holds now when
-/// it is the text the compile read; the action goes when it is not.
+/// An edit of another file applies to the text that file holds now when it
+/// is the text the edit was made for; the action goes when it is not.
 ZEST_CASE(EditsElsewhere) {
     SourceText header(std::string("struct S {\n};\n"));
-    auto resolve = [&](std::uint64_t hash) {
-        std::vector<feature::CodeAction> actions;
-        actions.push_back(feature::CodeAction{
+    SourceText focus(std::string("int x;\n"));
+    auto convert = [&](std::uint64_t hash) {
+        std::vector<feature::ResolvedAction> actions;
+        actions.push_back(feature::ResolvedAction{
             .title = "declare",
             .kind = protocol::CodeActionKind::QuickFix,
-            .elsewhere = {{.path = "/header.h",
-                           .hash = hash,
-                           .edits = {{{11, 11}, "    void f();\n"}}}},
+            .files = {{.path = "/header.h",
+                       .hash = hash,
+                       .edits = {{{11, 11}, "    void f();\n"}}}},
         });
-        return feature::resolve_actions(std::move(actions),
-                                        {},
-                                        {
-                                            .text = [&](llvm::StringRef) { return &header; },
+        return feature::to_protocol(std::move(actions),
+                                    focus.positions(),
+                                    PositionEncoding::UTF16,
+                                    {},
+                                    [&](llvm::StringRef) {
+                                        return std::optional(feature::EditedFile{
+                                            .document = {.uri = "file:///header.h"},
+                                            .text = &header,
                                         });
+                                    });
     };
-    auto placed = resolve(header.hash());
-    ZASSERT(placed.size() == 1u);
-    ZASSERT(placed.front().changes.size() == 1u);
-    ZEXPECT(placed.front().changes.front().edits.front().begin.line == 1u);
-    ZEXPECT(resolve(header.hash() + 1).empty());
+    ZEXPECT(convert(header.hash()).size() == 1u);
+    ZEXPECT(convert(header.hash() + 1).empty());
 }
 
 };  // ZEST_SUITE(resolve_actions)

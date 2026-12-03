@@ -1,0 +1,23 @@
+[answers.shared]
+code_actions = []
+
+[[answers.linkage.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'plain'"
+compiles = true
+
+[answers.linkage.code_actions.edits]
+"main.cpp" = '''
+ void unused(), kept();
+
+-extern "C" void plain() {}
+-
+ void use() {
+     kept();
+'''
+
+[answers.macro_declared]
+code_actions = []
+
+[answers.defines]
+code_actions = []

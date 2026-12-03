@@ -560,6 +560,8 @@ export interface Action {
     /// place — the host source, a unit of the module — where the client
     /// knows no project to resolve it in.
     host: string[];
+    /// Why the action cannot be applied, which leaves it without edits.
+    disabled?: string | undefined;
     /// The errors the file compiles with once the edits apply, for an action
     /// checked so.
     errors?: string[] | undefined;
@@ -580,6 +582,7 @@ export function renderActions(
             ? {}
             : { errors: action.errors }),
         ...(action.host.length === 0 ? {} : { host: action.host }),
+        ...(action.disabled === undefined ? {} : { disabled: action.disabled }),
     }));
 }
 

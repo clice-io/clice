@@ -722,6 +722,7 @@ export class Serve extends Client {
     ): Promise<string[]> {
         const context = this.context();
         const originals = new Map([...edits.keys()].map((rel) => [rel, this.text(rel)]));
+        const onDisk = [...edits.keys()].some((rel) => !this.documents.has(rel));
         // A file not open is written and announced: unannounced, a server
         // whose disk checks are slow trusts its last look (DiskState).
         const put = (rel: string, text: string): void => {
@@ -740,6 +741,11 @@ export class Serve extends Client {
             put(rel, text);
         }
         await this.diagnostics(file);
+        // The background index may have read an edited file meanwhile: the
+        // next request must find it indexed as restored, not changed since.
+        if (onDisk) {
+            await this.sync({ poll: true });
+        }
         return found;
     }
 

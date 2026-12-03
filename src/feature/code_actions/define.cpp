@@ -1389,27 +1389,15 @@ void define_in_module(CompilationUnit& unit,
     }
 }
 
-/// Edits of `file`, a file the compile read other than the focus file,
-/// formatted as its style says.
-FileEdits edits_of(CompilationUnit& unit, clang::FileID file, std::vector<TextReplacement> edits) {
-    auto path = unit.file_path(file);
-    return {
-        .path = path.str(),
-        .hash = unit.file_text(file).hash(),
-        .edits = format_edits(path, unit.file_content(file), std::move(edits)),
-    };
-}
-
 /// The edits moving the body of `decl`, a definition, into the
 /// declaration `target` is: the body in place of its `;`, its parameters
 /// named as the body names them, `inline` added in a header for a function
 /// defined there once; and the definition gone. Nullopt where that cannot
 /// be written, or where a name the body uses is not declared before the
 /// declaration.
-std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
-    into_declaration(CompilationUnit& unit,
-                     const clang::FunctionDecl* decl,
-                     const clang::FunctionDecl* target) {
+std::optional<std::vector<Edit>> into_declaration(CompilationUnit& unit,
+                                                  const clang::FunctionDecl* decl,
+                                                  const clang::FunctionDecl* target) {
     auto focus = unit.focus_file();
     auto content = focus.content();
     auto written = definition_range(unit, decl);
@@ -1533,14 +1521,14 @@ std::optional<std::pair<std::vector<TextReplacement>, std::optional<FileEdits>>>
         {at, at + 1},
         std::move(moved)
     });
-    std::vector<TextReplacement> removal{
-        {whole_lines(content, *written), ""}
+    auto edited = focus.contains(file) ? focus.file() : file;
+    std::vector<Edit> placed{
+        {focus.file(), {whole_lines(content, *written), ""}}
     };
-    if(focus.contains(file)) {
-        removal.append_range(std::move(edits));
-        return std::pair(std::move(removal), std::nullopt);
+    for(auto& edit: edits) {
+        placed.push_back({edited, std::move(edit)});
     }
-    return std::pair(std::move(removal), edits_of(unit, file, std::move(edits)));
+    return placed;
 }
 
 /// The definition of a class a class declares without defining it: the
@@ -1709,11 +1697,8 @@ void move_body(const Context& ctx, const clang::FunctionDecl* decl, std::vector<
             CodeAction action{
                 .title = std::format("Move the body of '{}' to its declaration", name),
                 .kind = action_kind::define_inline,
-                .edits = std::move(moved->first),
             };
-            if(moved->second) {
-                action.elsewhere.push_back(std::move(*moved->second));
-            }
+            add_edits(unit, action, std::move(*moved));
             out.push_back(std::move(action));
         }
     }
@@ -1803,8 +1788,7 @@ void declare_member(const Context& ctx,
     }
     auto declared = declaration_of(unit, decl, record);
     auto brace = record->getBraceRange().getEnd();
-    if(!declared || brace.isInvalid() || brace.isMacroID() || unit.in_library(brace) ||
-       unit.imported(unit.written_at(brace).file)) {
+    if(!declared || brace.isInvalid() || unit.imported(unit.written_at(brace).file)) {
         return;
     }
     auto line = llvm::StringRef(declared->first).rtrim('\n').str();
@@ -1825,12 +1809,7 @@ void declare_member(const Context& ctx,
             .kind = protocol::CodeActionKind::QuickFix,
             .edits = declared->second,
         };
-        if(insertion->first == unit.focus_file().file()) {
-            action.edits.push_back(std::move(insertion->second));
-        } else {
-            action.elsewhere.push_back(
-                edits_of(unit, insertion->first, {std::move(insertion->second)}));
-        }
+        add_edits(unit, action, {std::move(*insertion)});
         out.push_back(std::move(action));
     }
 }

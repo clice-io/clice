@@ -5,7 +5,7 @@ answers(
         indexing: true,
         paths: {
             separate:
-                "the header comes from the project index, which clice inspect does not build: it offers nothing",
+                "the header comes from the project index, which clice inspect does not build: it offers no include",
         },
     },
     async (a) => {

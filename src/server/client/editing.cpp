@@ -362,32 +362,14 @@ void LSPClient::register_editing() {
             auto shown = files.display(path_id);
             Fid host = project.host_of(path_id);
             auto query = project.editing_query();
-            // The other files the actions edit, as their documents are open,
-            // else as the disk holds them. A closed one formats as the build
-            // spells it.
+            // How the other files the actions edit show, and format: a closed
+            // one as the build spells it.
             auto other = [&](llvm::StringRef identity) {
                 auto file = files.intern(Spelling::absolute(identity));
                 auto display = files.display(file);
                 auto style = server.find_session(file) ? display : files.spelling(file).str();
                 return feature::OtherFile{.shown = std::move(display),
                                           .style_path = std::move(style)};
-            };
-            llvm::DenseMap<Fid, std::unique_ptr<SourceText>> disk;
-            auto text = [&](llvm::StringRef identity) -> SourceText* {
-                auto file = files.intern(Spelling::absolute(identity));
-                if(auto other_session = server.find_session(file)) {
-                    return &project.text_of(*other_session);
-                }
-                auto& read = disk[file];
-                if(!read) {
-                    auto bytes = vfs::read_text(files.display(file));
-                    if(!bytes) {
-                        return nullptr;
-                    }
-                    read = std::make_unique<SourceText>(std::move(*bytes));
-                    read->set_dialect(project.dialect(file));
-                }
-                return read.get();
             };
             auto module_units = [&](llvm::StringRef module) {
                 feature::query::Context context{
@@ -404,6 +386,23 @@ void LSPClient::register_editing() {
             std::optional<SearchConfig> search;
             std::optional<feature::IncludeArguments> arguments;
             vfs::Scope scope(files.dirs);
+            // The other files the actions edit or read, as they are now.
+            std::deque<SourceText> disk_texts;
+            auto text_of = [&](Fid file) -> SourceText* {
+                if(auto open = server.find_session(file)) {
+                    return open->source.get();
+                }
+                auto read = vfs::read_text(files.display(file));
+                if(!read) {
+                    return nullptr;
+                }
+                auto& text = disk_texts.emplace_back(std::move(*read));
+                text.set_dialect(project.dialect(file));
+                return &text;
+            };
+            bool asks_uses = ranges::any_of(actions, [](const feature::CodeAction& action) {
+                return action.index && std::holds_alternative<feature::UsesRequest>(*action.index);
+            });
             auto resolved = feature::resolve_actions(
                 std::move(actions),
                 only,
@@ -416,7 +415,6 @@ void LSPClient::register_editing() {
                     .host = host,
                     .module_units = module_units,
                     .other = other,
-                    .text = text,
                     .include_argument =
                         [&](Fid header) {
                             if(!arguments) {
@@ -430,24 +428,39 @@ void LSPClient::register_editing() {
                             }
                             return arguments->of(header);
                         },
+                    .units_pending = asks_uses && project.project.units_pending([&](Fid unit) {
+                        return query.serving(unit).has_value();
+                    }),
+                    .text_of = text_of,
                 });
             result = feature::to_protocol(
                 std::move(resolved),
                 session->positions(),
                 encoding,
                 {.uri = feature::to_uri(path), .version = version},
-                [&](llvm::StringRef identity) {
+                [&](llvm::StringRef identity) -> std::optional<feature::EditedFile> {
                     auto file = files.intern(Spelling::absolute(identity));
-                    auto other_session = server.find_session(file);
-                    return protocol::OptionalVersionedTextDocumentIdentifier{
-                        .uri = feature::to_uri(files.display(file)),
-                        .version =
-                            other_session ? std::optional(other_session->version) : std::nullopt,
+                    auto* text = text_of(file);
+                    if(!text) {
+                        return std::nullopt;
+                    }
+                    auto open = server.find_session(file);
+                    return feature::EditedFile{
+                        .document = {.uri = feature::to_uri(files.display(file)),
+                                     .version = open ? std::optional(open->version) : std::nullopt},
+                        .text = text,
                     };
                 });
+            if(!disabled_actions) {
+                std::erase_if(result, [](const protocol::CodeAction& action) {
+                    return action.disabled.has_value();
+                });
+            }
             if(!versioned_edits) {
                 for(auto& action: result) {
-                    unversion(*action.edit);
+                    if(action.edit) {
+                        unversion(*action.edit);
+                    }
                 }
             }
         }

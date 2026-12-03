@@ -31,6 +31,17 @@ constexpr inline std::string_view declare_special_members =
 constexpr inline std::string_view populate_switch = "refactor.rewrite.populateSwitch";
 constexpr inline std::string_view expand_deduced_type = "refactor.rewrite.expandDeducedType";
 constexpr inline std::string_view reorder_definitions = "refactor.rewrite.reorderDefinitions";
+constexpr inline std::string_view remove_function = "refactor.rewrite.removeFunction";
+constexpr inline std::string_view member_from_parameter = "refactor.rewrite.memberFromParameter";
+constexpr inline std::string_view using_declarations = "refactor.rewrite.usingDeclarations";
+constexpr inline std::string_view remove_using_namespace = "refactor.rewrite.removeUsingNamespace";
+constexpr inline std::string_view add_using = "refactor.rewrite.addUsing";
+constexpr inline std::string_view drop_qualifiers = "refactor.rewrite.dropQualifiers";
+constexpr inline std::string_view designated_initializers =
+    "refactor.rewrite.designatedInitializers";
+constexpr inline std::string_view argument_comments = "refactor.rewrite.argumentComments";
+constexpr inline std::string_view scopify_enum = "refactor.rewrite.scopifyEnum";
+constexpr inline std::string_view swap_operands = "refactor.rewrite.swapOperands";
 constexpr inline std::string_view extract_variable = "refactor.extract.variable";
 constexpr inline std::string_view extract_function = "refactor.extract.function";
 constexpr inline std::string_view inline_variable = "refactor.inline.variable";
@@ -56,6 +67,16 @@ constexpr inline std::array code_action_kinds = {
     action_kind::populate_switch,
     action_kind::expand_deduced_type,
     action_kind::reorder_definitions,
+    action_kind::remove_function,
+    action_kind::member_from_parameter,
+    action_kind::using_declarations,
+    action_kind::remove_using_namespace,
+    action_kind::add_using,
+    action_kind::drop_qualifiers,
+    action_kind::designated_initializers,
+    action_kind::argument_comments,
+    action_kind::scopify_enum,
+    action_kind::swap_operands,
     action_kind::extract_variable,
     action_kind::extract_function,
     action_kind::inline_variable,
@@ -136,15 +157,13 @@ struct InsertionRequest {
     std::vector<DefinitionPiece> pieces;
 };
 
-/// Edits of a file the focus file's compile read other than the focus
-/// file, a header it includes, at bytes of the text the compile read.
+/// Edits of a file beside the focus file, at bytes of its text as the
+/// compile read it, or as an InsertionRequest's placement did: they apply
+/// while the file holds that text, `hash` its vfs::content_hash.
 struct FileEdits {
-    /// The file's identity, as CompilationUnit::file_path names it.
+    /// The file's identity (CompilationUnit::file_path).
     std::string path;
 
-    /// The hash of the text the edits are at (vfs::content_hash): an open
-    /// buffer with unsaved edits is not the text the compile read, and drops
-    /// the action.
     std::uint64_t hash = 0;
 
     std::vector<TextReplacement> edits;
@@ -193,9 +212,24 @@ struct UnresolvedNameRequest {
     std::uint32_t import_offset = 0;
 };
 
+/// What an action changes that no file but the focus file may name, which
+/// only the index tells: a name of one of `symbols` anywhere else, but
+/// inside their own definitions, disables the action, saying where. With
+/// `remove`, the declarations and definitions of the symbols in the other
+/// files go with it.
+struct UsesRequest {
+    std::vector<std::uint64_t> symbols;
+
+    /// What the symbols are to the user, as the reason names them ("'f'").
+    std::string subject;
+
+    bool remove = false;
+};
+
 /// What the project decides, by its index and its modules: resolve_actions
 /// resolves it.
-using IndexRequest = std::variant<DefineRequest, InsertionRequest, UnresolvedNameRequest>;
+using IndexRequest =
+    std::variant<DefineRequest, InsertionRequest, UnresolvedNameRequest, UsesRequest>;
 
 struct CodeAction {
     std::string title;
@@ -206,7 +240,10 @@ struct CodeAction {
     std::vector<TextReplacement> edits;
 
     /// The edits of the other files the compile read.
-    std::vector<FileEdits> elsewhere;
+    std::vector<FileEdits> files;
+
+    /// Why the action cannot be applied, which leaves it without edits.
+    std::optional<std::string> disabled;
 
     std::optional<IndexRequest> index;
 };
@@ -261,28 +298,19 @@ struct ResolveInputs {
     /// A file other than the focus file an action edits, by its identity.
     llvm::function_ref<OtherFile(llvm::StringRef path)> other;
 
-    /// Its text now, read only when the index places nothing there or an
-    /// edit is at a place of it; null when it cannot be read.
-    llvm::function_ref<SourceText*(llvm::StringRef path)> text;
-
     /// The argument an `#include` bringing `header` takes in the focus file
     /// (IncludeArguments); nullopt when none does.
     llvm::function_ref<std::optional<std::string>(Fid header)> include_argument;
-};
 
-/// An edit of a file other than the focus file, at places of its text now.
-struct PlacedEdit {
-    index::LineColumn begin;
-    index::LineColumn end;
-    std::string text;
-};
+    /// Whether some unit of the build has no index record yet: what only it
+    /// names, the index does not know.
+    bool units_pending = false;
 
-/// The edits of a file other than the focus file.
-struct FileChange {
-    /// The file's identity.
-    std::string path;
-
-    std::vector<PlacedEdit> edits;
+    /// A file's text now, its open buffer's, else the disk's; null when it
+    /// cannot be read. Read only for the files an InsertionRequest's text
+    /// goes to, and for those a UsesRequest's symbols may be named in whose
+    /// index moved on.
+    llvm::function_ref<SourceText*(Fid file)> text_of;
 };
 
 /// A code action with its index request resolved: it edits the focus file
@@ -294,11 +322,16 @@ struct ResolvedAction {
     /// The edits of the focus file, at bytes of its text.
     std::vector<TextReplacement> edits;
 
-    std::vector<FileChange> changes;
+    /// The edits of other files: those the compile read, those an
+    /// InsertionRequest places, and those a UsesRequest's index removes
+    /// from.
+    std::vector<FileEdits> files;
 
     /// The texts of an InsertionRequest the index keeps, when no file of
     /// its destination is known: a run without a project.
     std::vector<std::string> unplaced;
+
+    std::optional<std::string> disabled;
 };
 
 /// The actions `only` admits, their index requests resolved. A
@@ -307,22 +340,30 @@ struct ResolvedAction {
 /// file of its destination, at most three: after the definitions of its
 /// container's members there, else at the end of a block of its namespace,
 /// else at the end; an UnresolvedNameRequest becomes one action per module
-/// or header reaching the name. An action editing another file whose text
-/// is not the one its compile read goes.
+/// or header reaching the name; a UsesRequest disables its action where
+/// another file names its symbols, or where the index may not know all
+/// that does.
 auto resolve_actions(std::vector<CodeAction> actions,
                      llvm::ArrayRef<protocol::CodeActionKind> only,
                      const ResolveInputs& inputs) -> std::vector<ResolvedAction>;
 
+/// A file an action edits beside the focus file, as it is now: the
+/// document an edit names and its text.
+struct EditedFile {
+    protocol::OptionalVersionedTextDocumentIdentifier document;
+    SourceText* text;
+};
+
 /// The LSP form of resolved actions: the focus file's edits placed in the
-/// text `positions` maps, each file's edit naming it as `focus` or
-/// `document`, by its identity, does. An action holding text no file
-/// takes is left out.
-auto to_protocol(
-    std::vector<ResolvedAction> actions,
-    const PositionMap& positions,
-    PositionEncoding encoding,
-    const protocol::OptionalVersionedTextDocumentIdentifier& focus,
-    llvm::function_ref<protocol::OptionalVersionedTextDocumentIdentifier(llvm::StringRef path)>
-        document) -> std::vector<protocol::CodeAction>;
+/// text `positions` maps, each file's edit naming it as `focus`, another
+/// file's as `edited` finds it by its identity. An action holding text no
+/// file takes is left out, and so is one editing a file `edited` does not
+/// find, or finds holding other text than the edits were made for.
+auto to_protocol(std::vector<ResolvedAction> actions,
+                 const PositionMap& positions,
+                 PositionEncoding encoding,
+                 const protocol::OptionalVersionedTextDocumentIdentifier& focus,
+                 llvm::function_ref<std::optional<EditedFile>(llvm::StringRef path)> edited)
+    -> std::vector<protocol::CodeAction>;
 
 }  // namespace clice::feature
