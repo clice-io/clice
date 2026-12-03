@@ -272,13 +272,13 @@ void insert(ResolvedAction action,
 }
 
 /// The worker's edits of other files, placed in their text now; false
-/// when one cannot be read.
+/// when one holds another text than the one the compile read.
 bool place_elsewhere(llvm::ArrayRef<FileEdits> elsewhere,
                      const ResolveInputs& inputs,
                      std::vector<FileChange>& changes) {
     for(const auto& edits: elsewhere) {
         auto* text = inputs.text(edits.path);
-        if(!text) {
+        if(!text || text->hash() != edits.hash) {
             return false;
         }
         auto positions = text->positions();

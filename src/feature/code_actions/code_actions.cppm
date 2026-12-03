@@ -136,6 +136,11 @@ struct FileEdits {
     /// The file's identity, as CompilationUnit::file_path names it.
     std::string path;
 
+    /// The hash of the text the edits are at (vfs::content_hash): an open
+    /// buffer with unsaved edits is not the text the compile read, and drops
+    /// the action.
+    std::uint64_t hash = 0;
+
     std::vector<TextReplacement> edits;
 };
 
@@ -296,7 +301,8 @@ struct ResolvedAction {
 /// file of its destination, at most three: after the definitions of its
 /// container's members there, else at the end of a block of its namespace,
 /// else at the end; an UnresolvedNameRequest becomes one action per module
-/// or header reaching the name.
+/// or header reaching the name. An action editing another file whose text
+/// is not the one its compile read goes.
 auto resolve_actions(std::vector<CodeAction> actions,
                      llvm::ArrayRef<protocol::CodeActionKind> only,
                      const ResolveInputs& inputs) -> std::vector<ResolvedAction>;

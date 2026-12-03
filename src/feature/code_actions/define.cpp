@@ -1395,6 +1395,7 @@ FileEdits edits_of(CompilationUnit& unit, clang::FileID file, std::vector<TextRe
     auto path = unit.file_path(file);
     return {
         .path = path.str(),
+        .hash = unit.file_text(file).hash(),
         .edits = format_edits(path, unit.file_content(file), std::move(edits)),
     };
 }
