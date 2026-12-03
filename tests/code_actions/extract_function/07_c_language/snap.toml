@@ -1,0 +1,25 @@
+[answers.written]
+code_actions = []
+
+[[answers.expression.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.expression.code_actions.edits]
+"main.c" = '''
+ int score(int value);
+
++static int extracted(int count) {
++    return score(count) * 2;
++}
++
+ int total(const int* values, int count) {
+     int sum = 0;
+…
+         sum += score(values[i]);
+     }
+-    return sum + score(count) * 2;
++    return sum + extracted(count);
+ }
+'''

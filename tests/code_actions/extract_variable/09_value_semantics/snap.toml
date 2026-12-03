@@ -1,0 +1,36 @@
+[[answers.read_bits.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.read_bits.code_actions.edits]
+"main.cpp" = '''
+
+ int bits(Flags& flags) {
+-    int total = flags.count + 1;
++    auto extracted = flags.count;
++    int total = extracted + 1;
+     flags.ready = 1;
+     return total;
+'''
+
+[answers.written_bits]
+code_actions = []
+
+[[answers.comma.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.comma.code_actions.edits]
+"main.cpp" = '''
+
+ int comma(int a, int b) {
+-    return (a + 1, b + 2) * 3;
++    auto extracted = (a + 1, b + 2);
++    return (extracted) * 3;
+ }
+'''
+
+[answers.bound_member]
+code_actions = []

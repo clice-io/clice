@@ -1,0 +1,28 @@
+[answers.undeclared]
+code_actions = []
+
+[[answers.sound.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = false
+errors = ["expected '}'", "expected '}'", "expected expression", "use of undeclared identifier 'missing'"]
+
+[answers.sound.code_actions.edits]
+"main.cpp" = '''
+ int g(int value);
+
++static void extracted(int x) {
++    g(x);
++}
++
+ int f(int x) {
+     int a = missing(x);
+     g(a);
+-    g(x);
++    extracted(x);
+     return x +;
+ }
+'''
+
+[answers.unclosed]
+code_actions = []
