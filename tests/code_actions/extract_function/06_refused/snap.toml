@@ -96,3 +96,6 @@ code_actions = []
 
 [answers.moved_definition]
 code_actions = []
+
+[answers.static_in_lambda]
+code_actions = []

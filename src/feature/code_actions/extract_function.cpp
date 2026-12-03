@@ -446,13 +446,15 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
         return true;
     }
 
-    /// Memory `alloca` gives lives as long as the function calling it.
+    /// Memory `alloca` gives lives as long as the function calling it, and
+    /// `va_start` reads that function's variadic arguments.
     bool VisitCallExpr(clang::CallExpr* call) {
         auto* callee = call->getDirectCallee();
         auto* name = callee ? callee->getIdentifier() : nullptr;
-        allocates |= nested == 0 && lambdas == 0 && name &&
-                     (name->getName() == "alloca" || name->getName() == "_alloca" ||
-                      name->getName().starts_with("__builtin_alloca"));
+        auto spelled = name ? name->getName() : llvm::StringRef();
+        frame_bound |= nested == 0 && lambdas == 0 &&
+                       (spelled == "alloca" || spelled == "_alloca" ||
+                        spelled.starts_with("__builtin_alloca") || spelled.ends_with("va_start"));
         return true;
     }
 
@@ -531,8 +533,10 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
                 return;
             }
             bool variable = llvm::isa<clang::VarDecl, clang::BindingDecl>(decl);
-            // A parameter is no constant.
+            // A parameter is no constant, and a lambda reaches it only
+            // through a capture, which a static local needs none of.
             auto* var = llvm::dyn_cast<clang::VarDecl>(decl);
+            foreign |= var && lambdas > 0 && !var->hasLocalStorage();
             constant_use |= var && name && var->isUsableInConstantExpressions(unit.context()) &&
                             (typed > 0 || !body.evaluated(name));
             if(variable && name && typed > 0) {
@@ -606,8 +610,8 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
     bool uses_this = false;
     bool needs_class = false;
     bool private_member = false;
-    /// A local declaration of the function other than a variable: a type,
-    /// an enumerator, a using-declaration.
+    /// A local declaration of the function other than a variable (a type,
+    /// an enumerator, a using-declaration), or a static local a lambda reads.
     bool foreign = false;
     bool returns = false;
     bool moves_local = false;
@@ -615,7 +619,7 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
     bool labels = false;
     bool suspends = false;
     bool located = false;
-    bool allocates = false;
+    bool frame_bound = false;
     /// A variable of the function a constant is computed from.
     bool constant_use = false;
     bool broken = false;
@@ -924,7 +928,7 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
         survey.TraverseStmt(const_cast<clang::Stmt*>(stmt));
     }
     if(survey.broken || survey.foreign || survey.leaves || survey.suspends || survey.located ||
-       survey.moves_local || survey.constant_use || survey.allocates ||
+       survey.moves_local || survey.constant_use || survey.frame_bound ||
        !ranges::all_of(taken_code, [&](const clang::Stmt* stmt) { return closed(unit, stmt); })) {
         return;
     }

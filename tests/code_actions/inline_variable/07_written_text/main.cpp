@@ -63,3 +63,15 @@ int hex_operand() {
     int §(hex_operand)mask = 0xfe;
     return mask+1;
 }
+
+constexpr int level = 1;
+
+namespace other {
+constexpr int level = 2;
+}
+
+int directive_between() {
+    int §(directive_between)saved = level;
+    using namespace other;
+    return saved;
+}

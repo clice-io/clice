@@ -32,3 +32,6 @@ code_actions = []
 
 [answers.literal_address]
 code_actions = []
+
+[answers.variadic_start]
+code_actions = []

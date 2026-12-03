@@ -342,7 +342,7 @@ void inline_variable(const Context& ctx, std::vector<CodeAction>& out) {
         open_comma |= token.kind == clang::tok::comma && depth == 0;
     }
     auto furthest = replaceable_range(unit, body, names.found.back());
-    if(hidden || !same_macros(unit, *written, furthest->begin)) {
+    if(hidden || declared.directive || !same_macros(unit, *written, furthest->begin)) {
         return;
     }
 

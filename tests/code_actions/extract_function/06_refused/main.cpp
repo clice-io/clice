@@ -283,3 +283,8 @@ int moved_definition() {
 #undef LIMIT
     return before;
 }
+
+int static_in_lambda() {
+    static int n = 3;
+    return §(static_in_lambda)⟦[] { return n; }()⟧;
+}

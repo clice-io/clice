@@ -36,3 +36,11 @@ int literal_address(void) {
     const int* p = §(literal_address)⟦&(const int){7}⟧;
     return *p;
 }
+
+int first_of(int n, ...) {
+    __builtin_va_list args;
+    §(variadic_start)⟦__builtin_va_start(args, n);⟧
+    int first = __builtin_va_arg(args, int);
+    __builtin_va_end(args);
+    return first;
+}

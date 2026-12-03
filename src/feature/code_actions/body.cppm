@@ -153,16 +153,20 @@ std::optional<llvm::SmallVector<const clang::VarDecl*, 4>> local_reads(const cla
 bool may_refer(clang::QualType type);
 
 /// The names declared under the statements visited, those a macro's
-/// expansion declares included.
+/// expansion declares included, and whether a using-directive there brings
+/// in more.
 struct DeclaredNames : clang::RecursiveASTVisitor<DeclaredNames> {
     bool VisitNamedDecl(clang::NamedDecl* decl) {
         if(auto* identifier = decl->getIdentifier()) {
             names.insert(identifier->getName());
         }
+        directive |= llvm::isa<clang::UsingDirectiveDecl>(decl);
         return true;
     }
 
     llvm::StringSet<> names;
+
+    bool directive = false;
 };
 
 /// Whether a jump from elsewhere may land among `statements`, outside the
