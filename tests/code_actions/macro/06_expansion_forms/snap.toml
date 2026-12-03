@@ -73,6 +73,21 @@ compiles = true
  }
 '''
 
+[[answers.macro_argument.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'SQUARE' one level"
+compiles = true
+
+[answers.macro_argument.code_actions.edits]
+"main.cpp" = '''
+     int d = CALL(add, a, b);
+     SWAP(a, b);
+-    int e = SQUARE(LIMIT);
++    int e = ((LIMIT) * (LIMIT));
+     int m = MAX_ITEMS;
+ }
+'''
+
 [[answers.from_header.code_actions]]
 kind = "refactor.inline.macro"
 title = "Expand macro 'MAX_ITEMS'"

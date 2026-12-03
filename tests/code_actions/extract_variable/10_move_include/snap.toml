@@ -1,0 +1,20 @@
+[[answers.moved.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.moved.code_actions.edits]
+"main.cpp" = '''
+ // Moving the variable needs std::move: the file gains the include
+ // declaring it when nothing before the statement does.
++#include <utility>
+
+ struct Buffer {
+…
+
+ void f(int n) {
+-    consume(make(n));
++    auto extracted = make(n);
++    consume(std::move(extracted));
+ }
+'''

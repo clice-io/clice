@@ -1,0 +1,27 @@
+[[answers.check.code_actions]]
+kind = "refactor.inline.macro"
+title = "Expand macro 'CHECK_POSITIVE'"
+compiles = true
+
+[answers.check.code_actions.edits]
+"main.cpp" = '''
+
+ void f(int count) {
+-    CHECK_POSITIVE(count);
++    do { if (!((count) > 0)) report("count" " must be positive", "${WS}/main.cpp", 11); } while (0);
+ }
+'''
+
+[[answers.check.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'CHECK_POSITIVE' one level"
+compiles = true
+
+[answers.check.code_actions.edits]
+"main.cpp" = '''
+
+ void f(int count) {
+-    CHECK_POSITIVE(count);
++    ASSERT((count) > 0, "count" " must be positive");
+ }
+'''

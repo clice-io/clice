@@ -123,19 +123,6 @@ bool move_constructible(const clang::CXXRecordDecl* record, const clang::CXXReco
     return record->hasSimpleMoveConstructor();
 }
 
-/// Whether `std::move` is declared before `location`.
-bool declares_std_move(CompilationUnit& unit, clang::SourceLocation location) {
-    auto& context = unit.context();
-    for(auto* decl: context.getTranslationUnitDecl()->lookup(&context.Idents.get("std"))) {
-        if(auto* ns = llvm::dyn_cast<clang::NamespaceDecl>(decl)) {
-            return ranges::any_of(ns->lookup(&context.Idents.get("move")), [&](const auto* move) {
-                return unit.before(move->getLocation(), location);
-            });
-        }
-    }
-    return false;
-}
-
 }  // namespace
 
 void memberwise_constructor(const Context& ctx, std::vector<CodeAction>& out) {

@@ -1,0 +1,3 @@
+# Broken code is ordinary input: an expression clang could not resolve
+# offers nothing, the rest what it would offer in sound code.
+compiles = false

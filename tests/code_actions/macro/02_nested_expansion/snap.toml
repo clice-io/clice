@@ -11,3 +11,17 @@ compiles = true
 +    return ((((n) + (n))) + (((n) + (n))));
  }
 '''
+
+[[answers.quad.code_actions]]
+kind = "refactor.inline.macroOneLevel"
+title = "Expand macro 'QUAD' one level"
+compiles = true
+
+[answers.quad.code_actions.edits]
+"main.cpp" = '''
+
+ int f(int n) {
+-    return QUAD(n);
++    return TWICE(TWICE(n));
+ }
+'''

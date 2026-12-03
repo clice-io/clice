@@ -1,0 +1,62 @@
+[[answers.check.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.check.code_actions.edits]
+"main.cpp" = '''
+ };
+
+-bool fits(Size outer, Size inner) {
++static bool extracted(const Size& outer, const Size& inner) {
+     return inner.width <= outer.width && inner.height <= outer.height;
+ }
+
++bool fits(Size outer, Size inner) {
++    return extracted(outer, inner);
++}
++
+ int& cell(int* cells, int row, int width) {
+     return cells[row * width];
+'''
+
+[[answers.element.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.element.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-int& cell(int* cells, int row, int width) {
++static int& extracted(int* cells, int row, int width) {
+     return cells[row * width];
+ }
+
++int& cell(int* cells, int row, int width) {
++    return extracted(cells, row, width);
++}
++
+ int& larger(int& a, int& b) {
+     return a > b ? a : b;
+'''
+
+[[answers.either.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.either.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-int& larger(int& a, int& b) {
++static int& extracted(int& a, int& b) {
+     return a > b ? a : b;
+ }
++
++int& larger(int& a, int& b) {
++    return extracted(a, b);
++}
+'''

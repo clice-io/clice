@@ -1,0 +1,23 @@
+[[answers.loop.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.loop.code_actions.edits]
+"main.cpp" = '''
+ int score(int value);
+
+-int total(const int* values, int count) {
+-    int sum = 0;
++static void extracted(const int* values, int count, int& sum) {
+     for(int i = 0; i < count; i += 1) {
+         sum += score(values[i]);
+     }
++}
++
++int total(const int* values, int count) {
++    int sum = 0;
++    extracted(values, count, sum);
+     return sum;
+ }
+'''

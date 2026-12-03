@@ -1,0 +1,20 @@
+[[answers.once.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'value'"
+compiles = true
+
+[answers.once.code_actions.edits]
+"main.cpp" = '''
+
+ void f() {
+-    int value = read_value();
+-    scale(value);
++    scale(read_value());
+ }
+'''
+
+[answers.twice]
+code_actions = []
+
+[answers.later]
+code_actions = []

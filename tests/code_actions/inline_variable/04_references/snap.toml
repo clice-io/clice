@@ -1,0 +1,20 @@
+[[answers.slot.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'slot'"
+compiles = true
+
+[answers.slot.code_actions.edits]
+"main.cpp" = '''
+ void f(Pair& pair, int index) {
+     int values[4] = {};
+-    auto& slot = values[index];
+-    slot = pair.first;
+-    slot += pair.second;
++    values[index] = pair.first;
++    values[index] += pair.second;
+     const int& first = pair.first;
+     pair.second = first;
+'''
+
+[answers.alias]
+code_actions = []

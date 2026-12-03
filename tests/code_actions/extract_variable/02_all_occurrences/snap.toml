@@ -1,0 +1,52 @@
+[[answers.repeated.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.repeated.code_actions.edits]
+"main.cpp" = '''
+
+ int f(int x, int y) {
+-    int a = (x + y) * 2;
++    auto extracted = x + y;
++    int a = (extracted) * 2;
+     int b = scale(x + y);
+     if(a > b) {
+'''
+
+[[answers.repeated.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract 3 occurrences into variable 'extracted'"
+compiles = true
+
+[answers.repeated.code_actions.edits]
+"main.cpp" = '''
+
+ int f(int x, int y) {
+-    int a = (x + y) * 2;
+-    int b = scale(x + y);
++    auto extracted = x + y;
++    int a = (extracted) * 2;
++    int b = scale(extracted);
+     if(a > b) {
+-        return x + y;
++        return extracted;
+     }
+     return a + b;
+'''
+
+[[answers.changed.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.changed.code_actions.edits]
+"main.cpp" = '''
+
+ int g(int x, int y) {
+-    int a = (x + y) * 3;
++    auto extracted = x + y;
++    int a = (extracted) * 3;
+     x += 1;
+     return a + (x + y);
+'''
