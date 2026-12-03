@@ -388,6 +388,10 @@ Use Body::use(const clang::DeclRefExpr* name) const {
                 case clang::CK_LValueToRValue:
                 case clang::CK_ToVoid: return Use::Read;
                 case clang::CK_NoOp:
+                    // LIMITATION: a reference to const is taken for a read of
+                    // the value: a callee comparing the addresses it gets
+                    // (`&a == &b`) tells apart a copy put in the object's
+                    // place.
                     if(cast->getType().isConstQualified()) {
                         return mutable_fields(cast->getType()) ? Use::Bind : Use::Read;
                     }

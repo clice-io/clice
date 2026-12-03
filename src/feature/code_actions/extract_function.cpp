@@ -448,6 +448,9 @@ struct Survey : clang::RecursiveASTVisitor<Survey> {
 
     /// Memory `alloca` gives lives as long as the function calling it, and
     /// `va_start` reads that function's variadic arguments.
+    // LIMITATION: what ties code to the function running it is refused as
+    // listed here; what is not listed (`setjmp`, `[[clang::musttail]]`)
+    // moves into the new function as it is.
     bool VisitCallExpr(clang::CallExpr* call) {
         auto* callee = call->getDirectCallee();
         auto* name = callee ? callee->getIdentifier() : nullptr;
@@ -955,8 +958,10 @@ void extract_function(const Context& ctx, std::vector<CodeAction>& out) {
     const clang::VarDecl* result = nullptr;
     bool all_return = false;
     // A pointer or a reference to a variable the statements declare, kept
-    // past them, would outlive the variable in the new function; a call's
-    // reference parameter ends with the call.
+    // past them, would outlive the variable in the new function.
+    // LIMITATION: a call's reference parameter is taken to end with the
+    // call: a callee keeping the reference (an observer registered by
+    // reference) keeps the new function's variable, which ends first.
     auto keeps = [&](const clang::DeclRefExpr* use) {
         if(body.use(use) == Use::Address) {
             return true;
