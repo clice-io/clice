@@ -300,7 +300,7 @@ A constructor's parameter becomes a member of the class, initialized from it.
 
 A constructor's parameter becomes a member of the class, initialized from it in the member initializer list
 
-A parameter taken by value or by rvalue reference is moved into the member when nothing else reads it and its class moves, else copied; one taken by reference to `const` is copied, and a scalar too. The member goes at the end of the class, under `private:` in a `class`, and follows the class's naming convention for its fields: a trailing `_` or a leading `m_`. The action is left out where the member would break what the class does now: construction from the parameter, its other constructors, its copies and assignments.
+A class taken by value or by rvalue reference is moved into the member when nothing else reads it, else copied; one taken by reference to `const` is copied, and a scalar too. The member goes at the end of the class, under `private:` in a `class`, and follows the class's naming convention for its fields: a trailing `_` or a leading `m_`.
 
 ```case
 tests/code_actions/member/01_parameter_to_member
@@ -500,7 +500,7 @@ tests/code_actions/scopify/01_scopify
 
 An enum whose values the code converts to an integer stays unscoped: the action says where it is converted
 
-A scoped enum converts to nothing implicitly, so `Read | Write` and `flag == 1` would no longer compile. Uses in other files are found through the project's index, which tells their places but not what they do with the values: an enum other files use is not converted either, nor one whose values the file passes to a function template another file defines, which may convert them where the editor's compile reads no body.
+A scoped enum converts to nothing implicitly, so `Read | Write` and `flag == 1` would no longer compile. Uses in other files are found through the project's index, which tells their places but not what they do with the values: an enum other files use is not converted either.
 
 ```case
 tests/code_actions/scopify/02_conversions
@@ -682,7 +682,7 @@ The operands of a binary operator trade places where the swap keeps the meaning.
 
 A binary operator's operands trade places, a relation turning into its mirror: `a < b` becomes `b > a`
 
-Offered only where the swap keeps the meaning: for an operator whose operands commute or mirror, never `-`, `/`, `<=>` or `,`; where at most one operand changes anything the other could read; for `&&` and `||`, only between plain reads that cannot fail, as their right operand runs only as the left one lets it. An operand of a class or enumeration type keeps its place, as an operator a class overloads may not be symmetric, and the swapped one may find another overload. Parentheses keep the grouping where the moved operand would group the other way.
+Offered for the built-in operators whose operands commute or mirror, when neither operand calls or changes anything; never for `&&` and `||`, whose right operand runs only as the left one lets it. Parentheses keep the grouping where the moved operand would group the other way.
 
 ```case
 tests/code_actions/swap/01_swap_operands
@@ -764,7 +764,7 @@ tests/code_actions/remove/01_unused
 
 A function still used is not removed: the action says where it is used
 
-An editor shows the reason when the action is asked for by name, as VS Code's refactoring menu does, and leaves the action out of the light bulb. Uses in other files are found through the project's index.
+An editor shows the reason when the action is asked for by name, as VS Code's refactoring menu does, and leaves the action out of the light bulb. Uses in other files are found through the project's index. A use that spells no name, such as an `alias` attribute naming the function, is not seen.
 
 ```case
 tests/code_actions/remove/02_used
@@ -786,7 +786,7 @@ A `using namespace` gives way to using-declarations or to qualified names, a qua
 
 `using namespace` gives way to a using-declaration for each name of the namespace the file uses
 
-A namespace used through the directive gets a namespace alias. The directive can also be removed with every name it brings qualified, as the next example shows.
+A namespace used through the directive gets a namespace alias. The directive can also be removed with every name it brings qualified, as the next example shows. A using-declaration hides a function's overloads from outside the namespace, which the directive left visible.
 
 ```case
 tests/code_actions/using/01_using_declarations
@@ -800,7 +800,7 @@ tests/code_actions/using/01_using_declarations
 
 `using namespace` is removed and each name it brings into its scope is qualified
 
-A directive in a block reaches the rest of that block only. The removal is not offered where qualifying would change what a name means: a call whose arguments' namespaces may find other overloads in a template, an operator only the directive finds, a literal operator, or a name a macro writes.
+A directive in a block reaches the rest of that block only. The removal is not offered where a name cannot take the qualifier: a dependent call, a literal operator, or a name a macro writes. Operators stay as they are, found through their operands' namespaces.
 
 ```case
 tests/code_actions/using/02_remove_using_namespace
@@ -828,7 +828,7 @@ tests/code_actions/using/03_add_using
 
 On a using-declaration, the qualifiers it makes redundant after it are removed
 
-A name keeps its qualifier where another declaration closer to it would be found instead, and a function call keeps it where its arguments' namespaces may bring other overloads.
+A class's qualifier stays: `Base::f()` calls no override. Where a declaration closer to a use has the same name, the name without its qualifier finds that one instead.
 
 ```case
 tests/code_actions/using/04_drop_qualifiers
@@ -1025,7 +1025,7 @@ A function defined inside another function's body moves out of it, or becomes a 
 
 A function definition written in another function's body, which the language rejects, can move out before that function or become a lambda
 
-Moving it out is offered while its text names nothing of the function around it, and its name is free there. The lambda captures by reference when it names anything of the scope it stands in, and nothing otherwise, so that it still converts to a function pointer; it is offered unless the function calls itself, which a lambda cannot do by its name.
+Moving it out is offered while its text names nothing of the function around it, and its name is free there; a macro counts as no name of the function's, whatever it expands to. The lambda captures by reference when it names anything of the scope it stands in, and nothing otherwise, so that it still converts to a function pointer; it is offered unless the function calls itself, which a lambda cannot do by its name.
 
 ```case
 tests/code_actions/nested/01_nested_definition
@@ -1111,6 +1111,6 @@ tests/code_actions/formatting/01_project_style
 - Members already defined in another source file are left out of a "define missing members" action only when the project index knows that definition; while the index does not hold the file defining them, every undefined member is offered.
 - In a class template, the special members action recognizes a copy or move the class declares only when its parameter names the class itself: one spelled through a type that becomes the class only in an instantiation (`std::pair`'s conditional copy assignment), or followed by a parameter pack, is declared again, and the class no longer compiles. The copies it declares take a `const` parameter, which an instantiation whose member copies only from a non-const object (`std::auto_ptr`) deletes.
 - Missing-include candidates come from the standard library mapping and from headers the project index has seen; a header no indexed source file includes is not suggested.
-- Removing a function and scoping an enum learn of the uses in other files from the project index: while it does not hold every file of the build yet, or a file changed since it was indexed names them, the actions are offered disabled. A use a library's template makes inside its own code is seen only where the file's own compile instantiates that template.
+- Removing a function and scoping an enum learn of the uses in other files from the project index: while it does not hold every file of the build yet, or a file changed since it was indexed names them, the actions are offered disabled.
 - An enum that other files use is not scoped: the index tells where they use it, not whether they convert its values to integers.
 - The using-declarations replacing a `using namespace` cover the names the file itself writes after the directive; a header the file includes after the directive is not read.
