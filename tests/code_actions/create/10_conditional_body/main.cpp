@@ -13,5 +13,5 @@ long scaled(long value) {
 #else
 int scaled(int value) {
 #endif
-    return §(split_head)scale(value);
+    return §(split_head)widen(value);
 }
