@@ -416,10 +416,9 @@ struct ServedProject::CompileAttempt {
 
     /// The command the send compiles under, the include trees the header's
     /// host search needs taken first: a header compiles under the host every
-    /// process finds for it. `first`: the send that may be the
-    /// self-containment check; `self_contained`: the check's result, for the
-    /// send in the host's context it steers.
-    async::task<std::optional<Result>> command(bool first, std::optional<bool> self_contained);
+    /// process finds for it. A send no self-containment result steers is
+    /// the check.
+    async::task<std::optional<Result>> command();
 
     /// The modules the buffer imports, built: an import whose build failed is
     /// left to the parse, which reports it on the import next to the file's
@@ -509,6 +508,17 @@ struct ServedProject::CompileAttempt {
     /// The self-containment check this send is.
     std::optional<SelfContainmentKey> self_containment;
 
+    /// What the attempt's self-containment check found, and what its
+    /// compiles read: the sends after it compile under this result, not the
+    /// stored one, which a change of what they read meanwhile drops.
+    struct Found {
+        bool self_contained;
+
+        Inputs read;
+    };
+
+    std::optional<Found> found;
+
     BuiltImports imports;
 
     BuiltPCH built;
@@ -556,8 +566,9 @@ async::task<Result> ServedProject::CompileAttempt::run() {
         project.index.known_instantiations(path_id, project.dep_graph.include_closure(path_id));
 
     /// A header whose check compile alone has errors compiles in its host's
-    /// context too: the one with fewer errors stands, the header alone on a
-    /// tie, which a third send compiles again for the worker to hold. A
+    /// context too: the one with fewer errors stands, and a tie keeps the
+    /// document as it compiles now, alone until it compiled in the context.
+    /// Alone, a third send compiles it again for the worker to hold. A
     /// context that could not be synthesized (the include chain not followed)
     /// compares nothing: the header stays in need of it, which its
     /// diagnostics say.
@@ -565,7 +576,6 @@ async::task<Result> ServedProject::CompileAttempt::run() {
         SelfContainmentKey key;
         std::uint32_t errors;
         VersionID text;
-        Inputs inputs;
     };
     std::optional<Comparison> comparison;
     // The alone compile's result only steers the host's: an attempt ending
@@ -576,9 +586,8 @@ async::task<Result> ServedProject::CompileAttempt::run() {
             project.forget_self_containment(comparison->key);
         }
     });
-    bool first = true;
     while(true) {
-        if(auto stop = co_await command(first, comparison ? std::optional(false) : std::nullopt)) {
+        if(auto stop = co_await command()) {
             co_return *stop;
         }
         if(auto stop = co_await modules()) {
@@ -595,7 +604,6 @@ async::task<Result> ServedProject::CompileAttempt::run() {
         if(resend) {
             continue;
         }
-        first = false;
 
         auto& diagnostics = reply.diagnostics;
         assemble(diagnostics);
@@ -610,12 +618,12 @@ async::task<Result> ServedProject::CompileAttempt::run() {
         }
         auto read = [&] {
             auto inputs = intern_inputs(project.file_table, reply.deps, reply.started_at);
-            // The compile reports nothing it read through the PCH, nor the
-            // includer chain a synthesized context embeds.
+            // The compile reports nothing it read through the PCH, nor what
+            // its command rests on (SelectedCommand::inputs).
             if(auto* pch = built.loaded ? project.built_pch(*built.loaded) : nullptr) {
                 inputs.append(pch->inputs.begin(), pch->inputs.end());
             }
-            inputs.append(resolution.inputs.begin(), resolution.inputs.end());
+            merge_inputs(inputs, {&resolution.inputs});
             return inputs;
         };
         if(self_containment) {
@@ -623,26 +631,28 @@ async::task<Result> ServedProject::CompileAttempt::run() {
             auto text = project.file_table.intern_version(path_id, source->hash());
             // LIMITATION: a process killed between the two compiles can have
             // saved this steering `false`; the header then compiles in its
-            // host's context until what the check read changes.
+            // host's context until what the check read changes, and stays
+            // there when the comparison that change runs ties.
             project.commit_self_containment(*self_containment, errors == 0, text, inputs);
             if(errors > 0) {
                 LOG_INFO("{} has errors compiled on its own; compiling it in its host's context",
                          file_path);
-                comparison = {*self_containment, errors, text, std::move(inputs)};
+                comparison = {*self_containment, errors, text};
+                found = {false, std::move(inputs)};
                 continue;
             }
         } else if(comparison) {
-            // The decision rests on both compiles: a change to what either
-            // read compares again.
             auto alone = std::exchange(comparison, std::nullopt);
-            auto inputs = std::move(alone->inputs);
-            auto in_host = read();
-            inputs.append(in_host.begin(), in_host.end());
-            bool self_contained = resolution.synthesized && errors >= alone->errors;
-            project.commit_self_containment(alone->key,
-                                            self_contained,
-                                            alone->text,
-                                            std::move(inputs));
+            auto& latest = served.find_document(path_id)->latest;
+            bool compiled_in_context = latest && latest->in_context;
+            bool self_contained =
+                resolution.synthesized &&
+                (compiled_in_context ? errors > alone->errors : errors >= alone->errors);
+            // The decision rests on both compiles, and this one's command on
+            // what the alone compile read: a change to what either read
+            // compares again.
+            found = {self_contained, read()};
+            project.commit_self_containment(alone->key, self_contained, alone->text, found->read);
             if(self_contained) {
                 LOG_INFO("{} has no fewer errors in its host's context; compiling it on its own",
                          file_path);
@@ -658,8 +668,7 @@ async::task<Result> ServedProject::CompileAttempt::run() {
     }
 }
 
-async::task<std::optional<Result>>
-    ServedProject::CompileAttempt::command(bool first, std::optional<bool> self_contained) {
+async::task<std::optional<Result>> ServedProject::CompileAttempt::command() {
     params = {};
     params.indexing.known_instantiations = known_instantiations;
     params.indexing.function_bodies = project.rules.function_body_rules();
@@ -675,12 +684,19 @@ async::task<std::optional<Result>>
         path_id,
         [&] {
             auto request = served.command_request(path_id);
-            request.self_contained = self_contained;
+            if(found) {
+                request.self_contained = found->self_contained;
+            }
             return request;
         },
         [&] { return ticket.fresh(); });
     if(!ticket.fresh()) {
         co_return Result::Stale;
+    }
+    // The command rests on what the check's compiles read, as on a stored
+    // result's (SelectedCommand::inputs).
+    if(found) {
+        merge_inputs(resolution.inputs, {&found->read});
     }
     params.directory = resolution.directory;
     params.arguments = resolution.arguments;
@@ -688,8 +704,7 @@ async::task<std::optional<Result>>
         params.synthesized = resolution.synthesized->files;
     }
     params.hidden = resolution.hidden;
-    self_containment =
-        first && !resolution.self_contained ? resolution.self_containment : std::nullopt;
+    self_containment = resolution.self_contained ? std::nullopt : resolution.self_containment;
     co_return std::nullopt;
 }
 
@@ -1000,6 +1015,7 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     next->preamble_index = preamble_index;
     next->host = resolution.host;
     next->command = resolution.ref.command;
+    next->in_context = resolution.synthesized != nullptr;
     next->inactive_regions = std::move(reply.inactive_regions);
     // The AST and the file index commit together — that pairing is what lets
     // navigation trust the index after ensure_compiled. A compile that
@@ -1084,10 +1100,11 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     } else if(tidy_crash) {
         served.record_crash(session, Tidy, worker::death_of(*tidy_crash), tidy_crash->message);
     }
-    // The files the synthesized context embeds are read too, though clang
-    // never opens them.
+    // What the command rests on is the compile's too (SelectedCommand::inputs):
+    // what the self-containment check's compiles read, the files a
+    // synthesized context embeds, which clang never opens.
     entry.inputs = intern_inputs(project.file_table, reply.deps, reply.started_at);
-    entry.inputs->append(resolution.inputs.begin(), resolution.inputs.end());
+    merge_inputs(*entry.inputs, {&resolution.inputs});
     session->succeeded(Compile, ticket.generation);
     served.push_output(*session, true);
     project.background_index.schedule();

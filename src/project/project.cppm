@@ -837,8 +837,11 @@ struct Project {
     /// a document the user edits, whose text moves with every keystroke: a
     /// result holds while its disk content stays as it was when the check
     /// ran, as typing never runs the check again; otherwise while the disk
-    /// holds the text the check compiled.
-    std::optional<bool> self_contained(const SelfContainmentKey& key, bool open);
+    /// holds the text the check compiled. `read`, when given, takes what the
+    /// check's compiles read, which its result rests on.
+    std::optional<bool> self_contained(const SelfContainmentKey& key,
+                                       bool open,
+                                       Inputs* read = nullptr);
 
     /// Remember what the self-containment check of `key` found: whether the
     /// header compiles alone, its compile without its includer's context
