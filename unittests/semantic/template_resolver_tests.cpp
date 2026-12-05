@@ -181,24 +181,28 @@ ZEST_CASE(StandardScan) {
 }
 
 ZEST_CASE(ScopedBindingStaysLocal) {
-    /// `Inner<U>::type` is `int` under `Holder<int>`'s binding and stays
-    /// dependent without it, whichever the resolver meets first.
+    /// The definition outside its class names `Holder`'s parameter through
+    /// a list of its own, which a deduction binds for its query alone:
+    /// `Wrap<T>::type` is `int` under that binding and stays dependent
+    /// without it, whichever the resolver meets first.
     for(bool deduce_first: {true, false}) {
         Tester tester;
         tester.add_focus("main.cpp", R"code(
+            template <typename X>
+            struct Wrap {
+                using type = X;
+            };
+
             template <typename T>
             struct Holder {
-                template <typename U>
-                struct Inner {
-                    using type = T;
-                };
-
-                template <typename U>
-                void reset() {
-                    auto first = typename Inner<U>::type();
-                    using input = typename Inner<U>::type;
-                }
+                void reset();
             };
+
+            template <typename T>
+            void Holder<T>::reset() {
+                auto first = typename Wrap<T>::type();
+                using input = typename Wrap<T>::type;
+            }
 
             template struct Holder<int>;
         )code");
@@ -227,6 +231,67 @@ ZEST_CASE(ScopedBindingStaysLocal) {
         } else {
             check_resolved();
             check_deduced();
+        }
+    }
+}
+
+ZEST_CASE(OnlyInstantiationStaysLocal) {
+    /// `T::type` in `Box` is `int` as `Box<A>`, its only instantiation,
+    /// gives it, and `long` where `use` binds `T` to `B`, whichever the
+    /// resolver meets first.
+    for(bool inside_first: {true, false}) {
+        Tester tester;
+        tester.add_focus("main.cpp", R"code(
+            struct A {
+                using type = int;
+            };
+
+            struct B {
+                using type = long;
+            };
+
+            template <typename X>
+            struct Pick {
+                using type = B;
+            };
+
+            template <typename T>
+            struct Box {
+                using alias = typename T::type;
+            };
+
+            template <typename V>
+            void use() {
+                using used = typename Box<typename Pick<V>::type>::alias;
+            }
+
+            template struct Box<A>;
+        )code");
+        ZASSERT(tester.compile());
+
+        Nodes nodes(tester.unit->context());
+        auto* alias = nodes.named<clang::TypedefNameDecl>("alias");
+        ZASSERT(alias);
+        auto* used = nodes.named<clang::TypedefNameDecl>("used");
+        ZASSERT(used);
+
+        auto& resolver = tester.unit->get<types::TemplateResolver>();
+        auto check_inside = [&] {
+            auto resolved = resolver.resolve(alias->getUnderlyingType());
+            ZASSERT(!resolved.isNull());
+            ZEXPECT(resolved.getCanonicalType() == tester.unit->context().IntTy);
+        };
+        auto check_outside = [&] {
+            auto resolved = resolver.resolve(used->getUnderlyingType());
+            ZASSERT(!resolved.isNull());
+            ZEXPECT(resolved.getCanonicalType() == tester.unit->context().LongTy);
+        };
+        if(inside_first) {
+            check_inside();
+            check_outside();
+        } else {
+            check_outside();
+            check_inside();
         }
     }
 }

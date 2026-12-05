@@ -623,8 +623,33 @@ const clang::TemplateArgument*
     if(!options.only_instantiation || !param) {
         return nullptr;
     }
-    /// A template parameter belongs to the function its template adopted
-    /// it into; the parameters of any other template sit elsewhere.
+    /// A template parameter belongs to the declaration its template adopted
+    /// it into: a function's and a class's bind here, a partial
+    /// specialization's stays as written.
+    if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(param->getDeclContext());
+       record && record->getDescribedClassTemplate()) {
+        auto [it, fresh] = cache.class_instantiations.try_emplace(record);
+        if(fresh) {
+            auto* instantiation = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+                decls::only_instantiation(const_cast<clang::CXXRecordDecl*>(record)));
+            // Which member's text a query reads is not known here: an
+            // instantiation specializing a member function itself never
+            // instantiates that member's body.
+            if(instantiation &&
+               ranges::none_of(instantiation->decls(), [](const clang::Decl* member) {
+                   const auto* function = llvm::dyn_cast<clang::FunctionDecl>(member);
+                   return function && function->getTemplateSpecializationKind() ==
+                                          clang::TSK_ExplicitSpecialization;
+               })) {
+                it->second = instantiation;
+            }
+        }
+        const auto* instantiation = it->second;
+        if(!instantiation || index >= instantiation->getTemplateArgs().size()) {
+            return nullptr;
+        }
+        return &instantiation->getTemplateArgs().get(index);
+    }
     auto* function = llvm::dyn_cast<clang::FunctionDecl>(param->getDeclContext());
     /// A captureless generic lambda's conversion to a function pointer
     /// and its static invoker adopt the call operator's parameter list

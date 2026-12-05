@@ -1,0 +1,36 @@
+[answers.once.hover]
+markdown = '''
+**type** `view` · struct `Text<char>`
+
+```cpp
+using view = Narrow
+```
+```cpp
+struct Narrow {
+  using unit = char;
+}
+```
+**Size:** 1 byte
+**Alignment:** 1 byte
+'''
+range = "using Unit = typename Text<T>::⟦view⟧::unit; @+0"
+
+[answers.once_body.hover]
+markdown = '''
+**type** `view` · struct `Text<char>`
+
+```cpp
+using view = Narrow
+```
+```cpp
+struct Narrow {
+  using unit = char;
+}
+```
+**Size:** 1 byte
+**Alignment:** 1 byte
+'''
+range = "typename Text<T>::⟦view⟧ chosen{};"
+
+[answers.twice]
+hover = {}
