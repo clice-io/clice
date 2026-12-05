@@ -9,7 +9,7 @@ description: Read before building clice or running its test suites — where the
 
 Where the `box` command is installed (`command -v box`; the agent-box skill), every build and suite runs on a box, not on this machine: it hosts every agent's session, and one build saturates it. Only the tools' own tests (`pixi run npm test -w tools`, no build) run here. Without `box`, everything runs here.
 
-Either way, builds and suites go through Bash `run_in_background`, which notifies on exit — not a detached script polled by timed wake-ups.
+Either way, builds and suites run as background tasks that notify on exit — not detached scripts polled by timed wake-ups.
 
 ## What a change runs
 

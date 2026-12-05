@@ -2,7 +2,7 @@
 
 clice is a next-generation C++ language server (LSP) built on LLVM/Clang, targeting modern C++ (C++20/23). It uses a multi-process architecture: a master server coordinates stateless and stateful workers.
 
-The detailed rules live in the skills under `.claude/skills/`; each skill's description says when to load it. Load it at that moment — don't work from memory.
+The detailed rules live in the skills under `.agents/skills/`; each skill's description says when to load it. Load it at that moment — don't work from memory.
 
 ## Hard Rules
 
@@ -17,7 +17,7 @@ The detailed rules live in the skills under `.claude/skills/`; each skill's desc
 Distilled from real correction history — these mistakes keep recurring:
 
 - **Read before you write.** The project already has a `Lexer`, `PositionMap`, `CompilationUnit` helpers, `SemanticVisitor`, the `Tester` framework, and utilities in `src/support/` — search before adding anything that feels generic. New features copy the structure of 2-3 existing features of the same kind. When unsure whether to extend or create, ask.
-- **Understand and design yourself.** Read the code in order and think in this conversation. A subagent is for a narrow factual lookup — one or two at most — never for a judgment or a design. Mechanical batches (migrations, scans, multi-dimension review, the docs sync) go to Opus subagents (`model: "opus"`) whose prompt fixes the spec and the acceptance criteria.
+- **Understand and design yourself.** Read the code in order and think in this conversation. A subagent is for a narrow factual lookup — one or two at most — never for a judgment or a design. Mechanical batches (migrations, scans, multi-dimension review, the docs sync) go to subagents (inheriting the current model) whose prompt fixes the spec and the acceptance criteria.
 - **Optimize the real scenario.** First ask when the code actually runs and what the user experiences (e.g. server startup is always a cold start — hot-cache numbers there are meaningless).
 - **Ask who hits a corner case, and how often.** A rare state a real workflow reaches gets an explicit error that names it, never a silent fallback that guesses; a state no real workflow reaches gets no code and is reported as a known limitation. Broken source code and malformed requests are not corner cases: they are ordinary input and degrade gracefully (cpp-style).
 - **Stay in scope.** A problem outside the task is reported, not fixed. Objective-C gets the code-reading features and message completion alone (`docs/en/features/overview.md`, "Languages"): a problem only Objective-C code reaches outside them is reported, never fixed.
