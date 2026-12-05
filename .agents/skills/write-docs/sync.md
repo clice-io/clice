@@ -2,7 +2,7 @@
 
 Generated regions and translations are synced **once per branch, right
 before the checks** of the pull-request skill — not after every case or
-page edit, and not in the main conversation: delegate it to an Opus
+page edit, and not in the main conversation: delegate it to a
 subagent so the report output and page texts never enter the main context. Give the
 subagent the write-docs skill and `git diff --name-only origin/main...HEAD`; its
 brief is:

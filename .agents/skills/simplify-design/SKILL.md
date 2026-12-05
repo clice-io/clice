@@ -19,7 +19,7 @@ Before reading the diff, sketch the smallest design that meets the requirement: 
 
 ## 3. What the branch added
 
-From `git diff origin/main...HEAD`, list every mechanism the commits introduced — a type, a field, a parameter, an option, a branch, a cache, a retry, a fallback, a state, a wrapper that only passes things on. Each earns its place against the sketch, by the user-visible failure it answers and who reaches it (CLAUDE.md, "Ask who hits a corner case"; cpp-style, "Redundancy Is a Defect"). One that answers a reviewer's hypothetical or a step that is gone is deleted. One a real workflow reaches but not worth the cost becomes a `// LIMITATION:` only once the maintainer accepts it.
+From `git diff origin/main...HEAD`, list every mechanism the commits introduced — a type, a field, a parameter, an option, a branch, a cache, a retry, a fallback, a state, a wrapper that only passes things on. Each earns its place against the sketch, by the user-visible failure it answers and who reaches it (AGENTS.md, "Ask who hits a corner case"; cpp-style, "Redundancy Is a Defect"). One that answers a reviewer's hypothetical or a step that is gone is deleted. One a real workflow reaches but not worth the cost becomes a `// LIMITATION:` only once the maintainer accepts it.
 
 ## 4. The structure
 
@@ -30,7 +30,7 @@ The directory test, before the rewrite and after it: every file and type the bra
 - The new shape has fewer concepts — states, types, branches, layers — than the old one, not the same ones moved around. When the branch already is the simplest shape, the pass ends here, with no change.
 - Behavior stays, and the tests are its contract: only a test of an internal the rewrite removed goes, and only while the behavior it reached stays covered by another; every other test passes unchanged.
 - A small duplicate that only a new wrapper would remove stays.
-- What CLAUDE.md's "Calibrate confirmation to impact" asks to propose first — a change users see, an interface other code depends on, an architecture decision — is proposed first, and so are a new `// LIMITATION:` and the deletion of a test.
+- What AGENTS.md's "Calibrate confirmation to impact" asks to propose first — a change users see, an interface other code depends on, an architecture decision — is proposed first, and so are a new `// LIMITATION:` and the deletion of a test.
 
 ## 6. The report
 

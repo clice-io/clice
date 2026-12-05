@@ -32,7 +32,7 @@ skill adds the workflow, the hard rules and the pitfalls.
 ## Hard rules
 
 - `.fails`, `.todo` and a weakened assertion or snapshot are skipping a
-  test (CLAUDE.md). `except: { <platform>: "why" }` is for a test with no
+  test (AGENTS.md). `except: { <platform>: "why" }` is for a test with no
   meaning on a platform, never for one that fails there.
 - An `answers` test whose inspect and server outputs differ shows a real
   divergence: fix it, or declare `paths` with the reason. Never

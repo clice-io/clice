@@ -184,7 +184,7 @@ defending against ghosts.
   (`semantic_tokens(SourceText&, …)` beside `semantic_tokens(CompilationUnit&,
 …)`) — never `semantic_tokens_to_protocol` or `index_semantic_tokens`.
 - Doc comments on declarations use `///`; the bar for when to write a
-  comment at all is in CLAUDE.md.
+  comment at all is in AGENTS.md.
 
 ## Words to Use and Avoid
 

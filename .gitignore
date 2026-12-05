@@ -77,9 +77,6 @@ __pycache__/
 !.pixi/config.toml
 
 .codex
-.claude/*
-!.claude/CLAUDE.md
-!.claude/skills/
-!.claude/skills/build-and-test/
+.claude/
 /user.bazelrc
 MODULE.bazel.lock
