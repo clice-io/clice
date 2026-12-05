@@ -1,6 +1,6 @@
 ---
 name: simplify-design
-description: Use when asked, or before opening a PR whose work grew fix by fix — guards, flags, states or parallel paths added one after another as each problem showed up: rethink the requirement from first principles, cut what it does not need, and rewrite the design to the simplest shape that meets it. Not for a small change, a clean staged implementation, or the review rounds of an open PR.
+description: "Use when asked, or before opening a PR whose work grew fix by fix — guards, flags, states or parallel paths added one after another as each problem showed up: rethink the requirement from first principles, cut what it does not need, and rewrite the design to the simplest shape that meets it. Not for a small change, a clean staged implementation, or the review rounds of an open PR."
 ---
 
 # Simplifying a design

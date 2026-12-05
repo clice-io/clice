@@ -14,8 +14,8 @@ codex exec -m gpt-6-astra -c model_reasoning_effort=xhigh \
 - A background `codex exec` must get `< /dev/null`: with a non-TTY stdin it reads the pipe for extra input and blocks forever (the prompt argument does not help). The same applies to Node — spawn it with `stdio: ["ignore", ...]`. Right after launch, `head` the log and confirm the `session id: <uuid>` header appeared — a live process alone proves nothing — and keep the id whenever a follow-up round is plausible.
 - If `gpt-6-astra` is rejected (plan/auth), drop `-m` to use the account default, and say so when reporting results.
 - `-c service_tier=fast` switches the run to the fast service tier; use it when the maintainer asks for speed (long migrations, translation passes).
-- Codex discovers `AGENTS.md` automatically, but not `.agents/skills/` — name the skill files to read in the prompt.
-- The review: the review prompt of the skill as `"<prompt>"`, output to `-o /tmp/codex-review-<topic>.md`. `codex exec review --base origin/main` cannot take a prompt (`--base` and the prompt argument are mutually exclusive), so it never sees the repo rules — not for self-review.
+- Codex discovers `AGENTS.md` and `.agents/skills/*/SKILL.md` frontmatter automatically, loading full skill bodies only on demand — still name the skill files to read in the prompt so they are always applied.
+- The review: the review prompt of the skill as `"<prompt>"`, output to `-o /tmp/codex-review-<topic>.md`. `codex exec review --base origin/main` cannot take a prompt (`--base` and the prompt argument are mutually exclusive), so it cannot carry the review prompt's required skill reads and defect-only constraints — not for self-review.
 
 ## Rounds
 

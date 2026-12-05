@@ -16,7 +16,7 @@ Read an agent's file before running it: the invocation, the flags it needs, its 
 ## Prompts
 
 - The task; the files to read in full, and for a change the callers and callees of what changed, not only the diff's lines; the questions; the answer's shape (conclusion first, each finding with file:line, whether it was verified, a minimal counterexample). They read files themselves: point at paths instead of pasting content.
-- External agents do not load `.agents/skills/` automatically (even when they discover `AGENTS.md`): a run that should follow the project's rules (a review, tests, an implementation) names the rule files to read first — `AGENTS.md`, the cpp-style skill (`.agents/skills/cpp-style/SKILL.md`), and the write-tests skill (`.agents/skills/write-tests/SKILL.md`) for test code.
+- External agents do not preload skill bodies automatically (even when they discover `AGENTS.md` and skill frontmatter): a run that should follow the project's rules (a review, tests, an implementation) names the rule files to read first — `AGENTS.md`, the cpp-style skill (`.agents/skills/cpp-style/SKILL.md`), and the write-tests skill (`.agents/skills/write-tests/SKILL.md`) for test code.
 - The material and the questions, never your conclusions: an agent handed a hypothesis tends to confirm it.
 - They run commands with your permissions: a read-only run says "do not edit any file".
 - A debug run: the failing test, its repro command and the suspect area; ask for a root-cause hypothesis plus the experiment that would confirm it, and let it run the repro itself.
