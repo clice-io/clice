@@ -9,7 +9,7 @@ The compiler clice builds with and the LLVM/Clang libraries it links both come f
 
 **Read `toolchain-changelog.md` in this directory before touching `MODULE.bazel`, `.bazelrc`, `BUILD.bazel` or `bazel/`**: it records the platform pitfalls that still apply (symptom, cause, fix, how to check). Every new one is added there in the same shape; a toolchain change without an entry is not finished.
 
-The work happens on a branch `chore/upgrade-llvm-<major>`, created from fresh `origin/main` (CLAUDE.md) before Step 2, and runs on Linux boxes (the agent-box skill): one, leased once and kept for the whole upgrade, regenerates `modules/` for every configuration; the builds and suites of Step 5 get a box each.
+The work happens on a branch `chore/upgrade-llvm-<major>`, created from fresh `origin/main` (AGENTS.md) before Step 2, and runs on Linux boxes (the agent-box skill): one, leased once and kept for the whole upgrade, regenerates `modules/` for every configuration; the builds and suites of Step 5 get a box each.
 
 ## Step 1: The xclang Release
 
@@ -83,7 +83,7 @@ Strategy:
 2. Fix type system and signature changes (requires understanding semantics)
 3. Update the case outputs upstream changed: `UPDATE_SNAPSHOTS=1`, every changed block reviewed like code (the write-tests skill)
 4. Ensure `pixi run -e test-run unit-test RelWithDebInfo` passes
-5. Port `clang/lib/AST/StmtProfile.cpp` changes into `src/semantic/expr_hash.cpp` (a trimmed copy of `StmtProfiler` with clice's own leaves): do not diff the files — list the upstream commits with `git log llvmorg-<old>..llvmorg-<new> -- clang/lib/AST/StmtProfile.cpp`, and hand an Opus subagent that list with the instruction to apply each commit's C and C++ visitor changes to the port; `pixi run -e test-run unit-test RelWithDebInfo -- --test-filter='expr_hash.*'` (the bit-for-bit fidelity test against `Stmt::Profile`) must be green afterwards
+5. Port `clang/lib/AST/StmtProfile.cpp` changes into `src/semantic/expr_hash.cpp` (a trimmed copy of `StmtProfiler` with clice's own leaves): do not diff the files — list the upstream commits with `git log llvmorg-<old>..llvmorg-<new> -- clang/lib/AST/StmtProfile.cpp`, and hand a subagent that list with the instruction to apply each commit's C and C++ visitor changes to the port; `pixi run -e test-run unit-test RelWithDebInfo -- --test-filter='expr_hash.*'` (the bit-for-bit fidelity test against `Stmt::Profile`) must be green afterwards
 6. Bump `index_format_version` in `src/index/format.cppm`: entity hashes (`src/semantic/identity.cpp`) follow clang's canonicalization rules, so they can change silently across versions and an old index would otherwise keep serving stale symbols
 7. A library clice starts using directly is added to `LLVM_LIBRARIES` in `bazel/BUILD.bazel`. xclang's libclang archives carry only the libraries clice uses: one they lack goes into xclang's `toolchain/cmake/caches/clang.cmake` (`LLVM_Development_DISTRIBUTION_COMPONENTS`) first, and needs a new xclang release
 
