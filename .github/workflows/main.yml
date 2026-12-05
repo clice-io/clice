@@ -188,6 +188,17 @@ jobs:
     with:
       release_tag: ${{ github.ref_name }}
 
+  release-conda:
+    needs: release-clice
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-conda.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+      publish: true
+    secrets:
+      UPLOAD_CONDA: ${{ secrets.UPLOAD_CONDA }}
+
   release-vscode:
     permissions:
       contents: write

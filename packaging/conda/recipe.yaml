@@ -1,0 +1,54 @@
+package:
+  name: clice
+  version: ${{ env.get("CLICE_VERSION") }}
+
+source:
+  url: ${{ env.get("CLICE_ARCHIVE_URL") }}
+  sha256: ${{ env.get("CLICE_ARCHIVE_SHA256") }}
+
+build:
+  number: ${{ env.get("CLICE_BUILD_NUMBER", default="0") }}
+  # Keep the tested release binary intact, including its macOS signature.
+  dynamic_linking:
+    binary_relocation: false
+  script:
+    # clice finds its built-in headers relative to the running executable.
+    # Keep them separate from a conda-forge clang in the same environment.
+    - if: unix
+      then:
+        - mkdir -p "$PREFIX/libexec/clice" "$PREFIX/bin" "$PREFIX/share/clice"
+        - cp -R bin lib "$PREFIX/libexec/clice/"
+        - ln -s ../libexec/clice/bin/clice "$PREFIX/bin/clice"
+        - cp clice.toml "$PREFIX/share/clice/"
+      else:
+        - if not exist "%PREFIX%\Scripts" mkdir "%PREFIX%\Scripts"
+        - copy bin\clice.exe "%PREFIX%\Scripts\clice.exe"
+        - xcopy /E /I /Y lib "%PREFIX%\Lib"
+        - mkdir "%PREFIX%\share\clice"
+        - copy clice.toml "%PREFIX%\share\clice\"
+
+requirements:
+  run:
+    - if: linux
+      then: __glibc >=2.17
+    - if: osx
+      then: __osx >=13.0
+
+tests:
+  - script:
+      - clice --version
+      - if: win
+        then: copy compile_commands.json.in compile_commands.json
+        else: cp compile_commands.json.in compile_commands.json
+      - clice lint --workspace . --jobs 1
+    files:
+      recipe:
+        - compile_commands.json.in
+        - smoke.c
+
+about:
+  homepage: https://docs.clice.io/clice/
+  repository: https://github.com/clice-io/clice
+  license: Apache-2.0
+  license_file: LICENSE
+  summary: A C/C++ language server and command-line toolkit built on Clang

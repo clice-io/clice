@@ -1,0 +1,108 @@
+name: conda
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Stable release to package (e.g. v1.0.0)
+        required: true
+        type: string
+      build_number:
+        description: Increment for packaging fixes to the same release
+        type: number
+        default: 0
+      publish:
+        description: Publish to conda.clice.io after all platforms pass
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
+      build_number:
+        type: number
+        default: 0
+      publish:
+        type: boolean
+        default: false
+    secrets:
+      UPLOAD_CONDA:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, subdir: linux-64, asset: x86_64-unknown-linux-gnu.tar.gz }
+          - { os: ubuntu-24.04-arm, subdir: linux-aarch64, asset: aarch64-unknown-linux-gnu.tar.gz }
+          - { os: macos-15-intel, subdir: osx-64, asset: x86_64-apple-darwin.tar.gz }
+          - { os: macos-15, subdir: osx-arm64, asset: aarch64-apple-darwin.tar.gz }
+          - { os: windows-2025, subdir: win-64, asset: x86_64-w64-mingw32.zip }
+          - { os: windows-11-arm, subdir: win-arm64, asset: aarch64-w64-mingw32.zip }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve the stable release archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: clice-io/clice
+          TAG: ${{ inputs.release_tag }}
+          ARCHIVE: ${{ matrix.asset }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected a stable vX.Y.Z tag"; exit 1; }
+          version=${TAG#v}
+          name="clice-$version.$ARCHIVE"
+          gh release view "$TAG" --json isDraft,isPrerelease,assets,publishedAt > release.json
+          if ! jq -e '(.isDraft or .isPrerelease) | not' release.json > /dev/null; then
+            echo "::error::$TAG must be a published stable release"
+            exit 1
+          fi
+          asset=$(jq -ec --arg name "$name" '.assets[] | select(.name == $name)' release.json)
+          digest=$(jq -er '.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash' <<< "$asset")
+          {
+            echo "CLICE_VERSION=$version"
+            echo "CLICE_ARCHIVE_URL=$(jq -r '.url' <<< "$asset")"
+            echo "CLICE_ARCHIVE_SHA256=$digest"
+            echo "SOURCE_DATE_EPOCH=$(jq '.publishedAt | fromdateiso8601' release.json)"
+          } >> "$GITHUB_ENV"
+
+      - uses: prefix-dev/rattler-build-action@v0.2.39
+        env:
+          CLICE_BUILD_NUMBER: ${{ inputs.build_number }}
+        with:
+          rattler-build-version: v0.76.1
+          recipe-path: packaging/conda/recipe.yaml
+          build-args: --target-platform ${{ matrix.subdir }} --test native-and-emulated
+          upload-artifact: false
+      - uses: actions/upload-artifact@v7
+        with:
+          name: conda-${{ matrix.subdir }}
+          path: output/${{ matrix.subdir }}/*.conda
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: package
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: conda-*
+          path: dist
+      - uses: clice-io/conda@main
+        with:
+          packages: dist/*/*.conda
+          token: ${{ secrets.UPLOAD_CONDA }}
