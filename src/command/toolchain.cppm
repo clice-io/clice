@@ -2,6 +2,7 @@ module clice:command.toolchain;
 
 import :command.argument;
 import :command.search_config;
+import :command.std_modules;
 import :command.table;
 import :command.toolchains.clang;
 import :support.failure;
@@ -94,6 +95,13 @@ public:
     /// Header search configuration of a ref, extracted from the resolved
     /// (cc1) command — memoized — else from the driver-level command.
     SearchConfig search_config(const CommandRef& ref);
+
+    /// Standard library modules (`std`, `std.compat`) provided by the
+    /// toolchain of `ref`, probed on demand and cached per toolchain.
+    const StdModuleManifest& std_modules(const CommandRef& ref);
+
+    /// Synthesize a command in `commands` building `entry` compatibly with `ref`.
+    CommandID std_module_command(const CommandRef& ref, const StdModuleEntry& entry);
 
     std::string query_key_for(CommandID id, InputKind input) {
         return query_key(id, input).key;
@@ -250,6 +258,8 @@ private:
     std::vector<Resolved> resolved_configs;
 
     llvm::DenseMap<std::uint32_t, SearchConfig> search_configs;
+
+    llvm::DenseMap<std::uint32_t, StdModuleManifest> std_module_cache;
 };
 
 }  // namespace clice

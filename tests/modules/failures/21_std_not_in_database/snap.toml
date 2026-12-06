@@ -3,7 +3,7 @@ errors = [
     {
         at = "import ⟦std;⟧",
         severity = "error",
-        message = "module 'std' not found: check whether your build system writes the command building it into the compilation database",
+        message = "module 'std' not found: your toolchain did not provide a standard library module manifest (e.g. libc++.modules.json or libstdc++.modules.json); check your toolchain installation or whether your build system writes the command building it into the compilation database",
         source = "clice",
         code = "module-std-missing",
     },
@@ -21,7 +21,7 @@ diagnostics = [
     {
         at = "import ⟦std;⟧",
         severity = "error",
-        message = "module 'std' not found: check whether your build system writes the command building it into the compilation database",
+        message = "module 'std' not found: your toolchain did not provide a standard library module manifest (e.g. libc++.modules.json or libstdc++.modules.json); check your toolchain installation or whether your build system writes the command building it into the compilation database",
         source = "clice",
         code = "module-std-missing",
     },

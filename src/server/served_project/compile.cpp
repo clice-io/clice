@@ -67,8 +67,16 @@ static std::vector<feature::ModuleChoice> module_choices(const Imports& imports,
             continue;
         }
         auto chosen = dep.file();
+        if(graph.is_std_module(chosen)) {
+            continue;
+        }
         auto name = graph.module_of(chosen);
-        auto providers = graph.lookup_module(name);
+        llvm::SmallVector<Fid, 2> providers;
+        for(auto provider: graph.lookup_module(name)) {
+            if(!graph.is_std_module(provider)) {
+                providers.push_back(provider);
+            }
+        }
         if(providers.size() < 2) {
             continue;
         }

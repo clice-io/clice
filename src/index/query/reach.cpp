@@ -66,7 +66,9 @@ ModuleReach module_reach(const IndexQuery& query,
 }
 
 ModuleReach standard_reach(const DependencyGraph& graph) {
-    return {.module = graph.lookup_module("std").empty() ? "" : "std"};
+    bool explicit_std = ranges::any_of(graph.lookup_module("std"),
+                                       [&](Fid file) { return !graph.is_std_module(file); });
+    return {.module = explicit_std ? "std" : ""};
 }
 
 }  // namespace clice::index

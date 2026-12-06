@@ -3,6 +3,7 @@ module clice;
 import :command.argument;
 import :command.edit;
 import :command.search_config;
+import :command.std_modules;
 import :command.table;
 import :command.toolchain;
 import :command.toolchain_query;
@@ -899,6 +900,34 @@ SearchConfig Toolchain::search_config(const CommandRef& ref) {
         }
     }
     return it->second;
+}
+
+const StdModuleManifest& Toolchain::std_modules(const CommandRef& ref) {
+    const static StdModuleManifest empty;
+    auto search = search_config(ref);
+    if(query_failed(ref.command, ref.language)) {
+        return empty;
+    }
+
+    auto pk = query_key(ref.command, ref.language);
+    auto base_id = base_std_command(commands, ref.command, pk.cwd_sensitive);
+    auto [it, inserted] = std_module_cache.try_emplace(std::to_underlying(base_id));
+    if(inserted) {
+        auto& base = commands.get(base_id);
+        auto cwd =
+            query_cwd(pk.cwd_sensitive ? base.directory : llvm::StringRef(commands.project_root()));
+        auto [manifest] =
+            async::run(query_std_modules(base, query_argv(base).argv, search, std::move(cwd)));
+        it->second = std::move(*manifest);
+    }
+    return it->second;
+}
+
+CommandID Toolchain::std_module_command(const CommandRef& ref, const StdModuleEntry& entry) {
+    return clice::std_module_command(commands,
+                                     ref.command,
+                                     entry,
+                                     query_key(ref.command, ref.language).cwd_sensitive);
 }
 
 }  // namespace clice

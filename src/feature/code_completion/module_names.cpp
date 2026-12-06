@@ -36,12 +36,14 @@ struct ModuleProviders {
     llvm::DenseSet<Fid> internal;
 };
 
-auto module_providers(const DependencyGraph& graph, llvm::ArrayRef<OpenModule> open)
-    -> ModuleProviders {
+auto module_providers(const DependencyGraph& graph,
+                      llvm::ArrayRef<OpenModule> open,
+                      bool include_std) -> ModuleProviders {
     ModuleProviders providers;
     for(auto& entry: graph.modules()) {
         for(auto file: entry.getValue()) {
-            if(ranges::contains(open, file, &OpenModule::file)) {
+            if((!include_std && graph.is_std_module(file)) ||
+               ranges::contains(open, file, &OpenModule::file)) {
                 continue;
             }
             providers.modules[entry.getKey()].push_back(file);
@@ -168,9 +170,12 @@ auto module_completion(const CompletionName& completing, const CompletionInputs&
     if(completing.kind == CompletionName::Kind::ModuleDeclaration) {
         // The declaration being typed provides nothing yet.
         open.push_back({.file = inputs.file});
-        providers = module_providers(inputs.graph, open);
+        providers = module_providers(inputs.graph, open, /*include_std=*/false);
         candidates = complete_module_declaration(providers, completing.prefix);
     } else {
+        if(inputs.options.std_modules) {
+            inputs.ensure_std_modules();
+        }
         // The module declaration precedes every import, and the
         // scan stops before the import being typed: the scanner
         // rejects a buffer with an unclosed directive whole. Its
@@ -193,7 +198,7 @@ auto module_completion(const CompletionName& completing, const CompletionInputs&
             .name = unit.provided_module().str(),
             .internal = unit.is_internal_partition(),
         });
-        providers = module_providers(inputs.graph, open);
+        providers = module_providers(inputs.graph, open, inputs.options.std_modules);
         candidates = complete_module_import(providers, completing.prefix, unit);
         own_module = llvm::StringRef(unit.module_name).split(':').first.str();
     }

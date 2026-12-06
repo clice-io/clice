@@ -162,6 +162,14 @@ llvm::SmallVector<Candidate, 2> Project::candidates(Fid file) {
         result.push_back({.base = entry.command, .source = CommandSource::Database});
     }
     if(result.empty()) {
+        if(dep_graph.is_std_module(file)) {
+            if(auto it = std_module_commands.find(file); it != std_module_commands.end()) {
+                for(auto id: it->second) {
+                    result.push_back({.base = id, .source = CommandSource::Default});
+                }
+                return result;
+            }
+        }
         if(auto id = default_command(file)) {
             result.push_back({.base = *id, .source = CommandSource::Default});
         } else if(auto* command = provisional.command(file)) {
@@ -203,6 +211,9 @@ CommandID Project::fallback_command(CanonicalRef path) {
 }
 
 Edits Project::rule_edits(Fid file, const Candidate& candidate) const {
+    if(dep_graph.is_std_module(file)) {
+        return {};
+    }
     llvm::SmallVector<RulePath, 3> paths;
     for(auto from: candidate.rules_from) {
         paths.push_back(rule_path(file_table, from));

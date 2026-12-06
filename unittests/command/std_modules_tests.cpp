@@ -1,0 +1,311 @@
+module clice;
+
+import :command.search_config;
+import :command.std_modules;
+import :command.table;
+import :command.toolchain;
+import :unittests.utils;
+import :unittests.utils.temp_dir;
+import :unittests.utils.toolchain_fixture;
+import :vfs.file_system;
+import :vfs.path;
+
+namespace clice::testing {
+
+namespace {
+
+ZEST_SUITE(StdModulesTests) {
+
+ZEST_CASE(ParseLibCXXManifestWithLocalArguments) {
+    auto manifest_path = host_path("/opt/llvm/lib/libc++.modules.json");
+    constexpr llvm::StringLiteral json = R"({
+        "version": 1,
+        "revision": 1,
+        "modules": [
+            {
+                "logical-name": "std",
+                "source-path": "../share/libc++/v1/std.cppm",
+                "is-std-library": true,
+                "local-arguments": {
+                    "include-directories": ["../share/libc++/v1/inc"],
+                    "system-include-directories": ["../share/libc++/v1"],
+                    "definitions": [
+                        { "name": "_LIBCPP_BUILDING_MODULE" },
+                        { "name": "_LIBCPP_VERSION", "value": "230000" },
+                        { "name": "_DEPRECATED_FLAG", "undef": true }
+                    ]
+                }
+            },
+            {
+                "logical-name": "std.compat",
+                "source-path": "../share/libc++/v1/std.compat.cppm",
+                "is-std-library": true,
+                "local-arguments": {
+                    "system-include-directories": ["../share/libc++/v1"]
+                }
+            },
+            {
+                "logical-name": "other.lib",
+                "source-path": "../share/other.cppm",
+                "is-std-library": false
+            }
+        ]
+    })";
+
+    auto parsed = parse_std_module_manifest(json, manifest_path);
+    ZASSERT(parsed);
+    ZEXPECT(parsed->modules.size() == 2u);
+
+    auto* std_mod = parsed->find("std");
+    ZASSERT(std_mod != nullptr);
+    ZEXPECT(
+        std_mod->source_path ==
+        CanonicalPath(Spelling::absolute(host_path("/opt/llvm/share/libc++/v1/std.cppm"))).str());
+    ZASSERT(std_mod->include_dirs.size() == 1u);
+    ZEXPECT(std_mod->include_dirs[0] ==
+            CanonicalPath(Spelling::absolute(host_path("/opt/llvm/share/libc++/v1/inc"))).str());
+    ZASSERT(std_mod->system_include_dirs.size() == 1u);
+    ZEXPECT(std_mod->system_include_dirs[0] ==
+            CanonicalPath(Spelling::absolute(host_path("/opt/llvm/share/libc++/v1"))).str());
+    ZASSERT(std_mod->defines.size() == 2u);
+    ZEXPECT(std_mod->defines[0] == "_LIBCPP_BUILDING_MODULE");
+    ZEXPECT(std_mod->defines[1] == "_LIBCPP_VERSION=230000");
+    ZASSERT(std_mod->undefines.size() == 1u);
+    ZEXPECT(std_mod->undefines[0] == "_DEPRECATED_FLAG");
+
+    auto* compat = parsed->find("std.compat");
+    ZASSERT(compat != nullptr);
+    ZEXPECT(compat->source_path == CanonicalPath(Spelling::absolute(host_path(
+                                                     "/opt/llvm/share/libc++/v1/std.compat.cppm")))
+                                       .str());
+    ZEXPECT(parsed->find("other.lib") == nullptr);
+}
+
+ZEST_CASE(ParseLibStdCXXManifestAndAbsolutePath) {
+    auto manifest_path = host_path("/usr/lib/libstdc++.modules.json");
+    auto abs_source = host_path("/custom/include/c++/bits/std.compat.cc");
+    auto json = std::format(R"({{
+        "version": 1,
+        "revision": 1,
+        "modules": [
+            {{
+                "logical-name": "std",
+                "source-path": "gcc/15/include/c++/bits/std.cc",
+                "is-std-library": true
+            }},
+            {{
+                "logical-name": "std.compat",
+                "source-path": "{}",
+                "is-std-library": true
+            }}
+        ]
+    }})",
+                            abs_source);
+
+    auto parsed = parse_std_module_manifest(json, manifest_path);
+    ZASSERT(parsed);
+    ZEXPECT(parsed->modules.size() == 2u);
+    ZEXPECT(parsed->find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(host_path("/usr/lib/gcc/15/include/c++/bits/std.cc")))
+                .str());
+    ZEXPECT(parsed->find("std.compat")->source_path ==
+            CanonicalPath(Spelling::absolute(abs_source)).str());
+}
+
+ZEST_CASE(ParseManifestSkipsNonStdLibraryFlag) {
+    auto manifest_path = host_path("/opt/lib/test.modules.json");
+    constexpr llvm::StringLiteral json = R"({
+        "version": 1,
+        "modules": [
+            {
+                "logical-name": "std",
+                "source-path": "std.cppm",
+                "is-std-library": false
+            }
+        ]
+    })";
+    auto parsed = parse_std_module_manifest(json, manifest_path);
+    ZASSERT(parsed);
+    ZEXPECT(parsed->empty());
+}
+
+ZEST_CASE(ParseManifestRejectsInvalidInputs) {
+    auto path = host_path("/opt/lib/bad.modules.json");
+    ZEXPECT(!parse_std_module_manifest("not json", path).has_value());
+    ZEXPECT(!parse_std_module_manifest("[]", path).has_value());
+    ZEXPECT(!parse_std_module_manifest(R"({"version": 2, "modules": []})", path).has_value());
+    ZEXPECT(!parse_std_module_manifest(R"({"version": 1})", path).has_value());
+    ZEXPECT(!parse_std_module_manifest(
+                 R"({"version": 1, "modules": [{"logical-name": "std", "source-path": ""}]})",
+                 path)
+                 .has_value());
+}
+
+ZEST_CASE(FindMsvcStdModulesFromJsonAndFallback) {
+    TempDir tmp;
+    tmp.touch("vc1/include/yvals_core.h", "");
+    tmp.touch("vc1/modules/std.ixx", "export module std;\n");
+    tmp.touch("vc1/modules/std.compat.ixx", "export module std.compat;\n");
+    tmp.touch("vc1/modules/modules.json", R"({
+        "version": 1,
+        "revision": 0,
+        "modules": [
+            { "logical-name": "std", "source-path": "std.ixx", "is-std-library": true },
+            { "logical-name": "std.compat", "source-path": "std.compat.ixx", "is-std-library": true }
+        ]
+    })");
+
+    auto from_json = find_msvc_std_modules(tmp.path("vc1/include"));
+    ZASSERT(from_json.find("std") != nullptr);
+    ZASSERT(from_json.find("std.compat") != nullptr);
+    ZEXPECT(from_json.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc1/modules/std.ixx"))).str());
+
+    tmp.touch("vc2/include/yvals_core.h", "");
+    tmp.touch("vc2/modules/std.ixx", "export module std;\n");
+    auto fallback = find_msvc_std_modules(tmp.path("vc2/include"));
+    ZASSERT(fallback.find("std") != nullptr);
+    ZEXPECT(fallback.find("std.compat") == nullptr);
+    ZEXPECT(fallback.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc2/modules/std.ixx"))).str());
+}
+
+};  // ZEST_SUITE(StdModulesTests)
+
+ZEST_SUITE(ToolchainStdModulesTests, ToolchainFixture) {
+
+ZEST_CASE(ProbesClangManifestWithFallbackCachesAndSynthesizesCommand) {
+    tmp.touch("sys/c++/v1/__config", "");
+    tmp.touch("sys/share/libc++/v1/std.cppm", "export module std;\n");
+    tmp.touch("sys/share/libc++/v1/std.compat.cppm", "export module std.compat;\n");
+    auto manifest_path = tmp.path("sys/lib/libc++.modules.json");
+    tmp.touch("sys/lib/libc++.modules.json", R"({
+        "version": 1,
+        "revision": 1,
+        "modules": [
+            {
+                "logical-name": "std",
+                "source-path": "../share/libc++/v1/std.cppm",
+                "is-std-library": true,
+                "local-arguments": {
+                    "system-include-directories": ["../share/libc++/v1"],
+                    "definitions": [{ "name": "STD_MOD_DEF", "value": "1" }]
+                }
+            },
+            {
+                "logical-name": "std.compat",
+                "source-path": "../share/libc++/v1/std.compat.cppm",
+                "is-std-library": true
+            }
+        ]
+    })");
+    auto count_file = tmp.path("probe-count");
+    auto job = clang_job_of(std::format(
+        R"("-cc1" "-triple" "x86_64-unknown-linux-gnu" "-std=c++23" "-x" "c++" "-internal-isystem" "{}")",
+        tmp.path("sys/c++/v1")));
+    auto driver = fake_driver("clang++",
+                              std::format(R"(for arg in "$@"; do
+  case "$arg" in
+    -print-library-module-manifest-path)
+      echo x >> '{}'
+      echo '<NOT PRESENT>'
+      exit 0
+      ;;
+    -print-file-name=libc++.modules.json)
+      echo x >> '{}'
+      echo '{}'
+      exit 0
+      ;;
+  esac
+done
+echo '{}' >&2
+echo '#define __cplusplus 202302L'
+)",
+                                          count_file,
+                                          count_file,
+                                          manifest_path,
+                                          job));
+
+    auto ref_a =
+        add("a.cpp", {driver.c_str(), "-std=c++23", "-fmodules-driver", "-Werror", "-DFOO=1"});
+    auto ref_b = add("b.cpp", {driver.c_str(), "-std=c++23", "-Wall", "-DBAR=2", "-I/some/dir"});
+
+    const auto& first = f.toolchain.std_modules(ref_a);
+    ZASSERT(first.find("std") != nullptr);
+    ZASSERT(first.find("std.compat") != nullptr);
+
+    // Second file differs only in user content and diagnostics: cache hit,
+    // no extra driver invocations.
+    const auto& second = f.toolchain.std_modules(ref_b);
+    ZEXPECT(&first == &second);
+
+    auto log = vfs::read_text(count_file);
+    ZASSERT(log);
+    ZEXPECT(ranges::count(*log, 'x') == 2);
+
+    // Synthesized CommandID carries manifest local-arguments, strips -Werror
+    // and user -D/-I, and renders through the ordinary Toolchain::render path.
+    auto* entry = first.find("std");
+    auto cmd_id = f.toolchain.std_module_command(ref_a, *entry);
+    auto std_fid = f.file_table.intern(Spelling::absolute(entry->source_path));
+    CommandRef std_ref{std_fid,
+                       cmd_id,
+                       f.commands.input_kind(cmd_id, entry->source_path),
+                       CommandSource::Default};
+    auto rendered = f.toolchain.render(std_ref, entry->source_path);
+    ZEXPECT(contains(rendered.argv, "-Wno-reserved-module-identifier"));
+    ZEXPECT(adjacent(rendered.argv, "-D", "STD_MOD_DEF=1"));
+    ZEXPECT(adjacent(rendered.argv,
+                     "-isystem",
+                     CanonicalPath(Spelling::absolute(tmp.path("sys/share/libc++/v1"))).str()));
+    ZEXPECT(!contains(rendered.argv, "-Werror"));
+    ZEXPECT(!contains(rendered.argv, "FOO=1"));
+
+    // Turning query_toolchain off must never spawn the driver.
+    const auto& off = f.toolchain.std_modules(unqueried(ref_a));
+    ZEXPECT(off.empty());
+}
+
+ZEST_CASE(ProbesGccLibStdCXXManifest) {
+    tmp.touch("gcc/include/c++/bits/c++config.h", "");
+    tmp.touch("gcc/include/c++/bits/std.cc", "export module std;\n");
+    auto manifest_path = tmp.path("gcc/lib/libstdc++.modules.json");
+    tmp.touch("gcc/lib/libstdc++.modules.json", R"({
+        "version": 1,
+        "revision": 1,
+        "modules": [
+            {
+                "logical-name": "std",
+                "source-path": "../include/c++/bits/std.cc",
+                "is-std-library": true
+            }
+        ]
+    })");
+    auto job = clang_job_of(std::format(
+        R"("-cc1" "-triple" "x86_64-unknown-linux-gnu" "-std=c++23" "-x" "c++" "-internal-isystem" "{}")",
+        tmp.path("gcc/include/c++")));
+    auto driver = fake_driver("g++",
+                              std::format(R"(for arg in "$@"; do
+  if [ "$arg" = "-print-file-name=libstdc++.modules.json" ]; then
+    echo '{}'
+    exit 0
+  fi
+done
+echo '{}' >&2
+echo '#define __cplusplus 202302L'
+)",
+                                          manifest_path,
+                                          job));
+
+    auto ref = add("main.cpp", {driver.c_str(), "-std=c++23"});
+    const auto& manifest = f.toolchain.std_modules(ref);
+    ZASSERT(manifest.find("std") != nullptr);
+    ZEXPECT(manifest.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("gcc/include/c++/bits/std.cc"))).str());
+}
+
+};  // ZEST_SUITE(ToolchainStdModulesTests)
+
+}  // namespace
+
+}  // namespace clice::testing

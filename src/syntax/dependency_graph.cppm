@@ -42,6 +42,16 @@ public:
     /// marks an internal partition (ScanResult::is_internal_partition).
     void add_module(llvm::StringRef module_name, Fid path_id, bool internal = false);
 
+    /// Register a standard library module (`std` or `std.compat`) discovered
+    /// from a toolchain manifest rather than listed in the compilation database.
+    void add_std_module(llvm::StringRef module_name, Fid path_id);
+
+    /// Whether `path_id` is only known as a toolchain-discovered standard
+    /// library module (no explicit compilation database declaration).
+    bool is_std_module(Fid path_id) const {
+        return std_modules.contains(path_id);
+    }
+
     /// Re-register a file's module declaration after a save: the file
     /// leaves whatever module it declared before and, when `module_name`
     /// is non-empty, provides that one — so imports resolved between two
@@ -203,6 +213,10 @@ private:
 
     /// The providers of internal partitions, maintained with module_by_path.
     llvm::DenseSet<Fid> internal_partitions;
+
+    /// Providers registered via add_std_module (toolchain-discovered std /
+    /// std.compat, not listed explicitly in the compilation database).
+    llvm::DenseSet<Fid> std_modules;
 
     /// See record_scan().
     llvm::DenseSet<Fid> import_candidates;

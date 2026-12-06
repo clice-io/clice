@@ -38,11 +38,25 @@ void DependencyGraph::add_module(llvm::StringRef module_name, Fid path_id, bool 
         ids.push_back(path_id);
     }
     module_by_path[path_id] = module_name.str();
+    std_modules.erase(path_id);
     if(internal) {
         internal_partitions.insert(path_id);
     } else {
         internal_partitions.erase(path_id);
     }
+}
+
+void DependencyGraph::add_std_module(llvm::StringRef module_name, Fid path_id) {
+    // An explicit database provider of the same file keeps its explicit status.
+    if(module_by_path.contains(path_id) && !std_modules.contains(path_id)) {
+        return;
+    }
+    auto& ids = module_to_path[module_name];
+    if(ranges::find(ids, path_id) == ids.end()) {
+        ids.push_back(path_id);
+    }
+    module_by_path[path_id] = module_name.str();
+    std_modules.insert(path_id);
 }
 
 void DependencyGraph::update_module_decl(Fid path_id, llvm::StringRef module_name) {
@@ -64,6 +78,7 @@ void DependencyGraph::update_module_decl(Fid path_id, llvm::StringRef module_nam
     }
     module_by_path.erase(path_id);
     internal_partitions.erase(path_id);
+    std_modules.erase(path_id);
     if(!module_name.empty()) {
         add_module(module_name, path_id);
     }

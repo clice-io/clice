@@ -311,8 +311,12 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
     // incremental or move it off the dispatch path.
     auto scan = [&] {
         dep_graph.reset();
+        std_module_commands.clear();
         auto report = scan_dependency_graph(cdb, toolchain, dep_graph, scan_commands(members()));
         dep_graph.build_reverse_map();
+        if(dep_graph.has_import_candidates()) {
+            discover_std_modules(dep_graph.groups());
+        }
         return report;
     };
     auto report = scan();

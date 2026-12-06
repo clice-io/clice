@@ -316,6 +316,10 @@ struct Project {
     /// them (module_build).
     llvm::DenseMap<Fid, ModuleContexts> module_contexts;
 
+    /// Synthesized commands for toolchain-discovered standard library modules
+    /// (`std`, `std.compat`), used when the compilation database lists none.
+    llvm::DenseMap<Fid, llvm::SmallVector<CommandID, 2>> std_module_commands;
+
     /// module_compatibility of the arguments a command renders, by their
     /// hash with the directory's.
     llvm::DenseMap<std::uint64_t, ModuleCompatibility> compatibilities;
@@ -1041,6 +1045,15 @@ struct Project {
     /// back. Only the module that lost it builds again, the ones above it
     /// keep their builds: its content did not change.
     Work module_work(NodeId module);
+
+    /// Discover standard library modules (`std`, `std.compat`) from the
+    /// toolchains of `refs` and register them into `dep_graph` and
+    /// `std_module_commands`.
+    void discover_std_modules(llvm::ArrayRef<CommandRef> refs);
+
+    /// Discover the standard library module `name` (`std` or `std.compat`) for
+    /// `ref` and return its source file, or an invalid Fid when unavailable.
+    Fid discover_std_module(const CommandRef& ref, llvm::StringRef name);
 
     /// The PCM an import of `module` reads in a compile of `importer` under
     /// `command`: a build the compile can read (ModuleCompatibility::reads),

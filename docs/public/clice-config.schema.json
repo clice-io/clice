@@ -130,6 +130,7 @@
                 "angled_includes": [],
                 "quoted_includes": [],
                 "insert_imports": true,
+                "std_modules": true,
                 "limit": 100
             }
         },
@@ -562,6 +563,11 @@
                 "insert_imports": {
                     "type": "boolean",
                     "description": "With `all_scopes`, also offer names exported by modules the file does not import yet, adding the `import`. A file that imports modules or is a module unit takes a header's name a module exports — by an exported using-declaration in the name's own namespace, or as an exported declaration of a header its interface includes — with the `import` of the module nearest it rather than the header, but in that module's own units, and, where the project builds the `std` module, the standard library's names with `import std;`. Without it, those names take their header's `#include`, with `insert_includes`.",
+                    "default": true
+                },
+                "std_modules": {
+                    "type": "boolean",
+                    "description": "Offer the standard library modules (`std`, `std.compat`) discovered from the toolchain when completing an `import` directive.",
                     "default": true
                 },
                 "limit": {

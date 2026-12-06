@@ -710,6 +710,9 @@ public:
     /// as the preprocessor reads it under the file's command.
     ScanResult declared_module(Fid path_id, llvm::StringRef text);
 
+    /// Discover toolchain standard library modules for `path_id`'s command.
+    void ensure_std_modules(Fid path_id);
+
     /// The preamble include links of a document's active PCH; empty when
     /// there is no PCH or its preamble no longer matches the buffer.
     std::vector<feature::DocumentLink> preamble_links(const Session& session) const;

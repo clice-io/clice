@@ -550,7 +550,9 @@ static bool names_missing_std(llvm::StringRef message) {
 
 static std::string with_std_hint(llvm::StringRef message) {
     return std::format(
-        "{}: check whether your build system writes the command building it "
+        "{}: your toolchain did not provide a standard library module manifest "
+        "(e.g. libc++.modules.json or libstdc++.modules.json); check your toolchain "
+        "installation or whether your build system writes the command building it "
         "into the compilation database",
         message);
 }

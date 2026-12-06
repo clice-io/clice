@@ -2,6 +2,7 @@ module clice;
 
 import :command.database;
 import :command.invocation;
+import :command.std_modules;
 import :project.command;
 import :project.graph.pch;
 import :project.graph.pcm;
@@ -233,22 +234,37 @@ ModuleCompatibility compatibility(Project& project, const Rendered& command) {
     return it->second;
 }
 
-/// ModuleContexts::listed of a module unit, from its entries.
+/// ModuleContexts::listed of a module unit, from its database entries (or
+/// synthesized std-module commands when no database lists it).
 llvm::SmallVector<ModuleContexts::Context, 2> list_module_contexts(Project& project, Fid unit) {
     llvm::SmallVector<ModuleContexts::Context, 2> listed;
     llvm::SmallVector<std::uint64_t, 2> hashes;
-    for(auto& entry: project.entries(unit)) {
-        auto hash = project.commands.command_hash(entry.command);
+    auto add = [&](CommandID command, std::optional<SourceID> source) {
+        auto hash = project.commands.command_hash(command);
         if(auto known = ranges::find(hashes, hash); known != hashes.end()) {
-            auto& databases = listed[known - hashes.begin()].databases;
-            if(!ranges::contains(databases, entry.source)) {
-                databases.push_back(entry.source);
+            if(source) {
+                auto& databases = listed[known - hashes.begin()].databases;
+                if(!ranges::contains(databases, *source)) {
+                    databases.push_back(*source);
+                }
             }
-            continue;
+            return;
         }
         hashes.push_back(hash);
-        listed.push_back(
-            {.id = listed.empty() ? 0 : context_id(hash), .databases = {entry.source}});
+        auto& ctx = listed.emplace_back(
+            ModuleContexts::Context{.id = listed.empty() ? 0 : context_id(hash)});
+        if(source) {
+            ctx.databases.push_back(*source);
+        }
+    };
+    if(auto entries = project.entries(unit); !entries.empty()) {
+        for(auto& entry: entries) {
+            add(entry.command, entry.source);
+        }
+    } else {
+        for(auto& candidate: project.candidates(unit)) {
+            add(candidate.base, std::nullopt);
+        }
     }
     if(listed.size() < 2) {
         return llvm::SmallVector<ModuleContexts::Context, 2>(1);
@@ -280,7 +296,7 @@ std::optional<SourceID> database_of(Project& project, Fid file, const Candidate&
 /// new one.
 async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node) {
     auto path_id = node.file();
-    bool own_command = module_context(node) == 0;
+    bool own_command = module_context(node) == 0 && project.is_unit(path_id);
 
     // The import list is scanner truth, not build output: commit it as
     // the node's edges before building, so a build that fails stays
@@ -534,11 +550,42 @@ bool Imports::modular() const {
            ranges::any_of(declared, [](NodeId dep) { return !is_unresolved_import(dep); });
 }
 
+void Project::discover_std_modules(llvm::ArrayRef<CommandRef> refs) {
+    for(const auto& ref: refs) {
+        if(!clang::driver::types::isCXX(language_of(ref))) {
+            continue;
+        }
+        for(const auto& entry: toolchain.std_modules(ref).modules) {
+            discover_std_module(ref, entry.logical_name);
+        }
+    }
+}
+
+Fid Project::discover_std_module(const CommandRef& ref, llvm::StringRef name) {
+    if(!clang::driver::types::isCXX(language_of(ref))) {
+        return {};
+    }
+    const auto* entry = toolchain.std_modules(ref).find(name);
+    if(!entry) {
+        return {};
+    }
+    auto file = file_table.intern(Spelling::absolute(entry->source_path));
+    dep_graph.add_std_module(entry->logical_name, file);
+    auto cmd = toolchain.std_module_command(ref, *entry);
+    auto& cmds = std_module_commands[file];
+    if(!ranges::contains(cmds, cmd)) {
+        cmds.push_back(cmd);
+        module_contexts.erase(file);
+    }
+    return file;
+}
+
 async::task<Imports> Project::scan_imports(Fid path_id,
                                            const Resolution& resolution,
                                            SourceText* source) {
     bool may_import = dep_graph.reaches_import(path_id) ||
-                      (resolution.host.valid() && dep_graph.reaches_import(resolution.host));
+                      (resolution.host.valid() && dep_graph.reaches_import(resolution.host)) ||
+                      dep_graph.module_of(path_id) == "std.compat";
     std::uint64_t directives = 0;
     std::uint32_t bound = 0;
     std::optional<llvm::StringRef> content;
@@ -650,15 +697,23 @@ async::task<Imports> Project::scan_imports(Fid path_id,
         .inputs = std::move(read),
     };
     for(auto& name: scan.imports) {
-        auto providers = dep_graph.lookup_module(name);
+        llvm::SmallVector<Fid, 2> explicit_providers;
+        for(auto fid: dep_graph.lookup_module(name)) {
+            if(!dep_graph.is_std_module(fid)) {
+                explicit_providers.push_back(fid);
+            }
+        }
         // LIMITATION: of several files providing one name, the nearest by
         // directory wins before any of its contexts is checked: a nearer one
         // the importer can read no context of beats a farther one it can.
-        imports.declared.push_back(
-            providers.empty() ? unresolved_import(name)
-                              : module_build(nearest_provider(file_table, providers, path_id),
-                                             path_id,
-                                             resolution));
+        Fid provider;
+        if(!explicit_providers.empty()) {
+            provider = nearest_provider(file_table, explicit_providers, path_id);
+        } else if(is_std_module_name(name)) {
+            provider = discover_std_module(resolution.ref, name);
+        }
+        imports.declared.push_back(provider.valid() ? module_build(provider, path_id, resolution)
+                                                    : unresolved_import(name));
     }
     co_return imports;
 }
