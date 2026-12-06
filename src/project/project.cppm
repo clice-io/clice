@@ -316,9 +316,15 @@ struct Project {
     /// them (module_build).
     llvm::DenseMap<Fid, ModuleContexts> module_contexts;
 
-    /// Synthesized commands for toolchain-discovered standard library modules
-    /// (`std`, `std.compat`), used when the compilation database lists none.
-    llvm::DenseMap<Fid, llvm::SmallVector<CommandID, 2>> std_module_commands;
+    /// Toolchain-discovered standard library modules (`std`, `std.compat`),
+    /// owned outside DependencyGraph so explicit project modules never collide
+    /// with them.
+    struct ExternalStdModule {
+        std::string name;
+        llvm::SmallVector<CommandID, 2> commands;
+    };
+
+    llvm::DenseMap<Fid, ExternalStdModule> external_std_modules;
 
     /// module_compatibility of the arguments a command renders, by their
     /// hash with the directory's.
@@ -1046,14 +1052,37 @@ struct Project {
     /// keep their builds: its content did not change.
     Work module_work(NodeId module);
 
-    /// Discover standard library modules (`std`, `std.compat`) from the
-    /// toolchains of `refs` and register them into `dep_graph` and
-    /// `std_module_commands`.
-    void discover_std_modules(llvm::ArrayRef<CommandRef> refs);
+    /// Whether `file` is currently backed by a toolchain-discovered standard
+    /// library module (`std` or `std.compat`).
+    bool is_std_module(Fid file) const {
+        return external_std_modules.contains(file);
+    }
+
+    /// Module name provided by `file`: its explicit graph declaration, else
+    /// its external standard library module name (`std` / `std.compat`).
+    llvm::StringRef module_name_of(Fid file) const {
+        if(auto name = dep_graph.module_of(file); !name.empty()) {
+            return name;
+        }
+        if(auto it = external_std_modules.find(file); it != external_std_modules.end()) {
+            return it->second.name;
+        }
+        return {};
+    }
 
     /// Discover the standard library module `name` (`std` or `std.compat`) for
-    /// `ref` and return its source file, or an invalid Fid when unavailable.
-    Fid discover_std_module(const CommandRef& ref, llvm::StringRef name);
+    /// `ref` on demand, registering its synthesized command in
+    /// `external_std_modules`, or an invalid Fid when unavailable.
+    Fid resolve_std_module(const CommandRef& ref, llvm::StringRef name);
+
+    /// Restore `file` into `external_std_modules` from surviving project units
+    /// that transitively import it in `index`, when no explicit database
+    /// provider owns its module name.
+    bool restore_std_module(Fid file);
+
+    /// Standard library modules (`std`, `std.compat`) offered by `ref`'s
+    /// toolchain for `import` completion, without mutating project state.
+    llvm::SmallVector<std::pair<std::string, Fid>, 2> std_module_candidates(const CommandRef& ref);
 
     /// The PCM an import of `module` reads in a compile of `importer` under
     /// `command`: a build the compile can read (ModuleCompatibility::reads),

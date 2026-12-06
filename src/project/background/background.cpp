@@ -350,8 +350,7 @@ async::task<> BackgroundIndex::run_pass() {
     // running pass, but staleness is re-judged per pass anyway.
     index.clear_staleness_cache();
 
-    auto total =
-        reindexes.begin_pass([&](Fid id) { return !project.dep_graph.module_of(id).empty(); });
+    auto total = reindexes.begin_pass([&](Fid id) { return !project.module_name_of(id).empty(); });
     std::size_t dispatched = 0;
     PassState pass;
 
@@ -429,7 +428,7 @@ bool BackgroundIndex::enqueue(Fid file, ReindexReason reason, bool diagnostics) 
     // does not compile as a unit, or a rule's `index = false` keeps out,
     // stays out here, whichever path asked — a cascade reaching a unit the
     // same change took out of the build included.
-    if((!project.is_unit(file) && !project.dep_graph.is_std_module(file)) ||
+    if((!project.is_unit(file) && !project.is_std_module(file)) ||
        !project.rules.indexable(rule_path(project.file_table, file))) {
         return false;
     }

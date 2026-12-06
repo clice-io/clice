@@ -648,16 +648,6 @@ clice 在独立的 worker 进程中执行编译。前台 worker 负责让已打�
 
 <div class="config-option">
 
-| 选项          | 类型   | 默认值 |
-| ------------- | ------ | ------ |
-| `std_modules` | `bool` | `true` |
-
-补全 `import` 指令时，提供从工具链发现的标准库模块（`std`、`std.compat`）。
-
-</div>
-
-<div class="config-option">
-
 | 选项    | 类型                      | 默认值 |
 | ------- | ------------------------- | ------ |
 | `limit` | `"unlimited"` 或 `uint32` | `100`  |

@@ -64,7 +64,7 @@ std::expected<StdModuleManifest, std::string>
 
 /// Discover MSVC standard library modules beside `include_dir`
 /// (`<toolset>/modules/modules.json`, else `std.ixx` and `std.compat.ixx`).
-StdModuleManifest find_msvc_std_modules(llvm::StringRef include_dir);
+std::expected<StdModuleManifest, std::string> find_msvc_std_modules(llvm::StringRef include_dir);
 
 /// Probe a toolchain for its standard library module manifest and return the
 /// entries whose interface source files exist on disk, or an error on a
@@ -81,10 +81,12 @@ async::task<std::expected<StdModuleManifest, std::string>>
 CommandID base_std_command(CommandTable& commands, CommandID importer, bool cwd_sensitive);
 
 /// Synthesize a compile command in `commands` for `entry` compatible with
-/// `importer`, carrying its semantic flags plus `entry`'s local arguments.
+/// `importer`, carrying its semantic flags, any `-I` matching `stdlib_dir`,
+/// and `entry`'s local arguments.
 CommandID std_module_command(CommandTable& commands,
                              CommandID importer,
                              const StdModuleEntry& entry,
-                             bool cwd_sensitive);
+                             bool cwd_sensitive,
+                             llvm::StringRef stdlib_dir = {});
 
 }  // namespace clice

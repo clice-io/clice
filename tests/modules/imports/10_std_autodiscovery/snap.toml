@@ -15,6 +15,15 @@ range = "std::⟦box⟧ b;"
 ["with -fmodules-driver and index navigation".auto_import.completion]
 items = []
 
+["with -fmodules-driver and index navigation".std_def]
+definition = ["toolchain/fake_sys/share/libc++/v1/std.cppm │ export module ⟦std⟧;"]
+
+["with -fmodules-driver and index navigation".rw_def]
+definition = ["toolchain/fake_sys/share/libc++/v1/std.cppm │ struct ⟦box⟧ {"]
+
+["with -fmodules-driver and index navigation".ro_def]
+definition = ["toolchain/fake_sys/share/libc++/v1/std.cppm │ struct ⟦box⟧ {"]
+
 ["without -fmodules-driver, std.compat, mixed flags and CDB reload".compat.hover]
 markdown = '''
 **function** `compat_answer`
@@ -25,13 +34,16 @@ export int compat_answer()
 '''
 range = "return ⟦compat_answer⟧() + b.value;"
 
-["import completion respects code_completion.std_modules".on.completion]
+["explicit CDB std takes precedence without ambiguous-module".fallback_def]
+definition = ["toolchain/fake_sys/share/libc++/v1/std.cppm │ export module ⟦std⟧;"]
+
+["import completion offers toolchain std per command".on.completion]
 items = [
     { label = "std", kind = "Module" },
     { label = "std.compat", kind = "Module" },
 ]
 
-["import completion respects code_completion.std_modules".off.completion]
+["import completion offers toolchain std per command".off.completion]
 items = []
 
 ["missing manifest reports module-std-missing".errors]

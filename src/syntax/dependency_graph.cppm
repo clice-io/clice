@@ -42,16 +42,6 @@ public:
     /// marks an internal partition (ScanResult::is_internal_partition).
     void add_module(llvm::StringRef module_name, Fid path_id, bool internal = false);
 
-    /// Register a standard library module (`std` or `std.compat`) discovered
-    /// from a toolchain manifest rather than listed in the compilation database.
-    void add_std_module(llvm::StringRef module_name, Fid path_id);
-
-    /// Whether `path_id` is only known as a toolchain-discovered standard
-    /// library module (no explicit compilation database declaration).
-    bool is_std_module(Fid path_id) const {
-        return std_modules.contains(path_id);
-    }
-
     /// Re-register a file's module declaration after a save: the file
     /// leaves whatever module it declared before and, when `module_name`
     /// is non-empty, provides that one — so imports resolved between two
@@ -187,15 +177,6 @@ public:
     /// includes, transitively.
     bool reaches_import(Fid path_id) const;
 
-    /// Whether any scanned file writes `import std;` or `import std.compat;`.
-    bool has_std_import_candidates() const {
-        return !std_import_candidates.empty();
-    }
-
-    /// Whether a compile of `path_id`'s scanned text reaches a lexical `std`
-    /// or `std.compat` import.
-    bool reaches_std_import(Fid path_id) const;
-
     /// Forget the graph but keep its quick scans: they are content-keyed,
     /// so a rebuild over the same files reuses every one still current.
     void reset();
@@ -223,13 +204,8 @@ private:
     /// The providers of internal partitions, maintained with module_by_path.
     llvm::DenseSet<Fid> internal_partitions;
 
-    /// Providers registered via add_std_module (toolchain-discovered std /
-    /// std.compat, not listed explicitly in the compilation database).
-    llvm::DenseSet<Fid> std_modules;
-
     /// See record_scan().
     llvm::DenseSet<Fid> import_candidates;
-    llvm::DenseSet<Fid> std_import_candidates;
     llvm::DenseMap<Fid, std::uint64_t> scanned_directives;
 
     /// (fid, scan group) -> directly included files.

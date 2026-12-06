@@ -297,9 +297,6 @@ std::optional<SourceID> database_of(Project& project, Fid file, const Candidate&
 async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node) {
     auto path_id = node.file();
     bool own_command = module_context(node) == 0;
-    std::string std_name = project.dep_graph.is_std_module(path_id)
-                               ? project.dep_graph.module_of(path_id).str()
-                               : std::string{};
 
     // The import list is scanner truth, not build output: commit it as
     // the node's edges before building, so a build that fails stays
@@ -375,10 +372,7 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
     // Copied before any suspension below: while a PCM build is awaited, a
     // concurrent didSave can re-declare the file and drop the graph's
     // string.
-    std::string module_name(project.dep_graph.module_of(path_id));
-    if(module_name.empty()) {
-        module_name = std::move(std_name);
-    }
+    std::string module_name(project.module_name_of(path_id));
     if(module_name.empty()) {
         LOG_INFO("PCM build for {} skipped: it declares no module",
                  project.file_table.resolve(path_id));
@@ -426,8 +420,8 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
                                           pch_blob}));
 
     auto why = revalidate(project, node, pcm_key);
-    if(why.empty() && (!own_command || !project.dep_graph.is_std_module(path_id) ||
-                       project.index_holds(path_id))) {
+    if(why.empty() &&
+       (!own_command || !project.is_std_module(path_id) || project.index_holds(path_id))) {
         LOG_PERF("cache", "ns=pcm event=hit key={} module={}", pcm_key, module_name);
         // A record read back from the database names no PCH.
         project.pcms.find(node)->second.pch = std::move(pch_blob);
@@ -560,43 +554,108 @@ bool Imports::modular() const {
            ranges::any_of(declared, [](NodeId dep) { return !is_unresolved_import(dep); });
 }
 
-void Project::discover_std_modules(llvm::ArrayRef<CommandRef> refs) {
-    for(const auto& ref: refs) {
-        if(!clang::driver::types::isCXX(language_of(ref))) {
-            continue;
-        }
-        for(const auto& entry: toolchain.std_modules(ref).modules) {
-            auto file = file_table.intern(Spelling::absolute(entry.source_path));
-            dep_graph.add_std_module(entry.logical_name, file);
-            auto cmd = toolchain.std_module_command(ref, entry);
-            auto& cmds = std_module_commands[file];
-            if(!ranges::contains(cmds, cmd)) {
-                cmds.push_back(cmd);
-                module_contexts[file].epoch = 0;
-            }
-        }
-    }
-}
-
-Fid Project::discover_std_module(const CommandRef& ref, llvm::StringRef name) {
+Fid Project::resolve_std_module(const CommandRef& ref, llvm::StringRef name) {
     if(!clang::driver::types::isCXX(language_of(ref))) {
         return {};
     }
-    if(!dep_graph.is_std_module(ref.file)) {
-        discover_std_modules({ref});
-    }
-    const auto* entry = toolchain.std_modules(ref).find(name);
-    if(!entry) {
+    const auto& manifest = toolchain.std_modules(ref);
+    const auto* target = manifest.find(name);
+    if(!target) {
         return {};
     }
-    auto file = file_table.intern(Spelling::absolute(entry->source_path));
-    dep_graph.add_std_module(entry->logical_name, file);
-    auto& cmds = std_module_commands[file];
-    if(cmds.empty()) {
-        cmds.push_back(toolchain.std_module_command(ref, *entry));
-        module_contexts[file].epoch = 0;
+    auto register_entry = [&](const StdModuleEntry& entry, bool add_command) {
+        auto file = file_table.intern(Spelling::absolute(entry.source_path));
+        auto& mod = external_std_modules[file];
+        mod.name = entry.logical_name;
+        if(add_command || mod.commands.empty()) {
+            auto cmd = toolchain.std_module_command(ref, entry);
+            if(!ranges::contains(mod.commands, cmd)) {
+                mod.commands.push_back(cmd);
+                module_contexts[file].epoch = 0;
+            }
+        }
+        return file;
+    };
+    bool from_std = is_std_module(ref.file);
+    auto file = register_entry(*target, !from_std);
+    // std.compat re-exports std: register std under the same importer command
+    // when no explicit CDB provider owns it, so std builds with the importer's
+    // flags rather than std.compat's local arguments.
+    if(name == "std.compat" && !from_std && dep_graph.lookup_module("std").empty()) {
+        if(const auto* std_entry = manifest.find("std")) {
+            register_entry(*std_entry, true);
+        }
     }
     return file;
+}
+
+bool Project::restore_std_module(Fid file) {
+    // Walk transitive importers in the index so `main.cpp -> std.compat -> std`
+    // reaches surviving project units.
+    llvm::DenseSet<Fid> seen{file};
+    llvm::SmallVector<Fid, 8> queue{file};
+    llvm::SmallVector<Fid, 8> units;
+    while(!queue.empty()) {
+        auto current = queue.pop_back_val();
+        index.for_each_importer(current, [&](Fid importer) {
+            if(!seen.insert(importer).second) {
+                return;
+            }
+            if(is_unit(importer) && !is_std_module(importer)) {
+                if(dep_graph.reaches_import(importer)) {
+                    units.push_back(importer);
+                }
+            } else {
+                queue.push_back(importer);
+            }
+        });
+    }
+    if(units.empty()) {
+        return false;
+    }
+
+    llvm::DenseSet<std::pair<std::uint32_t, const char*>> seen_cmds;
+    bool restored = false;
+    for(auto unit: units) {
+        for(const auto& candidate: candidates(unit)) {
+            auto ref = apply_rules(unit, candidate);
+            if(!clang::driver::types::isCXX(language_of(ref)) ||
+               !seen_cmds.insert({std::to_underlying(ref.command), ref.language.value}).second) {
+                continue;
+            }
+            for(const auto& entry: toolchain.std_modules(ref).modules) {
+                if(!dep_graph.lookup_module(entry.logical_name).empty()) {
+                    continue;
+                }
+                auto source = file_table.intern(Spelling::absolute(entry.source_path));
+                if(source != file) {
+                    continue;
+                }
+                auto& mod = external_std_modules[file];
+                mod.name = entry.logical_name;
+                auto cmd = toolchain.std_module_command(ref, entry);
+                if(!ranges::contains(mod.commands, cmd)) {
+                    mod.commands.push_back(cmd);
+                    module_contexts[file].epoch = 0;
+                }
+                restored = true;
+            }
+        }
+    }
+    return restored;
+}
+
+llvm::SmallVector<std::pair<std::string, Fid>, 2>
+    Project::std_module_candidates(const CommandRef& ref) {
+    llvm::SmallVector<std::pair<std::string, Fid>, 2> result;
+    if(!clang::driver::types::isCXX(language_of(ref))) {
+        return result;
+    }
+    for(const auto& entry: toolchain.std_modules(ref).modules) {
+        result.emplace_back(entry.logical_name,
+                            file_table.intern(Spelling::absolute(entry.source_path)));
+    }
+    return result;
 }
 
 async::task<Imports> Project::scan_imports(Fid path_id,
@@ -604,7 +663,7 @@ async::task<Imports> Project::scan_imports(Fid path_id,
                                            SourceText* source) {
     bool may_import = dep_graph.reaches_import(path_id) ||
                       (resolution.host.valid() && dep_graph.reaches_import(resolution.host)) ||
-                      dep_graph.module_of(path_id) == "std.compat";
+                      module_name_of(path_id) == "std.compat";
     std::uint64_t directives = 0;
     std::uint32_t bound = 0;
     std::optional<llvm::StringRef> content;
@@ -716,20 +775,15 @@ async::task<Imports> Project::scan_imports(Fid path_id,
         .inputs = std::move(read),
     };
     for(auto& name: scan.imports) {
-        llvm::SmallVector<Fid, 2> explicit_providers;
-        for(auto fid: dep_graph.lookup_module(name)) {
-            if(!dep_graph.is_std_module(fid)) {
-                explicit_providers.push_back(fid);
-            }
-        }
+        auto providers = dep_graph.lookup_module(name);
         // LIMITATION: of several files providing one name, the nearest by
         // directory wins before any of its contexts is checked: a nearer one
         // the importer can read no context of beats a farther one it can.
         Fid provider;
-        if(!explicit_providers.empty()) {
-            provider = nearest_provider(file_table, explicit_providers, path_id);
+        if(!providers.empty()) {
+            provider = nearest_provider(file_table, providers, path_id);
         } else if(is_std_module_name(name)) {
-            provider = discover_std_module(resolution.ref, name);
+            provider = resolve_std_module(resolution.ref, name);
         }
         imports.declared.push_back(provider.valid() ? module_build(provider, path_id, resolution)
                                                     : unresolved_import(name));
@@ -804,7 +858,7 @@ std::vector<feature::ModuleFailure> Project::module_failures(llvm::ArrayRef<Node
             failure.more_errors = failed.error_count > 0 ? failed.error_count - 1 : 0;
         }
         for(auto unit: chain.modules) {
-            failure.chain.push_back(dep_graph.module_of(unit.file()).str());
+            failure.chain.push_back(module_name_of(unit.file()).str());
         }
         failures.push_back(std::move(failure));
     }
@@ -863,7 +917,7 @@ async::task<std::optional<BuiltImports>> Project::build_imports(Fid file,
         LOG_INFO("Imports of {} failed to build: {}; the parse reports them",
                  file_table.resolve(file),
                  llvm::join(built.failed | views::transform([&](NodeId module) {
-                                return dep_graph.module_of(module.file());
+                                return module_name_of(module.file());
                             }),
                             ", "));
     }
@@ -941,7 +995,7 @@ std::unordered_map<std::string, std::string>
     std::unordered_map<std::string, std::string> paths;
     for(auto module: module_closure(*this, modules)) {
         auto* entry = built_pcm(module);
-        auto name = dep_graph.module_of(module.file());
+        auto name = module_name_of(module.file());
         if(entry && !name.empty()) {
             paths[name.str()] = entry->path;
         }

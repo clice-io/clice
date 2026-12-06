@@ -268,6 +268,13 @@ void Project::reconcile_index(index::IndexReport& report) {
 
     llvm::SmallVector<Fid> units;
     index.for_each_unit([&](Fid unit) { units.push_back(unit); });
+    // Restore toolchain-discovered std modules before any unit is dropped so
+    // rule and candidate checks see their ownership regardless of iteration order.
+    for(auto unit: units) {
+        if(entries(unit).empty()) {
+            restore_std_module(unit);
+        }
+    }
     for(auto unit: units) {
         auto path = file_table.resolve(unit);
         // An index built before the rule would otherwise serve on: the
@@ -311,6 +318,10 @@ void Project::reconcile_index(index::IndexReport& report) {
         // A unit deleted meanwhile keeps its shard behind (queries withhold
         // it) with nothing left to reindex.
         if(index.indexed_command(unit) != command_identity(unit) && fs::exists(path)) {
+            if(!is_unit(unit) && !is_std_module(unit)) {
+                index.drop(unit, report);
+                continue;
+            }
             LOG_INFO("Compile command changed since the last session; reindexing {}", path);
             index.mark_outdated(unit);
             report.add_reindex(unit);
@@ -768,7 +779,7 @@ std::string Project::serialize_precompiled_records() {
         if(auto context = module_context(module)) {
             entry.context = context;
         }
-        entry.module_name = dep_graph.module_of(module.file()).str();
+        entry.module_name = module_name_of(module.file()).str();
         dump_deps(st.inputs, entry.deps);
         data.pcm.push_back(std::move(entry));
     }

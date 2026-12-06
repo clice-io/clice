@@ -905,12 +905,13 @@ SearchConfig Toolchain::search_config(const CommandRef& ref) {
 const StdModuleManifest& Toolchain::std_modules(const CommandRef& ref) {
     const static StdModuleManifest empty;
     auto search = search_config(ref);
-    if(query_failed(ref.command, ref.language)) {
-        return empty;
-    }
-
     auto stdlib = detect_stdlib(search);
     if(stdlib.kind == StdlibKind::None) {
+        return empty;
+    }
+    // Non-MSVC manifests require running the driver; skip when the driver
+    // already failed to answer its frontend query.
+    if(stdlib.kind != StdlibKind::MSVC && query_failed(ref.command, ref.language)) {
         return empty;
     }
 
@@ -943,10 +944,13 @@ const StdModuleManifest& Toolchain::std_modules(const CommandRef& ref) {
 }
 
 CommandID Toolchain::std_module_command(const CommandRef& ref, const StdModuleEntry& entry) {
+    auto search = search_config(ref);
+    auto stdlib = detect_stdlib(search);
     return clice::std_module_command(commands,
                                      ref.command,
                                      entry,
-                                     query_key(ref.command, ref.language).cwd_sensitive);
+                                     query_key(ref.command, ref.language).cwd_sensitive,
+                                     stdlib.include_dir);
 }
 
 }  // namespace clice

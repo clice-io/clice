@@ -133,13 +133,6 @@ struct CodeCompletionOptions {
                   "`insert_includes`.")
     bool insert_imports = true;
 
-    KANNOTATE(&std_modules,
-              description =
-                  "Offer the standard library modules (`std`, `std.compat`) "
-                  "discovered from the toolchain when completing an `import` "
-                  "directive.")
-    bool std_modules = true;
-
     KANNOTATE(&limit,
               description =
                   "Maximum number of completion items, the best ranked, "
@@ -345,9 +338,9 @@ struct CompletionInputs {
     /// where a module name is completed.
     llvm::function_ref<std::vector<OpenUnit>()> open_units;
 
-    /// Populate toolchain-discovered standard library modules into `graph`
-    /// before reading them for `import` completion.
-    llvm::function_ref<void()> ensure_std_modules;
+    /// Standard library modules (`std`, `std.compat`) offered by this file's
+    /// toolchain for `import` completion, as `(logical_name, source_file)`.
+    llvm::function_ref<llvm::SmallVector<std::pair<std::string, Fid>, 2>()> std_modules;
 
     /// The project's index: the names it offers a compile, the
     /// documentation of the modules a module name completes with.

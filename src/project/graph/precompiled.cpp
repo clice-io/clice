@@ -56,7 +56,7 @@ void Project::merge_build_index(Fid unit,
                                 std::uint64_t command) {
     // One the build stopped compiling while it ran left the index with its
     // entries.
-    if(!is_unit(unit) && !dep_graph.is_std_module(unit)) {
+    if(!is_unit(unit) && !is_std_module(unit)) {
         return;
     }
     auto path = file_table.resolve(unit);

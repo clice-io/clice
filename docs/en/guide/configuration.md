@@ -648,16 +648,6 @@ With `all_scopes`, also offer names exported by modules the file does not import
 
 <div class="config-option">
 
-| Option        | Type   | Default |
-| ------------- | ------ | ------- |
-| `std_modules` | `bool` | `true`  |
-
-Offer the standard library modules (`std`, `std.compat`) discovered from the toolchain when completing an `import` directive.
-
-</div>
-
-<div class="config-option">
-
 | Option  | Type                      | Default |
 | ------- | ------------------------- | ------- |
 | `limit` | `"unlimited"` or `uint32` | `100`   |

@@ -38,25 +38,11 @@ void DependencyGraph::add_module(llvm::StringRef module_name, Fid path_id, bool 
         ids.push_back(path_id);
     }
     module_by_path[path_id] = module_name.str();
-    std_modules.erase(path_id);
     if(internal) {
         internal_partitions.insert(path_id);
     } else {
         internal_partitions.erase(path_id);
     }
-}
-
-void DependencyGraph::add_std_module(llvm::StringRef module_name, Fid path_id) {
-    // An explicit database provider of the same file keeps its explicit status.
-    if(module_by_path.contains(path_id) && !std_modules.contains(path_id)) {
-        return;
-    }
-    auto& ids = module_to_path[module_name];
-    if(ranges::find(ids, path_id) == ids.end()) {
-        ids.push_back(path_id);
-    }
-    module_by_path[path_id] = module_name.str();
-    std_modules.insert(path_id);
 }
 
 void DependencyGraph::update_module_decl(Fid path_id, llvm::StringRef module_name) {
@@ -78,7 +64,6 @@ void DependencyGraph::update_module_decl(Fid path_id, llvm::StringRef module_nam
     }
     module_by_path.erase(path_id);
     internal_partitions.erase(path_id);
-    std_modules.erase(path_id);
     if(!module_name.empty()) {
         add_module(module_name, path_id);
     }
@@ -323,17 +308,11 @@ void DependencyGraph::record_scan(Fid path_id, const ScanResult& scan) {
     } else {
         import_candidates.erase(path_id);
     }
-    if(scan.has_std_import) {
-        std_import_candidates.insert(path_id);
-    } else {
-        std_import_candidates.erase(path_id);
-    }
     scanned_directives[path_id] = scan.directives_hash;
 }
 
 void DependencyGraph::forget_scan(Fid path_id) {
     import_candidates.erase(path_id);
-    std_import_candidates.erase(path_id);
     scanned_directives.erase(path_id);
 }
 
@@ -360,16 +339,6 @@ bool DependencyGraph::reaches_import(Fid path_id) const {
     }
     llvm::DenseSet<Fid> seen;
     return walk_closure(path_id, seen, [&](Fid fid) { return import_candidates.contains(fid); });
-}
-
-bool DependencyGraph::reaches_std_import(Fid path_id) const {
-    if(std_import_candidates.empty()) {
-        return false;
-    }
-    llvm::DenseSet<Fid> seen;
-    return walk_closure(path_id, seen, [&](Fid fid) {
-        return std_import_candidates.contains(fid);
-    });
 }
 
 void DependencyGraph::reset() {

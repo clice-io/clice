@@ -158,11 +158,12 @@ ZEST_CASE(FindMsvcModules) {
     })");
 
     auto from_shipped = find_msvc_std_modules(tmp.path("vc0/include"));
-    ZASSERT(from_shipped.find("std") != nullptr);
-    ZASSERT(from_shipped.find("std.compat") != nullptr);
-    ZEXPECT(from_shipped.find("std")->source_path ==
+    ZASSERT(from_shipped);
+    ZASSERT(from_shipped->find("std") != nullptr);
+    ZASSERT(from_shipped->find("std.compat") != nullptr);
+    ZEXPECT(from_shipped->find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc0/modules/std.ixx"))).str());
-    ZEXPECT(from_shipped.find("std.compat")->source_path ==
+    ZEXPECT(from_shipped->find("std.compat")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc0/modules/std.compat.ixx"))).str());
 
     // P3286 `modules` schema.
@@ -179,26 +180,29 @@ ZEST_CASE(FindMsvcModules) {
     })");
 
     auto from_json = find_msvc_std_modules(tmp.path("vc1/include"));
-    ZASSERT(from_json.find("std") != nullptr);
-    ZASSERT(from_json.find("std.compat") != nullptr);
-    ZEXPECT(from_json.find("std")->source_path ==
+    ZASSERT(from_json);
+    ZASSERT(from_json->find("std") != nullptr);
+    ZASSERT(from_json->find("std.compat") != nullptr);
+    ZEXPECT(from_json->find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc1/modules/std.ixx"))).str());
 
     // Fallback when modules.json is absent or produces no entries.
     tmp.touch("vc2/include/yvals_core.h", "");
     tmp.touch("vc2/modules/std.ixx", "export module std;\n");
     auto fallback = find_msvc_std_modules(tmp.path("vc2/include"));
-    ZASSERT(fallback.find("std") != nullptr);
-    ZEXPECT(fallback.find("std.compat") == nullptr);
-    ZEXPECT(fallback.find("std")->source_path ==
+    ZASSERT(fallback);
+    ZASSERT(fallback->find("std") != nullptr);
+    ZEXPECT(fallback->find("std.compat") == nullptr);
+    ZEXPECT(fallback->find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc2/modules/std.ixx"))).str());
 
     tmp.touch("vc3/include/yvals_core.h", "");
     tmp.touch("vc3/modules/std.ixx", "export module std;\n");
     tmp.touch("vc3/modules/modules.json", "{ invalid json");
     auto broken_fallback = find_msvc_std_modules(tmp.path("vc3/include"));
-    ZASSERT(broken_fallback.find("std") != nullptr);
-    ZEXPECT(broken_fallback.find("std")->source_path ==
+    ZASSERT(broken_fallback);
+    ZASSERT(broken_fallback->find("std") != nullptr);
+    ZEXPECT(broken_fallback->find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc3/modules/std.ixx"))).str());
 }
 
@@ -507,7 +511,9 @@ ZEST_CASE(SeparatesMsvcIncludeDirs) {
                     std::format("echo '{}' >&2\necho '#define __cplusplus 202302L'\n", job));
     auto vc1_inc = tmp.path("vc1/include");
     auto vc2_inc = tmp.path("vc2/include");
-    auto ref_a = add("a.cpp", {driver.c_str(), "-std=c++23", "-I", vc1_inc.c_str()});
+    auto proj_inc = tmp.path("proj/include");
+    auto ref_a =
+        add("a.cpp", {driver.c_str(), "-std=c++23", "-I", proj_inc.c_str(), "-I", vc1_inc.c_str()});
     auto ref_b = add("b.cpp", {driver.c_str(), "-std=c++23", "-I", vc2_inc.c_str()});
 
     const auto& first = f.toolchain.std_modules(ref_a);
@@ -518,6 +524,28 @@ ZEST_CASE(SeparatesMsvcIncludeDirs) {
             CanonicalPath(Spelling::absolute(tmp.path("vc1/modules/std.ixx"))).str());
     ZEXPECT(second.find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc2/modules/std.ixx"))).str());
+
+    // Synthesized command retains the stdlib-selecting -I while still dropping
+    // unrelated project -I directories.
+    auto* entry_a = first.find("std");
+    auto cmd_a = f.toolchain.std_module_command(ref_a, *entry_a);
+    auto std_fid = f.file_table.intern(Spelling::absolute(entry_a->source_path));
+    CommandRef std_ref{std_fid,
+                       cmd_a,
+                       f.commands.input_kind(cmd_a, entry_a->source_path),
+                       CommandSource::Default};
+    auto argv_a = f.toolchain.render_for_clang(std_ref, entry_a->source_path);
+    ZEXPECT(adjacent(argv_a, "-I", Spelling::absolute(vc1_inc).str()));
+    ZEXPECT(!contains(argv_a, Spelling::absolute(proj_inc).str()));
+
+    // Filesystem-only MSVC discovery still succeeds when the compiler driver
+    // fails its frontend query.
+    auto broken = fake_driver("clang-broken", "exit 1\n");
+    auto ref_broken = add("c.cpp", {broken.c_str(), "-std=c++23", "-I", vc1_inc.c_str()});
+    const auto& from_broken = f.toolchain.std_modules(ref_broken);
+    ZASSERT(from_broken.find("std") != nullptr);
+    ZEXPECT(from_broken.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc1/modules/std.ixx"))).str());
 }
 
 };  // ZEST_SUITE(ToolchainStdModulesTests)

@@ -1,42 +1,12 @@
 module clice;
 
 import :command.invocation;
-import :command.std_modules;
 import :syntax.lexer;
 import :syntax.scan;
 import :vfs.file_system;
 import :vfs.path;
 
 namespace clice {
-
-/// Collect the module name tokens following `keyword` (`module` or `import`)
-/// in a dependency directive.
-static std::string
-    collect_module_name(llvm::ArrayRef<clang::dependency_directives_scan::Token> tokens,
-                        llvm::StringRef content,
-                        llvm::StringRef keyword) {
-    std::string name;
-    bool seen = false;
-    for(auto& tok: tokens) {
-        if(!seen) {
-            if(tok.is(clang::tok::raw_identifier) &&
-               content.substr(tok.Offset, tok.Length) == keyword) {
-                seen = true;
-            }
-            continue;
-        }
-        if(tok.is(clang::tok::raw_identifier)) {
-            name += content.substr(tok.Offset, tok.Length);
-        } else if(tok.is(clang::tok::period)) {
-            name += '.';
-        } else if(tok.is(clang::tok::colon)) {
-            name += ':';
-        } else {
-            break;
-        }
-    }
-    return name;
-}
 
 /// Whether a line of the text starts with `module` or `export module`.
 static bool declares_module(llvm::StringRef content) {
@@ -139,9 +109,6 @@ ScanResult scan_quick(llvm::StringRef content) {
             case dds::cxx_import_decl:
             case dds::cxx_export_import_decl: {
                 result.has_import = true;
-                if(is_std_module_name(collect_module_name(dir.Tokens, content, "import"))) {
-                    result.has_std_import = true;
-                }
                 break;
             }
             case dds::cxx_module_decl:
@@ -154,7 +121,28 @@ ScanResult scan_quick(llvm::StringRef content) {
                     break;
                 }
 
-                auto module_name = collect_module_name(dir.Tokens, content, "module");
+                // Collect module name from tokens: skip keywords, then
+                // collect identifiers, '.', ':'.
+                std::string module_name;
+                bool seen_module_keyword = false;
+                for(auto& tok: dir.Tokens) {
+                    if(!seen_module_keyword) {
+                        if(tok.is(clang::tok::raw_identifier)) {
+                            auto spelling = content.substr(tok.Offset, tok.Length);
+                            if(spelling == "module") {
+                                seen_module_keyword = true;
+                            }
+                        }
+                        continue;
+                    }
+                    if(tok.is(clang::tok::raw_identifier)) {
+                        module_name += content.substr(tok.Offset, tok.Length);
+                    } else if(tok.is(clang::tok::period)) {
+                        module_name += '.';
+                    } else if(tok.is(clang::tok::colon)) {
+                        module_name += ':';
+                    }
+                }
 
                 result.is_interface_unit = dir.Kind == dds::cxx_export_module_decl;
                 result.in_global_fragment = module_name.empty();

@@ -100,12 +100,18 @@ async::task<std::expected<std::string, std::string>>
     co_return CanonicalPath(candidate).str();
 }
 
-bool keep_std_option(unsigned id, std::optional<ArgClass> cls, bool custom_stdlib) {
+bool keep_std_option(unsigned id,
+                     std::optional<ArgClass> cls,
+                     bool custom_stdlib,
+                     llvm::ArrayRef<const char*> values,
+                     llvm::function_ref<bool(llvm::StringRef)> matches_stdlib_dir) {
     if(!cls) {
         return false;
     }
-    bool keep_search = id == clang_options::OPT_isystem || id == clang_options::OPT_idirafter ||
-                       (custom_stdlib && id == clang_options::OPT_I);
+    bool keep_stdlib_i = id == clang_options::OPT_I &&
+                         (custom_stdlib || (values.size() == 1 && matches_stdlib_dir(values[0])));
+    bool keep_search =
+        id == clang_options::OPT_isystem || id == clang_options::OPT_idirafter || keep_stdlib_i;
     if(*cls != ArgClass::Semantic && !keep_search) {
         return false;
     }
@@ -129,6 +135,7 @@ void mark_passed_std_args(llvm::ArrayRef<Arg> args,
                           unsigned through,
                           unsigned visibility,
                           bool custom_stdlib,
+                          llvm::function_ref<bool(llvm::StringRef)> matches_stdlib_dir,
                           std::vector<bool>& keep) {
     llvm::SmallVector<std::size_t> indices;
     llvm::SmallVector<std::string_view> passed;
@@ -154,7 +161,11 @@ void mark_passed_std_args(llvm::ArrayRef<Arg> args,
             owned.emplace_back(value);
             values.push_back(owned.back().c_str());
         }
-        if(keep_std_option(parsed->id, classify_option(parsed->id, values), custom_stdlib)) {
+        if(keep_std_option(parsed->id,
+                           classify_option(parsed->id, values),
+                           custom_stdlib,
+                           values,
+                           matches_stdlib_dir)) {
             for(auto k = parsed->index; k < parsed->next_index; ++k) {
                 keep[indices[k]] = true;
             }
@@ -162,22 +173,53 @@ void mark_passed_std_args(llvm::ArrayRef<Arg> args,
     }
 }
 
-std::vector<LocalArg> semantic_std_args(const Command& base) {
+std::vector<LocalArg> semantic_std_args(const Command& base, llvm::StringRef stdlib_dir = {}) {
     bool custom_stdlib = ranges::any_of(base.args, [](const Arg& arg) {
         auto id = effective_option(arg);
         return id == clang_options::OPT_nostdinc || id == clang_options::OPT_nostdincxx ||
                id == clang_options::OPT_nostdlibinc;
     });
+    llvm::StringRef sysroot;
+    llvm::StringRef isysroot;
+    for(const auto& arg: base.args) {
+        if(arg.values.empty()) {
+            continue;
+        }
+        if(arg.opt_id == clang_options::OPT_isysroot) {
+            isysroot = arg.values[0];
+        } else if(arg.opt_id == clang_options::OPT__sysroot_EQ) {
+            sysroot = arg.values[0];
+        }
+    }
+    if(!isysroot.empty()) {
+        sysroot = isysroot;
+    }
+    auto matches_stdlib_dir = [&](llvm::StringRef value) {
+        if(stdlib_dir.empty()) {
+            return false;
+        }
+        if(value == stdlib_dir) {
+            return true;
+        }
+        if(value.starts_with('=') && !sysroot.empty()) {
+            auto base_dir = base.directory && *base.directory ? Spelling::absolute(base.directory)
+                                                              : Spelling::cwd();
+            return Spelling(sysroot.str() + value.substr(1).str(), base_dir).str() == stdlib_dir;
+        }
+        return false;
+    };
     std::vector<bool> keep_passed(base.args.size(), false);
     mark_passed_std_args(base.args,
                          clang_options::OPT_Xclang,
                          clang_options::CC1Option,
                          custom_stdlib,
+                         matches_stdlib_dir,
                          keep_passed);
     mark_passed_std_args(base.args,
                          clang_options::OPT__SLASH_clang,
                          family_visibility(CompilerFamily::Clang),
                          custom_stdlib,
+                         matches_stdlib_dir,
                          keep_passed);
     bool has_tp = false;
     std::vector<LocalArg> args;
@@ -197,7 +239,11 @@ std::vector<LocalArg> semantic_std_args(const Command& base) {
             if(!keep_passed[i]) {
                 continue;
             }
-        } else if(!keep_std_option(arg.opt_id, arg.cls, custom_stdlib)) {
+        } else if(!keep_std_option(arg.opt_id,
+                                   arg.cls,
+                                   custom_stdlib,
+                                   arg.values,
+                                   matches_stdlib_dir)) {
             continue;
         }
         if(arg.opt_id == clang_options::OPT__SLASH_TP) {
@@ -333,16 +379,20 @@ std::expected<StdModuleManifest, std::string>
     return manifest;
 }
 
-StdModuleManifest find_msvc_std_modules(llvm::StringRef include_dir) {
+std::expected<StdModuleManifest, std::string> find_msvc_std_modules(llvm::StringRef include_dir) {
     if(include_dir.empty()) {
-        return {};
+        return StdModuleManifest{};
     }
     auto modules_dir = path::join(path::parent(include_dir), "modules");
     auto manifest_path = path::join(modules_dir, "modules.json");
+    std::string read_error;
     if(fs::is_file(manifest_path)) {
-        if(auto loaded = load_manifest_file(CanonicalPath(Spelling::absolute(manifest_path)).str());
-           loaded && !loaded->empty()) {
+        auto loaded = load_manifest_file(CanonicalPath(Spelling::absolute(manifest_path)).str());
+        if(loaded && !loaded->empty()) {
             return std::move(*loaded);
+        }
+        if(!loaded) {
+            read_error = std::move(loaded.error());
         }
     }
 
@@ -359,6 +409,9 @@ StdModuleManifest find_msvc_std_modules(llvm::StringRef include_dir) {
             });
         }
     }
+    if(manifest.empty() && !read_error.empty()) {
+        return std::unexpected(std::move(read_error));
+    }
     return manifest;
 }
 
@@ -372,9 +425,11 @@ async::task<std::expected<StdModuleManifest, std::string>>
     }
     if(stdlib.kind == StdlibKind::MSVC) {
         auto manifest = find_msvc_std_modules(stdlib.include_dir);
-        LOG_DEBUG("Discovered {} MSVC standard library modules beside {}",
-                  manifest.modules.size(),
-                  stdlib.include_dir);
+        if(manifest) {
+            LOG_DEBUG("Discovered {} MSVC standard library modules beside {}",
+                      manifest->modules.size(),
+                      stdlib.include_dir);
+        }
         co_return manifest;
     }
     if(!command.query_toolchain || cl_mode(command.family) ||
@@ -451,13 +506,14 @@ CommandID base_std_command(CommandTable& commands, CommandID importer, bool cwd_
 CommandID std_module_command(CommandTable& commands,
                              CommandID importer,
                              const StdModuleEntry& entry,
-                             bool cwd_sensitive) {
+                             bool cwd_sensitive,
+                             llvm::StringRef stdlib_dir) {
     auto& base = commands.get(importer);
     Command cmd = base;
     if(!cwd_sensitive) {
         cmd.directory = commands.intern(path::parent(entry.source_path)).data();
     }
-    auto args = semantic_std_args(base);
+    auto args = semantic_std_args(base, stdlib_dir);
     auto add = [&](unsigned opt_id, llvm::StringRef value, bool dedupe = false) {
         if(dedupe && ranges::any_of(args, [&](const LocalArg& existing) {
                return existing.opt_id == opt_id && existing.values.size() == 1 &&

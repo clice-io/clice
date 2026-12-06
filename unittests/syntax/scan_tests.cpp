@@ -39,7 +39,6 @@ import some.mod;
 int x = 1;
 )");
     ZEXPECT(result.has_import);
-    ZEXPECT(!result.has_std_import);
     ZEXPECT(result.modules.empty());
 
     auto exported = scan_quick(R"(
@@ -47,25 +46,6 @@ export module top;
 export import :part;
 )");
     ZEXPECT(exported.has_import);
-    ZEXPECT(!exported.has_std_import);
-
-    auto std_import = scan_quick(R"(
-import std;
-)");
-    ZEXPECT(std_import.has_import);
-    ZEXPECT(std_import.has_std_import);
-
-    auto compat_import = scan_quick(R"(
-export import std.compat [[attr]];
-)");
-    ZEXPECT(compat_import.has_import);
-    ZEXPECT(compat_import.has_std_import);
-
-    auto non_std = scan_quick(R"(
-import std.extra;
-)");
-    ZEXPECT(non_std.has_import);
-    ZEXPECT(!non_std.has_std_import);
 
     // A conditional module declaration defers the name to the
     // preprocessor fallback but must not hide later directives.

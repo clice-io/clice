@@ -221,9 +221,7 @@ struct Pairing {
     void pair_by_module() {
         if(auto module = implemented_module(file); !module.empty()) {
             for(auto interface: graph.lookup_module(module)) {
-                if(!graph.is_std_module(interface)) {
-                    found[interface].module = module.str();
-                }
+                found[interface].module = module.str();
             }
             return;
         }
@@ -440,9 +438,6 @@ std::vector<ModuleUnit> module_units(query::Context& ctx,
             continue;
         }
         for(auto provider: entry.getValue()) {
-            if(graph.is_std_module(provider)) {
-                continue;
-            }
             units[provider] = graph.internal_partition(provider)
                                   ? ModuleUnit::Kind::InternalPartition
                                   : ModuleUnit::Kind::Interface;

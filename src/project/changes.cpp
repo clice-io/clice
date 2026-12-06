@@ -126,6 +126,25 @@ struct Cascade {
                 mark_dependent(file);
             }
         }
+        // An explicit provider supersedes any toolchain-discovered std module
+        // of the same name; dirty its importers so they re-resolve to it.
+        llvm::SmallVector<Fid, 2> displaced;
+        for(auto& [std_file, mod]: project.external_std_modules) {
+            if(mod.name == name) {
+                displaced.push_back(std_file);
+            }
+        }
+        for(auto std_file: displaced) {
+            invalidate_module(std_file);
+            project.external_std_modules.erase(std_file);
+            project.module_contexts.erase(std_file);
+            if(project.entries(std_file).empty()) {
+                index::IndexReport dropped;
+                project.index.drop(std_file, dropped);
+                project.take_report(dropped);
+                project.background_index.forget(std_file);
+            }
+        }
     }
 
     /// The providers of `name` but `except` changed: the importers of every
@@ -306,28 +325,16 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
         }
     }
 
-    auto old_std_commands = std::move(std_module_commands);
+    auto old_std = std::move(external_std_modules);
 
     // TODO: every CDB change rescans the whole graph synchronously on the
     // event loop, twice when provisional members change; make it
     // incremental or move it off the dispatch path.
     auto scan = [&] {
         dep_graph.reset();
-        std_module_commands.clear();
-        auto scanned = scan_commands(members());
-        auto report = scan_dependency_graph(cdb, toolchain, dep_graph, scanned);
+        external_std_modules.clear();
+        auto report = scan_dependency_graph(cdb, toolchain, dep_graph, scan_commands(members()));
         dep_graph.build_reverse_map();
-        if(dep_graph.has_std_import_candidates()) {
-            llvm::SmallVector<CommandRef, 4> importing;
-            llvm::DenseSet<std::pair<std::uint32_t, const char*>> seen;
-            for(const auto& ref: scanned) {
-                if(dep_graph.reaches_std_import(ref.file) &&
-                   seen.insert({std::to_underlying(ref.command), ref.language.value}).second) {
-                    importing.push_back(ref);
-                }
-            }
-            discover_std_modules(importing);
-        }
         return report;
     };
     auto report = scan();
@@ -354,14 +361,15 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
             changes.replaced.append(it->second.begin(), it->second.end());
         }
     }
-    for(auto& [file, old_cmds]: old_std_commands) {
-        auto it = std_module_commands.find(file);
-        if(it == std_module_commands.end() || it->second != old_cmds) {
+    for(auto& [file, old_mod]: old_std) {
+        restore_std_module(file);
+        auto it = external_std_modules.find(file);
+        if(it == external_std_modules.end() || it->second.commands != old_mod.commands) {
             if(!ranges::contains(changes.replaced, file)) {
                 changes.replaced.push_back(file);
             }
-            if(!is_unit(file)) {
-                if(candidates(file).empty()) {
+            if(entries(file).empty()) {
+                if(it == external_std_modules.end()) {
                     index::IndexReport dropped;
                     index.drop(file, dropped);
                     take_report(dropped);
@@ -467,7 +475,7 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     Cascade cascade{*this, open};
     for(auto file: llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
         if(!is_unit(file)) {
-            if(!dep_graph.is_std_module(file)) {
+            if(!is_std_module(file) && !restore_std_module(file)) {
                 index::IndexReport report;
                 index.drop(file, report);
                 take_report(report);
@@ -494,7 +502,7 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     }
     for(auto replaced: graph.replaced) {
         cascade.invalidate_module(replaced);
-        if(dep_graph.is_std_module(replaced) && index.needs_reindex(replaced)) {
+        if(is_std_module(replaced) && index.needs_reindex(replaced)) {
             cascade.reindex(replaced, true);
         }
     }

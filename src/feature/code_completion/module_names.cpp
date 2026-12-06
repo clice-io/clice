@@ -36,16 +36,12 @@ struct ModuleProviders {
     llvm::DenseSet<Fid> internal;
 };
 
-auto module_providers(const DependencyGraph& graph,
-                      llvm::ArrayRef<OpenModule> open,
-                      bool include_std) -> ModuleProviders {
+auto module_providers(const DependencyGraph& graph, llvm::ArrayRef<OpenModule> open)
+    -> ModuleProviders {
     ModuleProviders providers;
     for(auto& entry: graph.modules()) {
-        bool explicit_present =
-            ranges::any_of(entry.getValue(), [&](Fid file) { return !graph.is_std_module(file); });
         for(auto file: entry.getValue()) {
-            if((graph.is_std_module(file) && (!include_std || explicit_present)) ||
-               ranges::contains(open, file, &OpenModule::file)) {
+            if(ranges::contains(open, file, &OpenModule::file)) {
                 continue;
             }
             providers.modules[entry.getKey()].push_back(file);
@@ -172,12 +168,9 @@ auto module_completion(const CompletionName& completing, const CompletionInputs&
     if(completing.kind == CompletionName::Kind::ModuleDeclaration) {
         // The declaration being typed provides nothing yet.
         open.push_back({.file = inputs.file});
-        providers = module_providers(inputs.graph, open, /*include_std=*/false);
+        providers = module_providers(inputs.graph, open);
         candidates = complete_module_declaration(providers, completing.prefix);
     } else {
-        if(inputs.options.std_modules) {
-            inputs.ensure_std_modules();
-        }
         // The module declaration precedes every import, and the
         // scan stops before the import being typed: the scanner
         // rejects a buffer with an unclosed directive whole. Its
@@ -200,7 +193,14 @@ auto module_completion(const CompletionName& completing, const CompletionInputs&
             .name = unit.provided_module().str(),
             .internal = unit.is_internal_partition(),
         });
-        providers = module_providers(inputs.graph, open, inputs.options.std_modules);
+        providers = module_providers(inputs.graph, open);
+        if(inputs.std_modules) {
+            for(auto& [name, file]: inputs.std_modules()) {
+                if(!providers.modules.contains(name)) {
+                    providers.modules[name].push_back(file);
+                }
+            }
+        }
         candidates = complete_module_import(providers, completing.prefix, unit);
         own_module = llvm::StringRef(unit.module_name).split(':').first.str();
     }
