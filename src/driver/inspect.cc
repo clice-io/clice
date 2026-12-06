@@ -655,6 +655,7 @@ std::optional<codec::raw_value> run_code_completion(const FeatureParams& params)
         .declared_module =
             [&](llvm::StringRef text) { return project.declared_module(params.command, text); },
         .open_units = [] { return std::vector<feature::OpenUnit>(); },
+        .std_modules = [&] { return project.std_module_candidates(params.command); },
         .query = project.index_query,
         .documentation = settings.documentation,
     });

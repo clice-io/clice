@@ -40,7 +40,7 @@ async::task<UnitResult>
     // or never built, read by nothing) stays uncovered — count that as a
     // failure so a batch run reports the missing index instead of exiting
     // clean.
-    if(!project.is_unit(path_id)) {
+    if(!project.is_unit(path_id) && (!request.index || !project.is_std_module(path_id))) {
         bool read = !project.dep_graph.find_readers(path_id).empty();
         project.index.for_each_contributor(path_id, [&](Fid) { read = true; });
         if(!project.index.indexed(path_id) && !read) {
@@ -101,7 +101,7 @@ async::task<UnitResult>
     if(request.index && !params.tidy && !params.skipped_diagnostics &&
        project.compiled_by_build(path_id)) {
         Result built;
-        if(!project.dep_graph.module_of(path_id).empty()) {
+        if(!project.module_name_of(path_id).empty()) {
             built = co_await project.wait_modules(&attempt, {module_node(path_id)});
         } else {
             auto pch = project.declared_pch_request(resolved.ref);
@@ -358,8 +358,7 @@ async::task<Result> attempt_compile(Project& project,
 }  // namespace
 
 bool Project::compiled_by_build(Fid unit) {
-    return !dep_graph.module_of(unit).empty() ||
-           commands.pch_output(select_command(unit).ref.command);
+    return !module_name_of(unit).empty() || commands.pch_output(select_command(unit).ref.command);
 }
 
 bool Project::index_holds(Fid unit) {

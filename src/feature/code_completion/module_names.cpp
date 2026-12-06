@@ -194,6 +194,13 @@ auto module_completion(const CompletionName& completing, const CompletionInputs&
             .internal = unit.is_internal_partition(),
         });
         providers = module_providers(inputs.graph, open);
+        if(inputs.std_modules) {
+            for(auto& [name, file]: inputs.std_modules()) {
+                if(!providers.modules.contains(name)) {
+                    providers.modules[name].push_back(file);
+                }
+            }
+        }
         candidates = complete_module_import(providers, completing.prefix, unit);
         own_module = llvm::StringRef(unit.module_name).split(':').first.str();
     }
