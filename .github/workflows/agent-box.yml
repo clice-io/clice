@@ -73,7 +73,7 @@ jobs:
             echo "common --disk_cache=$RUNNER_TEMP/bazel-disk"
             echo "common --repository_cache=$RUNNER_TEMP/bazel-repo"
           } > user.bazelrc
-      - uses: 16bit-ykiko/agent-box@13aac23bb1a43ff78a5481400db67f900bcd79af
+      - uses: 16bit-ykiko/agent-box@a8e95b0e4970dbb24156e61e4e912065bb838a8f
         with:
           pubkey: ${{ inputs.pubkey }}
           minutes: ${{ inputs.minutes }}
