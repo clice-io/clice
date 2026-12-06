@@ -255,7 +255,7 @@ __declspec(noinline) void exported();
 
 ZEST_CASE(ObjCTrailingCommentAfterDoubleBracket) {
     SourceText source("void f() { [[ /* receiver */", dialect_of("main.mm"));
-    auto tokens = feature::semantic_token_stream(source, {}, {});
+    auto tokens = feature::semantic_token_stream(source, feature::TokenFacts{}, {});
     ZEXPECT(!tokens.empty());
 }
 
