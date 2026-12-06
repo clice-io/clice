@@ -39,6 +39,11 @@ struct Cascade {
     /// Queue the file's background index again: `content` when its own
     /// content changed, else only a dependency's.
     void reindex(Fid file, bool content) {
+        if(content) {
+            if(auto it = project.unit_history.find(file); it != project.unit_history.end()) {
+                it->second.named_oom = false;
+            }
+        }
         auto& background = project.background_index;
         background.forget_skipped_diagnostics(file);
         auto reason = content ? ReindexReason::ContentChanged : ReindexReason::DepsOnly;

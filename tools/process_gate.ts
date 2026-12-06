@@ -320,6 +320,7 @@ const ABORT_PATTERNS = [
     /libc\+\+abi: /,
     /terminate called /,
     /LLVM ERROR: /,
+    /clice: out of memory/,
 ];
 
 export function serverStderrExcerpt(stderrText: string): string {

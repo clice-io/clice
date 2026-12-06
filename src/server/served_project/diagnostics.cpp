@@ -16,7 +16,8 @@ namespace clice {
 void ServedProject::record_crash(const std::shared_ptr<Session>& session,
                                  feature::RequestKind kind,
                                  llvm::StringRef death,
-                                 std::string cause) {
+                                 std::string cause,
+                                 bool out_of_memory) {
     auto path_id = session->path_id;
     // A document that left the project compiles under another command now:
     // what crashed here is no record of its.
@@ -26,14 +27,17 @@ void ServedProject::record_crash(const std::shared_ptr<Session>& session,
                  cause);
         return;
     }
-    bool shown = session->crashed(kind, death, std::move(cause), Session::Clock::now());
+    bool shown =
+        session->crashed(kind, death, std::move(cause), Session::Clock::now(), out_of_memory);
     auto* record = session->crash_record(kind);
-    LOG_WARN("{} crashed a worker: {}",
+    LOG_WARN("{} {}: {}",
              project.file_table.resolve(path_id),
+             record->out_of_memory ? "ran out of memory" : "crashed a worker",
              feature::crash_note({.kind = kind,
                                   .cause = record->cause,
                                   .count = record->count,
-                                  .save_only = record->save_only(Session::policy)},
+                                  .save_only = record->save_only(Session::policy),
+                                  .out_of_memory = record->out_of_memory},
                                  server.session_dir)
                  .message);
     // A silent first crash leaves the published state alone (see Session

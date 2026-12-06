@@ -81,7 +81,8 @@ public:
     bool crashed(feature::RequestKind kind,
                  llvm::StringRef death,
                  std::string cause,
-                 Clock::time_point now);
+                 Clock::time_point now,
+                 bool out_of_memory = false);
 
     /// A dispatch of `kind` answered on the buffer of `generation`: while
     /// the buffer is still that one, the kind's record goes. An edit that

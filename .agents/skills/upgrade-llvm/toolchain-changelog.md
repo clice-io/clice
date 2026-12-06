@@ -43,6 +43,17 @@ files.
   flag for every target. Check: on Linux, `npx bazel aquery --platforms=@xclang//platforms:aarch64-apple-darwin 'mnemonic("CppCompile", @mimalloc//:mimalloc)'`
   lists `-DMI_MALLOC_OVERRIDE`; `tools/release/system_libraries.ts` fails a
   Linux or macOS package whose malloc is the system's.
+- **A huge single allocation on Linux (e.g. a large `constexpr` array)
+  faults pages until the OOM killer sends SIGKILL instead of failing up front
+  with `ENOMEM`.** Upstream mimalloc passes `MAP_NORESERVE` to every Linux
+  `mmap` when `vm.overcommit_memory == 0`, bypassing `__vm_enough_memory()`
+  even for direct-OS allocations larger than an arena. The registry's
+  `mimalloc 2.5.3.clice.3` keeps `MAP_NORESERVE` for arena reservations and
+  `PROT_NONE` mappings alone, and omits it on direct-OS committed allocations
+  (`patches/0002-linux-direct-os-alloc-reserve.patch`). Check: `clice-io/bazel`'s
+  `packages/mimalloc/test/overcommit_test.c` and `clice inspect` on a 56 GiB
+  `constexpr` array under `-fconstexpr-steps=0` failing immediately with
+  `clice: out of memory`.
 - **A native build on a Mac or Windows stops in analysis: `//bazel:version_cpp`
   matches none of its conditions.** Without `--platforms` the target is the
   host platform, which has only an os and a cpu, and xclang's C library

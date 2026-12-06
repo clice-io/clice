@@ -214,9 +214,8 @@ std::size_t WorkerScheduler::running_on(std::size_t slot, bool stateful) const {
     });
 }
 
-bool WorkerScheduler::runs_alone(std::size_t slot) const {
-    auto it = slots.find(slot);
-    return it != slots.end() && it->second.request && requests_running() == 1;
+bool WorkerScheduler::runs_alone(std::size_t slot, bool stateful) const {
+    return running_on(slot, stateful) == 1 && requests_running() == 1;
 }
 
 std::size_t WorkerScheduler::requests_running() const {

@@ -110,6 +110,14 @@ ZEST_CASE(EditingFailureHides) {
     ZEXPECT(record.shown);
 }
 
+ZEST_CASE(EditingOutOfMemoryShows) {
+    FailureRecord record;
+    auto t0 = Clock::now();
+    record.fail({}, {}, "ran out of memory", t0, /*editing=*/true, /*out_of_memory=*/true);
+    ZEXPECT(record.shown);
+    ZEXPECT(record.out_of_memory);
+}
+
 };  // ZEST_SUITE(FailureRecord)
 
 }  // namespace

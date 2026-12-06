@@ -84,6 +84,7 @@ test("stderr excerpt keeps the runtime's abort messages", () => {
         "libc++abi: terminating due to uncaught exception of type std::bad_alloc",
         "terminate called after throwing an instance of 'std::length_error'",
         "LLVM ERROR: out of memory",
+        "clice: out of memory",
     ];
     const stderr = ["[info] Server ready", ...aborts, "[debug] tick", "PLEASE submit a bug report"];
     expect(serverStderrExcerpt(stderr.join("\n")).split("\n")).toEqual(aborts);
@@ -173,7 +174,7 @@ describe("logFaults", () => {
     test("a death asked from outside or the machine's memory is no crash", () => {
         const faults = logFaults(
             lines("/s/master.log", [
-                "[2026-11-12 16:31:00.000] [warning] [pool.cpp:35] [SL-0] LLVM ERROR: out of memory",
+                "[2026-11-12 16:31:00.000] [warning] [pool.cpp:35] [SL-0] clice: out of memory",
                 "[2026-11-12 16:31:00.001] [warning] [pool.cpp:35] [SL-0] clice worker crashed in: clice/worker/index big.cpp",
                 "[2026-11-12 16:31:00.100] [error] [pool.cpp:541] The last lines SL-0 logged before it died:",
                 "[2026-11-12 16:31:00.100] [warning] [pool.cpp:558] Worker SL-0 ran out of memory at 2048 MiB",

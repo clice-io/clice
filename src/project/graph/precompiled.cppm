@@ -132,6 +132,6 @@ std::string new_blob(llvm::StringRef key);
 
 /// The record of a build that failed with `cause`: `death` is the identity
 /// of the worker death it crashed, empty for errors in the user's code.
-FailureRecord failed_build(llvm::StringRef death, std::string cause);
+FailureRecord failed_build(llvm::StringRef death, std::string cause, bool out_of_memory = false);
 
 }  // namespace clice

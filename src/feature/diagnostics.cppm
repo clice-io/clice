@@ -314,6 +314,9 @@ struct CrashNote {
 
     /// Only a save retries: the crashes in a row ran out.
     bool save_only = false;
+
+    /// The worker ran out of memory rather than hitting a bug crash.
+    bool out_of_memory = false;
 };
 
 /// Where clice takes bug reports.

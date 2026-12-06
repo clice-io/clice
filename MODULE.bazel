@@ -16,8 +16,9 @@ bazel_dep(name = "cpptrace", version = "1.0.4.clice.3")
 bazel_dep(name = "croaring", version = "5.5.5.clice.1")
 bazel_dep(name = "lmdb", version = "0.9.36.clice.1")
 # mimalloc 2: on 3 clice was faster still, but held about twice glibc's
-# memory once idle.
-bazel_dep(name = "mimalloc", version = "2.5.3.clice.2")
+# memory once idle. 2.5.3.clice.3 omits MAP_NORESERVE on Linux direct-OS
+# allocations so huge single allocations fail up front with ENOMEM.
+bazel_dep(name = "mimalloc", version = "2.5.3.clice.3")
 bazel_dep(name = "simdjson", version = "5.1.1.clice.1")
 
 # The C++ toolchain on every platform and the LLVM/Clang libraries clice

@@ -37,9 +37,9 @@ std::string new_blob(llvm::StringRef key) {
     return std::format("{}-{:08x}{:08x}", key, random(), random());
 }
 
-FailureRecord failed_build(llvm::StringRef death, std::string cause) {
+FailureRecord failed_build(llvm::StringRef death, std::string cause, bool out_of_memory) {
     FailureRecord record;
-    record.fail({}, death, std::move(cause), FailureRecord::Clock::now());
+    record.fail({}, death, std::move(cause), FailureRecord::Clock::now(), false, out_of_memory);
     return record;
 }
 
@@ -107,7 +107,11 @@ static async::task<std::expected<worker::PrecompiledBuildResult, Result>> send_b
                  .cancel = attempt.token()});
         },
         [&](const ipc::Error& error) {
-            fail(failed_build(worker::death_of(error), error.message), std::move(known), nullptr);
+            fail(failed_build(worker::death_of(error),
+                              error.message,
+                              error.code == worker::dispatch_errc::out_of_memory),
+                 std::move(known),
+                 nullptr);
         });
     if(result.has_value() && result.value().success) {
         LOG_INFO("Built the {} of {} in {} ms", what, label, timer.ms());
