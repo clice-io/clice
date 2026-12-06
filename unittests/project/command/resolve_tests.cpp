@@ -289,22 +289,56 @@ ZEST_CASE(DialectOfLanguage) {
     ZEXPECT((openclcxx.LangStd == clang::LangStandard::lang_openclcpp2021));
 
     tmp.touch("win.cpp", "");
+    tmp.touch("mingw.cpp", "");
+    tmp.touch("msvc_no_ext.cpp", "");
     tmp.touch("ms.cpp", "");
     tmp.touch("explicit.cpp", "");
     tmp.touch("disabled.cpp", "");
+    tmp.touch("compat_off.cpp", "");
+    tmp.touch("compat_no_ext.cpp", "");
+    tmp.touch("clang_cl_off.cpp", "");
     auto& win = project.dialect(add("clang++ --target=x86_64-pc-windows-msvc", "win.cpp"), nullptr);
     ZEXPECT(bool(win.DeclSpecKeyword));
     ZEXPECT(bool(win.MicrosoftExt));
     ZEXPECT(keyword_kind("__declspec", keywords(win)) == clang::tok::kw___declspec);
-    auto& ms = project.dialect(add("clang++ -fms-extensions", "ms.cpp"), nullptr);
+    auto& mingw = project.dialect(add("clang++ --target=x86_64-w64-mingw32", "mingw.cpp"), nullptr);
+    ZEXPECT(!bool(mingw.DeclSpecKeyword));
+    ZEXPECT(!bool(mingw.MicrosoftExt));
+    auto& msvc_no_ext = project.dialect(
+        add("clang++ --target=x86_64-pc-windows-msvc -fno-ms-extensions", "msvc_no_ext.cpp"),
+        nullptr);
+    ZEXPECT(!bool(msvc_no_ext.DeclSpecKeyword));
+    ZEXPECT(!bool(msvc_no_ext.MicrosoftExt));
+    auto& ms =
+        project.dialect(add("clang++ --target=x86_64-unknown-linux-gnu -fms-extensions", "ms.cpp"),
+                        nullptr);
     ZEXPECT(bool(ms.DeclSpecKeyword));
     ZEXPECT(bool(ms.MicrosoftExt));
-    auto& explicit_ds = project.dialect(add("clang++ -fdeclspec", "explicit.cpp"), nullptr);
+    auto& explicit_ds =
+        project.dialect(add("clang++ --target=x86_64-unknown-linux-gnu -fdeclspec", "explicit.cpp"),
+                        nullptr);
     ZEXPECT(bool(explicit_ds.DeclSpecKeyword));
     ZEXPECT(!bool(explicit_ds.MicrosoftExt));
-    auto& disabled =
-        project.dialect(add("clang++ -fms-extensions -fno-declspec", "disabled.cpp"), nullptr);
+    auto& disabled = project.dialect(
+        add("clang++ --target=x86_64-unknown-linux-gnu -fms-extensions -fno-declspec",
+            "disabled.cpp"),
+        nullptr);
     ZEXPECT(!bool(disabled.DeclSpecKeyword));
+    auto& compat_off = project.dialect(
+        add("clang++ --target=x86_64-unknown-linux-gnu -fms-compatibility -fno-ms-compatibility",
+            "compat_off.cpp"),
+        nullptr);
+    ZEXPECT(!bool(compat_off.DeclSpecKeyword));
+    ZEXPECT(!bool(compat_off.MicrosoftExt));
+    auto& compat_no_ext = project.dialect(
+        add("clang++ --target=x86_64-unknown-linux-gnu -fms-compatibility -fno-ms-extensions",
+            "compat_no_ext.cpp"),
+        nullptr);
+    ZEXPECT(bool(compat_no_ext.DeclSpecKeyword));
+    ZEXPECT(bool(compat_no_ext.MicrosoftExt));
+    auto& clang_cl_off =
+        project.dialect(add("clang-cl /clang:-fno-declspec", "clang_cl_off.cpp"), nullptr);
+    ZEXPECT(!bool(clang_cl_off.DeclSpecKeyword));
 }
 
 ZEST_CASE(IdentityIsEffectiveCommand) {

@@ -348,6 +348,9 @@ private:
             return true;
         }
         auto name = next();
+        if(!name.valid()) {
+            return false;
+        }
         auto following = source.kind(next(2));
         return name.text(content) == "using" || ranges::contains(std::array{clang::tok::r_square,
                                                                             clang::tok::l_paren,
@@ -696,6 +699,9 @@ private:
         }
         auto classified = it->second;
         if(classified.kind == Kind::Macro && word && directive == Directive::None) {
+            if(auto current = source.kind(token); clang::tok::getKeywordSpelling(current)) {
+                return keyword_class(current);
+            }
             if(auto keyword = keyword_of(spelling); keyword != clang::tok::identifier) {
                 return keyword_class(keyword);
             }

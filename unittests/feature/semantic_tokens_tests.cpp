@@ -253,6 +253,12 @@ __declspec(noinline) void exported();
     ZEXPECT(has("noinline", SemanticTokenKind::Attribute));
 }
 
+ZEST_CASE(ObjCTrailingCommentAfterDoubleBracket) {
+    SourceText source("void f() { [[ /* receiver */", dialect_of("main.mm"));
+    auto tokens = feature::semantic_token_stream(source, {}, {});
+    ZEXPECT(!tokens.empty());
+}
+
 };  // ZEST_SUITE(semantic_tokens)
 
 }  // namespace
