@@ -307,6 +307,11 @@ async::task<UnitResult>
         auto named = data["named"].get_bool().value_or(false);
         auto& h = history();
         h.cost = RequestCost{.peak = cost.peak, .floor = std::max(cost.floor, memory)};
+        if(request.outdated && request.outdated()) {
+            co_return UnitResult{.status = Status::OutOfMemory,
+                                 .error = reply.error().message,
+                                 .memory = memory};
+        }
         bool too_big = alone || (named && h.named_oom);
         h.named_oom = named && !too_big;
         co_return UnitResult{.status = too_big ? Status::TooBig : Status::OutOfMemory,
@@ -315,6 +320,7 @@ async::task<UnitResult>
     }
     if(reply.error().code == worker::dispatch_errc::worker_died ||
        reply.error().code == worker::dispatch_errc::worker_lost) {
+        history().named_oom = false;
         co_return UnitResult{.status = Status::Lost, .error = reply.error().message};
     }
     if(reply.error().code == worker::dispatch_errc::worker_unavailable &&
@@ -324,6 +330,7 @@ async::task<UnitResult>
         // service. With no worker to come, the failure is final.
         co_return UnitResult{.status = Status::Preempted, .error = reply.error().message};
     }
+    history().named_oom = false;
     co_return UnitResult{.status = Status::Failed, .error = reply.error().message};
 }
 
