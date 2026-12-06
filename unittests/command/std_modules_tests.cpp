@@ -16,7 +16,7 @@ namespace {
 
 ZEST_SUITE(StdModulesTests) {
 
-ZEST_CASE(ParseLibCXXManifestWithLocalArguments) {
+ZEST_CASE(ParseLibcxxManifest) {
     auto manifest_path = host_path("/opt/llvm/lib/libc++.modules.json");
     constexpr llvm::StringLiteral json = R"({
         "version": 1,
@@ -81,7 +81,7 @@ ZEST_CASE(ParseLibCXXManifestWithLocalArguments) {
     ZEXPECT(parsed->find("other.lib") == nullptr);
 }
 
-ZEST_CASE(ParseLibStdCXXManifestAndAbsolutePath) {
+ZEST_CASE(ParseLibstdcxxManifest) {
     auto manifest_path = host_path("/usr/lib/libstdc++.modules.json");
     auto abs_source = host_path("/custom/include/c++/bits/std.compat.cc");
     auto json = std::format(R"({{
@@ -112,7 +112,7 @@ ZEST_CASE(ParseLibStdCXXManifestAndAbsolutePath) {
             CanonicalPath(Spelling::absolute(abs_source)).str());
 }
 
-ZEST_CASE(ParseManifestSkipsNonStdLibraryFlag) {
+ZEST_CASE(SkipsNonStdModules) {
     auto manifest_path = host_path("/opt/lib/test.modules.json");
     constexpr llvm::StringLiteral json = R"({
         "version": 1,
@@ -129,7 +129,7 @@ ZEST_CASE(ParseManifestSkipsNonStdLibraryFlag) {
     ZEXPECT(parsed->empty());
 }
 
-ZEST_CASE(ParseManifestRejectsInvalidInputs) {
+ZEST_CASE(RejectsInvalidManifest) {
     auto path = host_path("/opt/lib/bad.modules.json");
     ZEXPECT(!parse_std_module_manifest("not json", path).has_value());
     ZEXPECT(!parse_std_module_manifest("[]", path).has_value());
@@ -141,7 +141,7 @@ ZEST_CASE(ParseManifestRejectsInvalidInputs) {
                  .has_value());
 }
 
-ZEST_CASE(FindMsvcStdModulesFromJsonAndFallback) {
+ZEST_CASE(FindMsvcModules) {
     TempDir tmp;
     tmp.touch("vc1/include/yvals_core.h", "");
     tmp.touch("vc1/modules/std.ixx", "export module std;\n");
@@ -174,7 +174,7 @@ ZEST_CASE(FindMsvcStdModulesFromJsonAndFallback) {
 
 ZEST_SUITE(ToolchainStdModulesTests, ToolchainFixture) {
 
-ZEST_CASE(ProbesClangManifestWithFallbackCachesAndSynthesizesCommand) {
+ZEST_CASE(ProbesAndCachesClang) {
     tmp.touch("sys/c++/v1/__config", "");
     tmp.touch("sys/share/libc++/v1/std.cppm", "export module std;\n");
     tmp.touch("sys/share/libc++/v1/std.compat.cppm", "export module std.compat;\n");
@@ -266,7 +266,7 @@ echo '#define __cplusplus 202302L'
     ZEXPECT(off.empty());
 }
 
-ZEST_CASE(ProbesGccLibStdCXXManifest) {
+ZEST_CASE(ProbesGccManifest) {
     tmp.touch("gcc/include/c++/bits/c++config.h", "");
     tmp.touch("gcc/include/c++/bits/std.cc", "export module std;\n");
     auto manifest_path = tmp.path("gcc/lib/libstdc++.modules.json");

@@ -1,0 +1,43 @@
+["with -fmodules-driver and index navigation".box.hover]
+markdown = '''
+**struct** `box` · namespace `std`
+
+```cpp
+export struct box {
+  int value = FAKE_STD_LOCAL + STD_HELPER_VAL;
+}
+```
+**Size:** 4 bytes
+**Alignment:** 4 bytes
+'''
+range = "std::⟦box⟧ b;"
+
+["without -fmodules-driver, std.compat, mixed flags and CDB reload".compat.hover]
+markdown = '''
+**function** `compat_answer`
+
+```cpp
+export int compat_answer()
+```
+'''
+range = "return ⟦compat_answer⟧() + b.value;"
+
+["import completion respects code_completion.std_modules".on.completion]
+items = [
+    { label = "std", kind = "Module" },
+    { label = "std.compat", kind = "Module" },
+]
+
+["import completion respects code_completion.std_modules".off.completion]
+items = []
+
+["missing manifest reports module-std-missing".errors]
+errors = [
+    {
+        at = "import ⟦std;⟧",
+        severity = "error",
+        message = "module 'std' not found: your toolchain did not provide a standard library module manifest (e.g. libc++.modules.json or libstdc++.modules.json); check your toolchain installation or whether your build system writes the command building it into the compilation database",
+        source = "clice",
+        code = "module-std-missing",
+    },
+]
