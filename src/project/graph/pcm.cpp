@@ -296,7 +296,10 @@ std::optional<SourceID> database_of(Project& project, Fid file, const Candidate&
 /// new one.
 async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node) {
     auto path_id = node.file();
-    bool own_command = module_context(node) == 0 && project.is_unit(path_id);
+    bool own_command = module_context(node) == 0;
+    std::string std_name = project.dep_graph.is_std_module(path_id)
+                               ? project.dep_graph.module_of(path_id).str()
+                               : std::string{};
 
     // The import list is scanner truth, not build output: commit it as
     // the node's edges before building, so a build that fails stays
@@ -373,6 +376,9 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
     // concurrent didSave can re-declare the file and drop the graph's
     // string.
     std::string module_name(project.dep_graph.module_of(path_id));
+    if(module_name.empty()) {
+        module_name = std::move(std_name);
+    }
     if(module_name.empty()) {
         LOG_INFO("PCM build for {} skipped: it declares no module",
                  project.file_table.resolve(path_id));
@@ -556,7 +562,14 @@ void Project::discover_std_modules(llvm::ArrayRef<CommandRef> refs) {
             continue;
         }
         for(const auto& entry: toolchain.std_modules(ref).modules) {
-            discover_std_module(ref, entry.logical_name);
+            auto file = file_table.intern(Spelling::absolute(entry.source_path));
+            dep_graph.add_std_module(entry.logical_name, file);
+            auto cmd = toolchain.std_module_command(ref, entry);
+            auto& cmds = std_module_commands[file];
+            if(!ranges::contains(cmds, cmd)) {
+                cmds.push_back(cmd);
+                module_contexts[file].epoch = 0;
+            }
         }
     }
 }
@@ -565,17 +578,19 @@ Fid Project::discover_std_module(const CommandRef& ref, llvm::StringRef name) {
     if(!clang::driver::types::isCXX(language_of(ref))) {
         return {};
     }
+    if(!dep_graph.is_std_module(ref.file)) {
+        discover_std_modules({ref});
+    }
     const auto* entry = toolchain.std_modules(ref).find(name);
     if(!entry) {
         return {};
     }
     auto file = file_table.intern(Spelling::absolute(entry->source_path));
     dep_graph.add_std_module(entry->logical_name, file);
-    auto cmd = toolchain.std_module_command(ref, *entry);
     auto& cmds = std_module_commands[file];
-    if(!ranges::contains(cmds, cmd)) {
-        cmds.push_back(cmd);
-        module_contexts.erase(file);
+    if(cmds.empty()) {
+        cmds.push_back(toolchain.std_module_command(ref, *entry));
+        module_contexts[file].epoch = 0;
     }
     return file;
 }

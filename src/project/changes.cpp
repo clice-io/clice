@@ -306,6 +306,8 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
         }
     }
 
+    auto old_std_commands = std::move(std_module_commands);
+
     // TODO: every CDB change rescans the whole graph synchronously on the
     // event loop, twice when provisional members change; make it
     // incremental or move it off the dispatch path.
@@ -314,7 +316,7 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
         std_module_commands.clear();
         auto report = scan_dependency_graph(cdb, toolchain, dep_graph, scan_commands(members()));
         dep_graph.build_reverse_map();
-        if(dep_graph.has_import_candidates()) {
+        if(dep_graph.has_import_candidates() || !old_std_commands.empty()) {
             discover_std_modules(dep_graph.groups());
         }
         return report;
@@ -341,6 +343,23 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
         ranges::sort(now);
         if(it->second != now) {
             changes.replaced.append(it->second.begin(), it->second.end());
+        }
+    }
+    for(auto& [file, old_cmds]: old_std_commands) {
+        auto it = std_module_commands.find(file);
+        if(it == std_module_commands.end() || it->second != old_cmds) {
+            if(!ranges::contains(changes.replaced, file)) {
+                changes.replaced.push_back(file);
+            }
+            if(!is_unit(file)) {
+                if(candidates(file).empty()) {
+                    index::IndexReport dropped;
+                    index.drop(file, dropped);
+                    take_report(dropped);
+                } else if(index.indexed_command(file) != command_identity(file)) {
+                    index.mark_outdated(file);
+                }
+            }
         }
     }
 
@@ -437,7 +456,7 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     // rewrite the index (macros, includes) as thoroughly as an edit.
     Cascade cascade{*this, open};
     for(auto file: llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
-        if(candidates(file).empty()) {
+        if(!is_unit(file)) {
             index::IndexReport report;
             index.drop(file, report);
             take_report(report);

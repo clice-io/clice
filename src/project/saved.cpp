@@ -311,6 +311,10 @@ void Project::reconcile_index(index::IndexReport& report) {
         // A unit deleted meanwhile keeps its shard behind (queries withhold
         // it) with nothing left to reindex.
         if(index.indexed_command(unit) != command_identity(unit) && fs::exists(path)) {
+            if(!is_unit(unit)) {
+                index.drop(unit, report);
+                continue;
+            }
             LOG_INFO("Compile command changed since the last session; reindexing {}", path);
             index.mark_outdated(unit);
             report.add_reindex(unit);

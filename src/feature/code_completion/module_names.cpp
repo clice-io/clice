@@ -41,8 +41,10 @@ auto module_providers(const DependencyGraph& graph,
                       bool include_std) -> ModuleProviders {
     ModuleProviders providers;
     for(auto& entry: graph.modules()) {
+        bool explicit_present =
+            ranges::any_of(entry.getValue(), [&](Fid file) { return !graph.is_std_module(file); });
         for(auto file: entry.getValue()) {
-            if((!include_std && graph.is_std_module(file)) ||
+            if((graph.is_std_module(file) && (!include_std || explicit_present)) ||
                ranges::contains(open, file, &OpenModule::file)) {
                 continue;
             }

@@ -143,7 +143,8 @@ async::task<std::string> ask_manifest_path(llvm::ArrayRef<std::string> base_argv
 std::vector<LocalArg> semantic_std_args(const Command& base) {
     bool custom_stdlib = ranges::any_of(base.args, [](const Arg& arg) {
         return arg.opt_id == clang_options::OPT_nostdinc ||
-               arg.opt_id == clang_options::OPT_nostdincxx;
+               arg.opt_id == clang_options::OPT_nostdincxx ||
+               arg.opt_id == clang_options::OPT_nostdlibinc;
     });
     bool has_tp = false;
     std::vector<LocalArg> args;
@@ -157,8 +158,10 @@ std::vector<LocalArg> semantic_std_args(const Command& base) {
             args.push_back({.opt_id = clang_options::OPT_INPUT, .cls = ArgClass::Input});
             continue;
         }
-        bool keep_isystem = custom_stdlib && arg.opt_id == clang_options::OPT_isystem;
-        if(arg.cls != ArgClass::Semantic && !keep_isystem) {
+        bool keep_search = arg.opt_id == clang_options::OPT_isystem ||
+                           arg.opt_id == clang_options::OPT_idirafter ||
+                           (custom_stdlib && arg.opt_id == clang_options::OPT_I);
+        if(arg.cls != ArgClass::Semantic && !keep_search) {
             continue;
         }
         switch(arg.opt_id) {
@@ -354,7 +357,13 @@ CommandID std_module_command(CommandTable& commands,
         cmd.directory = commands.intern(path::parent(entry.source_path)).data();
     }
     auto args = semantic_std_args(base);
-    auto add = [&](unsigned opt_id, llvm::StringRef value) {
+    auto add = [&](unsigned opt_id, llvm::StringRef value, bool dedupe = false) {
+        if(dedupe && ranges::any_of(args, [&](const LocalArg& existing) {
+               return existing.opt_id == opt_id && existing.values.size() == 1 &&
+                      llvm::StringRef(existing.values[0]) == value;
+           })) {
+            return;
+        }
         args.push_back({
             .opt_id = opt_id,
             .cls = ArgClass::UserContent,
@@ -363,10 +372,10 @@ CommandID std_module_command(CommandTable& commands,
     };
     add(clang_options::OPT_W_Joined, "no-reserved-module-identifier");
     for(const auto& dir: entry.include_dirs) {
-        add(clang_options::OPT_I, dir);
+        add(clang_options::OPT_I, dir, true);
     }
     for(const auto& dir: entry.system_include_dirs) {
-        add(clang_options::OPT_isystem, dir);
+        add(clang_options::OPT_isystem, dir, true);
     }
     for(const auto& def: entry.defines) {
         add(clang_options::OPT_D, def);
