@@ -2,7 +2,7 @@ module clice;
 
 import :command.database;
 import :command.invocation;
-import :command.std_modules;
+import :command.toolchain;
 import :project.command;
 import :project.graph.pch;
 import :project.graph.pcm;
@@ -520,6 +520,45 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
     co_return Result::Success;
 }
 
+Fid register_std_module(Project& project,
+                        const CommandRef& ref,
+                        const StdModuleEntry& entry,
+                        bool add_command = true) {
+    auto file = project.file_table.intern(Spelling::absolute(entry.source_path));
+    auto& mod = project.external_std_modules[file];
+    mod.name = entry.logical_name;
+    if(add_command || mod.commands.empty()) {
+        auto cmd = project.toolchain.std_module_command(ref, entry);
+        if(!ranges::contains(mod.commands, cmd)) {
+            mod.commands.push_back(cmd);
+            project.module_contexts[file].epoch = 0;
+        }
+    }
+    return file;
+}
+
+Fid resolve_std_module(Project& project, const CommandRef& ref, llvm::StringRef name) {
+    if(!clang::driver::types::isCXX(language_of(ref))) {
+        return {};
+    }
+    const auto& manifest = project.toolchain.std_modules(ref);
+    const auto* target = manifest.find(name);
+    if(!target) {
+        return {};
+    }
+    bool from_std = project.is_std_module(ref.file);
+    auto file = register_std_module(project, ref, *target, !from_std);
+    // std.compat re-exports std: register std under the same importer command
+    // when no explicit CDB provider owns it, so std builds with the importer's
+    // flags rather than std.compat's local arguments.
+    if(name == "std.compat" && !from_std && project.dep_graph.lookup_module("std").empty()) {
+        if(const auto* std_entry = manifest.find("std")) {
+            register_std_module(project, ref, *std_entry);
+        }
+    }
+    return file;
+}
+
 }  // namespace
 
 const PCMEntry* Project::built_pcm(NodeId module) const {
@@ -552,41 +591,6 @@ llvm::SmallVector<NodeId> Imports::resolved() const {
 bool Imports::modular() const {
     return module_unit ||
            ranges::any_of(declared, [](NodeId dep) { return !is_unresolved_import(dep); });
-}
-
-Fid Project::resolve_std_module(const CommandRef& ref, llvm::StringRef name) {
-    if(!clang::driver::types::isCXX(language_of(ref))) {
-        return {};
-    }
-    const auto& manifest = toolchain.std_modules(ref);
-    const auto* target = manifest.find(name);
-    if(!target) {
-        return {};
-    }
-    auto register_entry = [&](const StdModuleEntry& entry, bool add_command) {
-        auto file = file_table.intern(Spelling::absolute(entry.source_path));
-        auto& mod = external_std_modules[file];
-        mod.name = entry.logical_name;
-        if(add_command || mod.commands.empty()) {
-            auto cmd = toolchain.std_module_command(ref, entry);
-            if(!ranges::contains(mod.commands, cmd)) {
-                mod.commands.push_back(cmd);
-                module_contexts[file].epoch = 0;
-            }
-        }
-        return file;
-    };
-    bool from_std = is_std_module(ref.file);
-    auto file = register_entry(*target, !from_std);
-    // std.compat re-exports std: register std under the same importer command
-    // when no explicit CDB provider owns it, so std builds with the importer's
-    // flags rather than std.compat's local arguments.
-    if(name == "std.compat" && !from_std && dep_graph.lookup_module("std").empty()) {
-        if(const auto* std_entry = manifest.find("std")) {
-            register_entry(*std_entry, true);
-        }
-    }
-    return file;
 }
 
 bool Project::restore_std_module(Fid file) {
@@ -631,13 +635,7 @@ bool Project::restore_std_module(Fid file) {
                 if(source != file) {
                     continue;
                 }
-                auto& mod = external_std_modules[file];
-                mod.name = entry.logical_name;
-                auto cmd = toolchain.std_module_command(ref, entry);
-                if(!ranges::contains(mod.commands, cmd)) {
-                    mod.commands.push_back(cmd);
-                    module_contexts[file].epoch = 0;
-                }
+                register_std_module(*this, ref, entry);
                 restored = true;
             }
         }
@@ -783,7 +781,7 @@ async::task<Imports> Project::scan_imports(Fid path_id,
         if(!providers.empty()) {
             provider = nearest_provider(file_table, providers, path_id);
         } else if(is_std_module_name(name)) {
-            provider = resolve_std_module(resolution.ref, name);
+            provider = resolve_std_module(*this, resolution.ref, name);
         }
         imports.declared.push_back(provider.valid() ? module_build(provider, path_id, resolution)
                                                     : unresolved_import(name));

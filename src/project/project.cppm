@@ -1070,11 +1070,6 @@ struct Project {
         return {};
     }
 
-    /// Discover the standard library module `name` (`std` or `std.compat`) for
-    /// `ref` on demand, registering its synthesized command in
-    /// `external_std_modules`, or an invalid Fid when unavailable.
-    Fid resolve_std_module(const CommandRef& ref, llvm::StringRef name);
-
     /// Restore `file` into `external_std_modules` from surviving project units
     /// that transitively import it in `index`, when no explicit database
     /// provider owns its module name.

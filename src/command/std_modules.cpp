@@ -2,9 +2,10 @@ module clice;
 
 import :command.argument;
 import :command.search_config;
-import :command.std_modules;
 import :command.table;
+import :command.toolchain;
 import :command.toolchain_query;
+import :support.failure;
 import :support.logging;
 import :support.process;
 import :vfs.cygwin;
@@ -15,8 +16,133 @@ namespace clice {
 
 namespace {
 
+enum class StdlibKind : std::uint8_t { None, LibCXX, LibStdCXX, MSVC };
+
+struct DetectedStdlib {
+    StdlibKind kind = StdlibKind::None;
+
+    llvm::StringRef include_dir;
+};
+
+DetectedStdlib detect_stdlib(const SearchConfig& search) {
+    for(const auto& dir: search.dirs) {
+        if(dir.framework || dir.path.empty()) {
+            continue;
+        }
+        if(fs::is_file(path::join(dir.path, "__config"))) {
+            return {StdlibKind::LibCXX, dir.path};
+        }
+        if(fs::is_file(path::join(dir.path, "bits", "c++config.h"))) {
+            return {StdlibKind::LibStdCXX, dir.path};
+        }
+        // Clang's resource directory ships a yvals_core.h wrapper; yvals.h is MSVC STL's own.
+        if(fs::is_file(path::join(dir.path, "yvals_core.h")) &&
+           fs::is_file(path::join(dir.path, "yvals.h"))) {
+            return {StdlibKind::MSVC, dir.path};
+        }
+    }
+    return {};
+}
+
 std::string resolve_path(llvm::StringRef raw, const Spelling& base) {
     return CanonicalPath(Spelling(raw, base)).str();
+}
+
+std::expected<StdModuleManifest, std::string>
+    parse_std_module_manifest(llvm::StringRef json_text, llvm::StringRef manifest_path) {
+    simdjson::dom::parser parser;
+    simdjson::dom::object obj;
+    if(auto err = parser.parse(json_text.data(), json_text.size()).get_object().get(obj)) {
+        return std::unexpected(simdjson::error_message(err));
+    }
+    std::uint64_t version = 0;
+    if(obj["version"].get_uint64().get(version) || version != 1) {
+        return std::unexpected("unsupported or missing manifest 'version' (expected 1)");
+    }
+
+    simdjson::dom::array modules, module_sources;
+    bool has_modules = !obj["modules"].get_array().get(modules);
+    bool has_sources = !obj["module-sources"].get_array().get(module_sources);
+    if(!has_modules && !has_sources) {
+        return std::unexpected("manifest missing 'modules' or 'module-sources' array");
+    }
+
+    auto base = Spelling::absolute(manifest_path).parent();
+    StdModuleManifest manifest;
+
+    if(has_modules) {
+        for(auto item: modules) {
+            simdjson::dom::object mod;
+            std::string_view logical_name;
+            if(item.get_object().get(mod) || mod["logical-name"].get_string().get(logical_name) ||
+               !is_std_module_name(logical_name) || manifest.find(logical_name)) {
+                continue;
+            }
+            if(bool is_std = true; !mod["is-std-library"].get_bool().get(is_std) && !is_std) {
+                continue;
+            }
+            std::string_view source;
+            if(mod["source-path"].get_string().get(source) || source.empty()) {
+                return std::unexpected(
+                    std::format("module '{}' missing non-empty 'source-path'", logical_name));
+            }
+
+            StdModuleEntry entry{
+                .logical_name = std::string(logical_name),
+                .source_path = resolve_path(source, base),
+            };
+            if(simdjson::dom::object local; !mod["local-arguments"].get_object().get(local)) {
+                auto collect_dirs = [&](const char* key, std::vector<std::string>& out) {
+                    if(simdjson::dom::array dirs; !local[key].get_array().get(dirs)) {
+                        for(auto dir: dirs) {
+                            if(std::string_view sv; !dir.get_string().get(sv) && !sv.empty()) {
+                                out.push_back(resolve_path(sv, base));
+                            }
+                        }
+                    }
+                };
+                collect_dirs("include-directories", entry.include_dirs);
+                collect_dirs("system-include-directories", entry.system_include_dirs);
+                if(simdjson::dom::array defs; !local["definitions"].get_array().get(defs)) {
+                    for(auto def_item: defs) {
+                        simdjson::dom::object def;
+                        std::string_view name;
+                        if(def_item.get_object().get(def) || def["name"].get_string().get(name) ||
+                           name.empty()) {
+                            continue;
+                        }
+                        if(bool undef = false; !def["undef"].get_bool().get(undef) && undef) {
+                            entry.undefines.emplace_back(name);
+                        } else if(std::string_view val; !def["value"].get_string().get(val)) {
+                            entry.defines.push_back(std::format("{}={}", name, val));
+                        } else {
+                            entry.defines.emplace_back(name);
+                        }
+                    }
+                }
+            }
+            manifest.modules.push_back(std::move(entry));
+        }
+    }
+
+    if(has_sources) {
+        for(auto item: module_sources) {
+            std::string_view src;
+            if(item.get_string().get(src) || src.empty()) {
+                return std::unexpected("manifest contains empty 'module-sources' entry");
+            }
+            llvm::StringRef name = path::stem(src);
+            if(!is_std_module_name(name) || manifest.find(name)) {
+                continue;
+            }
+            manifest.modules.push_back({
+                .logical_name = name.str(),
+                .source_path = resolve_path(src, base),
+            });
+        }
+    }
+
+    return manifest;
 }
 
 std::expected<StdModuleManifest, std::string> load_manifest_file(llvm::StringRef manifest_path) {
@@ -260,125 +386,6 @@ std::vector<LocalArg> semantic_std_args(const Command& base, llvm::StringRef std
     return args;
 }
 
-}  // namespace
-
-DetectedStdlib detect_stdlib(const SearchConfig& search) {
-    for(const auto& dir: search.dirs) {
-        if(dir.framework || dir.path.empty()) {
-            continue;
-        }
-        if(fs::is_file(path::join(dir.path, "__config"))) {
-            return {StdlibKind::LibCXX, dir.path};
-        }
-        if(fs::is_file(path::join(dir.path, "bits", "c++config.h"))) {
-            return {StdlibKind::LibStdCXX, dir.path};
-        }
-        // Clang's resource directory ships a yvals_core.h wrapper; yvals.h is MSVC STL's own.
-        if(fs::is_file(path::join(dir.path, "yvals_core.h")) &&
-           fs::is_file(path::join(dir.path, "yvals.h"))) {
-            return {StdlibKind::MSVC, dir.path};
-        }
-    }
-    return {};
-}
-
-std::expected<StdModuleManifest, std::string>
-    parse_std_module_manifest(llvm::StringRef json_text, llvm::StringRef manifest_path) {
-    simdjson::dom::parser parser;
-    simdjson::dom::object obj;
-    if(auto err = parser.parse(json_text.data(), json_text.size()).get_object().get(obj)) {
-        return std::unexpected(simdjson::error_message(err));
-    }
-    std::uint64_t version = 0;
-    if(obj["version"].get_uint64().get(version) || version != 1) {
-        return std::unexpected("unsupported or missing manifest 'version' (expected 1)");
-    }
-
-    simdjson::dom::array modules, module_sources;
-    bool has_modules = !obj["modules"].get_array().get(modules);
-    bool has_sources = !obj["module-sources"].get_array().get(module_sources);
-    if(!has_modules && !has_sources) {
-        return std::unexpected("manifest missing 'modules' or 'module-sources' array");
-    }
-
-    auto base = Spelling::absolute(manifest_path).parent();
-    StdModuleManifest manifest;
-
-    if(has_modules) {
-        for(auto item: modules) {
-            simdjson::dom::object mod;
-            std::string_view logical_name;
-            if(item.get_object().get(mod) || mod["logical-name"].get_string().get(logical_name) ||
-               !is_std_module_name(logical_name) || manifest.find(logical_name)) {
-                continue;
-            }
-            if(bool is_std = true; !mod["is-std-library"].get_bool().get(is_std) && !is_std) {
-                continue;
-            }
-            std::string_view source;
-            if(mod["source-path"].get_string().get(source) || source.empty()) {
-                return std::unexpected(
-                    std::format("module '{}' missing non-empty 'source-path'", logical_name));
-            }
-
-            StdModuleEntry entry{
-                .logical_name = std::string(logical_name),
-                .source_path = resolve_path(source, base),
-            };
-            if(simdjson::dom::object local; !mod["local-arguments"].get_object().get(local)) {
-                auto collect_dirs = [&](const char* key, std::vector<std::string>& out) {
-                    if(simdjson::dom::array dirs; !local[key].get_array().get(dirs)) {
-                        for(auto dir: dirs) {
-                            if(std::string_view sv; !dir.get_string().get(sv) && !sv.empty()) {
-                                out.push_back(resolve_path(sv, base));
-                            }
-                        }
-                    }
-                };
-                collect_dirs("include-directories", entry.include_dirs);
-                collect_dirs("system-include-directories", entry.system_include_dirs);
-                if(simdjson::dom::array defs; !local["definitions"].get_array().get(defs)) {
-                    for(auto def_item: defs) {
-                        simdjson::dom::object def;
-                        std::string_view name;
-                        if(def_item.get_object().get(def) || def["name"].get_string().get(name) ||
-                           name.empty()) {
-                            continue;
-                        }
-                        if(bool undef = false; !def["undef"].get_bool().get(undef) && undef) {
-                            entry.undefines.emplace_back(name);
-                        } else if(std::string_view val; !def["value"].get_string().get(val)) {
-                            entry.defines.push_back(std::format("{}={}", name, val));
-                        } else {
-                            entry.defines.emplace_back(name);
-                        }
-                    }
-                }
-            }
-            manifest.modules.push_back(std::move(entry));
-        }
-    }
-
-    if(has_sources) {
-        for(auto item: module_sources) {
-            std::string_view src;
-            if(item.get_string().get(src) || src.empty()) {
-                return std::unexpected("manifest contains empty 'module-sources' entry");
-            }
-            llvm::StringRef name = path::stem(src);
-            if(!is_std_module_name(name) || manifest.find(name)) {
-                continue;
-            }
-            manifest.modules.push_back({
-                .logical_name = name.str(),
-                .source_path = resolve_path(src, base),
-            });
-        }
-    }
-
-    return manifest;
-}
-
 std::expected<StdModuleManifest, std::string> find_msvc_std_modules(llvm::StringRef include_dir) {
     if(include_dir.empty()) {
         return StdModuleManifest{};
@@ -420,9 +427,6 @@ async::task<std::expected<StdModuleManifest, std::string>>
                       llvm::ArrayRef<const char*> driver_argv,
                       const DetectedStdlib& stdlib,
                       std::string cwd) {
-    if(stdlib.kind == StdlibKind::None) {
-        co_return StdModuleManifest{};
-    }
     if(stdlib.kind == StdlibKind::MSVC) {
         auto manifest = find_msvc_std_modules(stdlib.include_dir);
         if(manifest) {
@@ -503,11 +507,11 @@ CommandID base_std_command(CommandTable& commands, CommandID importer, bool cwd_
     return commands.save(cmd, args);
 }
 
-CommandID std_module_command(CommandTable& commands,
-                             CommandID importer,
-                             const StdModuleEntry& entry,
-                             bool cwd_sensitive,
-                             llvm::StringRef stdlib_dir) {
+CommandID synthesize_std_command(CommandTable& commands,
+                                 CommandID importer,
+                                 const StdModuleEntry& entry,
+                                 bool cwd_sensitive,
+                                 llvm::StringRef stdlib_dir) {
     auto& base = commands.get(importer);
     Command cmd = base;
     if(!cwd_sensitive) {
@@ -541,6 +545,59 @@ CommandID std_module_command(CommandTable& commands,
         add(clang_options::OPT_U, undef);
     }
     return commands.save(cmd, args);
+}
+
+}  // namespace
+
+const StdModuleManifest& Toolchain::std_modules(const CommandRef& ref) {
+    const static StdModuleManifest empty;
+    auto search = search_config(ref);
+    auto stdlib = detect_stdlib(search);
+    if(stdlib.kind == StdlibKind::None) {
+        return empty;
+    }
+    // Non-MSVC manifests require running the driver; skip when the driver
+    // already failed to answer its frontend query.
+    if(stdlib.kind != StdlibKind::MSVC && query_failed(ref.command, ref.language)) {
+        return empty;
+    }
+
+    auto pk = query_key(ref.command, ref.language);
+    auto base_id = base_std_command(commands, ref.command, pk.cwd_sensitive);
+    StdModuleKey key{std::to_underlying(base_id), commands.intern(stdlib.include_dir).data()};
+    if(auto it = std_module_cache.find(key); it != std_module_cache.end()) {
+        return it->second;
+    }
+    auto now = FailureRecord::Clock::now();
+    if(auto it = std_module_failed.find(key);
+       it != std_module_failed.end() && it->second.stops(query_policy, now)) {
+        return empty;
+    }
+
+    auto& base = commands.get(base_id);
+    auto cwd =
+        query_cwd(pk.cwd_sensitive ? base.directory : llvm::StringRef(commands.project_root()));
+    auto [manifest] =
+        async::run(query_std_modules(base, query_argv(base).argv, stdlib, std::move(cwd)));
+    if(!*manifest) {
+        std_module_failed[key].fail(query_policy,
+                                    {},
+                                    manifest->error(),
+                                    FailureRecord::Clock::now());
+        return empty;
+    }
+    std_module_failed.erase(key);
+    return std_module_cache.try_emplace(key, std::move(**manifest)).first->second;
+}
+
+CommandID Toolchain::std_module_command(const CommandRef& ref, const StdModuleEntry& entry) {
+    auto search = search_config(ref);
+    auto stdlib = detect_stdlib(search);
+    return synthesize_std_command(commands,
+                                  ref.command,
+                                  entry,
+                                  query_key(ref.command, ref.language).cwd_sensitive,
+                                  stdlib.include_dir);
 }
 
 }  // namespace clice

@@ -3,7 +3,6 @@ module clice;
 import :command.argument;
 import :command.edit;
 import :command.search_config;
-import :command.std_modules;
 import :command.table;
 import :command.toolchain;
 import :command.toolchain_query;
@@ -19,16 +18,6 @@ import :vfs.path;
 namespace clice {
 
 namespace {
-
-/// The query working directory, empty when the wanted one does not exist
-/// (a stale CDB directory, or a foreign-platform path): querying from the
-/// process cwd degrades the answer instead of failing the spawn.
-std::string query_cwd(llvm::StringRef wanted) {
-    if(wanted.empty() || !fs::is_directory(wanted)) {
-        return {};
-    }
-    return wanted.str();
-}
 
 /// Every component of a search-path-style environment value is absolute and
 /// non-empty (an empty component means the cwd).
@@ -266,6 +255,16 @@ Toolchain::Toolchain(CommandTable& commands,
 }
 
 Toolchain::~Toolchain() = default;
+
+/// The query working directory, empty when the wanted one does not exist
+/// (a stale CDB directory, or a foreign-platform path): querying from the
+/// process cwd degrades the answer instead of failing the spawn.
+std::string Toolchain::query_cwd(llvm::StringRef wanted) {
+    if(wanted.empty() || !fs::is_directory(wanted)) {
+        return {};
+    }
+    return wanted.str();
+}
 
 Toolchain::QueryKey Toolchain::query_key(CommandID id, InputKind input) {
     auto& command = commands.get(id);
@@ -900,57 +899,6 @@ SearchConfig Toolchain::search_config(const CommandRef& ref) {
         }
     }
     return it->second;
-}
-
-const StdModuleManifest& Toolchain::std_modules(const CommandRef& ref) {
-    const static StdModuleManifest empty;
-    auto search = search_config(ref);
-    auto stdlib = detect_stdlib(search);
-    if(stdlib.kind == StdlibKind::None) {
-        return empty;
-    }
-    // Non-MSVC manifests require running the driver; skip when the driver
-    // already failed to answer its frontend query.
-    if(stdlib.kind != StdlibKind::MSVC && query_failed(ref.command, ref.language)) {
-        return empty;
-    }
-
-    auto pk = query_key(ref.command, ref.language);
-    auto base_id = base_std_command(commands, ref.command, pk.cwd_sensitive);
-    StdModuleKey key{std::to_underlying(base_id), commands.intern(stdlib.include_dir).data()};
-    if(auto it = std_module_cache.find(key); it != std_module_cache.end()) {
-        return it->second;
-    }
-    auto now = FailureRecord::Clock::now();
-    if(auto it = std_module_failed.find(key);
-       it != std_module_failed.end() && it->second.stops(query_policy, now)) {
-        return empty;
-    }
-
-    auto& base = commands.get(base_id);
-    auto cwd =
-        query_cwd(pk.cwd_sensitive ? base.directory : llvm::StringRef(commands.project_root()));
-    auto [manifest] =
-        async::run(query_std_modules(base, query_argv(base).argv, stdlib, std::move(cwd)));
-    if(!*manifest) {
-        std_module_failed[key].fail(query_policy,
-                                    {},
-                                    manifest->error(),
-                                    FailureRecord::Clock::now());
-        return empty;
-    }
-    std_module_failed.erase(key);
-    return std_module_cache.try_emplace(key, std::move(**manifest)).first->second;
-}
-
-CommandID Toolchain::std_module_command(const CommandRef& ref, const StdModuleEntry& entry) {
-    auto search = search_config(ref);
-    auto stdlib = detect_stdlib(search);
-    return clice::std_module_command(commands,
-                                     ref.command,
-                                     entry,
-                                     query_key(ref.command, ref.language).cwd_sensitive,
-                                     stdlib.include_dir);
 }
 
 }  // namespace clice

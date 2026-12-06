@@ -1,11 +1,8 @@
 module clice;
 
-import :command.search_config;
-import :command.std_modules;
 import :command.table;
 import :command.toolchain;
 import :unittests.utils;
-import :unittests.utils.temp_dir;
 import :unittests.utils.toolchain_fixture;
 import :vfs.file_system;
 import :vfs.path;
@@ -14,11 +11,22 @@ namespace clice::testing {
 
 namespace {
 
-ZEST_SUITE(StdModulesTests) {
+ZEST_SUITE(StdModulesTests, ToolchainFixture) {
 
-ZEST_CASE(ParseLibcxxManifest) {
-    auto manifest_path = host_path("/opt/llvm/lib/libc++.modules.json");
-    constexpr llvm::StringLiteral json = R"({
+ZEST_CASE(ParseP3286Manifest) {
+    auto msvc_ref = [&](llvm::StringRef dir) {
+        tmp.touch(std::format("{}/include/yvals_core.h", dir), "");
+        tmp.touch(std::format("{}/include/yvals.h", dir), "");
+        auto inc = tmp.path(std::format("{}/include", dir));
+        return unqueried(
+            add(std::format("{}.cpp", dir), {"clang++", "-std=c++23", "-I", inc.c_str()}));
+    };
+
+    // P3286 manifest with relative paths, local-arguments, and a non-std entry.
+    tmp.touch("vc0/share/libc++/v1/std.cppm", "export module std;\n");
+    tmp.touch("vc0/share/libc++/v1/std.compat.cppm", "export module std.compat;\n");
+    tmp.touch("vc0/share/other.cppm", "export module other.lib;\n");
+    tmp.touch("vc0/modules/modules.json", R"({
         "version": 1,
         "revision": 1,
         "modules": [
@@ -50,41 +58,48 @@ ZEST_CASE(ParseLibcxxManifest) {
                 "is-std-library": false
             }
         ]
-    })";
+    })");
 
-    auto parsed = parse_std_module_manifest(json, manifest_path);
-    ZASSERT(parsed);
-    ZEXPECT(parsed->modules.size() == 2u);
+    const auto& parsed = f.toolchain.std_modules(msvc_ref("vc0"));
+    ZEXPECT(parsed.modules.size() == 2u);
 
-    auto* std_mod = parsed->find("std");
+    auto* std_mod = parsed.find("std");
     ZASSERT(std_mod != nullptr);
-    ZEXPECT(
-        std_mod->source_path ==
-        CanonicalPath(Spelling::absolute(host_path("/opt/llvm/share/libc++/v1/std.cppm"))).str());
+    ZEXPECT(std_mod->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc0/share/libc++/v1/std.cppm"))).str());
     ZASSERT(std_mod->include_dirs.size() == 1u);
     ZEXPECT(std_mod->include_dirs[0] ==
-            CanonicalPath(Spelling::absolute(host_path("/opt/llvm/share/libc++/v1/inc"))).str());
+            CanonicalPath(Spelling::absolute(tmp.path("vc0/share/libc++/v1/inc"))).str());
     ZASSERT(std_mod->system_include_dirs.size() == 1u);
     ZEXPECT(std_mod->system_include_dirs[0] ==
-            CanonicalPath(Spelling::absolute(host_path("/opt/llvm/share/libc++/v1"))).str());
+            CanonicalPath(Spelling::absolute(tmp.path("vc0/share/libc++/v1"))).str());
     ZASSERT(std_mod->defines.size() == 2u);
     ZEXPECT(std_mod->defines[0] == "_LIBCPP_BUILDING_MODULE");
     ZEXPECT(std_mod->defines[1] == "_LIBCPP_VERSION=230000");
     ZASSERT(std_mod->undefines.size() == 1u);
     ZEXPECT(std_mod->undefines[0] == "_DEPRECATED_FLAG");
 
-    auto* compat = parsed->find("std.compat");
+    auto* compat = parsed.find("std.compat");
     ZASSERT(compat != nullptr);
-    ZEXPECT(compat->source_path == CanonicalPath(Spelling::absolute(host_path(
-                                                     "/opt/llvm/share/libc++/v1/std.compat.cppm")))
-                                       .str());
-    ZEXPECT(parsed->find("other.lib") == nullptr);
-}
+    ZEXPECT(
+        compat->source_path ==
+        CanonicalPath(Spelling::absolute(tmp.path("vc0/share/libc++/v1/std.compat.cppm"))).str());
+    ZEXPECT(parsed.find("other.lib") == nullptr);
 
-ZEST_CASE(ParseLibstdcxxManifest) {
-    auto manifest_path = host_path("/usr/lib/libstdc++.modules.json");
-    auto abs_source = host_path("/custom/include/c++/bits/std.compat.cc");
-    auto json = std::format(R"({{
+    // Mixed relative and absolute source-path entries, and missing source filtering.
+    tmp.touch("vc1/modules/gcc/15/include/c++/bits/std.cc", "export module std;\n");
+    tmp.touch("abs/std.compat.cc", "export module std.compat;\n");
+    auto abs_source = CanonicalPath(Spelling::absolute(tmp.path("abs/std.compat.cc"))).str();
+    std::string escaped_abs;
+    for(char c: abs_source) {
+        if(c == '\\') {
+            escaped_abs += "\\\\";
+        } else {
+            escaped_abs.push_back(c);
+        }
+    }
+    tmp.touch("vc1/modules/modules.json",
+              std::format(R"({{
         "version": 1,
         "revision": 1,
         "modules": [
@@ -100,51 +115,55 @@ ZEST_CASE(ParseLibstdcxxManifest) {
             }}
         ]
     }})",
-                            abs_source);
+                          escaped_abs));
 
-    auto parsed = parse_std_module_manifest(json, manifest_path);
-    ZASSERT(parsed);
-    ZEXPECT(parsed->modules.size() == 2u);
-    ZEXPECT(parsed->find("std")->source_path ==
-            CanonicalPath(Spelling::absolute(host_path("/usr/lib/gcc/15/include/c++/bits/std.cc")))
-                .str());
-    ZEXPECT(parsed->find("std.compat")->source_path ==
-            CanonicalPath(Spelling::absolute(abs_source)).str());
+    const auto& mixed = f.toolchain.std_modules(msvc_ref("vc1"));
+    ZEXPECT(mixed.modules.size() == 2u);
+    ZEXPECT(
+        mixed.find("std")->source_path ==
+        CanonicalPath(Spelling::absolute(tmp.path("vc1/modules/gcc/15/include/c++/bits/std.cc")))
+            .str());
+    ZEXPECT(mixed.find("std.compat")->source_path == abs_source);
 }
 
-ZEST_CASE(SkipsNonStdModules) {
-    auto manifest_path = host_path("/opt/lib/test.modules.json");
-    constexpr llvm::StringLiteral json = R"({
+ZEST_CASE(SkipsNonStdAndRejectsInvalidManifest) {
+    auto load_json = [&](llvm::StringRef dir, llvm::StringRef json) -> const StdModuleManifest& {
+        tmp.touch(std::format("{}/include/yvals_core.h", dir), "");
+        tmp.touch(std::format("{}/include/yvals.h", dir), "");
+        tmp.touch(std::format("{}/modules/modules.json", dir), json);
+        auto inc = tmp.path(std::format("{}/include", dir));
+        return f.toolchain.std_modules(unqueried(
+            add(std::format("{}.cpp", dir), {"clang++", "-std=c++23", "-I", inc.c_str()})));
+    };
+
+    tmp.touch("non_std/modules/std.cppm", "export module std;\n");
+    ZEXPECT(load_json("non_std", R"({
         "version": 1,
         "modules": [
-            {
-                "logical-name": "std",
-                "source-path": "std.cppm",
-                "is-std-library": false
-            }
+            { "logical-name": "std", "source-path": "std.cppm", "is-std-library": false }
         ]
-    })";
-    auto parsed = parse_std_module_manifest(json, manifest_path);
-    ZASSERT(parsed);
-    ZEXPECT(parsed->empty());
-}
+    })")
+                .empty());
 
-ZEST_CASE(RejectsInvalidManifest) {
-    auto path = host_path("/opt/lib/bad.modules.json");
-    ZEXPECT(!parse_std_module_manifest("not json", path).has_value());
-    ZEXPECT(!parse_std_module_manifest("[]", path).has_value());
-    ZEXPECT(!parse_std_module_manifest(R"({"version": 2, "modules": []})", path).has_value());
-    ZEXPECT(!parse_std_module_manifest(R"({"version": 1})", path).has_value());
-    ZEXPECT(!parse_std_module_manifest(
-                 R"({"version": 1, "modules": [{"logical-name": "std", "source-path": ""}]})",
-                 path)
-                 .has_value());
+    ZEXPECT(load_json("bad0", "not json").empty());
+    ZEXPECT(load_json("bad1", "[]").empty());
+    ZEXPECT(load_json("bad2", R"({"version": 2, "modules": []})").empty());
+    ZEXPECT(load_json("bad3", R"({"version": 1})").empty());
+    ZEXPECT(load_json("bad4",
+                      R"({"version": 1, "modules": [{"logical-name": "std", "source-path": ""}]})")
+                .empty());
 }
 
 ZEST_CASE(FindMsvcModules) {
-    TempDir tmp;
+    auto probe = [&](llvm::StringRef dir) -> const StdModuleManifest& {
+        tmp.touch(std::format("{}/include/yvals_core.h", dir), "");
+        tmp.touch(std::format("{}/include/yvals.h", dir), "");
+        auto inc = tmp.path(std::format("{}/include", dir));
+        return f.toolchain.std_modules(unqueried(
+            add(std::format("{}.cpp", dir), {"clang++", "-std=c++23", "-I", inc.c_str()})));
+    };
+
     // Shipped Microsoft STL schema (`module-sources` array).
-    tmp.touch("vc0/include/yvals_core.h", "");
     tmp.touch("vc0/modules/std.ixx", "export module std;\n");
     tmp.touch("vc0/modules/std.compat.ixx", "export module std.compat;\n");
     tmp.touch("vc0/modules/modules.json", R"({
@@ -157,17 +176,15 @@ ZEST_CASE(FindMsvcModules) {
         ]
     })");
 
-    auto from_shipped = find_msvc_std_modules(tmp.path("vc0/include"));
-    ZASSERT(from_shipped);
-    ZASSERT(from_shipped->find("std") != nullptr);
-    ZASSERT(from_shipped->find("std.compat") != nullptr);
-    ZEXPECT(from_shipped->find("std")->source_path ==
+    const auto& from_shipped = probe("vc0");
+    ZASSERT(from_shipped.find("std") != nullptr);
+    ZASSERT(from_shipped.find("std.compat") != nullptr);
+    ZEXPECT(from_shipped.find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc0/modules/std.ixx"))).str());
-    ZEXPECT(from_shipped->find("std.compat")->source_path ==
+    ZEXPECT(from_shipped.find("std.compat")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc0/modules/std.compat.ixx"))).str());
 
     // P3286 `modules` schema.
-    tmp.touch("vc1/include/yvals_core.h", "");
     tmp.touch("vc1/modules/std.ixx", "export module std;\n");
     tmp.touch("vc1/modules/std.compat.ixx", "export module std.compat;\n");
     tmp.touch("vc1/modules/modules.json", R"({
@@ -179,36 +196,27 @@ ZEST_CASE(FindMsvcModules) {
         ]
     })");
 
-    auto from_json = find_msvc_std_modules(tmp.path("vc1/include"));
-    ZASSERT(from_json);
-    ZASSERT(from_json->find("std") != nullptr);
-    ZASSERT(from_json->find("std.compat") != nullptr);
-    ZEXPECT(from_json->find("std")->source_path ==
+    const auto& from_json = probe("vc1");
+    ZASSERT(from_json.find("std") != nullptr);
+    ZASSERT(from_json.find("std.compat") != nullptr);
+    ZEXPECT(from_json.find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc1/modules/std.ixx"))).str());
 
     // Fallback when modules.json is absent or produces no entries.
-    tmp.touch("vc2/include/yvals_core.h", "");
     tmp.touch("vc2/modules/std.ixx", "export module std;\n");
-    auto fallback = find_msvc_std_modules(tmp.path("vc2/include"));
-    ZASSERT(fallback);
-    ZASSERT(fallback->find("std") != nullptr);
-    ZEXPECT(fallback->find("std.compat") == nullptr);
-    ZEXPECT(fallback->find("std")->source_path ==
+    const auto& fallback = probe("vc2");
+    ZASSERT(fallback.find("std") != nullptr);
+    ZEXPECT(fallback.find("std.compat") == nullptr);
+    ZEXPECT(fallback.find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc2/modules/std.ixx"))).str());
 
-    tmp.touch("vc3/include/yvals_core.h", "");
     tmp.touch("vc3/modules/std.ixx", "export module std;\n");
     tmp.touch("vc3/modules/modules.json", "{ invalid json");
-    auto broken_fallback = find_msvc_std_modules(tmp.path("vc3/include"));
-    ZASSERT(broken_fallback);
-    ZASSERT(broken_fallback->find("std") != nullptr);
-    ZEXPECT(broken_fallback->find("std")->source_path ==
+    const auto& broken_fallback = probe("vc3");
+    ZASSERT(broken_fallback.find("std") != nullptr);
+    ZEXPECT(broken_fallback.find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc3/modules/std.ixx"))).str());
 }
-
-};  // ZEST_SUITE(StdModulesTests)
-
-ZEST_SUITE(ToolchainStdModulesTests, ToolchainFixture) {
 
 ZEST_CASE(ProbesAndCachesClang) {
     tmp.touch("sys/c++/v1/__config", "");
@@ -548,7 +556,7 @@ ZEST_CASE(SeparatesMsvcIncludeDirs) {
             CanonicalPath(Spelling::absolute(tmp.path("vc1/modules/std.ixx"))).str());
 }
 
-};  // ZEST_SUITE(ToolchainStdModulesTests)
+};  // ZEST_SUITE(StdModulesTests)
 
 }  // namespace
 

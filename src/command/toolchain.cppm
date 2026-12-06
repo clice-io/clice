@@ -2,7 +2,6 @@ module clice:command.toolchain;
 
 import :command.argument;
 import :command.search_config;
-import :command.std_modules;
 import :command.table;
 import :command.toolchains.clang;
 import :support.failure;
@@ -16,6 +15,40 @@ namespace clice {
 struct WarmOptions {
     /// They retry failed ones, whose failures were reported then.
     bool retry = false;
+};
+
+constexpr bool is_std_module_name(llvm::StringRef name) {
+    return name == "std" || name == "std.compat";
+}
+
+/// One standard library module (`std` or `std.compat`) from a toolchain
+/// manifest (P3286) or MSVC toolset layout.
+struct StdModuleEntry {
+    std::string logical_name;
+
+    std::string source_path;
+
+    std::vector<std::string> include_dirs;
+
+    std::vector<std::string> system_include_dirs;
+
+    std::vector<std::string> defines;
+
+    std::vector<std::string> undefines;
+};
+
+/// Standard library modules (`std`, `std.compat`) provided by a toolchain.
+struct StdModuleManifest {
+    std::vector<StdModuleEntry> modules;
+
+    const StdModuleEntry* find(llvm::StringRef name) const {
+        auto it = ranges::find(modules, name, &StdModuleEntry::logical_name);
+        return it != modules.end() ? &*it : nullptr;
+    }
+
+    bool empty() const {
+        return modules.empty();
+    }
 };
 
 /// Resolves driver-level commands into full cc1-level configurations by
@@ -137,6 +170,8 @@ private:
     };
 
     QueryArgv query_argv(const Command& command);
+
+    static std::string query_cwd(llvm::StringRef wanted);
 
     /// What a query's job sets up, shared by every command of its key.
     struct Frontend {
