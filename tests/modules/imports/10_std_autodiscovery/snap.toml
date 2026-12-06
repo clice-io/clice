@@ -37,6 +37,12 @@ range = "return ⟦compat_answer⟧() + b.value;"
 ["explicit CDB std takes precedence without ambiguous-module".fallback_def]
 definition = ["toolchain/fake_sys/share/libc++/v1/std.cppm │ export module ⟦std⟧;"]
 
+["closed importer reindexes when std provider changes".explicit_refs]
+references = ["struct explicit_box { int ⟦value⟧ = 1; };", "main.cpp │ return b.⟦value⟧;"]
+
+["closed importer reindexes when std provider changes".closed_fallback_def]
+definition = ["toolchain/fake_sys/share/libc++/v1/std.cppm │ int ⟦value⟧ = FAKE_STD_LOCAL + STD_HELPER_VAL;"]
+
 ["import completion offers toolchain std per command".on.completion]
 items = [
     { label = "std", kind = "Module" },

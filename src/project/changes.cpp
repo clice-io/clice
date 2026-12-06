@@ -88,11 +88,32 @@ struct Cascade {
     /// point for PCM content invalidation. A product-only loss (cache
     /// eviction) is the node's check instead (Project::module_work), which
     /// re-dirties the module alone: what its importers read is unchanged.
-    void invalidate_module(Fid file) {
+    /// When `force_reindex` is set (the module's provider identity changed
+    /// without its on-disk bytes changing), importers in both the live graph
+    /// and the persisted index are booked for ContentChanged reindexing so
+    /// the freshness shortcut cannot keep them on the displaced provider.
+    void invalidate_module(Fid file, bool force_reindex = false) {
+        auto force = [&](Fid importer) {
+            if(importer == file) {
+                return;
+            }
+            mark_stale(importer);
+            if(project.is_unit(importer) || project.is_std_module(importer)) {
+                project.index.mark_outdated(importer);
+                reindex(importer, true);
+            }
+        };
         for(auto module: project.module_nodes(file)) {
             for(auto dirtied: project.graph.invalidate(module)) {
-                mark_dependent(dirtied.file());
+                if(force_reindex) {
+                    force(dirtied.file());
+                } else {
+                    mark_dependent(dirtied.file());
+                }
             }
+        }
+        if(force_reindex) {
+            project.index.for_each_importer(file, force);
         }
     }
 
@@ -135,7 +156,7 @@ struct Cascade {
             }
         }
         for(auto std_file: displaced) {
-            invalidate_module(std_file);
+            invalidate_module(std_file, /*force_reindex=*/true);
             project.external_std_modules.erase(std_file);
             project.module_contexts.erase(std_file);
             if(project.entries(std_file).empty()) {
@@ -501,8 +522,8 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
         cascade.provider_appeared(name);
     }
     for(auto replaced: graph.replaced) {
-        cascade.invalidate_module(replaced);
-        if(is_std_module(replaced) && index.needs_reindex(replaced)) {
+        cascade.invalidate_module(replaced, /*force_reindex=*/!is_std_module(replaced));
+        if(is_std_module(replaced) && !index_holds(replaced)) {
             cascade.reindex(replaced, true);
         }
     }
@@ -512,7 +533,7 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     // canonical flags, so pull-side caches miss naturally.
     for(auto file: llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
         background_index.forget_skipped_diagnostics(file);
-        cascade.invalidate_module(file);
+        cascade.invalidate_module(file, /*force_reindex=*/!is_unit(file) && !is_std_module(file));
     }
     cascade.affected.commands = std::move(commands);
     return std::move(cascade.affected);

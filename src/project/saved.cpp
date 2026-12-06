@@ -275,6 +275,15 @@ void Project::reconcile_index(index::IndexReport& report) {
             restore_std_module(unit);
         }
     }
+    auto drop_unit = [&](Fid unit) {
+        index.for_each_importer(unit, [&](Fid importer) {
+            if(importer != unit && (is_unit(importer) || is_std_module(importer))) {
+                index.mark_outdated(importer);
+                report.add_reindex(importer);
+            }
+        });
+        index.drop(unit, report);
+    };
     for(auto unit: units) {
         auto path = file_table.resolve(unit);
         // An index built before the rule would otherwise serve on: the
@@ -284,14 +293,14 @@ void Project::reconcile_index(index::IndexReport& report) {
         // are through the units including it: that index stays.
         if(!rules.indexable(rule_path(file_table, unit)) && !compiled_by_build(unit)) {
             LOG_INFO("A rule keeps {} out of the index; dropping its entries", path);
-            index.drop(unit, report);
+            drop_unit(unit);
             continue;
         }
         // A header the units reading it index, which an older clice indexed
         // on its own when it was opened before them.
         if(!is_unit(unit) && is_header_path(path)) {
             LOG_INFO("The build no longer compiles {}; dropping its index", path);
-            index.drop(unit, report);
+            drop_unit(unit);
             continue;
         }
         if(candidates(unit).empty()) {
@@ -312,14 +321,14 @@ void Project::reconcile_index(index::IndexReport& report) {
             } else {
                 LOG_INFO("The build no longer compiles {}; dropping its index", path);
             }
-            index.drop(unit, report);
+            drop_unit(unit);
             continue;
         }
         // A unit deleted meanwhile keeps its shard behind (queries withhold
         // it) with nothing left to reindex.
         if(index.indexed_command(unit) != command_identity(unit) && fs::exists(path)) {
             if(!is_unit(unit) && !is_std_module(unit)) {
-                index.drop(unit, report);
+                drop_unit(unit);
                 continue;
             }
             LOG_INFO("Compile command changed since the last session; reindexing {}", path);

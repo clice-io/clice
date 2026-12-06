@@ -292,6 +292,49 @@ test("explicit CDB std takes precedence without ambiguous-module", async (t) => 
     expect(await s.diagnostics("main.cpp")).toEqual([]);
 });
 
+// Closed importers indexed against discovered `std` reindex against an explicit
+// CDB provider added later — and back to discovered `std` if removed — even
+// when neither the importer nor the displaced provider changed on disk.
+test("closed importer reindexes when std provider changes", async (t) => {
+    const { driver } = writeFakeToolchain(true, path.join(t.root, "toolchain"));
+    t.disk.write(
+        "explicit_std.cppm",
+        [
+            "export module std;",
+            "export namespace std {",
+            "struct explicit_box { int value = 1; };",
+            "using box = explicit_box;",
+            "}",
+            "",
+        ].join("\n"),
+    );
+    writeDriverCdb(t, driver, [{ file: "main.cpp", args: ["-std=c++23", "-fmodules-driver"] }]);
+    const s = await t.start();
+    await s.indexed();
+
+    // Adding an explicit provider with a distinct underlying field symbol must
+    // reindex closed `main.cpp` so references on `explicit_std.cppm` include it.
+    writeDriverCdb(t, driver, [
+        { file: "explicit_std.cppm", args: ["-std=c++23", "-Wno-reserved-module-identifier"] },
+        { file: "main.cpp", args: ["-std=c++23", "-fmodules-driver"] },
+    ]);
+    await s.poll("cdb");
+    await s.indexed();
+    await t.show("explicit_refs", s.references(t.at("explicit_std.cppm", "int |value = 1;")));
+
+    // Removing the explicit provider from CDB (while leaving it unchanged on
+    // disk) must reindex closed `main.cpp` back against discovered `std.cppm`.
+    writeDriverCdb(t, driver, [{ file: "main.cpp", args: ["-std=c++23", "-fmodules-driver"] }]);
+    await s.poll("cdb");
+    await s.indexed();
+    await s.stop();
+
+    const ro = await t.start({ config: { rules: [{ readonly: "on" }] } });
+    await ro.indexed();
+    ro.open("main.cpp");
+    await t.show("closed_fallback_def", ro.definition(t.at("main.cpp", "b.|value;")));
+});
+
 // `import |` completion offers discovered `std` / `std.compat` per command
 // without leaking one target's toolchain manifest to another target.
 test("import completion offers toolchain std per command", async (t) => {
