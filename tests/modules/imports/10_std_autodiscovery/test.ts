@@ -109,7 +109,7 @@ function writeFakeToolchain(withManifest: boolean): string {
             "    process.stdout.write('libc++.modules.json\\n');",
             "    process.exit(0);",
             "}",
-            'const res = spawnSync("clang++", ["-nostdinc", "-nostdinc++", "-isystem", cfg.sysInclude, ...args], { stdio: "inherit" });',
+            'const res = spawnSync("clang++", ["-nostdinc", "-nostdinc++", "-Wno-unused-command-line-argument", "-isystem", cfg.sysInclude, ...args], { stdio: "inherit" });',
             "process.exit(res.status ?? 1);",
             "",
         ].join("\n"),
