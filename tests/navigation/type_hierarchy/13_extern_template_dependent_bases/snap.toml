@@ -1,0 +1,37 @@
+[answers.inner]
+type_hierarchy = [
+    { name = "Inner", kind = "Struct", at = "struct Outer<T>::⟦Inner⟧ : T {};", detail = "Outer<T>::Inner" },
+]
+supertypes = [
+    { name = "Base", kind = "Struct", at = "outer.h │ struct ⟦Base⟧ {};" },
+]
+subtypes = []
+
+[answers.derived]
+type_hierarchy = [
+    { name = "Derived", kind = "Struct", at = "struct ⟦Derived⟧ : T {};" },
+]
+supertypes = [
+    { name = "Base", kind = "Struct", at = "outer.h │ struct ⟦Base⟧ {};" },
+]
+subtypes = []
+
+[answers.wrapper]
+type_hierarchy = [
+    { name = "Wrapper<T>", kind = "Struct", at = "struct ⟦Wrapper⟧<T> : T {" },
+]
+supertypes = [
+    { name = "Base", kind = "Struct", at = "outer.h │ struct ⟦Base⟧ {};" },
+]
+subtypes = []
+
+[answers.base]
+type_hierarchy = [
+    { name = "Base", kind = "Struct", at = "outer.h │ struct ⟦Base⟧ {};" },
+]
+supertypes = []
+subtypes = [
+    { name = "Inner", kind = "Struct", at = "inner.h │ struct Outer<T>::⟦Inner⟧ : T {};", detail = "Outer<T>::Inner" },
+    { name = "Derived", kind = "Struct", at = "inner.h │ struct ⟦Derived⟧ : T {};" },
+    { name = "Wrapper<T>", kind = "Struct", at = "struct ⟦Wrapper⟧<T> : T {" },
+]

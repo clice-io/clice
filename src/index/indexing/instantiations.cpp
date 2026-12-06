@@ -73,7 +73,11 @@ const static clang::Decl* pattern_of(const clang::Decl* decl) {
             pattern = definition ? definition : found;
         }
     } else if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl)) {
-        pattern = record->getTemplateInstantiationPattern();
+        const auto* target = record->getDefinition();
+        if(const auto* found = (target ? target : record)->getTemplateInstantiationPattern()) {
+            const auto* definition = found->getDefinition();
+            pattern = definition ? definition : found;
+        }
     }
     return pattern ? pattern : decl;
 }
@@ -266,13 +270,15 @@ void Builder::close_instantiation(const clang::NamedDecl* decl,
 }
 
 void Builder::project_bases(const clang::CXXRecordDecl* record) {
-    const auto* pattern = record->getTemplateInstantiationPattern();
-    if(!pattern || !pattern->hasDefinition() || !record->hasDefinition() ||
+    record = record->getDefinition();
+    const auto* pattern = record ? record->getTemplateInstantiationPattern() : nullptr;
+    if(!pattern || !pattern->hasDefinition() ||
        ranges::none_of(pattern->bases(), [](const clang::CXXBaseSpecifier& base) {
            return base.getType()->isDependentType();
        })) {
         return;
     }
+    pattern = pattern->getDefinition();
     auto home = home_of(record);
     if(!walks(pattern, home)) {
         return;
