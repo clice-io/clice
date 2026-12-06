@@ -28,8 +28,8 @@ async::task<> drain_stderr(async::pipe stderr_pipe,
         if(line.starts_with(worker::crashed_in_marker)) {
             report->crashed_in = line.substr(worker::crashed_in_marker.size());
         }
-        // LLVM's handler of a failed allocation, before it aborts.
-        if(line.starts_with("LLVM ERROR: out of memory")) {
+        // Our OOM handler writes this marker right before aborting.
+        if(line.starts_with(logging::out_of_memory_marker)) {
             report->out_of_memory = true;
         }
         if(!line.empty()) {
@@ -356,15 +356,14 @@ void WorkerPool::mark_worker_dead(std::size_t index, bool stateful, bool kill_pr
     w.state = SlotState::Dying;
     w.generation += 1;
     w.death->in_flight = scheduler.running_on(index, stateful);
+    w.death->alone = scheduler.runs_alone(index, stateful);
     w.death->memory = w.memory;
     if(!stateful) {
         // Its memory may have fallen since the request's peak.
         if(auto reached = scheduler.reached(index)) {
             w.death->memory = reached;
         }
-        w.death->alone = scheduler.runs_alone(index);
-    }
-    if(stateful) {
+    } else {
         w.death->documents = residency.worker_died(index);
     }
     w.peer->close();
@@ -497,12 +496,11 @@ bool WorkerPool::process_crash(std::size_t index,
     auto& death = *w.death;
     auto& report = *w.stderr_report;
     death.out_of_memory = report.out_of_memory;
-    // An allocation failure's abort names the request it ran, whose content
-    // is not charged with it.
+    if(death.named.empty() && !report.crashed_in.empty()) {
+        death.named.push_back(report.crashed_in);
+    }
     if(death.out_of_memory) {
         death.cause = "ran out of memory";
-    } else if(death.named.empty() && !report.crashed_in.empty()) {
-        death.named.push_back(report.crashed_in);
     }
     if(death.cause.empty()) {
         death.cause = describe_exit(exit_code, exit_signal);
@@ -609,14 +607,17 @@ ipc::Error WorkerPool::death_error(const WorkerDeath& death,
                                    llvm::StringRef tag,
                                    codec::dyn::Value identity) {
     namespace errc = worker::dispatch_errc;
+    auto named = !death.named.empty();
     if(death.out_of_memory) {
         return ipc::Error{
             errc::out_of_memory,
             death.cause,
-            codec::dyn::Value{{"memory", death.memory}, {"alone", death.alone}},
+            codec::dyn::Value{{"memory", death.memory},
+                              {"alone", death.alone},
+                              {"named", named && ranges::contains(death.named, tag)},
+                              {"death", std::move(identity)}},
         };
     }
-    auto named = !death.named.empty();
     auto code = named && ranges::contains(death.named, tag)               ? errc::worker_crashed
                 : !named && death.in_flight <= 1 && !death.ignored_cancel ? errc::worker_died
                                                                           : errc::worker_lost;

@@ -684,6 +684,16 @@ FileDiagnostic crash_note(const CrashNote& note, llvm::StringRef reports) {
                                 : "until this file or a header it includes changes, or until you "
                                   "save it";
     auto repeats = note.count > 1 ? std::format(" {} times in a row", note.count) : std::string();
+    if(note.out_of_memory) {
+        auto warning = file_warning(
+            std::format("clice's worker ran out of memory{} while {} this file. {} paused here {}.",
+                        repeats,
+                        work,
+                        stopped,
+                        retry));
+        warning.code = "out-of-memory";
+        return warning;
+    }
     auto report =
         reports.empty() ? std::string("clice's log") : std::format("the log directory {}", reports);
     auto warning = file_warning(

@@ -937,7 +937,13 @@ auto deliver(WorkerPool& pool, bool stateful, Send send, Crashed crashed)
             co_return std::move(result);
         }
         bool died = code == errc::worker_died;
-        if(code == errc::worker_crashed || (died && nameless)) {
+        bool oom = code == errc::out_of_memory;
+        bool oom_named = oom && result.error().data &&
+                         (*result.error().data)["named"].get_bool().value_or(false);
+        bool oom_alone = oom && result.error().data &&
+                         (*result.error().data)["alone"].get_bool().value_or(false);
+        if(code == errc::worker_crashed || (died && nameless) ||
+           (oom_named && (oom_alone || resent))) {
             if(died) {
                 pool.exempt_death(*nameless);
                 pool.exempt_death(result.error());
@@ -945,7 +951,7 @@ auto deliver(WorkerPool& pool, bool stateful, Send send, Crashed crashed)
             crashed(result.error());
             co_return std::move(result);
         }
-        if((died || code == errc::worker_lost || code == errc::out_of_memory) && !resent) {
+        if((died || code == errc::worker_lost || oom) && !resent) {
             resent = true;
             if(died) {
                 nameless = result.error();

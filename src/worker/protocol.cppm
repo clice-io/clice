@@ -55,9 +55,10 @@ constexpr inline protocol::integer worker_lost = -33003;
 constexpr inline protocol::integer worker_died = -33004;
 
 /// The worker's memory ran out: the pool killed it to free memory, or an
-/// allocation failed in it. The request is not charged; Error::data holds
-/// "memory", the bytes the worker had reached, and "alone", whether no
-/// other request ran beside it — then it does not fit this machine.
+/// allocation failed in it. Error::data holds "memory" (bytes reached),
+/// "alone" (whether no other request ran beside it), "named" (whether the
+/// failing allocation occurred in this request), and "death" (the dead
+/// incarnation's identity).
 constexpr inline protocol::integer out_of_memory = -33006;
 
 }  // namespace dispatch_errc
@@ -104,7 +105,12 @@ inline codec::dyn::Value death_identity(std::size_t index, unsigned generation, 
 /// error carries none (locally synthesized failures).
 inline std::string_view death_of(const protocol::Error& error) {
     if(error.data.has_value()) {
-        return error.data->get_string().value_or(std::string_view{});
+        if(auto id = error.data->get_string()) {
+            return *id;
+        }
+        if(auto id = (*error.data)["death"].get_string()) {
+            return *id;
+        }
     }
     return {};
 }
