@@ -211,6 +211,7 @@ void LSPClient::register_editing() {
                     }
                     return open;
                 },
+            .std_modules = [&] { return project.std_module_candidates(path_id); },
             .query = project.query(),
             .documentation = settings.documentation,
         });

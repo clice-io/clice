@@ -234,8 +234,8 @@ struct ModuleFailure {
 /// `message`, when it is that report for one of `failures`, says instead
 /// which module did not build, why, and through which imports. The failure
 /// it names, none for any other message. An import of `std` or
-/// `std.compat` that no unit provides, the build system's to list, says to
-/// check it.
+/// `std.compat` that neither the compilation database nor the toolchain's
+/// module manifest provides says to check them.
 const ModuleFailure* explain_failed_import(std::string& message,
                                            llvm::ArrayRef<ModuleFailure> failures);
 

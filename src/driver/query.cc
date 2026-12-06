@@ -174,7 +174,7 @@ std::expected<ImpactAnalysisResult, std::string> impact_analysis(Project& projec
     }
     readers.push_back(*file);
     for(auto reader: readers) {
-        auto module_name = project.dep_graph.module_of(reader);
+        auto module_name = project.module_name_of(reader);
         if(!module_name.empty()) {
             result.affected_modules.push_back(module_name.str());
         }

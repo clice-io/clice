@@ -9,7 +9,7 @@ clice 会在编译文件时构建该文件导入的模块，因此模块单元�
 
 ## 导入
 
-导入模块的文件可以看到该模块导出的名称，以及它再导出的模块所导出的名称。
+导入模块的文件可以看到该模块导出的名称，以及它再导出的模块所导出的名称。标准库模块（`std` 与 `std.compat`）在 `compile_commands.json` 列出了对应条目时按该条目构建，否则按工具链的标准库模块清单构建（包括 `-fmodules-driver` 与单文件构建）。
 
 <!-- BEGIN GENERATED ITEMS: modules/imports -->
 

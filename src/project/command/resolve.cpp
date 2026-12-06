@@ -158,7 +158,7 @@ struct Tiers {
     ///    chosen entry, matched by its command as written so the choice
     ///    survives reordering.
     std::optional<Candidate> own() {
-        if(!project.is_unit(file)) {
+        if(!project.is_unit(file) && !project.is_std_module(file)) {
             return std::nullopt;
         }
         auto candidates = project.candidates(file);

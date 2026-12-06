@@ -9,7 +9,7 @@ clice builds the modules a file imports when it compiles the file, so module uni
 
 ## Imports
 
-A file that imports a module sees the names the module exports, and those of the modules it re-exports.
+A file that imports a module sees the names the module exports, and those of the modules it re-exports. The standard library modules (`std` and `std.compat`) build from their entry in `compile_commands.json` when the build lists one, and otherwise from the toolchain's standard library module manifest (including `-fmodules-driver` and single-file builds).
 
 <!-- BEGIN GENERATED ITEMS: modules/imports -->
 

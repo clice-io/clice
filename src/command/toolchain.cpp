@@ -19,16 +19,6 @@ namespace clice {
 
 namespace {
 
-/// The query working directory, empty when the wanted one does not exist
-/// (a stale CDB directory, or a foreign-platform path): querying from the
-/// process cwd degrades the answer instead of failing the spawn.
-std::string query_cwd(llvm::StringRef wanted) {
-    if(wanted.empty() || !fs::is_directory(wanted)) {
-        return {};
-    }
-    return wanted.str();
-}
-
 /// Every component of a search-path-style environment value is absolute and
 /// non-empty (an empty component means the cwd).
 bool components_all_absolute(llvm::StringRef value) {
@@ -265,6 +255,16 @@ Toolchain::Toolchain(CommandTable& commands,
 }
 
 Toolchain::~Toolchain() = default;
+
+/// The query working directory, empty when the wanted one does not exist
+/// (a stale CDB directory, or a foreign-platform path): querying from the
+/// process cwd degrades the answer instead of failing the spawn.
+std::string Toolchain::query_cwd(llvm::StringRef wanted) {
+    if(wanted.empty() || !fs::is_directory(wanted)) {
+        return {};
+    }
+    return wanted.str();
+}
 
 Toolchain::QueryKey Toolchain::query_key(CommandID id, InputKind input) {
     auto& command = commands.get(id);

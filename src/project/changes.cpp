@@ -93,11 +93,32 @@ struct Cascade {
     /// point for PCM content invalidation. A product-only loss (cache
     /// eviction) is the node's check instead (Project::module_work), which
     /// re-dirties the module alone: what its importers read is unchanged.
-    void invalidate_module(Fid file) {
+    /// When `force_reindex` is set (the module's provider identity changed
+    /// without its on-disk bytes changing), importers in both the live graph
+    /// and the persisted index are booked for ContentChanged reindexing so
+    /// the freshness shortcut cannot keep them on the displaced provider.
+    void invalidate_module(Fid file, bool force_reindex = false) {
+        auto force = [&](Fid importer) {
+            if(importer == file) {
+                return;
+            }
+            mark_stale(importer);
+            if(project.is_unit(importer) || project.is_std_module(importer)) {
+                project.index.mark_outdated(importer);
+                reindex(importer, true);
+            }
+        };
         for(auto module: project.module_nodes(file)) {
             for(auto dirtied: project.graph.invalidate(module)) {
-                mark_dependent(dirtied.file());
+                if(force_reindex) {
+                    force(dirtied.file());
+                } else {
+                    mark_dependent(dirtied.file());
+                }
             }
+        }
+        if(force_reindex) {
+            project.index.for_each_importer(file, force);
         }
     }
 
@@ -129,6 +150,25 @@ struct Cascade {
             } else {
                 // A dirtied module unit: its importers are in this same list.
                 mark_dependent(file);
+            }
+        }
+        // An explicit provider supersedes any toolchain-discovered std module
+        // of the same name; dirty its importers so they re-resolve to it.
+        llvm::SmallVector<Fid, 2> displaced;
+        for(auto& [std_file, mod]: project.external_std_modules) {
+            if(mod.name == name) {
+                displaced.push_back(std_file);
+            }
+        }
+        for(auto std_file: displaced) {
+            invalidate_module(std_file, /*force_reindex=*/true);
+            project.external_std_modules.erase(std_file);
+            project.module_contexts.erase(std_file);
+            if(project.entries(std_file).empty()) {
+                index::IndexReport dropped;
+                project.index.drop(std_file, dropped);
+                project.take_report(dropped);
+                project.background_index.forget(std_file);
             }
         }
     }
@@ -311,11 +351,14 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
         }
     }
 
+    auto old_std = std::move(external_std_modules);
+
     // TODO: every CDB change rescans the whole graph synchronously on the
     // event loop, twice when provisional members change; make it
     // incremental or move it off the dispatch path.
     auto scan = [&] {
         dep_graph.reset();
+        external_std_modules.clear();
         auto report = scan_dependency_graph(cdb, toolchain, dep_graph, scan_commands(members()));
         dep_graph.build_reverse_map();
         return report;
@@ -342,6 +385,25 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
         ranges::sort(now);
         if(it->second != now) {
             changes.replaced.append(it->second.begin(), it->second.end());
+        }
+    }
+    for(auto& [file, old_mod]: old_std) {
+        restore_std_module(file);
+        auto it = external_std_modules.find(file);
+        if(it == external_std_modules.end() || it->second.commands != old_mod.commands) {
+            if(!ranges::contains(changes.replaced, file)) {
+                changes.replaced.push_back(file);
+            }
+            if(entries(file).empty()) {
+                if(it == external_std_modules.end()) {
+                    index::IndexReport dropped;
+                    index.drop(file, dropped);
+                    take_report(dropped);
+                    background_index.forget(file);
+                } else if(index.indexed_command(file) != command_identity(file)) {
+                    index.mark_outdated(file);
+                }
+            }
         }
     }
 
@@ -438,11 +500,16 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     // rewrite the index (macros, includes) as thoroughly as an edit.
     Cascade cascade{*this, open};
     for(auto file: llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
-        if(candidates(file).empty()) {
-            index::IndexReport report;
-            index.drop(file, report);
-            take_report(report);
-            background_index.forget(file);
+        if(!is_unit(file)) {
+            if(!is_std_module(file) && !restore_std_module(file)) {
+                index::IndexReport report;
+                index.drop(file, report);
+                take_report(report);
+                background_index.forget(file);
+            } else if(!index_holds(file)) {
+                index.mark_outdated(file);
+                cascade.reindex(file, true);
+            }
         } else {
             index.mark_outdated(file);
             cascade.reindex(file, true);
@@ -460,7 +527,10 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
         cascade.provider_appeared(name);
     }
     for(auto replaced: graph.replaced) {
-        cascade.invalidate_module(replaced);
+        cascade.invalidate_module(replaced, /*force_reindex=*/!is_std_module(replaced));
+        if(is_std_module(replaced) && !index_holds(replaced)) {
+            cascade.reindex(replaced, true);
+        }
     }
 
     // A module unit's command change invalidates importers' PCMs (no-op for
@@ -468,7 +538,7 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     // canonical flags, so pull-side caches miss naturally.
     for(auto file: llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
         background_index.forget_skipped_diagnostics(file);
-        cascade.invalidate_module(file);
+        cascade.invalidate_module(file, /*force_reindex=*/!is_unit(file) && !is_std_module(file));
     }
     cascade.affected.commands = std::move(commands);
     return std::move(cascade.affected);

@@ -1,1 +1,5 @@
+# No configuration file: the one beside the toolchain's clang adds its own
+# C++ standard library directories past -nostdinc, which would offer `std`
+# and `std.compat` on hosts whose toolchain ships a manifest.
+flags = ["--no-default-config"]
 compiles = false
