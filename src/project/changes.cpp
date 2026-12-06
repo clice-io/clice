@@ -314,10 +314,19 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
     auto scan = [&] {
         dep_graph.reset();
         std_module_commands.clear();
-        auto report = scan_dependency_graph(cdb, toolchain, dep_graph, scan_commands(members()));
+        auto scanned = scan_commands(members());
+        auto report = scan_dependency_graph(cdb, toolchain, dep_graph, scanned);
         dep_graph.build_reverse_map();
-        if(dep_graph.has_import_candidates() || !old_std_commands.empty()) {
-            discover_std_modules(dep_graph.groups());
+        if(dep_graph.has_import_candidates()) {
+            llvm::SmallVector<CommandRef, 4> importing;
+            llvm::DenseSet<std::pair<std::uint32_t, const char*>> seen;
+            for(const auto& ref: scanned) {
+                if(dep_graph.reaches_import(ref.file) &&
+                   seen.insert({std::to_underlying(ref.command), ref.language.value}).second) {
+                    importing.push_back(ref);
+                }
+            }
+            discover_std_modules(importing);
         }
         return report;
     };
@@ -356,6 +365,7 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
                     index::IndexReport dropped;
                     index.drop(file, dropped);
                     take_report(dropped);
+                    background_index.forget(file);
                 } else if(index.indexed_command(file) != command_identity(file)) {
                     index.mark_outdated(file);
                 }
@@ -457,10 +467,15 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     Cascade cascade{*this, open};
     for(auto file: llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
         if(!is_unit(file)) {
-            index::IndexReport report;
-            index.drop(file, report);
-            take_report(report);
-            background_index.forget(file);
+            if(!dep_graph.is_std_module(file)) {
+                index::IndexReport report;
+                index.drop(file, report);
+                take_report(report);
+                background_index.forget(file);
+            } else if(!index_holds(file)) {
+                index.mark_outdated(file);
+                cascade.reindex(file, true);
+            }
         } else {
             index.mark_outdated(file);
             cascade.reindex(file, true);
@@ -479,6 +494,9 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     }
     for(auto replaced: graph.replaced) {
         cascade.invalidate_module(replaced);
+        if(dep_graph.is_std_module(replaced) && index.needs_reindex(replaced)) {
+            cascade.reindex(replaced, true);
+        }
     }
 
     // A module unit's command change invalidates importers' PCMs (no-op for

@@ -911,16 +911,30 @@ const StdModuleManifest& Toolchain::std_modules(const CommandRef& ref) {
 
     auto pk = query_key(ref.command, ref.language);
     auto base_id = base_std_command(commands, ref.command, pk.cwd_sensitive);
-    auto [it, inserted] = std_module_cache.try_emplace(std::to_underlying(base_id));
-    if(inserted) {
-        auto& base = commands.get(base_id);
-        auto cwd =
-            query_cwd(pk.cwd_sensitive ? base.directory : llvm::StringRef(commands.project_root()));
-        auto [manifest] =
-            async::run(query_std_modules(base, query_argv(base).argv, search, std::move(cwd)));
-        it->second = std::move(*manifest);
+    auto key = std::to_underlying(base_id);
+    if(auto it = std_module_cache.find(key); it != std_module_cache.end()) {
+        return it->second;
     }
-    return it->second;
+    auto now = FailureRecord::Clock::now();
+    if(auto it = std_module_failed.find(key);
+       it != std_module_failed.end() && it->second.stops(query_policy, now)) {
+        return empty;
+    }
+
+    auto& base = commands.get(base_id);
+    auto cwd =
+        query_cwd(pk.cwd_sensitive ? base.directory : llvm::StringRef(commands.project_root()));
+    auto [manifest] =
+        async::run(query_std_modules(base, query_argv(base).argv, search, std::move(cwd)));
+    if(!*manifest) {
+        std_module_failed[key].fail(query_policy,
+                                    {},
+                                    manifest->error(),
+                                    FailureRecord::Clock::now());
+        return empty;
+    }
+    std_module_failed.erase(key);
+    return std_module_cache.try_emplace(key, std::move(**manifest)).first->second;
 }
 
 CommandID Toolchain::std_module_command(const CommandRef& ref, const StdModuleEntry& entry) {

@@ -143,6 +143,29 @@ ZEST_CASE(RejectsInvalidManifest) {
 
 ZEST_CASE(FindMsvcModules) {
     TempDir tmp;
+    // Shipped Microsoft STL schema (`module-sources` array).
+    tmp.touch("vc0/include/yvals_core.h", "");
+    tmp.touch("vc0/modules/std.ixx", "export module std;\n");
+    tmp.touch("vc0/modules/std.compat.ixx", "export module std.compat;\n");
+    tmp.touch("vc0/modules/modules.json", R"({
+        "version": 1,
+        "revision": 0,
+        "library": "microsoft/STL",
+        "module-sources": [
+            "std.ixx",
+            "std.compat.ixx"
+        ]
+    })");
+
+    auto from_shipped = find_msvc_std_modules(tmp.path("vc0/include"));
+    ZASSERT(from_shipped.find("std") != nullptr);
+    ZASSERT(from_shipped.find("std.compat") != nullptr);
+    ZEXPECT(from_shipped.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc0/modules/std.ixx"))).str());
+    ZEXPECT(from_shipped.find("std.compat")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc0/modules/std.compat.ixx"))).str());
+
+    // P3286 `modules` schema.
     tmp.touch("vc1/include/yvals_core.h", "");
     tmp.touch("vc1/modules/std.ixx", "export module std;\n");
     tmp.touch("vc1/modules/std.compat.ixx", "export module std.compat;\n");
@@ -161,6 +184,7 @@ ZEST_CASE(FindMsvcModules) {
     ZEXPECT(from_json.find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc1/modules/std.ixx"))).str());
 
+    // Fallback when modules.json is absent or produces no entries.
     tmp.touch("vc2/include/yvals_core.h", "");
     tmp.touch("vc2/modules/std.ixx", "export module std;\n");
     auto fallback = find_msvc_std_modules(tmp.path("vc2/include"));
@@ -168,6 +192,14 @@ ZEST_CASE(FindMsvcModules) {
     ZEXPECT(fallback.find("std.compat") == nullptr);
     ZEXPECT(fallback.find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("vc2/modules/std.ixx"))).str());
+
+    tmp.touch("vc3/include/yvals_core.h", "");
+    tmp.touch("vc3/modules/std.ixx", "export module std;\n");
+    tmp.touch("vc3/modules/modules.json", "{ invalid json");
+    auto broken_fallback = find_msvc_std_modules(tmp.path("vc3/include"));
+    ZASSERT(broken_fallback.find("std") != nullptr);
+    ZEXPECT(broken_fallback.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc3/modules/std.ixx"))).str());
 }
 
 };  // ZEST_SUITE(StdModulesTests)
@@ -302,6 +334,92 @@ echo '#define __cplusplus 202302L'
     ZASSERT(manifest.find("std") != nullptr);
     ZEXPECT(manifest.find("std")->source_path ==
             CanonicalPath(Spelling::absolute(tmp.path("gcc/include/c++/bits/std.cc"))).str());
+}
+
+ZEST_CASE(RetriesTransientFailure) {
+    tmp.touch("sys/c++/v1/__config", "");
+    tmp.touch("sys/share/libc++/v1/std.cppm", "export module std;\n");
+    auto manifest_path = tmp.path("sys/lib/libc++.modules.json");
+    tmp.touch("sys/lib/libc++.modules.json", R"({
+        "version": 1,
+        "revision": 1,
+        "modules": [
+            {
+                "logical-name": "std",
+                "source-path": "../share/libc++/v1/std.cppm",
+                "is-std-library": true
+            }
+        ]
+    })");
+    auto fail_gate = tmp.path("fail-manifest");
+    tmp.touch("fail-manifest", "1");
+    auto job = clang_job_of(std::format(
+        R"("-cc1" "-triple" "x86_64-unknown-linux-gnu" "-std=c++23" "-x" "c++" "-internal-isystem" "{}")",
+        tmp.path("sys/c++/v1")));
+    auto driver = fake_driver("clang++",
+                              std::format(R"(for arg in "$@"; do
+  case "$arg" in
+    -print-library-module-manifest-path)
+      echo '<NOT PRESENT>'
+      exit 0
+      ;;
+    -print-file-name=libc++.modules.json)
+      if [ -f '{}' ]; then
+        echo 'transient driver failure' >&2
+        exit 1
+      fi
+      echo '{}'
+      exit 0
+      ;;
+  esac
+done
+echo '{}' >&2
+echo '#define __cplusplus 202302L'
+)",
+                                          fail_gate,
+                                          manifest_path,
+                                          job));
+
+    auto ref = add("main.cpp", {driver.c_str(), "-std=c++23"});
+    ZEXPECT(f.toolchain.std_modules(ref).empty());
+
+    fs::remove(fail_gate);
+    // Cooldown still active: negative cache blocks immediate retry.
+    ZEXPECT(f.toolchain.std_modules(ref).empty());
+
+    // Once cooldown elapses, the failed probe retries and caches success.
+    f.toolchain.set_failed_retry(chrono::seconds(0));
+    const auto& recovered = f.toolchain.std_modules(ref);
+    ZASSERT(recovered.find("std") != nullptr);
+    ZEXPECT(&f.toolchain.std_modules(ref) == &recovered);
+}
+
+ZEST_CASE(SkipsResourceDirWrapper) {
+    // Clang's resource dir ships a yvals_core.h wrapper ahead of MSVC STL's
+    // include directory; detection must skip it and find the real STL directory.
+    tmp.touch("res/include/yvals_core.h", "// clang wrapper\n");
+    tmp.touch("vc/include/yvals_core.h", "");
+    tmp.touch("vc/include/yvals.h", "");
+    tmp.touch("vc/modules/std.ixx", "export module std;\n");
+    tmp.touch("vc/modules/modules.json", R"({
+        "version": 1,
+        "revision": 0,
+        "library": "microsoft/STL",
+        "module-sources": ["std.ixx"]
+    })");
+
+    auto job = clang_job_of(std::format(
+        R"("-cc1" "-triple" "x86_64-pc-windows-msvc" "-std=c++23" "-x" "c++" "-internal-isystem" "{}" "-internal-isystem" "{}")",
+        tmp.path("res/include"),
+        tmp.path("vc/include")));
+    auto driver =
+        fake_driver("clang++",
+                    std::format("echo '{}' >&2\necho '#define __cplusplus 202302L'\n", job));
+    auto ref = add("main.cpp", {driver.c_str(), "-std=c++23"});
+    const auto& manifest = f.toolchain.std_modules(ref);
+    ZASSERT(manifest.find("std") != nullptr);
+    ZEXPECT(manifest.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc/modules/std.ixx"))).str());
 }
 
 };  // ZEST_SUITE(ToolchainStdModulesTests)

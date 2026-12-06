@@ -149,14 +149,22 @@ function writeDriverCdb(
 test("with -fmodules-driver and index navigation", async (t) => {
     const { driver, stdSource } = writeFakeToolchain(true);
     const expectedStd = fs.realpathSync.native(stdSource);
+    t.disk.write("no_import.cpp", "namespace std {}\nvoid use() {\n    std::bo;\n}\n");
     writeDriverCdb(t, driver, [
         { file: "main.cpp", args: ["-std=c++23", "-Werror", "-fmodules-driver"] },
+        { file: "no_import.cpp", args: ["-std=c++23"] },
     ]);
     const s = await t.start();
     expect(await s.errors("main.cpp")).toEqual([]);
     await s.indexed();
 
     await t.show("box", s.hover(t.at("main.cpp", "std::|box b;")));
+
+    // Discovered `std` exports do not trigger auto-import `import std;` edits.
+    s.open("no_import.cpp");
+    await t.show("auto_import", s.completion(t.at("no_import.cpp", "std::bo|;")), {
+        parts: ["edits"],
+    });
 
     // Go-to-definition on `import |std;` lands in the discovered std.cppm.
     const stdDef = await s.definition(t.at("main.cpp", "import |std;"));
@@ -196,7 +204,8 @@ test("without -fmodules-driver, std.compat, mixed flags and CDB reload", async (
 // An explicit `std.cppm` entry in compile_commands.json always wins over
 // toolchain auto-discovery and never triggers `ambiguous-module`.
 test("explicit CDB std takes precedence without ambiguous-module", async (t) => {
-    const { driver } = writeFakeToolchain(true);
+    const { driver, stdSource } = writeFakeToolchain(true);
+    const expectedStd = fs.realpathSync.native(stdSource);
     t.disk.write(
         "explicit_std.cppm",
         "export module std;\nexport namespace std { struct box { int explicit_field = 1; }; }\n",
@@ -208,6 +217,53 @@ test("explicit CDB std takes precedence without ambiguous-module", async (t) => 
     ]);
     const s = await t.start({ lastRule: { background_index: false } });
     expect(await s.diagnostics("main.cpp")).toEqual([]);
+
+    // Removing the explicit CDB std entry falls back to toolchain discovery
+    // and keeps `import std;` indexed for navigation even on a PCM cache hit.
+    s.edit("main.cpp", { replace: "b.explicit_field", with: "b.value" });
+    s.save("main.cpp");
+    t.disk.write(
+        "compile_commands.json",
+        JSON.stringify(
+            [
+                {
+                    directory: t.root,
+                    file: stdSource,
+                    arguments: [
+                        driver,
+                        "-std=c++23",
+                        "-Wno-reserved-module-identifier",
+                        "-I",
+                        path.dirname(stdSource),
+                        "-DFAKE_STD_LOCAL=42",
+                        "-fsyntax-only",
+                        stdSource,
+                    ],
+                },
+                {
+                    directory: t.root,
+                    file: path.join(t.root, "main.cpp"),
+                    arguments: [
+                        driver,
+                        "-std=c++23",
+                        "-fmodules-driver",
+                        "-fsyntax-only",
+                        path.join(t.root, "main.cpp"),
+                    ],
+                },
+            ],
+            null,
+            2,
+        ),
+    );
+    await s.poll("cdb");
+    expect(await s.errors("main.cpp")).toEqual([]);
+
+    writeDriverCdb(t, driver, [{ file: "main.cpp", args: ["-std=c++23", "-fmodules-driver"] }]);
+    await s.poll("cdb");
+    expect(await s.errors("main.cpp")).toEqual([]);
+    const stdDef = await s.definition(t.at("main.cpp", "import |std;"));
+    expect(stdDef.map((loc) => fs.realpathSync.native(loc.path))).toEqual([expectedStd]);
 });
 
 // `import |` completion offers discovered `std` / `std.compat` by default and

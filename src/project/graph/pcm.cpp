@@ -426,11 +426,15 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
                                           pch_blob}));
 
     auto why = revalidate(project, node, pcm_key);
-    if(why.empty()) {
+    if(why.empty() && (!own_command || !project.dep_graph.is_std_module(path_id) ||
+                       project.index_holds(path_id))) {
         LOG_PERF("cache", "ns=pcm event=hit key={} module={}", pcm_key, module_name);
         // A record read back from the database names no PCH.
         project.pcms.find(node)->second.pch = std::move(pch_blob);
         co_return Result::Success;
+    }
+    if(why.empty()) {
+        why = "its index is outdated";
     }
     LOG_PERF("cache", "ns=pcm event=miss key={} module={}", pcm_key, module_name);
 

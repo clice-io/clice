@@ -12,6 +12,9 @@ export struct box {
 '''
 range = "std::⟦box⟧ b;"
 
+["with -fmodules-driver and index navigation".auto_import.completion]
+items = []
+
 ["without -fmodules-driver, std.compat, mixed flags and CDB reload".compat.hover]
 markdown = '''
 **function** `compat_answer`
@@ -36,7 +39,7 @@ errors = [
     {
         at = "import ⟦std;⟧",
         severity = "error",
-        message = "module 'std' not found: your toolchain did not provide a standard library module manifest (e.g. libc++.modules.json or libstdc++.modules.json); check your toolchain installation or whether your build system writes the command building it into the compilation database",
+        message = "module 'std' not found: neither the compilation database nor toolchain discovery provided it; check that your toolchain ships a standard library module manifest (e.g. libc++.modules.json, libstdc++.modules.json, or MSVC modules.json) and `query_toolchain` is enabled, or ensure your build system writes the command building it into the compilation database",
         source = "clice",
         code = "module-std-missing",
     },

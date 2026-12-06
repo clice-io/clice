@@ -37,7 +37,9 @@ ModuleReach module_reach(const IndexQuery& query,
                          const SymbolInfo& symbol,
                          Fid declared) {
     ModuleReach reach;
-    auto declaring = declared.valid() ? graph.module_of(declared) : llvm::StringRef();
+    auto declaring = (declared.valid() && !graph.is_std_module(declared))
+                         ? graph.module_of(declared)
+                         : llvm::StringRef();
     if(!declaring.empty() && has_flag(symbol.flags, SymbolFlags::Exported)) {
         reach.module = declaring.str();
     } else {
@@ -47,7 +49,7 @@ ModuleReach module_reach(const IndexQuery& query,
             // The files keep a variant no command compiles any more until
             // its shard is compacted: the live entries say what it exports.
             auto* shard = project.shard(unit);
-            if(!graph.module_of(unit).empty() && shard &&
+            if(!graph.module_of(unit).empty() && !graph.is_std_module(unit) && shard &&
                shard->has_relation(symbol.hash, RelationKind::Export)) {
                 exporting.push_back(unit);
             }

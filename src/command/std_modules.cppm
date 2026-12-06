@@ -53,12 +53,14 @@ std::expected<StdModuleManifest, std::string>
 StdModuleManifest find_msvc_std_modules(llvm::StringRef include_dir);
 
 /// Probe a toolchain for its standard library module manifest and return the
-/// entries whose interface source files exist on disk. `driver_argv` holds the
-/// command's driver and semantic flags as `Toolchain::query_argv` renders them.
-async::task<StdModuleManifest> query_std_modules(const Command& command,
-                                                 llvm::ArrayRef<const char*> driver_argv,
-                                                 const SearchConfig& search,
-                                                 std::string cwd);
+/// entries whose interface source files exist on disk, or an error on a
+/// transient driver/read failure. `driver_argv` holds the command's driver and
+/// semantic flags as `Toolchain::query_argv` renders them.
+async::task<std::expected<StdModuleManifest, std::string>>
+    query_std_modules(const Command& command,
+                      llvm::ArrayRef<const char*> driver_argv,
+                      const SearchConfig& search,
+                      std::string cwd);
 
 /// Strip `importer` down to the semantic flags a standard library module build
 /// inherits (deduplicated in `commands`).

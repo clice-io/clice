@@ -40,7 +40,7 @@ async::task<UnitResult>
     // or never built, read by nothing) stays uncovered — count that as a
     // failure so a batch run reports the missing index instead of exiting
     // clean.
-    if(!project.is_unit(path_id)) {
+    if(!project.is_unit(path_id) && (!request.index || !project.dep_graph.is_std_module(path_id))) {
         bool read = !project.dep_graph.find_readers(path_id).empty();
         project.index.for_each_contributor(path_id, [&](Fid) { read = true; });
         if(!project.index.indexed(path_id) && !read) {
