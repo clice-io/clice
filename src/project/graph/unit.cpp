@@ -216,6 +216,7 @@ async::task<UnitResult>
             project.pch_consume_failed(left_out_pch);
         }
         history().crashed_over_pch.clear();
+        history().named_oom = false;
         auto run_ms = timer.ms();
         auto& value = reply.value();
         auto index_bytes = transfer.receive(value.tu_index_data, value.index_in_file);
@@ -270,6 +271,7 @@ async::task<UnitResult>
 
     if(reply.has_value()) {
         history().crashed_over_pch.clear();
+        history().named_oom = false;
         co_return UnitResult{
             .status = Status::Failed,
             .tidy_diagnostics = std::move(reply.value().tidy_diagnostics),
@@ -294,6 +296,7 @@ async::task<UnitResult>
                                      reply.error().message};
         }
         history().crashed_over_pch.clear();
+        history().named_oom = false;
         co_return UnitResult{.status = Status::Crashed,
                              .error = "it crashed the worker: " + reply.error().message};
     }
@@ -301,8 +304,12 @@ async::task<UnitResult>
         auto& data = *reply.error().data;
         auto memory = data["memory"].get_uint().value_or(0);
         auto alone = data["alone"].get_bool().value_or(false);
-        history().cost = RequestCost{.peak = cost.peak, .floor = std::max(cost.floor, memory)};
-        co_return UnitResult{.status = alone ? Status::TooBig : Status::OutOfMemory,
+        auto named = data["named"].get_bool().value_or(false);
+        auto& h = history();
+        h.cost = RequestCost{.peak = cost.peak, .floor = std::max(cost.floor, memory)};
+        bool too_big = alone || (named && h.named_oom);
+        h.named_oom = named && !too_big;
+        co_return UnitResult{.status = too_big ? Status::TooBig : Status::OutOfMemory,
                              .error = reply.error().message,
                              .memory = memory};
     }

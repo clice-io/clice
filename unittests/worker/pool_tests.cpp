@@ -1171,6 +1171,19 @@ ZEST_CASE(DeathCountsCompany) {
     solo.mark_dead(0, true);
     ZEXPECT(alone->in_flight == 1u);
     ZEXPECT(alone->alone);
+
+    // A lone stateful request on a worker that also holds other resident
+    // documents is not alone: those peers may have filled the worker's memory.
+    WorkerPoolFixture crowded;
+    crowded.add_stateful(true);
+    crowded.assign_worker(1);
+    crowded.assign_worker(2);
+    crowded.stateful_request(0, true);
+    auto peers = crowded.death(0, true);
+    crowded.mark_dead(0, true);
+    ZEXPECT(peers->in_flight == 1u);
+    ZEXPECT(peers->documents == 2u);
+    ZEXPECT(!peers->alone);
 }
 
 ZEST_CASE(DeathFreesDocuments) {
@@ -1265,6 +1278,19 @@ ZEST_CASE(DeliverChargesOwnAllocationFailure) {
         auto delivery = f.deliver_failing({oom(true, false), oom(true, false)});
         ZEXPECT(delivery.sends == 2);
         ZEXPECT(delivery.charges == 1);
+        ZEXPECT(!delivery.answered);
+    }
+
+    // An earlier unrelated resend (e.g. worker_lost) does not turn a single
+    // non-alone named allocation failure into a charge.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({
+            protocol::Error{worker::dispatch_errc::worker_lost, "lost"},
+            oom(true, false),
+        });
+        ZEXPECT(delivery.sends == 2);
+        ZEXPECT(delivery.charges == 0);
         ZEXPECT(!delivery.answered);
     }
 

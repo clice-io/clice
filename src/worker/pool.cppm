@@ -923,6 +923,7 @@ auto deliver(WorkerPool& pool, bool stateful, Send send, Crashed crashed)
     -> std::invoke_result_t<Send&> {
     namespace errc = worker::dispatch_errc;
     bool resent = false;
+    bool named_oom = false;
     std::optional<ipc::Error> nameless;
     while(true) {
         auto result = co_await send();
@@ -943,7 +944,7 @@ auto deliver(WorkerPool& pool, bool stateful, Send send, Crashed crashed)
         bool oom_alone = oom && result.error().data &&
                          (*result.error().data)["alone"].get_bool().value_or(false);
         if(code == errc::worker_crashed || (died && nameless) ||
-           (oom_named && (oom_alone || resent))) {
+           (oom_named && (oom_alone || named_oom))) {
             if(died) {
                 pool.exempt_death(*nameless);
                 pool.exempt_death(result.error());
@@ -955,6 +956,9 @@ auto deliver(WorkerPool& pool, bool stateful, Send send, Crashed crashed)
             resent = true;
             if(died) {
                 nameless = result.error();
+            }
+            if(oom_named) {
+                named_oom = true;
             }
             continue;
         }

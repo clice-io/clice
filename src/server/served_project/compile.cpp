@@ -102,6 +102,7 @@ bool ServedProject::attribute_crash(const std::shared_ptr<Session>& session,
         return false;
     }
     if(out_of_memory) {
+        session->suspects.tidy.reset();
         record_crash(session,
                      feature::RequestKind::Compile,
                      worker::death_of(error),

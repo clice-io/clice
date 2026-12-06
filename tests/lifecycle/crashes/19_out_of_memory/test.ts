@@ -12,10 +12,9 @@ function readMasterLog(t: TestContext): string {
     return logs.map((file) => t.disk.read(file)).join("\n");
 }
 
-function oomCount(master: string): number {
-    return master
-        .split(/\r?\n/)
-        .filter((line) => /Worker SF-\d+ ran out of memory at \d+ MiB/.test(line)).length;
+function oomCount(master: string, workerPrefix = "SF"): number {
+    const pattern = new RegExp(`Worker ${workerPrefix}-\\d+ ran out of memory at \\d+ MiB`);
+    return master.split(/\r?\n/).filter((line) => pattern.test(line)).length;
 }
 
 test("compile allocation failure pauses with an out-of-memory note and no crash anomaly", async (t) => {
@@ -63,5 +62,38 @@ test("a pull shows the out-of-memory note with no bug-report link", async (t) =>
     });
     await t.show("pulled", s.diagnostics("main.cpp"), { parts: ["link"] });
     await t.show("pushes", s.pushes("main.cpp"));
+    expect(s.client.anomaliesInLogMessages()).toEqual([]);
+});
+
+test("concurrent background allocation failure stops after one retry", async (t) => {
+    const PROGRESS = "clice/backgroundIndex";
+    t.disk.write({ "other.cpp": "int other() { return 1; }\n" });
+    t.disk.database({ "other.cpp": [] });
+    const s = await t.start({
+        config: { diagnostics: { clang_tidy: false }, workers: { background: 1, max: 1 } },
+        crash: { request: "compileUnit", file: "main.cpp", kind: "oom" },
+    });
+    await s.indexed();
+    const created = s.client.progressTokens.filter((token) => token === PROGRESS).length;
+    await s.client.progressed(PROGRESS, "end", created);
+
+    // Hold other.cpp in the stateful worker so main.cpp's background index
+    // never runs alone.
+    const park = await s.park("compile", "other.cpp", { at: "worker" });
+    s.open("other.cpp", { pull: false });
+    const compiled = s.diagnostics("other.cpp");
+    await park.reached();
+
+    const ends = s.client.progressEvents.filter(
+        (event) => event.token === PROGRESS && (event.value as { kind?: string }).kind === "end",
+    ).length;
+    t.disk.database();
+    expect(await s.poll("cdb")).toBe(1);
+    await s.client.progressed(PROGRESS, "end", ends + 1);
+
+    await park.release();
+    await compiled;
+    await s.sync();
+    expect(oomCount(readMasterLog(t), "SL")).toBe(2);
     expect(s.client.anomaliesInLogMessages()).toEqual([]);
 });
