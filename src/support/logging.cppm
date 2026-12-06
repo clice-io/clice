@@ -260,9 +260,13 @@ void link_session_log(std::string_view logging_dir, std::string_view session_dir
 /// lines kept since; false when the log directory or file cannot be set up.
 bool file_logger(std::string_view dir);
 
+/// Line written to stderr and the log file right before aborting on an
+/// allocation failure; the worker pool recognizes it on a worker's stderr.
+constexpr inline std::string_view out_of_memory_marker = "clice: out of memory";
+
 /// Write a crash's stack trace to the log file and to stderr, but the
-/// pool's, and leave the system no core dump to take: from main, before any
-/// other thread starts.
+/// pool's, report allocation failures through our own handler, and leave the
+/// system no core dump to take: from main, before any other thread starts.
 void handle_crashes();
 
 /// What handle_crashes writes for a crash, for a handler that writes its

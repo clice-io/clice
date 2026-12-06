@@ -102,10 +102,11 @@ bool Session::edit(llvm::ArrayRef<protocol::TextDocumentContentChangeEvent> chan
 bool Session::crashed(feature::RequestKind kind,
                       llvm::StringRef death,
                       std::string cause,
-                      Clock::time_point now) {
+                      Clock::time_point now,
+                      bool out_of_memory) {
     auto& record = records[kind];
     bool editing = !saved_since_change && now - changed_at < policy.editing_window;
-    if(record.failure.fail(policy, death, std::move(cause), now, editing)) {
+    if(record.failure.fail(policy, death, std::move(cause), now, editing, out_of_memory)) {
         crashes += 1;
         record.seq = crashes;
     }
@@ -151,6 +152,7 @@ llvm::SmallVector<feature::CrashNote> Session::crash_notes() const {
                 .cause = record.failure.cause,
                 .count = record.failure.count,
                 .save_only = record.failure.save_only(policy),
+                .out_of_memory = record.failure.out_of_memory,
             });
         }
     }

@@ -103,9 +103,10 @@ export interface WorkerFault {
     /// request.
     tidy?: string;
     /// How the request crashes its worker (CLICE_TEST_CRASH_KIND): a trap by
-    /// default, a write to a null pointer, abort(), LLVM's fatal error, a
-    /// stack overflow, or a trap on a thread the request started.
-    kind?: "segv" | "abort" | "fatal" | "overflow" | "thread";
+    /// default, a write to a null pointer, abort(), LLVM's fatal error, an
+    /// allocation failure, a stack overflow, or a trap on a thread the request
+    /// started.
+    kind?: "segv" | "abort" | "fatal" | "oom" | "overflow" | "thread";
     /// A crash the copy's files provoke on their own, as a damaged cache
     /// blob or a compile the pool kills past its deadline does: the crash
     /// is declared, and a PCH `t.disk.corrupt` damaged in its middle
@@ -334,7 +335,7 @@ export class Serve extends Client {
     faults(): Faults {
         const { crash, kill, anomalies } = this.options;
         return {
-            ...(crash === undefined ? {} : { crash }),
+            ...(crash === undefined || crash.kind === "oom" ? {} : { crash }),
             ...(kill === undefined
                 ? {}
                 : { kill: { ...kill, taken: this.workspace.exists(`${this.killFile}.taken`) } }),
@@ -1237,7 +1238,7 @@ export class Serve extends Client {
         const env: Record<string, string> = { ...temp, ...this.options.env };
         if (
             this.options.anomalies === true ||
-            this.options.crash !== undefined ||
+            (this.options.crash !== undefined && this.options.crash.kind !== "oom") ||
             this.options.killWorkers === true
         ) {
             env["CLICE_ANOMALY_NO_TRAP"] = "1";

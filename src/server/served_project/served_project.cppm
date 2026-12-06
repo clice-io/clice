@@ -530,7 +530,8 @@ public:
     void record_crash(const std::shared_ptr<Session>& session,
                       feature::RequestKind kind,
                       llvm::StringRef death,
-                      std::string cause);
+                      std::string cause,
+                      bool out_of_memory = false);
 
     /// Push the document's output again: its crash notes changed with no
     /// compile to carry them. A document that never compiled gets an empty
@@ -1125,7 +1126,11 @@ RequestResult<Params> ServedProject::send_ast(const Ticket& ticket,
             co_return co_await pool.send_stateful(session.path_id.raw, params, {.token = token});
         },
         [&](const ipc::Error& error) {
-            record_crash(ticket.session, kind, worker::death_of(error), error.message);
+            record_crash(ticket.session,
+                         kind,
+                         worker::death_of(error),
+                         error.message,
+                         error.code == worker::dispatch_errc::out_of_memory);
         });
 }
 
@@ -1210,7 +1215,11 @@ RequestResult<Params> ServedProject::send_stateless(const Ticket& ticket,
         false,
         [&] { return pool.send_stateless(params, {.cancel = token, .admitted = admitted}); },
         [&](const ipc::Error& error) {
-            record_crash(ticket.session, kind, worker::death_of(error), error.message);
+            record_crash(ticket.session,
+                         kind,
+                         worker::death_of(error),
+                         error.message,
+                         error.code == worker::dispatch_errc::out_of_memory);
         });
 }
 
