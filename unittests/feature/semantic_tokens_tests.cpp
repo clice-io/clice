@@ -197,16 +197,16 @@ struct [[gnu::packed]] Box {
     expect_tokens_match_ast();
     auto tokens = feature::semantic_tokens(*unit, {});
     auto text = unit->focus_file().text().text();
-    auto has = [&](llvm::StringRef needle, SemanticTokenKind kind) {
-        return ranges::any_of(tokens, [&](const feature::SemanticToken& t) {
+    auto count = [&](llvm::StringRef needle, SemanticTokenKind kind) {
+        return ranges::count_if(tokens, [&](const feature::SemanticToken& t) {
             return t.kind == kind && text.slice(t.range.begin, t.range.end) == needle;
         });
     };
-    ZEXPECT(has("gnu", SemanticTokenKind::Namespace));
-    ZEXPECT(has("packed", SemanticTokenKind::Attribute));
-    ZEXPECT(has("mu", SemanticTokenKind::Field));
-    ZEXPECT(has("kLimit", SemanticTokenKind::Variable));
-    ZEXPECT(has("release_int", SemanticTokenKind::Function));
+    ZEXPECT(count("gnu", SemanticTokenKind::Namespace) == 2);
+    ZEXPECT(count("packed", SemanticTokenKind::Attribute) == 1);
+    ZEXPECT(count("mu", SemanticTokenKind::Field) == 2);
+    ZEXPECT(count("kLimit", SemanticTokenKind::Variable) == 2);
+    ZEXPECT(count("release_int", SemanticTokenKind::Function) == 2);
 }
 
 ZEST_CASE(CountedByTokensMatchAST) {
