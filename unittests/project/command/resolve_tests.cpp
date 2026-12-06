@@ -287,6 +287,24 @@ ZEST_CASE(DialectOfLanguage) {
     auto& openclcxx = project.dialect(add("clang -cl-std=clc++2021", "kernel.clcpp"), nullptr);
     ZEXPECT(bool(openclcxx.OpenCLCPlusPlus));
     ZEXPECT((openclcxx.LangStd == clang::LangStandard::lang_openclcpp2021));
+
+    tmp.touch("win.cpp", "");
+    tmp.touch("ms.cpp", "");
+    tmp.touch("explicit.cpp", "");
+    tmp.touch("disabled.cpp", "");
+    auto& win = project.dialect(add("clang++ --target=x86_64-pc-windows-msvc", "win.cpp"), nullptr);
+    ZEXPECT(bool(win.DeclSpecKeyword));
+    ZEXPECT(bool(win.MicrosoftExt));
+    ZEXPECT(keyword_kind("__declspec", keywords(win)) == clang::tok::kw___declspec);
+    auto& ms = project.dialect(add("clang++ -fms-extensions", "ms.cpp"), nullptr);
+    ZEXPECT(bool(ms.DeclSpecKeyword));
+    ZEXPECT(bool(ms.MicrosoftExt));
+    auto& explicit_ds = project.dialect(add("clang++ -fdeclspec", "explicit.cpp"), nullptr);
+    ZEXPECT(bool(explicit_ds.DeclSpecKeyword));
+    ZEXPECT(!bool(explicit_ds.MicrosoftExt));
+    auto& disabled =
+        project.dialect(add("clang++ -fms-extensions -fno-declspec", "disabled.cpp"), nullptr);
+    ZEXPECT(!bool(disabled.DeclSpecKeyword));
 }
 
 ZEST_CASE(IdentityIsEffectiveCommand) {

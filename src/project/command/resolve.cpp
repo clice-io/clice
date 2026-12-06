@@ -330,15 +330,40 @@ const clang::LangOptions& Project::dialect(Fid file, const ContextChoice* choice
                     : type == TY_CL                                ? clang::Language::OpenCL
                     : type == TY_CLCXX                             ? clang::Language::OpenCLCXX
                                                                    : clang::Language::CXX;
+    const auto& command = commands.get(ref.command);
     llvm::StringRef standard;
-    for(auto& arg: commands.get(ref.command).args) {
+    llvm::StringRef target;
+    std::optional<bool> declspec;
+    std::optional<bool> ms_ext;
+    for(auto& arg: command.args) {
         if((arg.opt_id == clang_options::OPT_std_EQ ||
             arg.opt_id == clang_options::OPT_cl_std_EQ) &&
            arg.values.size() == 1) {
             standard = arg.values[0];
+        } else if(arg.opt_id == clang_options::OPT_target && arg.values.size() == 1) {
+            target = arg.values[0];
+        } else if(arg.opt_id == clang_options::OPT_fdeclspec) {
+            declspec = true;
+        } else if(arg.opt_id == clang_options::OPT_fno_declspec) {
+            declspec = false;
+        } else if(arg.opt_id == clang_options::OPT_fms_extensions ||
+                  arg.opt_id == clang_options::OPT_fms_compatibility) {
+            ms_ext = true;
+        } else if(arg.opt_id == clang_options::OPT_fno_ms_extensions) {
+            ms_ext = false;
         }
     }
-    return dialect_of("", language, standard);
+    auto resolved_target =
+        target.empty() && command.driver ? name_target(command.driver) : target.str();
+    llvm::Triple triple(resolved_target.empty() ? llvm::sys::getDefaultTargetTriple()
+                                                : resolved_target);
+    bool microsoft = ms_ext.value_or(cl_mode(command.family) || triple.isWindowsMSVCEnvironment());
+    bool cuda = type == TY_CUDA || type == TY_HIP;
+    bool allow_declspec = declspec.value_or(microsoft || triple.isOSWindows() || cuda);
+    return dialect_of("",
+                      language,
+                      standard,
+                      {.declspec = allow_declspec, .microsoft_ext = microsoft});
 }
 
 std::uint64_t Project::command_identity(Fid unit) {

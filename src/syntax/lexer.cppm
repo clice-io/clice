@@ -5,13 +5,22 @@ import :syntax.token;
 
 namespace clice {
 
+struct RawDialectOptions {
+    bool declspec = false;
+    bool microsoft_ext = false;
+
+    auto operator<=>(const RawDialectOptions&) const = default;
+};
+
 /// The options a raw lex of `language` under `standard` runs with: the
 /// language defaults plus what the driver turns on by default and they
 /// leave off — the alternative operator names (`and`) in C++, `char8_t`
 /// and modules from C++20, the GNU keywords (`typeof`) in GNU modes — and
 /// line comments in every dialect. One object per dialect, alive for the
 /// whole run: the dialect of text no compile reads.
-const clang::LangOptions& raw_dialect(clang::Language language, clang::LangStandard::Kind standard);
+const clang::LangOptions& raw_dialect(clang::Language language,
+                                      clang::LangStandard::Kind standard,
+                                      RawDialectOptions options = {});
 
 /// The dialect a raw lex of `path` runs in: `language` when the command
 /// compiling the text is known, else by the extension — C for .c files,
@@ -25,7 +34,8 @@ const clang::LangOptions& raw_dialect(clang::Language language, clang::LangStand
 /// lines, braces and statements as any dialect past C89 does.
 const clang::LangOptions& dialect_of(llvm::StringRef path = {},
                                      std::optional<clang::Language> language = std::nullopt,
-                                     llvm::StringRef standard = {});
+                                     llvm::StringRef standard = {},
+                                     RawDialectOptions options = {});
 
 /// The keyword table of the raw dialect of `dialect`'s language and
 /// standard, built on first use and alive for the whole run.
