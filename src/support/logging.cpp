@@ -381,6 +381,34 @@ void write_crash_header(int fd) noexcept {
     sys::write_console(fd, std::string_view(header.data(), end));
 }
 
+/// Report an allocation failure without allocating, then abort so on_crash
+/// records the stack trace. Shared by operator new and LLVM's bad-alloc hook.
+[[noreturn]] void report_out_of_memory(std::string_view reason) noexcept {
+    static std::atomic_flag reporting;
+    if(reporting.test_and_set()) {
+        for(;;) {
+            // No event: the end of the process, as the abort being reported
+            // ends it.
+            this_thread::sleep_for(chrono::hours(1));
+        }
+    }
+    std::array<char, 256> buffer;
+    auto end = std::format_to_n(buffer.data(),
+                                buffer.size() - 1,
+                                "{}{}{}",
+                                out_of_memory_marker,
+                                reason.empty() ? "" : ": ",
+                                reason)
+                   .out;
+    *end = '\n';
+    std::string_view line(buffer.data(), end + 1);
+    if(auto fd = crash_fd.load(); fd >= 0) {
+        sys::write_console(fd, line);
+    }
+    sys::write_console(2, line);
+    std::abort();
+}
+
 std::array<std::atomic<std::uint32_t>, anomaly_id_count> report_counts;
 
 /// Guards the two hooks below. Reporting sites copy the hook under the lock
@@ -661,6 +689,9 @@ void fatal(std::source_location location, std::string text) {
 void handle_crashes() {
     local(chrono::system_clock::now());
     sys::on_crash(write_crash);
+    std::set_new_handler([] { report_out_of_memory({}); });
+    llvm::install_bad_alloc_error_handler(
+        [](void*, const char* reason, bool) { report_out_of_memory(reason ? reason : ""); });
 #ifndef _WIN32
     // The stack trace is the crash's record. A core dump service
     // (systemd-coredump, apport) reads the system's core dump whole before

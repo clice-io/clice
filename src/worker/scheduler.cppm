@@ -248,9 +248,9 @@ public:
     /// Requests running on the slot, for the pool's death accounting.
     std::size_t running_on(std::size_t slot, bool stateful) const;
 
-    /// Whether the stateless slot runs the only request running, stateless
-    /// or stateful: one whose memory ran out then does not fit this machine.
-    bool runs_alone(std::size_t slot) const;
+    /// Whether the slot runs the only request running, stateless or stateful:
+    /// one whose memory ran out then does not fit this machine.
+    bool runs_alone(std::size_t slot, bool stateful = false) const;
 
     /// The most memory sampled while the stateless slot's request ran; zero
     /// when it runs none.

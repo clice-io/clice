@@ -1,0 +1,35 @@
+["compile allocation failure pauses with an out-of-memory note and no crash anomaly".hover]
+hover = {}
+
+["compile allocation failure pauses with an out-of-memory note and no crash anomaly".pushes]
+pushes = [
+    [
+        {
+            at = "⟦⟧int add(int a, int b) {",
+            severity = "warning",
+            message = "clice's worker ran out of memory while compiling this file. Semantic features are paused here until this file or a header it includes changes, or until you save it.",
+            source = "clice",
+            code = "out-of-memory",
+        },
+    ],
+]
+
+["compile allocation failure pauses with an out-of-memory note and no crash anomaly"."hover asked again"]
+hover = {}
+
+["compile allocation failure pauses with an out-of-memory note and no crash anomaly"."hover after a save"]
+hover = {}
+
+["a pull shows the out-of-memory note with no bug-report link".pulled]
+diagnostics = [
+    {
+        at = "⟦⟧int add(int a, int b) {",
+        severity = "warning",
+        message = "clice's worker ran out of memory while compiling this file. Semantic features are paused here until this file or a header it includes changes, or until you save it.",
+        source = "clice",
+        code = "out-of-memory",
+    },
+]
+
+["a pull shows the out-of-memory note with no bug-report link".pushes]
+pushes = []
