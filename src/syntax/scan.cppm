@@ -92,6 +92,9 @@ struct ScanResult {
     /// marks files worth a precise scan when import identity matters.
     bool has_import = false;
 
+    /// The lexer scan saw an import of `std` or `std.compat` written by name.
+    bool has_std_import = false;
+
     /// An import or a module declaration: text that can make its unit
     /// depend on a module (an implementation unit on its interface).
     bool has_module_syntax() const {

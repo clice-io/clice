@@ -42,6 +42,20 @@ struct StdModuleManifest {
     }
 };
 
+enum class StdlibKind : std::uint8_t { None, LibCXX, LibStdCXX, MSVC };
+
+/// The C++ standard library identified in a command's header search list, with
+/// the search directory that selected it.
+struct DetectedStdlib {
+    StdlibKind kind = StdlibKind::None;
+
+    llvm::StringRef include_dir;
+};
+
+/// Identify the active C++ standard library and its selecting directory from
+/// `search`.
+DetectedStdlib detect_stdlib(const SearchConfig& search);
+
 /// Parse a P3286 standard library module manifest (`libc++.modules.json`,
 /// `libstdc++.modules.json`, MSVC `modules.json`). Relative paths resolve
 /// against `manifest_path`'s directory; only `"std"` and `"std.compat"` are kept.
@@ -59,7 +73,7 @@ StdModuleManifest find_msvc_std_modules(llvm::StringRef include_dir);
 async::task<std::expected<StdModuleManifest, std::string>>
     query_std_modules(const Command& command,
                       llvm::ArrayRef<const char*> driver_argv,
-                      const SearchConfig& search,
+                      const DetectedStdlib& stdlib,
                       std::string cwd);
 
 /// Strip `importer` down to the semantic flags a standard library module build

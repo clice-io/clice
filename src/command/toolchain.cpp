@@ -909,9 +909,14 @@ const StdModuleManifest& Toolchain::std_modules(const CommandRef& ref) {
         return empty;
     }
 
+    auto stdlib = detect_stdlib(search);
+    if(stdlib.kind == StdlibKind::None) {
+        return empty;
+    }
+
     auto pk = query_key(ref.command, ref.language);
     auto base_id = base_std_command(commands, ref.command, pk.cwd_sensitive);
-    auto key = std::to_underlying(base_id);
+    StdModuleKey key{std::to_underlying(base_id), commands.intern(stdlib.include_dir).data()};
     if(auto it = std_module_cache.find(key); it != std_module_cache.end()) {
         return it->second;
     }
@@ -925,7 +930,7 @@ const StdModuleManifest& Toolchain::std_modules(const CommandRef& ref) {
     auto cwd =
         query_cwd(pk.cwd_sensitive ? base.directory : llvm::StringRef(commands.project_root()));
     auto [manifest] =
-        async::run(query_std_modules(base, query_argv(base).argv, search, std::move(cwd)));
+        async::run(query_std_modules(base, query_argv(base).argv, stdlib, std::move(cwd)));
     if(!*manifest) {
         std_module_failed[key].fail(query_policy,
                                     {},

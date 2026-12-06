@@ -318,6 +318,14 @@ ZEST_CASE(ImportReachedThroughForced) {
     ZEXPECT(graph.reaches_import(Fid{1}));
     ZEXPECT(graph.reaches_import(Fid{30}));
     ZEXPECT(!graph.reaches_import(Fid{2}));
+    ZEXPECT(!graph.has_std_import_candidates());
+    ZEXPECT(!graph.reaches_std_import(Fid{1}));
+
+    graph.record_scan(Fid{30}, ScanResult{.has_import = true, .has_std_import = true});
+    ZEXPECT(graph.has_std_import_candidates());
+    ZEXPECT(graph.reaches_std_import(Fid{1}));
+    ZEXPECT(graph.reaches_std_import(Fid{30}));
+    ZEXPECT(!graph.reaches_std_import(Fid{2}));
 }
 
 };  // ZEST_SUITE(DependencyGraph)

@@ -422,6 +422,104 @@ ZEST_CASE(SkipsResourceDirWrapper) {
             CanonicalPath(Spelling::absolute(tmp.path("vc/modules/std.ixx"))).str());
 }
 
+ZEST_CASE(PreservesXclangSemantic) {
+    tmp.touch("sys/share/libc++/v1/std.cppm", "export module std;\n");
+    StdModuleEntry entry{
+        .logical_name = "std",
+        .source_path =
+            CanonicalPath(Spelling::absolute(tmp.path("sys/share/libc++/v1/std.cppm"))).str(),
+    };
+    auto ref = add("main.cpp",
+                   {"clang++",
+                    "-std=c++23",
+                    "-Xclang",
+                    "-fno-rtti",
+                    "-Xclang",
+                    "-include",
+                    "-Xclang",
+                    "pch.h",
+                    "-Xclang",
+                    "-Werror"});
+    auto cmd_id = f.toolchain.std_module_command(ref, entry);
+    auto std_fid = f.file_table.intern(Spelling::absolute(entry.source_path));
+    CommandRef std_ref{std_fid,
+                       cmd_id,
+                       f.commands.input_kind(cmd_id, entry.source_path),
+                       CommandSource::Default};
+    auto argv = f.toolchain.render_for_clang(std_ref, entry.source_path);
+    ZEXPECT(adjacent(argv, "-Xclang", "-fno-rtti"));
+    ZEXPECT(!contains(argv, "-include"));
+    ZEXPECT(!contains(argv, "pch.h"));
+    ZEXPECT(!contains(argv, "-Werror"));
+}
+
+ZEST_CASE(ResolvesRelativeManifest) {
+    tmp.touch("gcc/include/c++/bits/c++config.h", "");
+    tmp.touch("gcc/include/c++/bits/std.cc", "export module std;\n");
+    tmp.touch("gcc/lib/libstdc++.modules.json", R"({
+        "version": 1,
+        "revision": 1,
+        "modules": [
+            {
+                "logical-name": "std",
+                "source-path": "../include/c++/bits/std.cc",
+                "is-std-library": true
+            }
+        ]
+    })");
+    auto job = clang_job_of(std::format(
+        R"("-cc1" "-triple" "x86_64-unknown-linux-gnu" "-std=c++23" "-x" "c++" "-internal-isystem" "{}")",
+        tmp.path("gcc/include/c++")));
+    fake_driver("g++",
+                std::format(R"(for arg in "$@"; do
+  if [ "$arg" = "-print-file-name=libstdc++.modules.json" ]; then
+    echo 'gcc/lib/libstdc++.modules.json'
+    exit 0
+  fi
+done
+echo '{}' >&2
+echo '#define __cplusplus 202302L'
+)",
+                            job));
+
+    auto ref = add("main.cpp", {"./g++", "-std=c++23"});
+    const auto& manifest = f.toolchain.std_modules(ref);
+    ZASSERT(manifest.find("std") != nullptr);
+    ZEXPECT(manifest.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("gcc/include/c++/bits/std.cc"))).str());
+}
+
+ZEST_CASE(SeparatesMsvcIncludeDirs) {
+    for(llvm::StringRef vc: {"vc1", "vc2"}) {
+        tmp.touch(std::format("{}/include/yvals_core.h", vc), "");
+        tmp.touch(std::format("{}/include/yvals.h", vc), "");
+        tmp.touch(std::format("{}/modules/std.ixx", vc), "export module std;\n");
+        tmp.touch(std::format("{}/modules/modules.json", vc), R"({
+            "version": 1,
+            "revision": 0,
+            "library": "microsoft/STL",
+            "module-sources": ["std.ixx"]
+        })");
+    }
+    auto job = clang_job_of(R"("-cc1" "-triple" "x86_64-pc-windows-msvc" "-std=c++23" "-x" "c++")");
+    auto driver =
+        fake_driver("clang++",
+                    std::format("echo '{}' >&2\necho '#define __cplusplus 202302L'\n", job));
+    auto vc1_inc = tmp.path("vc1/include");
+    auto vc2_inc = tmp.path("vc2/include");
+    auto ref_a = add("a.cpp", {driver.c_str(), "-std=c++23", "-I", vc1_inc.c_str()});
+    auto ref_b = add("b.cpp", {driver.c_str(), "-std=c++23", "-I", vc2_inc.c_str()});
+
+    const auto& first = f.toolchain.std_modules(ref_a);
+    const auto& second = f.toolchain.std_modules(ref_b);
+    ZASSERT(first.find("std") != nullptr);
+    ZASSERT(second.find("std") != nullptr);
+    ZEXPECT(first.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc1/modules/std.ixx"))).str());
+    ZEXPECT(second.find("std")->source_path ==
+            CanonicalPath(Spelling::absolute(tmp.path("vc2/modules/std.ixx"))).str());
+}
+
 };  // ZEST_SUITE(ToolchainStdModulesTests)
 
 }  // namespace

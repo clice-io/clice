@@ -15,28 +15,6 @@ namespace clice {
 
 namespace {
 
-enum class StdlibKind : std::uint8_t { None, LibCXX, LibStdCXX, MSVC };
-
-std::pair<StdlibKind, llvm::StringRef> detect_stdlib(const SearchConfig& search) {
-    for(const auto& dir: search.dirs) {
-        if(dir.framework || dir.path.empty()) {
-            continue;
-        }
-        if(fs::is_file(path::join(dir.path, "__config"))) {
-            return {StdlibKind::LibCXX, dir.path};
-        }
-        if(fs::is_file(path::join(dir.path, "bits", "c++config.h"))) {
-            return {StdlibKind::LibStdCXX, dir.path};
-        }
-        // Clang's resource directory ships a yvals_core.h wrapper; yvals.h is MSVC STL's own.
-        if(fs::is_file(path::join(dir.path, "yvals_core.h")) &&
-           fs::is_file(path::join(dir.path, "yvals.h"))) {
-            return {StdlibKind::MSVC, dir.path};
-        }
-    }
-    return {StdlibKind::None, {}};
-}
-
 std::string resolve_path(llvm::StringRef raw, const Spelling& base) {
     return CanonicalPath(Spelling(raw, base)).str();
 }
@@ -82,7 +60,7 @@ async::task<std::expected<std::string, std::string>>
     auto driver = argv[0];
     // Hang detection: a -print-file-name / -print-library-module-manifest-path
     // query finishes in milliseconds; a hung driver must not block the caller.
-    auto ran = co_await async::with_timeout(execute(std::move(argv), std::move(cwd)), bound);
+    auto ran = co_await async::with_timeout(execute(std::move(argv), cwd), bound);
     if(ran.is_cancelled()) {
         auto err = std::format("{} {} did not finish within {} ms and was stopped",
                                driver,
@@ -114,22 +92,98 @@ async::task<std::expected<std::string, std::string>>
             resolved = std::move(windows);
         }
     }
-    if(!path::is_absolute(resolved) || !fs::is_file(resolved)) {
+    auto base = cwd.empty() ? Spelling::cwd() : Spelling(cwd, Spelling::cwd());
+    auto candidate = Spelling(resolved, base);
+    if(!fs::is_file(candidate.str())) {
         co_return std::string{};
     }
-    co_return CanonicalPath(Spelling::absolute(resolved)).str();
+    co_return CanonicalPath(candidate).str();
+}
+
+bool keep_std_option(unsigned id, std::optional<ArgClass> cls, bool custom_stdlib) {
+    if(!cls) {
+        return false;
+    }
+    bool keep_search = id == clang_options::OPT_isystem || id == clang_options::OPT_idirafter ||
+                       (custom_stdlib && id == clang_options::OPT_I);
+    if(*cls != ArgClass::Semantic && !keep_search) {
+        return false;
+    }
+    switch(id) {
+        case clang_options::OPT_x:
+        case clang_options::OPT_mllvm:
+        case clang_options::OPT_fmodules_reduced_bmi:
+        case clang_options::OPT_main_file_name:
+        case clang_options::OPT_include:
+        case clang_options::OPT_include_pch:
+        case clang_options::OPT_imacros: return false;
+    }
+    if(auto opt = clang_options::table().option(id);
+       opt && opt->matches(clang_options::OPT_Action_Group)) {
+        return false;
+    }
+    return true;
+}
+
+void mark_passed_std_args(llvm::ArrayRef<Arg> args,
+                          unsigned through,
+                          unsigned visibility,
+                          bool custom_stdlib,
+                          std::vector<bool>& keep) {
+    llvm::SmallVector<std::size_t> indices;
+    llvm::SmallVector<std::string_view> passed;
+    for(std::size_t i = 0; i < args.size(); ++i) {
+        if(args[i].opt_id == through && !args[i].values.empty()) {
+            indices.push_back(i);
+            passed.push_back(args[i].values[0]);
+        }
+    }
+    if(passed.empty()) {
+        return;
+    }
+    for(auto& parsed: clang_options::table().parse(passed, {.visibility = visibility})) {
+        if(!parsed || parsed->id == clang_options::OPT_UNKNOWN ||
+           parsed->id == clang_options::OPT_INPUT) {
+            continue;
+        }
+        llvm::SmallVector<std::string> owned;
+        llvm::SmallVector<const char*> values;
+        owned.reserve(parsed->values.size());
+        values.reserve(parsed->values.size());
+        for(auto value: parsed->values) {
+            owned.emplace_back(value);
+            values.push_back(owned.back().c_str());
+        }
+        if(keep_std_option(parsed->id, classify_option(parsed->id, values), custom_stdlib)) {
+            for(auto k = parsed->index; k < parsed->next_index; ++k) {
+                keep[indices[k]] = true;
+            }
+        }
+    }
 }
 
 std::vector<LocalArg> semantic_std_args(const Command& base) {
     bool custom_stdlib = ranges::any_of(base.args, [](const Arg& arg) {
-        return arg.opt_id == clang_options::OPT_nostdinc ||
-               arg.opt_id == clang_options::OPT_nostdincxx ||
-               arg.opt_id == clang_options::OPT_nostdlibinc;
+        auto id = effective_option(arg);
+        return id == clang_options::OPT_nostdinc || id == clang_options::OPT_nostdincxx ||
+               id == clang_options::OPT_nostdlibinc;
     });
+    std::vector<bool> keep_passed(base.args.size(), false);
+    mark_passed_std_args(base.args,
+                         clang_options::OPT_Xclang,
+                         clang_options::CC1Option,
+                         custom_stdlib,
+                         keep_passed);
+    mark_passed_std_args(base.args,
+                         clang_options::OPT__SLASH_clang,
+                         family_visibility(CompilerFamily::Clang),
+                         custom_stdlib,
+                         keep_passed);
     bool has_tp = false;
     std::vector<LocalArg> args;
     args.reserve(base.args.size() + 4);
-    for(const auto& arg: base.args) {
+    for(std::size_t i = 0; i < base.args.size(); ++i) {
+        const auto& arg = base.args[i];
         if(arg.cls == ArgClass::Input) {
             if(cl_mode(option_family(base)) && !has_tp) {
                 args.push_back({.opt_id = clang_options::OPT__SLASH_TP, .cls = ArgClass::Semantic});
@@ -138,25 +192,16 @@ std::vector<LocalArg> semantic_std_args(const Command& base) {
             args.push_back({.opt_id = clang_options::OPT_INPUT, .cls = ArgClass::Input});
             continue;
         }
-        bool keep_search = arg.opt_id == clang_options::OPT_isystem ||
-                           arg.opt_id == clang_options::OPT_idirafter ||
-                           (custom_stdlib && arg.opt_id == clang_options::OPT_I);
-        if(arg.cls != ArgClass::Semantic && !keep_search) {
+        if(arg.opt_id == clang_options::OPT_Xclang ||
+           arg.opt_id == clang_options::OPT__SLASH_clang) {
+            if(!keep_passed[i]) {
+                continue;
+            }
+        } else if(!keep_std_option(arg.opt_id, arg.cls, custom_stdlib)) {
             continue;
         }
-        switch(arg.opt_id) {
-            case clang_options::OPT_x:
-            case clang_options::OPT_Xclang:
-            case clang_options::OPT_mllvm:
-            case clang_options::OPT_fmodules_reduced_bmi:
-            case clang_options::OPT_include:
-            case clang_options::OPT_include_pch:
-            case clang_options::OPT_imacros: continue;
-            case clang_options::OPT__SLASH_TP: has_tp = true; break;
-        }
-        if(auto opt = clang_options::table().option(arg.opt_id);
-           opt && opt->matches(clang_options::OPT_Action_Group)) {
-            continue;
+        if(arg.opt_id == clang_options::OPT__SLASH_TP) {
+            has_tp = true;
         }
         args.push_back({
             .opt_id = arg.opt_id,
@@ -170,6 +215,26 @@ std::vector<LocalArg> semantic_std_args(const Command& base) {
 }
 
 }  // namespace
+
+DetectedStdlib detect_stdlib(const SearchConfig& search) {
+    for(const auto& dir: search.dirs) {
+        if(dir.framework || dir.path.empty()) {
+            continue;
+        }
+        if(fs::is_file(path::join(dir.path, "__config"))) {
+            return {StdlibKind::LibCXX, dir.path};
+        }
+        if(fs::is_file(path::join(dir.path, "bits", "c++config.h"))) {
+            return {StdlibKind::LibStdCXX, dir.path};
+        }
+        // Clang's resource directory ships a yvals_core.h wrapper; yvals.h is MSVC STL's own.
+        if(fs::is_file(path::join(dir.path, "yvals_core.h")) &&
+           fs::is_file(path::join(dir.path, "yvals.h"))) {
+            return {StdlibKind::MSVC, dir.path};
+        }
+    }
+    return {};
+}
 
 std::expected<StdModuleManifest, std::string>
     parse_std_module_manifest(llvm::StringRef json_text, llvm::StringRef manifest_path) {
@@ -300,17 +365,16 @@ StdModuleManifest find_msvc_std_modules(llvm::StringRef include_dir) {
 async::task<std::expected<StdModuleManifest, std::string>>
     query_std_modules(const Command& command,
                       llvm::ArrayRef<const char*> driver_argv,
-                      const SearchConfig& search,
+                      const DetectedStdlib& stdlib,
                       std::string cwd) {
-    auto [kind, include_dir] = detect_stdlib(search);
-    if(kind == StdlibKind::None) {
+    if(stdlib.kind == StdlibKind::None) {
         co_return StdModuleManifest{};
     }
-    if(kind == StdlibKind::MSVC) {
-        auto manifest = find_msvc_std_modules(include_dir);
+    if(stdlib.kind == StdlibKind::MSVC) {
+        auto manifest = find_msvc_std_modules(stdlib.include_dir);
         LOG_DEBUG("Discovered {} MSVC standard library modules beside {}",
                   manifest.modules.size(),
-                  include_dir);
+                  stdlib.include_dir);
         co_return manifest;
     }
     if(!command.query_toolchain || cl_mode(command.family) ||
@@ -331,7 +395,7 @@ async::task<std::expected<StdModuleManifest, std::string>>
 
     auto bound = query_bound();
     std::string manifest_path;
-    if(kind == StdlibKind::LibCXX) {
+    if(stdlib.kind == StdlibKind::LibCXX) {
         auto direct = co_await ask_manifest_path(argv,
                                                  "-print-library-module-manifest-path",
                                                  "",

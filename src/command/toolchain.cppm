@@ -259,9 +259,11 @@ private:
 
     llvm::DenseMap<std::uint32_t, SearchConfig> search_configs;
 
-    llvm::DenseMap<std::uint32_t, StdModuleManifest> std_module_cache;
+    using StdModuleKey = std::pair<std::uint32_t, const char*>;
 
-    llvm::DenseMap<std::uint32_t, FailureRecord> std_module_failed;
+    llvm::DenseMap<StdModuleKey, StdModuleManifest> std_module_cache;
+
+    llvm::DenseMap<StdModuleKey, FailureRecord> std_module_failed;
 };
 
 }  // namespace clice

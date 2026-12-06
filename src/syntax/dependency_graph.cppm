@@ -187,6 +187,15 @@ public:
     /// includes, transitively.
     bool reaches_import(Fid path_id) const;
 
+    /// Whether any scanned file writes `import std;` or `import std.compat;`.
+    bool has_std_import_candidates() const {
+        return !std_import_candidates.empty();
+    }
+
+    /// Whether a compile of `path_id`'s scanned text reaches a lexical `std`
+    /// or `std.compat` import.
+    bool reaches_std_import(Fid path_id) const;
+
     /// Forget the graph but keep its quick scans: they are content-keyed,
     /// so a rebuild over the same files reuses every one still current.
     void reset();
@@ -220,6 +229,7 @@ private:
 
     /// See record_scan().
     llvm::DenseSet<Fid> import_candidates;
+    llvm::DenseSet<Fid> std_import_candidates;
     llvm::DenseMap<Fid, std::uint64_t> scanned_directives;
 
     /// (fid, scan group) -> directly included files.

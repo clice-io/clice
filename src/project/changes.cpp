@@ -317,11 +317,11 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
         auto scanned = scan_commands(members());
         auto report = scan_dependency_graph(cdb, toolchain, dep_graph, scanned);
         dep_graph.build_reverse_map();
-        if(dep_graph.has_import_candidates()) {
+        if(dep_graph.has_std_import_candidates()) {
             llvm::SmallVector<CommandRef, 4> importing;
             llvm::DenseSet<std::pair<std::uint32_t, const char*>> seen;
             for(const auto& ref: scanned) {
-                if(dep_graph.reaches_import(ref.file) &&
+                if(dep_graph.reaches_std_import(ref.file) &&
                    seen.insert({std::to_underlying(ref.command), ref.language.value}).second) {
                     importing.push_back(ref);
                 }
