@@ -8,6 +8,7 @@
 module clice:feature.rename;
 
 import :index.query;
+import :semantic.symbol;
 import :support.prelude;
 import :syntax.position;
 
@@ -76,6 +77,12 @@ struct RenameScope {
 /// One token the rename replaces.
 struct RenameEdit {
     index::Site site;
+
+    /// The symbol of the group whose entry spells it, and the entry's kind:
+    /// a declaration, a definition, a reference or a candidate.
+    index::SymbolHash symbol = 0;
+
+    RelationKind kind;
 };
 
 /// A token spelling the old name that the rename leaves alone, and why.
@@ -135,6 +142,15 @@ RenamePlan plan_rename(const index::IndexQuery& query,
                        llvm::StringRef new_name,
                        const RenameScope& scope,
                        const RenameBatch& batch = RenameBatch());
+
+/// Where `target`'s name is spelled: a rename's plan before it weighs its
+/// new name — the tokens it would replace, those it would leave alone, a
+/// token another symbol of the name shares, the files it may not edit or
+/// whose index is not current. `new_name` is empty.
+RenamePlan spelled_name(const index::IndexQuery& query,
+                        FileTable& files,
+                        const RenameTarget& target,
+                        const RenameScope& scope);
 
 /// Why a rename of `target` cannot be made whatever its new name: it
 /// would change files `scope` does not let it edit (RenamePlan::outside);

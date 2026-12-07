@@ -1,0 +1,27 @@
+[[answers.enum.code_actions]]
+kind = "refactor.rewrite.scopifyEnum"
+title = "Convert 'Color' to a scoped enum"
+compiles = true
+
+[answers.enum.code_actions.edits]
+"main.cpp" = '''
+-enum Color { Red, Green, Blue = Green + 1 };
++enum class Color { Red, Green, Blue = Green + 1 };
+
+ struct Palette {
+-    Color primary = Red;
++    Color primary = Color::Red;
+ };
+
+ bool warm(Color color) {
+     switch(color) {
+-        case Red: return true;
++        case Color::Red: return true;
+         case Color::Green:
+-        case Blue: return false;
++        case Color::Blue: return false;
+     }
+-    return color == Green;
++    return color == Color::Green;
+ }
+'''

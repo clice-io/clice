@@ -1,0 +1,18 @@
+[[answers.height.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'height_' from 'height'"
+compiles = true
+
+[answers.height.code_actions.edits]
+"main.cpp" = '''
+ #include "widget.h"
+
+-Widget::Widget(int width, int height) : width_(width) {}
++Widget::Widget(int width, int height) : width_(width), height_(height) {}
+'''
+"widget.h" = '''
+ private:
+     int width_;
++    int height_;
+ };
+'''

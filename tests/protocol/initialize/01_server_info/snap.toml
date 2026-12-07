@@ -41,16 +41,36 @@ value = '''
     "codeActionProvider": {
         "codeActionKinds": [
             "quickfix",
+            "source.fixAll",
             "refactor.rewrite.define.inline",
             "refactor.rewrite.define.outOfLine",
             "refactor.rewrite.define.missing",
+            "refactor.rewrite.declare",
             "refactor.rewrite.implementPureVirtuals",
             "refactor.rewrite.generateMemberwiseConstructor",
+            "refactor.rewrite.memberFromParameter",
             "refactor.rewrite.declareSpecialMembers",
             "refactor.rewrite.populateSwitch",
+            "refactor.rewrite.scopifyEnum",
             "refactor.rewrite.expandDeducedType",
+            "refactor.rewrite.designatedInitializers",
+            "refactor.rewrite.argumentComments",
             "refactor.rewrite.reorderDefinitions",
+            "refactor.rewrite.changeSignature",
+            "refactor.rewrite.removeFunction",
+            "refactor.rewrite.usingDeclarations",
+            "refactor.rewrite.removeUsingNamespace",
+            "refactor.rewrite.addUsing",
+            "refactor.rewrite.dropQualifiers",
+            "refactor.extract.variable",
+            "refactor.inline.variable",
+            "refactor.extract.function",
+            "refactor.rewrite.removeBraces",
+            "refactor.rewrite.swapIfBranches",
+            "refactor.rewrite.swapOperands",
+            "refactor.rewrite.toggleRawString",
             "refactor.inline.macro",
+            "refactor.inline.macroOneLevel",
             "source.clice.context",
             "source.clice.configuration"
         ]
@@ -68,7 +88,8 @@ value = '''
         "commands": [
             "clice.lsp.switchContext",
             "clice.lsp.resetContext",
-            "clice.lsp.switchConfiguration"
+            "clice.lsp.switchConfiguration",
+            "clice.lsp.showNotice"
         ]
     },
     "callHierarchyProvider": true,

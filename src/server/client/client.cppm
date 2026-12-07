@@ -83,11 +83,14 @@ public:
     /// part or meet again.
     void publish_second_name(MasterServer::Document& document, MasterServer::SecondName& second);
 
-    /// Push every served project's clice.toml problems as diagnostics on the
-    /// configuration file's URI, and clear the ones of a configuration file
-    /// no project reads any more: the projects served changed, or the client
+    /// Push the diagnostics of the configuration files, each on its URI:
+    /// every served project's clice.toml problems, and clang-tidy's warnings
+    /// about its configuration from the open documents' latest compiles, at
+    /// the top of the nearest .clang-tidy each read, but those a document's
+    /// project suppresses; and clear the ones a file no longer has. The
+    /// projects served changed, a document compiled or closed, or the client
     /// just became ready.
-    void publish_settings_diagnostics();
+    void publish_configuration_files();
 
     /// publish_second_name for every second name of `document`.
     void publish_second_names(MasterServer::Document& document);
@@ -398,6 +401,11 @@ private:
     /// a client refuses to apply them to a buffer that moved on.
     bool versioned_edits = false;
 
+    /// Whether the client shows a code action it cannot apply with the
+    /// reason (textDocument.codeAction.disabledSupport); without, such an
+    /// action is left out.
+    bool disabled_actions = false;
+
     /// What push_output last pushed of each path's compile output.
     struct Pushed {
         /// The document version and the generation (DocumentCompile::
@@ -428,8 +436,9 @@ private:
     /// (push_output) and as it closes.
     llvm::DenseSet<Fid> index_served;
 
-    /// The configuration files publish_settings_diagnostics published last.
-    llvm::StringSet<> published_settings_files;
+    /// The configuration files publish_configuration_files published, each
+    /// with the xxh3 of what it published last.
+    llvm::StringMap<std::uint64_t> published_configuration_files;
 
     /// Subscription to the test hook's parked replies (clice/internal/held);
     /// disconnects on destruction.

@@ -1,0 +1,20 @@
+[[answers.qualified.code_actions]]
+kind = "refactor.rewrite.addUsing"
+title = "Add a using-declaration for 'geo::Point'"
+compiles = true
+
+[answers.qualified.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace geo
+
++using geo::Point;
++
+ int walk() {
+ #ifdef TRACE
+     int traced = 1;
+ #endif
+-    geo::Point point{0};
++    Point point{0};
+     return point.x;
+ }
+'''

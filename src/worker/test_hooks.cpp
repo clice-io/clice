@@ -38,6 +38,8 @@ namespace {
         std::abort();
     } else if(kind == "fatal") {
         llvm::report_fatal_error("a test hook's fatal error");
+    } else if(kind == "oom") {
+        llvm::report_bad_alloc_error("a test hook's out of memory");
     } else if(kind == "overflow") {
         volatile int depth = 0;
         exhaust_stack(depth);

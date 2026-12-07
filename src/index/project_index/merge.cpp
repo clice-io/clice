@@ -427,8 +427,12 @@ std::vector<std::uint64_t> ProjectIndex::known_variants(Fid tu,
     std::vector<std::uint64_t> known;
     for(auto file: expected) {
         if(auto* record = file_record(file)) {
+            bool compacting = compact.contains(file);
+            auto live = compacting ? live_variants(file) : llvm::SmallVector<std::uint64_t>();
             for(auto variant: record->stored) {
-                known.push_back(known_at(files.resolve(file), variant));
+                if(!compacting || ranges::contains(live, variant)) {
+                    known.push_back(known_at(files.resolve(file), variant));
+                }
             }
         }
     }

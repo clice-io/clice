@@ -26,6 +26,9 @@ void WorkerScheduler::submit(RequestId id,
                              RequestCost cost,
                              bool build,
                              SchedulerTime now) {
+    if(memory_rejected && !busy() && now - last_busy >= sample_interval()) {
+        memory_rejected = false;
+    }
     requests.emplace(id,
                      Request{.id = id,
                              .priority = priority,
@@ -52,6 +55,9 @@ void WorkerScheduler::cancel(RequestId id, SchedulerTime now) {
     if(!request.slot) {
         std::erase(request.priority == Priority::High ? high_queue : low_queue, id);
         requests.erase(it);
+        if(low_queue.empty() && !memory_rejected) {
+            memory_starved.reset();
+        }
         decide(now);
         return;
     }
@@ -71,6 +77,9 @@ void WorkerScheduler::raise(RequestId id, SchedulerTime now) {
     if(!request.slot) {
         std::erase(low_queue, id);
         high_queue.push_back(id);
+        if(low_queue.empty() && !memory_rejected) {
+            memory_starved.reset();
+        }
     }
     last_activity = now;
     decide(now);
@@ -89,6 +98,9 @@ std::uint64_t WorkerScheduler::finish(RequestId id, SchedulerTime now) {
     } else {
         // Its sender gave up while it waited: the pool is stopping.
         std::erase(request.priority == Priority::High ? high_queue : low_queue, id);
+        if(low_queue.empty() && !memory_rejected) {
+            memory_starved.reset();
+        }
     }
     if(request.priority == Priority::High) {
         last_activity = now;
@@ -112,6 +124,8 @@ void
                              .order = next_order});
     next_order += 1;
     last_activity = now;
+    memory_starved.reset();
+    memory_rejected = false;
     decide(now);
 }
 
@@ -191,6 +205,12 @@ void WorkerScheduler::sample(SchedulerSample sample,
         }
     }
     last_sample = sample;
+    if(last_sample.headroom >= lone_admission_floor()) {
+        memory_starved.reset();
+        memory_rejected = false;
+    } else if(!busy() && memory_rejected && now - last_busy >= sample_interval()) {
+        memory_rejected = false;
+    }
     if(busy()) {
         last_busy = now;
     }
@@ -214,9 +234,8 @@ std::size_t WorkerScheduler::running_on(std::size_t slot, bool stateful) const {
     });
 }
 
-bool WorkerScheduler::runs_alone(std::size_t slot) const {
-    auto it = slots.find(slot);
-    return it != slots.end() && it->second.request && requests_running() == 1;
+bool WorkerScheduler::runs_alone(std::size_t slot, bool stateful) const {
+    return running_on(slot, stateful) == 1 && requests_running() == 1;
 }
 
 std::size_t WorkerScheduler::requests_running() const {
@@ -317,6 +336,10 @@ std::uint64_t WorkerScheduler::growth_soon() const {
     return soon;
 }
 
+std::uint64_t WorkerScheduler::lone_admission_floor() const {
+    return 2 * last_sample.reserve / lone_share;
+}
+
 bool WorkerScheduler::memory_admits(const Request& request, const Slot& slot) const {
     auto headroom = last_sample.headroom;
     auto reserve = last_sample.reserve;
@@ -325,7 +348,7 @@ bool WorkerScheduler::memory_admits(const Request& request, const Slot& slot) co
     // takes it for too big for the machine; beside a stateful one, where it
     // would not be killed at once.
     if(running(Priority::Low) == 0) {
-        return headroom >= (requests_running() == 0 ? 2 * reserve / lone_share : reserve);
+        return headroom >= (requests_running() == 0 ? lone_admission_floor() : reserve);
     }
     // The worker's own memory is the request's to reuse. Sampled before its
     // last request ended, it still counts what that request freed since,
@@ -355,6 +378,8 @@ void WorkerScheduler::start(Request& request, Slot& slot, SchedulerTime now) {
     slot.request = request.id;
     slot.ran = true;
     last_busy = now;
+    memory_starved.reset();
+    memory_rejected = false;
     actions.push_back(scheduler::Dispatch{.request = request.id, .slot = slot.slot});
 }
 
@@ -426,6 +451,9 @@ void WorkerScheduler::dispatch(SchedulerTime now) {
     while(!low_queue.empty() && running(Priority::Low) < limit) {
         auto* slot = idle_slot();
         if(!slot) {
+            if(!memory_rejected) {
+                memory_starved.reset();
+            }
             break;
         }
         auto& head = requests.at(low_queue.front());
@@ -434,6 +462,42 @@ void WorkerScheduler::dispatch(SchedulerTime now) {
             start(head, *slot, now);
             low_queue.pop_front();
             continue;
+        }
+        if(requests_running() == 0 && !memory_kill) {
+            if(!memory_rejected) {
+                if(!memory_starved) {
+                    memory_starved = now;
+                } else if(now - *memory_starved >= memory_wait_limit) {
+                    memory_starved.reset();
+                    memory_rejected = true;
+                    auto floor = lone_admission_floor();
+                    LOG_WARN(
+                        "Rejecting queued background work: {} MiB headroom ({}) stayed below "
+                        "{} MiB for {} s with nothing running",
+                        last_sample.headroom >> 20,
+                        headroom_source(last_sample.source),
+                        floor >> 20,
+                        chrono::duration_cast<chrono::seconds>(memory_wait_limit).count());
+                }
+            }
+            if(memory_rejected) {
+                auto floor = lone_admission_floor();
+                for(auto id: low_queue) {
+                    requests.erase(id);
+                    actions.push_back(scheduler::Reject{
+                        .request = id,
+                        .headroom = last_sample.headroom,
+                        .needed = floor,
+                    });
+                }
+                low_queue.clear();
+                memory_wait.reset();
+                last_busy = now;
+                break;
+            }
+        } else {
+            memory_starved.reset();
+            memory_rejected = false;
         }
         if(!memory_wait || memory_wait->first != head.id) {
             memory_wait = {head.id, now};

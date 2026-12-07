@@ -243,7 +243,7 @@ ZEST_CASE(CLHostSpellings) {
 }
 
 ZEST_CASE(HostWarningsClangLacks) {
-    // A GCC host's warnings clang does not know go, as in a GCC command.
+    // A host's warnings clang does not know go, as in any command.
     FileTable file_table;
     CommandTable commands;
     CompilationDatabase db{file_table, commands};

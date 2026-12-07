@@ -1,0 +1,19 @@
+[[answers.moved.code_actions]]
+kind = "refactor.rewrite.memberFromParameter"
+title = "Initialize member 'name' from 'name'"
+compiles = true
+
+[answers.moved.code_actions.edits]
+"main.cpp" = '''
++#include <utility>
+ // Moving the parameter into the member includes <utility> for std::move
+ // where the file has no declaration of it.
+…
+ class Widget {
+ public:
+-    Widget(Name name) {}
++    Widget(Name name) : name(std::move(name)) {}
++private:
++    Name name;
+ };
+'''

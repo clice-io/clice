@@ -804,10 +804,23 @@ ZEST_CASE(AllocationFailureChargesNothing) {
     auto death = f.death(0, false);
     ZEXPECT(death->out_of_memory);
     ZEXPECT(death->alone);
-    ZEXPECT(death->named.empty());
+    ZASSERT(death->named.size() == 1u);
+    ZEXPECT(death->named[0] == "clice/worker/compileUnit /a.cpp");
     ZEXPECT(death->cause == "ran out of memory");
     ZEXPECT(f.crash_streak(0) == 1u);
     ZEXPECT(f.anomalies.trapped.empty());
+
+    auto own = WorkerPoolFixture::death_error(*death, "clice/worker/compileUnit /a.cpp");
+    ZEXPECT(own.code == worker::dispatch_errc::out_of_memory);
+    ZASSERT(own.data.has_value());
+    ZEXPECT((*own.data)["named"].get_bool() == true);
+    ZEXPECT((*own.data)["alone"].get_bool() == true);
+    ZEXPECT(worker::death_of(own) == "sf:0:1");
+
+    auto other = WorkerPoolFixture::death_error(*death, "clice/worker/compileUnit /b.cpp");
+    ZEXPECT(other.code == worker::dispatch_errc::out_of_memory);
+    ZASSERT(other.data.has_value());
+    ZEXPECT((*other.data)["named"].get_bool() == false);
 }
 
 ZEST_CASE(StoppedPoolSchedulesNothing) {
@@ -901,6 +914,7 @@ ZEST_CASE(OperationalErrorCodes) {
     ZEXPECT(worker::is_operational_error(Error{worker::dispatch_errc::worker_lost, "x"}));
     ZEXPECT(worker::is_operational_error(Error{worker::dispatch_errc::worker_died, "x"}));
     ZEXPECT(worker::is_operational_error(Error{worker::dispatch_errc::out_of_memory, "x"}));
+    ZEXPECT(worker::is_operational_error(Error{worker::dispatch_errc::insufficient_memory, "x"}));
     ZEXPECT(!worker::is_operational_error(Error{"plain failure"}));
 }
 
@@ -1148,6 +1162,29 @@ ZEST_CASE(DeathCountsCompany) {
 
     ZEXPECT(lone->in_flight == 1u);
     ZEXPECT(shared->in_flight == 2u);
+    ZEXPECT(!lone->alone);
+    ZEXPECT(!shared->alone);
+
+    WorkerPoolFixture solo;
+    solo.add_stateful(true);
+    solo.stateful_request(0, true);
+    auto alone = solo.death(0, true);
+    solo.mark_dead(0, true);
+    ZEXPECT(alone->in_flight == 1u);
+    ZEXPECT(alone->alone);
+
+    // A lone stateful request on a worker that also holds other resident
+    // documents is not alone: those peers may have filled the worker's memory.
+    WorkerPoolFixture crowded;
+    crowded.add_stateful(true);
+    crowded.assign_worker(1);
+    crowded.assign_worker(2);
+    crowded.stateful_request(0, true);
+    auto peers = crowded.death(0, true);
+    crowded.mark_dead(0, true);
+    ZEXPECT(peers->in_flight == 1u);
+    ZEXPECT(peers->documents == 2u);
+    ZEXPECT(!peers->alone);
 }
 
 ZEST_CASE(DeathFreesDocuments) {
@@ -1203,6 +1240,81 @@ ZEST_CASE(DeliverResendsVictimsOnce) {
     ZEXPECT(delivery.sends == 2);
     ZEXPECT(delivery.charges == 1);
     ZEXPECT(!delivery.answered);
+}
+
+ZEST_CASE(DeliverChargesOwnAllocationFailure) {
+    using worker::dispatch_errc::out_of_memory;
+    auto oom = [](bool named, bool alone) {
+        return protocol::Error{
+            out_of_memory,
+            "ran out of memory",
+            codec::dyn::Value{{"memory", std::uint64_t{0}},
+                              {"alone", alone},
+                              {"named", named},
+                              {"death", worker::death_identity(0, 0, true)}},
+        };
+    };
+
+    // An allocation failure named on this request while running alone charges
+    // immediately without a redundant retry.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({oom(true, true)});
+        ZEXPECT(delivery.sends == 1);
+        ZEXPECT(delivery.charges == 1);
+        ZEXPECT(!delivery.answered);
+    }
+
+    // Running beside other requests, a named allocation failure retries once;
+    // a second named failure charges, while a clean retry charges nothing.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({oom(true, false)});
+        ZEXPECT(delivery.sends == 2);
+        ZEXPECT(delivery.charges == 0);
+        ZEXPECT(delivery.answered);
+    }
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({oom(true, false), oom(true, false)});
+        ZEXPECT(delivery.sends == 2);
+        ZEXPECT(delivery.charges == 1);
+        ZEXPECT(!delivery.answered);
+    }
+
+    // An earlier unrelated resend (e.g. worker_lost) does not turn a single
+    // non-alone named allocation failure into a charge.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({
+            protocol::Error{worker::dispatch_errc::worker_lost, "lost"},
+            oom(true, false),
+        });
+        ZEXPECT(delivery.sends == 2);
+        ZEXPECT(delivery.charges == 0);
+        ZEXPECT(!delivery.answered);
+    }
+
+    // Another request's OOM or a pool memory kill (named = false) retries once
+    // and never charges this request.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({oom(false, false), oom(false, false)});
+        ZEXPECT(delivery.sends == 2);
+        ZEXPECT(delivery.charges == 0);
+        ZEXPECT(!delivery.answered);
+    }
+
+    // Background memory rejection neither retries nor charges a crash.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({
+            protocol::Error{worker::dispatch_errc::insufficient_memory, "not enough memory"}
+        });
+        ZEXPECT(delivery.sends == 1);
+        ZEXPECT(delivery.charges == 0);
+        ZEXPECT(!delivery.answered);
+    }
 }
 
 ZEST_CASE(DeliverWaitsForCapacity) {
@@ -1999,6 +2111,69 @@ ZEST_CASE(MemoryFollowsRequests) {
     ZEXPECT(idle < before + 64 * MiB);
 #endif
     ZEXPECT(second > before + 128 * MiB);
+}
+
+ZEST_CASE(MemoryRejectFailsBackgroundRequest) {
+    WorkerPoolFixture f;
+    bool done = false;
+    f.run([&]() -> async::task<> {
+        f.add_stateless(true);
+        f.sample(200 * MiB);
+
+        std::optional<ipc::Error> error;
+        auto send = [](WorkerPoolFixture& fixture,
+                       std::optional<ipc::Error>& out) -> async::task<> {
+            auto reply = co_await fixture.pool.send_stateless(fixture.index_params(),
+                                                              {.priority = worker::Priority::Low});
+            if(!reply) {
+                out = reply.error();
+            }
+        };
+        async::task_group<> group;
+        group.spawn(send(f, error));
+        co_await async::yield();
+        ZEXPECT(!error.has_value());
+
+        f.sample(200 * MiB, 0, WorkerScheduler::memory_wait_limit + chrono::seconds(1));
+        co_await group.join();
+        ZASSERT(error.has_value());
+        ZEXPECT(error->code == worker::dispatch_errc::insufficient_memory);
+        ZEXPECT(error->message.contains("200 MiB available"));
+        done = true;
+    });
+    ZEXPECT(done);
+}
+
+ZEST_CASE(RaisedRequestSurvivesMemoryReject) {
+    WorkerPoolFixture f;
+    bool done = false;
+    f.run([&]() -> async::task<> {
+        ZASSERT(f.start(1, 0));
+        f.sample(200 * MiB);
+
+        Signal<> raised;
+        bool succeeded = false;
+        auto send = [](WorkerPoolFixture& fixture, Signal<>& raise, bool& ok) -> async::task<> {
+            auto reply = co_await fixture.pool.send_stateless(
+                fixture.index_params(),
+                {.priority = worker::Priority::Low, .raised = &raise});
+            ok = reply.has_value();
+        };
+        async::task_group<> group;
+        group.spawn(send(f, raised, succeeded));
+        co_await async::yield();
+
+        // Reject first, then raise before the suspended coroutine resumes:
+        // foreground work must still run rather than failing for memory.
+        f.sample(200 * MiB, 0, WorkerScheduler::memory_wait_limit + chrono::seconds(1));
+        raised.emit();
+        co_await group.join();
+        ZEXPECT(succeeded);
+
+        co_await f.stop();
+        done = true;
+    });
+    ZEXPECT(done);
 }
 
 };  // ZEST_SUITE(WorkerPoolIntegration)

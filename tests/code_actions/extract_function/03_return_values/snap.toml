@@ -1,0 +1,45 @@
+[[answers.tail.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.tail.code_actions.edits]
+"main.cpp" = '''
+ };
+
+-auto measure(const Items& items, bool empty_ok) {
++static auto extracted(const Items& items, bool empty_ok) {
+     if(empty_ok) {
+         return items.count();
+…
+ }
+
++auto measure(const Items& items, bool empty_ok) {
++    return extracted(items, empty_ok);
++}
++
+ int classify(int x) {
+     if(x < 0) {
+'''
+
+[[answers.branches.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.branches.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-int classify(int x) {
++static int extracted(int x) {
+     if(x < 0) {
+         return -1;
+…
+     }
+ }
++
++int classify(int x) {
++    return extracted(x);
++}
+'''

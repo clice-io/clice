@@ -40,7 +40,7 @@ async::task<UnitResult>
     // or never built, read by nothing) stays uncovered — count that as a
     // failure so a batch run reports the missing index instead of exiting
     // clean.
-    if(!project.is_unit(path_id)) {
+    if(!project.is_unit(path_id) && (!request.index || !project.is_std_module(path_id))) {
         bool read = !project.dep_graph.find_readers(path_id).empty();
         project.index.for_each_contributor(path_id, [&](Fid) { read = true; });
         if(!project.index.indexed(path_id) && !read) {
@@ -101,7 +101,7 @@ async::task<UnitResult>
     if(request.index && !params.tidy && !params.skipped_diagnostics &&
        project.compiled_by_build(path_id)) {
         Result built;
-        if(!project.dep_graph.module_of(path_id).empty()) {
+        if(!project.module_name_of(path_id).empty()) {
             built = co_await project.wait_modules(&attempt, {module_node(path_id)});
         } else {
             auto pch = project.declared_pch_request(resolved.ref);
@@ -216,6 +216,7 @@ async::task<UnitResult>
             project.pch_consume_failed(left_out_pch);
         }
         history().crashed_over_pch.clear();
+        history().named_oom = false;
         auto run_ms = timer.ms();
         auto& value = reply.value();
         auto index_bytes = transfer.receive(value.tu_index_data, value.index_in_file);
@@ -270,6 +271,7 @@ async::task<UnitResult>
 
     if(reply.has_value()) {
         history().crashed_over_pch.clear();
+        history().named_oom = false;
         co_return UnitResult{
             .status = Status::Failed,
             .tidy_diagnostics = std::move(reply.value().tidy_diagnostics),
@@ -294,6 +296,7 @@ async::task<UnitResult>
                                      reply.error().message};
         }
         history().crashed_over_pch.clear();
+        history().named_oom = false;
         co_return UnitResult{.status = Status::Crashed,
                              .error = "it crashed the worker: " + reply.error().message};
     }
@@ -301,13 +304,23 @@ async::task<UnitResult>
         auto& data = *reply.error().data;
         auto memory = data["memory"].get_uint().value_or(0);
         auto alone = data["alone"].get_bool().value_or(false);
-        history().cost = RequestCost{.peak = cost.peak, .floor = std::max(cost.floor, memory)};
-        co_return UnitResult{.status = alone ? Status::TooBig : Status::OutOfMemory,
+        auto named = data["named"].get_bool().value_or(false);
+        auto& h = history();
+        h.cost = RequestCost{.peak = cost.peak, .floor = std::max(cost.floor, memory)};
+        if(request.outdated && request.outdated()) {
+            co_return UnitResult{.status = Status::OutOfMemory,
+                                 .error = reply.error().message,
+                                 .memory = memory};
+        }
+        bool too_big = alone || (named && h.named_oom);
+        h.named_oom = named && !too_big;
+        co_return UnitResult{.status = too_big ? Status::TooBig : Status::OutOfMemory,
                              .error = reply.error().message,
                              .memory = memory};
     }
     if(reply.error().code == worker::dispatch_errc::worker_died ||
        reply.error().code == worker::dispatch_errc::worker_lost) {
+        history().named_oom = false;
         co_return UnitResult{.status = Status::Lost, .error = reply.error().message};
     }
     if(reply.error().code == worker::dispatch_errc::worker_unavailable &&
@@ -317,6 +330,7 @@ async::task<UnitResult>
         // service. With no worker to come, the failure is final.
         co_return UnitResult{.status = Status::Preempted, .error = reply.error().message};
     }
+    history().named_oom = false;
     co_return UnitResult{.status = Status::Failed, .error = reply.error().message};
 }
 
@@ -344,8 +358,7 @@ async::task<Result> attempt_compile(Project& project,
 }  // namespace
 
 bool Project::compiled_by_build(Fid unit) {
-    return !dep_graph.module_of(unit).empty() ||
-           commands.pch_output(select_command(unit).ref.command);
+    return !module_name_of(unit).empty() || commands.pch_output(select_command(unit).ref.command);
 }
 
 bool Project::index_holds(Fid unit) {

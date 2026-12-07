@@ -22,3 +22,14 @@ title = "Define 'S::f' out of line"
 +int S::f(int x) const {
 +}
 '''
+
+[[test.f.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'f'"
+
+[test.f.code_actions.edits]
+"main.cpp" = '''
+ struct S {
+-    int f(int x = 4) const;
+ };
+'''

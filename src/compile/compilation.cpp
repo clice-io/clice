@@ -315,7 +315,8 @@ static bool instantiated(const clang::Decl* decl) {
         return clang::isTemplateInstantiation(var->getTemplateSpecializationKind());
     }
     if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl)) {
-        return clang::isTemplateInstantiation(record->getTemplateSpecializationKind());
+        return clang::isTemplateInstantiation(record->getTemplateSpecializationKind()) &&
+               record->isThisDeclarationADefinition();
     }
     return false;
 }
@@ -968,12 +969,13 @@ CompilationStatus CompilationUnit::run() {
     /// The checks' PPCallbacks go first: the preamble replay reaches the
     /// callbacks registered before it (see tidy::configure).
     if(params.tidy) {
-        checker = tidy::configure(*this,
-                                  *instance,
-                                  *params.tidy,
-                                  params.kind != CompilationKind::Content,
-                                  params.input.pch.second,
-                                  params.preamble_inactive_regions);
+        tidy::configure(*this,
+                        checker,
+                        *instance,
+                        *params.tidy,
+                        params.kind != CompilationKind::Content,
+                        params.input.pch.second,
+                        params.preamble_inactive_regions);
     }
 
     /// Add PPCallbacks to collect preprocessing information.

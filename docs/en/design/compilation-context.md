@@ -98,5 +98,6 @@ A header's entries differ from context to context. Its index shard keeps the ent
 
 - **A host is tried under one command.** Of a host's several commands, the first that fits the header is tried; a header only another of them enters is hosted elsewhere, or nowhere.
 - **An include spelled through a macro cannot be cut** (`#include FT_FREETYPE_H`): a header entered that way that needs its includer's state compiles under the host's command alone.
+- **A header's compile ends where the header does**, or where the braces it sits in close. A template the header instantiates with a type its includers define only after including it, which the compiler instantiates at the end of the host, reports the type undefined in the header.
 - **A chosen host that includes the header through a macro stops holding when it changes**, until a compile reads its include tree again; choosing the host again restores it.
 - **Switching a build configuration restarts the server.**

@@ -492,26 +492,4 @@ async::task<std::expected<Job, std::string>> ask_gcc_style(std::vector<std::stri
     co_return query_as_gcc(*output, args, cwd);
 }
 
-bool clang_warning(llvm::StringRef value) {
-    auto group = [](llvm::StringRef name) {
-        return clang::DiagnosticIDs::getGroupForWarningOption(name).has_value();
-    };
-    if(value == "format=0") {
-        return true;
-    }
-    value.consume_front("no-");
-    if(value == "system-headers" || value == "everything") {
-        return true;
-    }
-    if(value.consume_front("error")) {
-        return value.empty() || value == "-implicit-function-declaration" ||
-               (value.consume_front("=") && (value.empty() || group(value)));
-    }
-    if(value.consume_front("fatal-errors")) {
-        return value.empty() ||
-               ((value.consume_front("=") || value.consume_front("-")) && group(value));
-    }
-    return group(value);
-}
-
 }  // namespace clice

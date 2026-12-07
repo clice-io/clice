@@ -323,18 +323,16 @@ suite("clice E2E", function () {
         const middleware = client().current.middleware;
         const provide = middleware.provideCompletionItem;
         assert.ok(provide, "the extension has a completion middleware");
-        // Each answer VS Code got: the request's number, where it asked, the
-        // items' labels and details.
+        // Each answer VS Code got: the version of the text it asked on,
+        // where it asked, the items' labels and details.
         const answers: {
-            request: number;
+            version: number;
             column: number;
             items: { label: string; detail: string | undefined }[];
         }[] = [];
-        let requests = 0;
         const answered = new vscode.EventEmitter<void>();
         middleware.provideCompletionItem = async (document, at, context, token, next) => {
-            const request = requests;
-            requests += 1;
+            const version = document.version;
             const answer = await provide(document, at, context, token, next);
             // A request typing overtook answers nothing VS Code shows.
             if (token.isCancellationRequested) {
@@ -342,7 +340,7 @@ suite("clice E2E", function () {
             }
             const items = Array.isArray(answer) ? answer : (answer?.items ?? []);
             answers.push({
-                request,
+                version,
                 column: at.character,
                 items: items.map((item) => ({
                     label: typeof item.label === "string" ? item.label : item.label.label,
@@ -353,12 +351,15 @@ suite("clice E2E", function () {
             return answer;
         };
         // The items of the answer VS Code asks for once `text` is typed.
+        // VS Code may ask again on the text before it after answering, at
+        // the same column when the text typed replaces a selection.
         const type = async (text: string) => {
-            const first = requests;
             await vscode.commands.executeCommand("type", { text });
-            const column = vscode.window.activeTextEditor?.selection.active.character;
+            const editor = vscode.window.activeTextEditor;
+            const version = editor?.document.version;
+            const column = editor?.selection.active.character;
             const answer = () =>
-                answers.find((found) => found.request >= first && found.column === column);
+                answers.find((found) => found.version === version && found.column === column);
             await until([answered.event], () => answer() !== undefined, `answer after ${text}`);
             return answer()?.items ?? [];
         };

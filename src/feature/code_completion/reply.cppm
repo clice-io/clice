@@ -56,6 +56,15 @@ struct Completing {
     /// for the name typed.
     bool& more_names;
 
+    /// The member access Sema reports is a designator's (`{ .`, offsetof's
+    /// `.`), which names a field of the class Sema's base type is.
+    bool designating = false;
+
+    /// Where `{ .` is an argument of a call whose overloads take different
+    /// aggregates there, those a designator may name a field of: Sema's
+    /// base type is the first of them.
+    llvm::ArrayRef<clang::QualType> aggregates;
+
     clang::CodeCompletionTUInfo info{std::make_shared<clang::GlobalCodeCompletionAllocator>()};
 
     std::optional<display::ReadableTypes> readable;
@@ -134,9 +143,8 @@ public:
     /// The names of other namespaces the prefix matches, with the qualifier
     /// they need, or with the `import` or the `#include` the file needs to
     /// reach them; after a qualifier naming a namespace, those of it the
-    /// file does not reach yet, the name alone; in the reply of a nested
-    /// run, `nested`, only after a qualifier.
-    void add_other_namespaces(bool nested);
+    /// file does not reach yet, the name alone.
+    void add_other_namespaces();
 
     /// SemaCodeComplete's `import name;` pattern skips implementation
     /// units, which import past their module declaration just the same.
@@ -162,11 +170,18 @@ private:
     /// In `{ .` the fields rank in declaration order, the order C++
     /// designates them in: there those before the last one written
     /// cannot follow. A field designated as a whole cannot be again; one
-    /// designated in part (`.inner.x = 1`) can (`.inner.y = 2`).
+    /// designated in part (`.inner.x = 1`) can (`.inner.y = 2`). Of several
+    /// aggregates (Completing::aggregates), each one's fields rank after
+    /// the previous one's, and each follows these rules in its own.
     struct Designators {
         llvm::StringMap<std::uint32_t> order;
 
-        llvm::StringSet<> designated;
+        /// Of each aggregate, by its canonical declaration, the fields a
+        /// designator may name next.
+        llvm::DenseMap<const clang::Decl*, llvm::StringSet<>> may_follow;
+
+        /// Of several aggregates, those each field may follow in.
+        llvm::StringMap<std::string> classes;
     };
 
     /// An item, with what decides which of the items of its label stays

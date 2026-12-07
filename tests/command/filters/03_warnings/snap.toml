@@ -14,19 +14,27 @@ error: The command stays a driver command: the compiler missing-clang-cl is not 
 '''
 exit = 1
 
-["clang warnings"."$ clice command convert -- missing-clang++ -Wlogical-op main.cpp"]
-stdout = "missing-clang++ -fno-delayed-template-parsing -resource-dir ${RESOURCE} -Wlogical-op ${WS}/main.cpp"
+["unknown warnings"."$ clice command convert -- missing-g++ -Wall -Wlogical-op -Wno-useless-cast -Werror=duplicated-cond -Wformat=2 -Wno-error=unused-variable -Werror -Wfatal-errors main.cpp"]
+stdout = "missing-g++ --no-default-config -fno-delayed-template-parsing -resource-dir ${RESOURCE} -Wall -Wformat=2 -Wno-error=unused-variable -Wfatal-errors ${WS}/main.cpp"
+stderr = '''
+warning: Cannot ask the compiler for its default settings: the compiler missing-g++ is not on clice's PATH; install it, or regenerate compile_commands.json if it was written on another machine; clang's own driver reads its commands
+error: The command stays a driver command: the compiler missing-g++ is not on clice's PATH; install it, or regenerate compile_commands.json if it was written on another machine
+'''
+exit = 1
+
+["unknown warnings"."$ clice command convert -- missing-clang++ -Werror -Wno-stringop-overread -Wno-error=unsafe-buffer-usage-main-argv -Xclang -Wno-clice-future-group -Wno-error=unused-variable main.cpp"]
+stdout = "missing-clang++ -fno-delayed-template-parsing -resource-dir ${RESOURCE} -Werror -Wno-error=unused-variable ${WS}/main.cpp"
 stderr = '''
 warning: Cannot ask the compiler for its default settings: the compiler missing-clang++ is not on clice's PATH; install it, or regenerate compile_commands.json if it was written on another machine; clang's own driver reads its commands
 error: The command stays a driver command: the compiler missing-clang++ is not on clice's PATH; install it, or regenerate compile_commands.json if it was written on another machine
 '''
 exit = 1
 
-["gcc warnings"."$ clice command convert -- missing-g++ -Wall -Wlogical-op -Wno-useless-cast -Werror=duplicated-cond -Wformat=2 -Wno-error=unused-variable -Werror -Wfatal-errors main.cpp"]
-stdout = "missing-g++ --no-default-config -fno-delayed-template-parsing -resource-dir ${RESOURCE} -Wall -Wformat=2 -Wno-error=unused-variable -Wfatal-errors ${WS}/main.cpp"
+["unknown warnings"."$ clice command convert -- missing-clang-cl /W4 /clang:-Wno-clice-future-group /clang:-Wno-unused-variable /c main.cpp"]
+stdout = "missing-clang-cl --driver-mode=cl -fno-delayed-template-parsing -resource-dir ${RESOURCE} /W4 /clang:-Wno-unused-variable ${WS}/main.cpp"
 stderr = '''
-warning: Cannot ask the compiler for its default settings: the compiler missing-g++ is not on clice's PATH; install it, or regenerate compile_commands.json if it was written on another machine; clang's own driver reads its commands
-error: The command stays a driver command: the compiler missing-g++ is not on clice's PATH; install it, or regenerate compile_commands.json if it was written on another machine
+warning: Cannot ask the compiler for its default settings: the compiler missing-clang-cl is not on clice's PATH; install it, or regenerate compile_commands.json if it was written on another machine; clang's own driver reads its commands
+error: The command stays a driver command: the compiler missing-clang-cl is not on clice's PATH; install it, or regenerate compile_commands.json if it was written on another machine
 '''
 exit = 1
 
