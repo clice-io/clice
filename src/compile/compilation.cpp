@@ -315,7 +315,8 @@ static bool instantiated(const clang::Decl* decl) {
         return clang::isTemplateInstantiation(var->getTemplateSpecializationKind());
     }
     if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl)) {
-        return clang::isTemplateInstantiation(record->getTemplateSpecializationKind());
+        return clang::isTemplateInstantiation(record->getTemplateSpecializationKind()) &&
+               record->isThisDeclarationADefinition();
     }
     return false;
 }
