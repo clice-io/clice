@@ -63,6 +63,26 @@ ZEST_CASE(GCCJob) {
     ZEXPECT(output.standard == "gnu++17");
 }
 
+ZEST_CASE(SplitMacroOptions) {
+    /// GCC hands its job the -D and -U of its own command line split from
+    /// their values: Nix's compiler wrapper adds some to every command.
+    constexpr llvm::StringRef err = R"(Target: x86_64-unknown-linux-gnu
+ /nix/store/8sjgd7q3mdks1rb7rbcv0sallhvrhai5-gcc-15.3.0/libexec/gcc/x86_64-unknown-linux-gnu/15.3.0/cc1plus -E -quiet -v -D_GNU_SOURCE -U _FORTIFY_SOURCE -D _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -U _FORTIFY_SOURCE -D _FORTIFY_SOURCE=3 -idirafter /nix/store/lbjwxax9n0457lgd83rqwpd1l9lgfl7r-glibc-2.42-84-dev/include /dev/null -o /dev/null -mtune=generic -march=x86-64 -fstack-protector-strong -O2 -dM -dumpbase null)";
+    auto output = parse_gcc_style_output("#define __cplusplus 201703L", err);
+    std::vector<std::string> options = {"-D_GNU_SOURCE",
+                                        "-U_FORTIFY_SOURCE",
+                                        "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST",
+                                        "-U_FORTIFY_SOURCE",
+                                        "-D_FORTIFY_SOURCE=3",
+                                        "-mtune=generic",
+                                        "-march=x86-64",
+                                        "-fstack-protector-strong"};
+    ZEXPECT(output.gcc_options == options);
+
+    auto trailing = parse_gcc_style_output("", " /usr/libexec/gcc/cc1plus -E -D_GNU_SOURCE -D");
+    ZEXPECT(trailing.gcc_options == std::vector<std::string>{"-D_GNU_SOURCE"});
+}
+
 ZEST_CASE(MultilibPrivateDir) {
     /// A multilib variant's library directory comes first in LIBRARY_PATH;
     /// the private include directory sits beside GCC's own.
@@ -329,6 +349,51 @@ LIBRARY_PATH={3}/)",
                                          tmp.path("gcc/13/include"),
                                          tmp.path("sysroot/usr/include")};
     ZEXPECT(dirs == expected);
+}
+
+ZEST_CASE(GCCSplitMacroOptions) {
+    /// Split -D and -U from GCC's job reach clang in order, ahead of the
+    /// command's own macro options so the command overrides them.
+    auto driver = fake_gcc(
+        "g++",
+        std::format(
+            R"(Target: x86_64-unknown-linux-gnu
+ {} -E -quiet -v -D_GNU_SOURCE -D _DROPPED=1 -U _DROPPED -U _FORTIFY_SOURCE -D _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -U _FORTIFY_SOURCE -D _FORTIFY_SOURCE=3 query.cpp -mtune=generic -march=x86-64 -dM)",
+            host_path("/nix/store/gcc-15/libexec/gcc/x86_64-unknown-linux-gnu/15/cc1plus")));
+
+    tmp.touch("a.cpp", R"(#if _FORTIFY_SOURCE != 3
+#error wrong fortify level
+#endif
+#ifndef _LIBCPP_HARDENING_MODE
+#error missing hardening mode
+#endif
+#ifdef _DROPPED
+#error undef did not take effect
+#endif
+)");
+    auto argv = f.resolve(add("a.cpp", {driver.c_str(), "-c"}));
+    ZEXPECT(adjacent(argv, "-U", "_FORTIFY_SOURCE"));
+    ZEXPECT(adjacent(argv, "-D", "_FORTIFY_SOURCE=3"));
+    ZEXPECT(adjacent(argv, "-D", "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST"));
+    auto unit = clice::compile({
+        .kind = CompilationKind::Content,
+        .input = {.arguments = {argv.begin(), argv.end()}, .directory = tmp.root},
+    });
+    ZASSERT(unit->completed());
+    ZEXPECT(unit->diagnostics().empty());
+
+    tmp.touch("b.cpp", R"(#if _FORTIFY_SOURCE != 0
+#error command override did not win
+#endif
+)");
+    auto overridden =
+        f.resolve(add("b.cpp", {driver.c_str(), "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0", "-c"}));
+    auto overridden_unit = clice::compile({
+        .kind = CompilationKind::Content,
+        .input = {.arguments = {overridden.begin(), overridden.end()}, .directory = tmp.root},
+    });
+    ZASSERT(overridden_unit->completed());
+    ZEXPECT(overridden_unit->diagnostics().empty());
 }
 
 ZEST_CASE(GCCSkipsClangConfig) {
