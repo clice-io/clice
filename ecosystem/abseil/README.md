@@ -7,4 +7,4 @@ Visual Studio's environment). The perf jobs time a 5,000-line test
 (cold and warm starts, edits, every request), multi-file sessions with a
 branch switch, fresh servers on sampled files, references and rename of
 names used across the library, a 300-edit soak, requests after idleness, a
-long session, editing during the index, and the index in memory limits.
+long session, editing during the index, and the index under a memory limit.
