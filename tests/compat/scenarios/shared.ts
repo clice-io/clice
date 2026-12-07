@@ -40,13 +40,14 @@ export function cmakeNinja(
     platforms: NodeJS.Platform[],
     cc: string,
     cxx: string,
-    options: { msvc?: boolean; toolset?: string; extra?: string[] } = {},
+    options: { msvc?: boolean; toolset?: string; arch?: "x64" | "x86"; extra?: string[] } = {},
 ): Scenario {
     return {
         name,
         platforms,
         msvc: options.msvc === true,
         ...(options.toolset === undefined ? {} : { toolset: options.toolset }),
+        ...(options.arch === undefined ? {} : { arch: options.arch }),
         requires: ["cmake", "ninja", cc, cxx],
         build: cmake("Ninja", cc, cxx, ...(options.extra ?? [])),
         files: BOTH,

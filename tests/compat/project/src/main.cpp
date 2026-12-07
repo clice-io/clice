@@ -34,6 +34,16 @@
 #include <windows.h>
 #endif
 
+// On x86 MSVC, __stdcall is distinct from the default __cdecl calling convention.
+#if defined(_MSC_VER) && defined(_M_IX86)
+template <typename T>
+struct CallingConvCheck;
+template <>
+struct CallingConvCheck<void (*)()> {};
+template <>
+struct CallingConvCheck<void (__stdcall *)()> {};
+#endif
+
 #ifndef COMPAT_DEFINE
 #error "the build's own define is missing"
 #endif

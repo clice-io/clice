@@ -39,7 +39,8 @@ bool is_sycl_device_job(const Args& args) {
 
 std::expected<Job, std::string> query_driver(llvm::ArrayRef<std::string> args,
                                              llvm::StringRef cwd,
-                                             std::vector<std::string>* errors) {
+                                             std::vector<std::string>* errors,
+                                             llvm::StringRef target) {
     clang::DiagnosticOptions options;
     DriverErrors driver_errors;
     clang::DiagnosticsEngine engine(new clang::DiagnosticIDs(),
@@ -71,11 +72,12 @@ std::expected<Job, std::string> query_driver(llvm::ArrayRef<std::string> args,
     if(!cwd.empty()) {
         [[maybe_unused]] auto error = view->setCurrentWorkingDirectory(cwd);
     }
-    clang::driver::Driver driver(/*DriverExecutable=*/arguments[0],
-                                 /*TargetTriple=*/llvm::sys::getDefaultTargetTriple(),
-                                 /*Diags=*/engine,
-                                 /*Title=*/"clang LLVM compiler",
-                                 /*VFS=*/view);
+    clang::driver::Driver driver(
+        /*DriverExecutable=*/arguments[0],
+        /*TargetTriple=*/target.empty() ? llvm::sys::getDefaultTargetTriple() : target.str(),
+        /*Diags=*/engine,
+        /*Title=*/"clang LLVM compiler",
+        /*VFS=*/view);
     driver.setCheckInputsExist(false);
     driver.setProbePrecompiled(false);
 
@@ -209,8 +211,9 @@ std::vector<std::string> clang_argv(llvm::ArrayRef<std::string> args,
 
 std::expected<Job, std::string> ask_clang(llvm::ArrayRef<std::string> args,
                                           llvm::ArrayRef<std::string> mode,
-                                          llvm::StringRef cwd) {
-    return query_driver(clang_argv(args, mode), cwd);
+                                          llvm::StringRef cwd,
+                                          llvm::StringRef target) {
+    return query_driver(clang_argv(args, mode), cwd, nullptr, target);
 }
 
 TargetNames::TargetNames(llvm::StringRef triple) :
