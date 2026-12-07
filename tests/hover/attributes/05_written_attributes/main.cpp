@@ -4,6 +4,10 @@
 #define HOT_PATH __attribute__((hot, noinline))
 #define FORCE_INLINE static inline __attribute__((always_inline))
 #define NESTED_INLINE FORCE_INLINE __attribute__((hot))
+#define FORCE_WRAP(x) x static inline
+#define WRAP_ATTR(x) x __attribute__((hot))
+#define WITH_TYPE my_int __attribute__((cold))
+#define ALIGNED_TYPE my_int __attribute__((aligned(8)))
 
 namespace written_attributes {
 NODISCARD int §(macro_attribute)compute();
@@ -47,6 +51,25 @@ FORCE_INLINE int §(macro_with_specifiers)twice(int x) {
 NESTED_INLINE int §(nested_macro_with_specifiers)thrice(int x) {
     return x * 3;
 }
+
+FORCE_WRAP(NODISCARD) int §(macro_arg_specifier_outer)quadruple(int x) {
+    return x * 4;
+}
+
+FORCE_WRAP(__attribute__((hot))) int §(raw_arg_specifier_outer)quintuple(int x) {
+    return x * 5;
+}
+
+WRAP_ATTR(FORCE_INLINE) int §(macro_arg_specifier_inner)sextuple(int x) {
+    return x * 6;
+}
+
+WRAP_ATTR(NODISCARD) int §(macro_arg_attributes_only)septuple(int x);
+
+using my_int = int;
+WITH_TYPE §(macro_with_type)typed_result();
+HOT_PATH my_int §(macro_before_typedef)typed_spin();
+typedef ALIGNED_TYPE §(typedef_with_type)aligned_my_int;
 
 #pragma clang attribute push(__attribute__((cold)), apply_to = function)
 void §(pragma_region)rarely_called();

@@ -1588,6 +1588,20 @@ auto join(llvm::ArrayRef<std::string> texts) -> std::string {
     return llvm::join(texts, " ");
 }
 
+auto printed_attribute(const clang::Attr& attr, const clang::PrintingPolicy& policy)
+    -> std::string {
+    auto text = pretty(attr, policy);
+    /// clang prints an absent message as an empty one:
+    /// `[[nodiscard("")]]`.
+    llvm::StringRef trimmed = llvm::StringRef(text).trim();
+    if(auto empty = trimmed.find(R"((""))");
+       empty != llvm::StringRef::npos &&
+       (trimmed.substr(empty + 4) == "]]" || trimmed.substr(empty + 4) == "))")) {
+        return (trimmed.take_front(empty) + trimmed.drop_front(empty + 4)).str();
+    }
+    return trimmed.str();
+}
+
 /// Prints declarations as a card shows them: a written one as its source
 /// writes it, an instantiated one as what the instantiation made of the
 /// template's — its types as a reader knows them, its values evaluated —
@@ -1621,16 +1635,7 @@ struct DeclarationPrinter {
     }
 
     auto printed(const clang::Attr& attr) -> std::string {
-        auto text = pretty(attr, policy);
-        /// clang prints an absent message as an empty one:
-        /// `[[nodiscard("")]]`.
-        llvm::StringRef trimmed = llvm::StringRef(text).trim();
-        if(auto empty = trimmed.find(R"((""))");
-           empty != llvm::StringRef::npos &&
-           (trimmed.substr(empty + 4) == "]]" || trimmed.substr(empty + 4) == "))")) {
-            return (trimmed.take_front(empty) + trimmed.drop_front(empty + 4)).str();
-        }
-        return trimmed.str();
+        return printed_attribute(attr, policy);
     }
 
     /// Whether the macros an attribute at `location` comes out of write
@@ -1639,8 +1644,12 @@ struct DeclarationPrinter {
     /// does, names no attribute.
     bool attributes_only(clang::SourceLocation location) {
         auto& sources = context.getSourceManager();
-        for(auto at = location; at.isMacroID(); at = sources.getImmediateMacroCallerLoc(at)) {
-            if(!sources.isMacroBodyExpansion(at)) {
+        for(auto at = location; at.isMacroID();
+            at = sources.getImmediateExpansionRange(at).getBegin()) {
+            if(sources.isMacroArgExpansion(at)) {
+                if(!attributes_only(sources.getImmediateSpellingLoc(at))) {
+                    return false;
+                }
                 continue;
             }
             auto spelled = sources.getImmediateSpellingLoc(at);
@@ -1692,6 +1701,16 @@ struct DeclarationPrinter {
     auto written(const clang::Decl& decl) -> WrittenAttributes {
         auto& sources = context.getSourceManager();
         auto name = sources.getExpansionLoc(decl.getLocation());
+        clang::SourceLocation type_spec;
+        if(const auto* declarator = llvm::dyn_cast<clang::DeclaratorDecl>(&decl)) {
+            type_spec = declarator->getTypeSpecStartLoc();
+        } else if(const auto* alias = llvm::dyn_cast<clang::TypedefNameDecl>(&decl);
+                  alias && alias->getTypeSourceInfo()) {
+            type_spec = alias->getTypeSourceInfo()->getTypeLoc().getBeginLoc();
+        }
+        if(type_spec.isValid()) {
+            type_spec = sources.getExpansionLoc(type_spec);
+        }
         bool instance = instantiated(decl);
         /// The macro uses already printed, by where they begin.
         llvm::SmallVector<std::pair<clang::SourceLocation, std::size_t>> uses;
@@ -1726,10 +1745,14 @@ struct DeclarationPrinter {
             std::string text;
             if(location.isMacroID()) {
                 auto expansion = sources.getExpansionRange(location);
-                // A macro that writes the declaration itself names no
+                auto covers = [&](clang::SourceLocation target) {
+                    return target.isValid() &&
+                           !sources.isBeforeInTranslationUnit(target, expansion.getBegin()) &&
+                           !sources.isBeforeInTranslationUnit(expansion.getEnd(), target);
+                };
+                // A macro that writes the declaration or its type names no
                 // attribute.
-                bool whole = !sources.isBeforeInTranslationUnit(name, expansion.getBegin()) &&
-                             !sources.isBeforeInTranslationUnit(expansion.getEnd(), name);
+                bool whole = covers(name) || covers(type_spec);
                 bool named = !whole && !ranges::contains(unnamed, expansion.getBegin());
                 location = expansion.getBegin();
                 if(named) {
@@ -2724,7 +2747,7 @@ auto attribute(const clang::Attr& attr, const clang::ASTContext& context) -> std
         }
     }
     if(written.empty()) {
-        return llvm::StringRef(pretty(attr, context.getPrintingPolicy())).trim().str();
+        return printed_attribute(attr, context.getPrintingPolicy());
     }
     if(attr.isCXX11Attribute() || attr.isC23Attribute()) {
         /// `[[using gnu: hot, aligned(8)]]` writes the scope once, before the
