@@ -582,6 +582,9 @@ PseudoInstantiator::Binding PseudoInstantiator::binding(const clang::NamedDecl* 
         return {.argument = argument, .held = true};
     }
     if(auto* argument = only_instantiation_argument(param, index)) {
+        if(recording) {
+            recording->read_instantiation = true;
+        }
         return {.argument = argument};
     }
     if(recording) {

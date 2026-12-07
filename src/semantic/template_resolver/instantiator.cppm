@@ -249,6 +249,8 @@ struct StepRecording {
 
     unsigned lowest_read = std::numeric_limits<unsigned>::max();
 
+    bool read_instantiation = false;
+
     /// The renamings below `base` it read, with the frame holding each.
     llvm::SmallVector<std::pair<Renaming, unsigned>, 0> renamings;
 
@@ -261,7 +263,7 @@ struct StepRecording {
     /// Whether the step read only what it bound itself: what it found then
     /// holds for any caller that leaves its free parameters free.
     bool read_no_binding() const {
-        return lowest_read >= base;
+        return lowest_read >= base && !read_instantiation;
     }
 
     void judge(llvm::ArrayRef<VisibilityCheck> checked) {
@@ -1154,6 +1156,7 @@ private:
                     outer->renamed(renaming, frame);
                 }
                 outer->lowest_read = std::min(outer->lowest_read, step.lowest_read);
+                outer->read_instantiation |= step.read_instantiation;
             }
         });
     }

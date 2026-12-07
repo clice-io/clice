@@ -236,18 +236,24 @@ ZEST_CASE(ScopedBindingStaysLocal) {
 }
 
 ZEST_CASE(OnlyInstantiationStaysLocal) {
-    /// `T::type` in `Box` is `int` as `Box<A>`, its only instantiation,
-    /// gives it, and `long` where `use` binds `T` to `B`, whichever the
-    /// resolver meets first.
+    /// `T::type` and `T::make()` in `Box` resolve as `Box<A>`, its only
+    /// instantiation, gives them, and as `B` where `use` binds `T` to `B`,
+    /// whichever the resolver meets first.
     for(bool inside_first: {true, false}) {
         Tester tester;
         tester.add_focus("main.cpp", R"code(
             struct A {
                 using type = int;
+                static constexpr int make() {
+                    return 0;
+                }
             };
 
             struct B {
                 using type = long;
+                static constexpr long make() {
+                    return 0;
+                }
             };
 
             template <typename X>
@@ -258,11 +264,15 @@ ZEST_CASE(OnlyInstantiationStaysLocal) {
             template <typename T>
             struct Box {
                 using alias = typename T::type;
+                using alias2 = alias;
+                static constexpr auto value = T::make();
+                decltype(value) probe;
             };
 
             template <typename V>
             void use() {
                 using used = typename Box<typename Pick<V>::type>::alias;
+                auto used_value = Box<typename Pick<V>::type>::value;
             }
 
             template struct Box<A>;
@@ -272,19 +282,36 @@ ZEST_CASE(OnlyInstantiationStaysLocal) {
         Nodes nodes(tester.unit->context());
         auto* alias = nodes.named<clang::TypedefNameDecl>("alias");
         ZASSERT(alias);
+        auto* alias2 = nodes.named<clang::TypedefNameDecl>("alias2");
+        ZASSERT(alias2);
+        auto* probe = nodes.named<clang::FieldDecl>("probe");
+        ZASSERT(probe);
         auto* used = nodes.named<clang::TypedefNameDecl>("used");
         ZASSERT(used);
+        auto* used_value = nodes.named<clang::VarDecl>("used_value");
+        ZASSERT(used_value);
 
         auto& resolver = tester.unit->get<types::TemplateResolver>();
         auto check_inside = [&] {
             auto resolved = resolver.resolve(alias->getUnderlyingType());
             ZASSERT(!resolved.isNull());
             ZEXPECT(resolved.getCanonicalType() == tester.unit->context().IntTy);
+
+            auto substituted = resolver.resolve(alias2->getUnderlyingType());
+            ZASSERT(!substituted.isNull());
+
+            auto probed = resolver.resolve(probe->getType());
+            ZASSERT(!probed.isNull());
+            ZEXPECT(probed.getCanonicalType().getUnqualifiedType() == tester.unit->context().IntTy);
         };
         auto check_outside = [&] {
             auto resolved = resolver.resolve(used->getUnderlyingType());
             ZASSERT(!resolved.isNull());
             ZEXPECT(resolved.getCanonicalType() == tester.unit->context().LongTy);
+
+            auto deduced = resolver.deduce(used_value);
+            ZASSERT(!deduced.isNull());
+            ZEXPECT(deduced.getCanonicalType() == tester.unit->context().LongTy);
         };
         if(inside_first) {
             check_inside();
