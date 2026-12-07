@@ -986,13 +986,17 @@ private:
     /// recompiles, and the documents' owners follow.
     void commands_changed(CDBDiff delta);
 
+    /// Whether the document's latest compile ran under a command or host
+    /// other than the one Project::select_command picks for it now.
+    bool command_moved(Fid path_id, const ServedDocument& document);
+
     /// What a change of the project's inputs did to the open documents: the
-    /// stale ones compile again, the reindexed ones book their skipped-body
-    /// diagnostics, and when commands changed, so do the ones whose command
-    /// moved. Then the context choices are checked again, the background
-    /// index runs what the change queued, a client holding answers of
-    /// documents that went stale is asked to pull again, and when commands
-    /// changed, the documents' owners and the watched settings follow.
+    /// stale ones and any whose command or host moved compile again, and
+    /// the reindexed ones book their skipped-body diagnostics. Then the
+    /// context choices are checked again, the background index runs what
+    /// the change queued, a client holding answers of documents that went
+    /// stale is asked to pull again, and when commands changed, the
+    /// documents' owners and the watched settings follow.
     void follow(const Affected& affected);
 
 private:

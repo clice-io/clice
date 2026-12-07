@@ -1005,6 +1005,13 @@ void ServedProject::CompileAttempt::assemble(std::vector<feature::FileDiagnostic
 Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     using enum feature::RequestKind;
     bool still_current = attempt.current();
+    if(still_current) {
+        auto selected = project.select_command(path_id, served.command_request(path_id));
+        if(selected.ref.command != resolution.ref.command || selected.host != resolution.host) {
+            still_current = false;
+            project.graph.invalidate(ast_node(path_id));
+        }
+    }
 
     // The parse read the pair and completed without finding it unreadable —
     // and the attempt still describes live inputs: the key's consumption
