@@ -962,6 +962,9 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::send(worker::C
         bool setup_fail = reply.status == worker::CompileStatus::SetupFail;
         served.update_latest(path_id, [&](DocumentCompile& compiled) {
             compiled.generation.reset();
+            if(compiled.host != resolution.host || compiled.command != resolution.ref.command) {
+                compiled.in_context = false;
+            }
             compiled.host = resolution.host;
             compiled.command = resolution.ref.command;
             compiled.output = CompileOutput{
