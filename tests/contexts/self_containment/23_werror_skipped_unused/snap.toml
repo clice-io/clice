@@ -1,0 +1,15 @@
+["links in the header".links]
+document_links = [
+    { at = "#include ⟦IMPL_HEADER⟧", target = "impl.h" },
+]
+
+["links in the header".inc.hover]
+markdown = '''
+**header** `IMPL_HEADER`
+
+`${WS}/impl.h`
+'''
+range = "#include ⟦IMPL_HEADER⟧"
+
+["the includer's context".diagnostics]
+diagnostics = []

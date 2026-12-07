@@ -1,0 +1,3 @@
+# The kernel builds with -Wall -Werror, promoting unused-function warnings to errors.
+[units]
+"main.c" = ["-std=c11", "-Wall", "-Werror"]
