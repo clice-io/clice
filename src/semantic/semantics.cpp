@@ -337,6 +337,15 @@ public:
                     }
                 }
             }
+            // Clang attaches `counted_by` / `sized_by` only to `FieldDecl::getType()`,
+            // leaving `TypeSourceInfo` untouched, so `TraverseTypeLoc` never sees it.
+            if(auto* field = llvm::dyn_cast<clang::FieldDecl>(X)) {
+                if(const auto* counted = field->getType()->getAs<clang::CountAttributedType>()) {
+                    if(auto* count = counted->getCountExpr(); count && !TraverseStmt(count)) {
+                        return false;
+                    }
+                }
+            }
             return Base::TraverseDecl(X);
         });
         skipped_body = outer_body;
@@ -443,6 +452,15 @@ public:
     bool dataTraverseStmtPost(clang::Stmt* X) {
         pop();
         return true;
+    }
+
+    bool TraverseAttributedTypeLoc(clang::AttributedTypeLoc TL, bool traverse_qualifier = true) {
+        if(auto* attr = const_cast<clang::Attr*>(TL.getAttr())) {
+            if(!TraverseAttr(attr)) {
+                return false;
+            }
+        }
+        return Base::TraverseAttributedTypeLoc(TL, traverse_qualifier);
     }
 
     // QualifiedTypeLoc is handled strangely in RecursiveASTVisitor: the derived
