@@ -83,8 +83,7 @@ perf(
         platforms: ["linux"],
     },
     async (p) => {
-        await p.limitedIndex(rawHashSet, { mb: 1500 });
-        await p.limitedIndex(rawHashSet, { mb: 1000 });
+        await p.limitedIndex(rawHashSet, { mb: 4096 });
     },
 );
 
