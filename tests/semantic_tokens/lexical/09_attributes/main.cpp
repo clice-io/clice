@@ -5,4 +5,4 @@
 struct [[§(vendor)gnu::§(packed)packed]] Packed {};
 
 __attribute__((§(gnu_style)noinline)) void slow();
-[[§(using_prefix)using gnu: hot]] void warm();
+[[§(using_prefix)using §(using_vendor)gnu: §(using_attr)hot]] void warm();

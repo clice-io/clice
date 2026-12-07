@@ -220,8 +220,7 @@ private:
             // The token stream reads these from the text.
             case SemanticNode::Kind::MacroDefine:
             case SemanticNode::Kind::Include:
-            case SemanticNode::Kind::Comment:
-            case SemanticNode::Kind::Attr: {
+            case SemanticNode::Kind::Comment: {
                 break;
             }
 

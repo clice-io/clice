@@ -325,12 +325,18 @@ private:
         bool semantic;
     };
 
-    /// The token after the one being classified.
-    /// FIXME: a kept comment counts as that token: `default /* c */:` gets no
-    /// controlFlow, and `module /* c */ m;` / `import /* c */ m;` no keyword.
+    /// The `distance`-th non-comment token after the one being classified.
     Token next(std::size_t distance = 1) const {
-        return at + distance < stream.size() ? stream[at + distance]
-                                             : Token{.kind = clang::tok::eof};
+        for(std::size_t i = at + 1; i < stream.size(); i += 1) {
+            if(stream[i].kind == clang::tok::comment) {
+                continue;
+            }
+            distance -= 1;
+            if(distance == 0) {
+                return stream[i];
+            }
+        }
+        return Token{.kind = clang::tok::eof};
     }
 
     /// Whether the `[[` just read opens attributes. In Objective-C it may
@@ -342,11 +348,15 @@ private:
             return true;
         }
         auto name = next();
+        if(!name.valid()) {
+            return false;
+        }
         auto following = source.kind(next(2));
         return name.text(content) == "using" || ranges::contains(std::array{clang::tok::r_square,
                                                                             clang::tok::l_paren,
                                                                             clang::tok::comma,
-                                                                            clang::tok::coloncolon},
+                                                                            clang::tok::coloncolon,
+                                                                            clang::tok::ellipsis},
                                                                  following);
     }
 
@@ -431,14 +441,21 @@ private:
             return;
         }
 
+        bool in_code = directive == Directive::None || directive == Directive::Body ||
+                       directive == Directive::Other;
         auto piece = lexical(token, kind, spelling, word);
         if(auto semantic = semantic_of(token, spelling, word)) {
             piece = {*semantic, true};
-        } else if(word && attribute && depth == attribute->depth && kind != clang::tok::kw_using) {
-            piece = {{.kind = Kind::Attribute}, true};
+        } else if(word && attribute && depth == attribute->depth && kind != clang::tok::kw_using &&
+                  piece.classified.kind != Kind::MacroParameter) {
+            bool is_namespace =
+                attribute->standard &&
+                (next().kind == clang::tok::coloncolon ||
+                 (previous == clang::tok::kw_using && next().kind == clang::tok::colon));
+            piece = {{.kind = is_namespace ? Kind::Namespace : Kind::Attribute}, true};
         }
         piece = bracket(kind, piece);
-        follow_attribute(kind);
+        follow_attribute(kind, in_code);
         emit(token.range, piece);
         if(piece.classified.kind == Kind::Macro && piece.classified.has(Modifier::Definition) &&
            !tokens.empty() && tokens.back().range.begin == token.range.begin) {
@@ -477,7 +494,7 @@ private:
     /// Where attribute names are written: in `[[...]]`, in the double
     /// parentheses of `__attribute__`, in those of `__declspec`; their
     /// arguments sit deeper.
-    void follow_attribute(clang::tok::TokenKind kind) {
+    void follow_attribute(clang::tok::TokenKind kind, bool in_code) {
         if(attribute) {
             if(depth >= attribute->depth) {
                 attribute->entered = true;
@@ -488,8 +505,11 @@ private:
             }
             return;
         }
+        if(!in_code) {
+            return;
+        }
         if(kind == clang::tok::l_square && previous == clang::tok::l_square && opens_attribute()) {
-            attribute = {.depth = depth, .entered = true};
+            attribute = {.depth = depth, .entered = true, .standard = true};
         } else if(kind == clang::tok::kw___attribute) {
             attribute = {.depth = depth + 2};
         } else if(kind == clang::tok::kw___declspec) {
@@ -679,6 +699,9 @@ private:
         }
         auto classified = it->second;
         if(classified.kind == Kind::Macro && word && directive == Directive::None) {
+            if(auto current = source.kind(token); clang::tok::getKeywordSpelling(current)) {
+                return keyword_class(current);
+            }
             if(auto keyword = keyword_of(spelling); keyword != clang::tok::identifier) {
                 return keyword_class(keyword);
             }
@@ -938,6 +961,8 @@ private:
         std::uint32_t depth;
         /// Whether the list opened yet.
         bool entered = false;
+        /// Standard `[[...]]` syntax, which may name attribute namespaces.
+        bool standard = false;
     };
 
     std::optional<AttributeList> attribute;
