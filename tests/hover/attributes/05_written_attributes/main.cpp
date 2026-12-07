@@ -7,7 +7,9 @@
 #define FORCE_WRAP(x) x static inline
 #define WRAP_ATTR(x) x __attribute__((hot))
 #define WITH_TYPE my_int __attribute__((cold))
+#define WITH_TAG Empty __attribute__((cold))
 #define ALIGNED_TYPE my_int __attribute__((aligned(8)))
+#define FORCE_ANNOTATE static inline __attribute__((annotate("")))
 
 namespace written_attributes {
 NODISCARD int §(macro_attribute)compute();
@@ -70,6 +72,12 @@ using my_int = int;
 WITH_TYPE §(macro_with_type)typed_result();
 HOT_PATH my_int §(macro_before_typedef)typed_spin();
 typedef ALIGNED_TYPE §(typedef_with_type)aligned_my_int;
+written_attributes::WITH_TYPE §(qualified_macro_with_type)qualified_result();
+struct WITH_TAG §(elaborated_macro_with_type)elaborated_result();
+typedef written_attributes::ALIGNED_TYPE §(qualified_typedef_with_type)qualified_aligned;
+FORCE_ANNOTATE int §(required_empty_string_attr)annotated(int x) {
+    return x;
+}
 
 #pragma clang attribute push(__attribute__((cold)), apply_to = function)
 void §(pragma_region)rarely_called();

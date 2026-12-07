@@ -1591,13 +1591,18 @@ auto join(llvm::ArrayRef<std::string> texts) -> std::string {
 auto printed_attribute(const clang::Attr& attr, const clang::PrintingPolicy& policy)
     -> std::string {
     auto text = pretty(attr, policy);
-    /// clang prints an absent message as an empty one:
+    /// clang prints an absent optional message as an empty one:
     /// `[[nodiscard("")]]`.
     llvm::StringRef trimmed = llvm::StringRef(text).trim();
-    if(auto empty = trimmed.find(R"((""))");
-       empty != llvm::StringRef::npos &&
-       (trimmed.substr(empty + 4) == "]]" || trimmed.substr(empty + 4) == "))")) {
-        return (trimmed.take_front(empty) + trimmed.drop_front(empty + 4)).str();
+    if(llvm::isa<clang::WarnUnusedResultAttr,
+                 clang::DeprecatedAttr,
+                 clang::UnavailableAttr,
+                 clang::NoSpecializationsAttr>(attr)) {
+        if(auto empty = trimmed.find(R"((""))");
+           empty != llvm::StringRef::npos &&
+           (trimmed.substr(empty + 4) == "]]" || trimmed.substr(empty + 4) == "))")) {
+            return (trimmed.take_front(empty) + trimmed.drop_front(empty + 4)).str();
+        }
     }
     return trimmed.str();
 }
@@ -1701,16 +1706,21 @@ struct DeclarationPrinter {
     auto written(const clang::Decl& decl) -> WrittenAttributes {
         auto& sources = context.getSourceManager();
         auto name = sources.getExpansionLoc(decl.getLocation());
-        clang::SourceLocation type_spec;
+        const clang::TypeSourceInfo* type_info = nullptr;
         if(const auto* declarator = llvm::dyn_cast<clang::DeclaratorDecl>(&decl)) {
-            type_spec = declarator->getTypeSpecStartLoc();
-        } else if(const auto* alias = llvm::dyn_cast<clang::TypedefNameDecl>(&decl);
-                  alias && alias->getTypeSourceInfo()) {
-            type_spec = alias->getTypeSourceInfo()->getTypeLoc().getBeginLoc();
+            type_info = declarator->getTypeSourceInfo();
+        } else if(const auto* alias = llvm::dyn_cast<clang::TypedefNameDecl>(&decl)) {
+            type_info = alias->getTypeSourceInfo();
         }
-        if(type_spec.isValid()) {
-            type_spec = sources.getExpansionLoc(type_spec);
+        clang::SourceRange type_spec;
+        if(type_info) {
+            type_spec = types::unwrap(type_info->getTypeLoc()).getSourceRange();
         }
+        auto expand = [&](clang::SourceLocation loc) {
+            return loc.isValid() ? sources.getExpansionLoc(loc) : loc;
+        };
+        auto type_begin = expand(type_spec.getBegin());
+        auto type_end = expand(type_spec.getEnd());
         bool instance = instantiated(decl);
         /// The macro uses already printed, by where they begin.
         llvm::SmallVector<std::pair<clang::SourceLocation, std::size_t>> uses;
@@ -1752,7 +1762,7 @@ struct DeclarationPrinter {
                 };
                 // A macro that writes the declaration or its type names no
                 // attribute.
-                bool whole = covers(name) || covers(type_spec);
+                bool whole = covers(name) || covers(type_begin) || covers(type_end);
                 bool named = !whole && !ranges::contains(unnamed, expansion.getBegin());
                 location = expansion.getBegin();
                 if(named) {
