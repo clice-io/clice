@@ -1,0 +1,65 @@
+[answers.extern_partial.hover]
+markdown = '''
+**struct** `Outer<…>`
+
+Partial specialization of Outer.
+
+```cpp
+template <typename T> struct Outer<T> {
+  struct Inner;
+}
+```
+**Template arguments:**
+```cpp
+T = int
+```
+**Size:** 1 byte
+**Alignment:** 1 byte
+'''
+range = "extern template struct ⟦Outer⟧<int>;"
+
+[answers.def_partial.hover]
+markdown = '''
+**struct** `Outer<…>`
+
+Partial specialization of Outer.
+
+```cpp
+template <typename T> struct Outer<T> {
+  struct Inner;
+}
+```
+**Template arguments:**
+```cpp
+T = int
+```
+**Size:** 1 byte
+**Alignment:** 1 byte
+'''
+range = "template struct ⟦Outer⟧<int>;"
+
+[answers.inner_field.hover]
+markdown = '''
+**field** `value` · struct `Outer<int>::Inner`
+
+```cpp
+int value = 1
+```
+**Offset:** 0 bytes
+**Size:** 4 bytes
+**Alignment:** 4 bytes
+'''
+range = "return inner.⟦value⟧ + box.count;"
+
+[answers.box_field.hover]
+markdown = '''
+**field** `count` · struct `Box<int>`
+
+```cpp
+int count = 42
+```
+**Offset:** 0 bytes
+**Size:** 4 bytes
+**Alignment:** 4 bytes
+'''
+range = "return inner.value + box.⟦count⟧;"

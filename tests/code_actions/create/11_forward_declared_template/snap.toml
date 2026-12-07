@@ -1,0 +1,27 @@
+[[answers.box_method.code_actions]]
+kind = "quickfix"
+title = "Declare 'reset' in 'Box'"
+compiles = false
+errors = ["no member named 'clear' in 'Outer<int>::Inner'"]
+
+[answers.box_method.code_actions.edits]
+"main.cpp" = '''
+ public:
+     int value = 0;
++    void reset(int);
+ };
+'''
+
+[[answers.inner_method.code_actions]]
+kind = "quickfix"
+title = "Declare 'clear' in 'Inner'"
+compiles = false
+errors = ["no member named 'reset' in 'Box<int>'"]
+
+[answers.inner_method.code_actions.edits]
+"main.cpp" = '''
+ public:
+     int value = 0;
++    void clear();
+ };
+'''

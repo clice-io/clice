@@ -837,6 +837,10 @@ std::optional<Placement> placement_of(CompilationUnit& unit, const clang::Functi
 const clang::TagDecl*
     pattern_definition(CompilationUnit& unit,
                        const clang::ClassTemplateSpecializationDecl* specialization) {
+    if(const auto* def = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+           specialization->getDefinition())) {
+        specialization = def;
+    }
     auto pattern = specialization->getSpecializedTemplateOrPartial();
     if(auto* partial = llvm::dyn_cast<clang::ClassTemplatePartialSpecializationDecl*>(pattern)) {
         return partial->getDefinition();

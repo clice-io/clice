@@ -3372,6 +3372,28 @@ ZEST_CASE(DependentBaseResolved) {
     });
 }
 
+ZEST_CASE(ExplicitInstantiationAfterExternTemplate) {
+    // An explicit instantiation definition following an extern template
+    // declaration of a partial specialization (with a forward-declared primary
+    // template) can leave getTemplateInstantiationPattern() pointing at a
+    // pattern without a definition; project_bases must not dereference its
+    // DefinitionData.
+    build(R"(
+        struct Base {};
+        template <typename...>
+        struct Outer;
+        template <typename T>
+        struct Outer<T> {
+            struct Inner;
+        };
+        template <typename T>
+        struct Outer<T>::Inner : Base {};
+        extern template struct Outer<int>;
+        template struct Outer<int>;
+    )");
+    ZEXPECT(resolved().empty());
+}
+
 ZEST_CASE(AbbreviatedParameterDeduced) {
     build(R"(
         struct A {};

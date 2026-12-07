@@ -803,6 +803,10 @@ auto instantiation(const clang::NamedDecl& decl, const display::Options& options
     };
 
     if(const auto* spec = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(&decl)) {
+        if(const auto* def = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+               spec->getDefinition())) {
+            spec = def;
+        }
         if(!instantiated(spec->getSpecializationKind())) {
             return std::nullopt;
         }

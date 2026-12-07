@@ -1907,6 +1907,9 @@ struct DeclarationPrinter {
         /// A parameter of the template the class is instantiated from, not
         /// of a template around it.
         const auto* record = spec->getTemplateInstantiationPattern();
+        if(const auto* def = record ? record->getDefinition() : nullptr) {
+            record = def;
+        }
         const auto* params = record ? record->getDescribedTemplateParams() : nullptr;
         const auto& arguments = spec->getTemplateInstantiationArgs();
         if(!params || param->getIndex() >= params->size() ||
@@ -2106,6 +2109,7 @@ struct DeclarationPrinter {
     static auto pattern_field(const clang::FieldDecl& field) -> const clang::FieldDecl* {
         const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(field.getParent());
         const auto* pattern = record ? record->getTemplateInstantiationPattern() : nullptr;
+        pattern = pattern ? pattern->getDefinition() : nullptr;
         if(!pattern) {
             return nullptr;
         }

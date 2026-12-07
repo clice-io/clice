@@ -367,6 +367,10 @@ void create_from_usage(CompilationUnit& unit,
         // A class template's specialization takes the member in the template,
         // whose names the declaration is spelled among.
         if(const auto* pattern = record->getTemplateInstantiationPattern()) {
+            pattern = pattern->getDefinition();
+            if(!pattern) {
+                continue;
+            }
             record = pattern;
         }
         auto at = record->getBraceRange().getEnd();
