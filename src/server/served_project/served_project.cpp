@@ -318,6 +318,7 @@ void ServedProject::serve() {
         schedule_metadata_flush();
     }
     for(auto& [path_id, document]: documents) {
+        project.background_index.index_related_first(path_id);
         book_skipped_diagnostics(path_id, true);
         decide_compiling(path_id);
     }
@@ -482,6 +483,7 @@ void ServedProject::adopt(Fid path_id) {
         schedule_metadata_flush();
     }
     server.recheck_choice(path_id);
+    project.background_index.index_related_first(path_id);
     book_skipped_diagnostics(path_id, true);
     decide_compiling(path_id);
 }

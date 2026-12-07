@@ -31,53 +31,6 @@ std::string temp_suffix_for(llvm::StringRef kind) {
     return kind.str();
 }
 
-/// The driver as a path. The name used to invoke it matters: `clang++` is
-/// often a symlink to `clang`, and the name decides C++ mode. So it is
-/// never realpath'd, only found: a bare name on PATH, a relative one in the
-/// query working directory. Only a Cygwin symlink, which Windows cannot
-/// start, is followed to the program it names.
-std::expected<std::string, std::string> find_driver(llvm::StringRef driver, llvm::StringRef cwd) {
-    bool bare = !driver.contains('/') && !driver.contains('\\');
-    auto name = bare || cwd.empty() ? driver.str() : path::join(cwd, driver);
-    // Cygwin and MSYS2 programs, and a Cygwin symlink's target, are named
-    // without the `.exe` Windows adds when it starts one (`gcc-12.2.0`); a
-    // driver may be a batch file (emscripten's `emcc.bat`).
-    sys::ProgramSearch search{
-        .extensions = {"", ".exe", ".bat", ".cmd"}
-    };
-    std::string found;
-    if(auto error = sys::find_program(found, name, search)) {
-        std::string target;
-        // LIMITATION: the headers Cygwin's installer writes as such links
-        // (ncurses' ncurses.h -> curses.h) are read by clice's compiles as
-        // the link file itself: nothing follows them but the driver here.
-        if(error == std::errc::permission_denied && fs::cygwin::read_symlink(target, found)) {
-            return std::unexpected(std::format(
-                "the compiler {} is a Cygwin symlink to {}, which Windows cannot run: name {} "
-                "in the command instead",
-                found,
-                target,
-                target));
-        }
-        constexpr llvm::StringRef remedy =
-            "install it, or regenerate compile_commands.json if it was written on another machine";
-        if(bare) {
-            // Meson's database names a bare cl or clang-cl, on PATH only in a
-            // developer prompt.
-            search.directories = {visual_studio_bin(path::stem(driver, path::Style::Windows))};
-            if(search.directories[0].empty() || sys::find_program(found, name, search)) {
-                return std::unexpected(std::format("the compiler {} is not on clice's PATH; {}",
-                                                   driver.str(),
-                                                   remedy));
-            }
-            return found;
-        }
-        return std::unexpected(
-            std::format("the compiler {} does not exist or cannot run; {}", name, remedy));
-    }
-    return found;
-}
-
 /// The names a cc1 job gives that clang's target does not know, each with
 /// its option (-target-cpu, -tune-cpu, -target-abi), and the job's triple.
 struct UnknownNames {
@@ -163,6 +116,57 @@ static async::task<std::expected<Job, std::string>> ask_compiler(std::vector<std
     co_return co_await ask_gcc_style(std::move(args), command, driver_tokens, cwd);
 }
 
+std::expected<std::string, std::string> find_driver(llvm::StringRef driver, llvm::StringRef cwd) {
+    bool bare = !driver.contains('/') && !driver.contains('\\');
+    auto name = bare || cwd.empty() ? driver.str() : path::join(cwd, driver);
+    // Cygwin and MSYS2 programs, and a Cygwin symlink's target, are named
+    // without the `.exe` Windows adds when it starts one (`gcc-12.2.0`); a
+    // driver may be a batch file (emscripten's `emcc.bat`).
+    sys::ProgramSearch search{
+        .extensions = {"", ".exe", ".bat", ".cmd"}
+    };
+    std::string found;
+    if(auto error = sys::find_program(found, name, search)) {
+        std::string target;
+        // LIMITATION: the headers Cygwin's installer writes as such links
+        // (ncurses' ncurses.h -> curses.h) are read by clice's compiles as
+        // the link file itself: nothing follows them but the driver here.
+        if(error == std::errc::permission_denied && fs::cygwin::read_symlink(target, found)) {
+            return std::unexpected(std::format(
+                "the compiler {} is a Cygwin symlink to {}, which Windows cannot run: name {} "
+                "in the command instead",
+                found,
+                target,
+                target));
+        }
+        constexpr llvm::StringRef remedy =
+            "install it, or regenerate compile_commands.json if it was written on another machine";
+        if(bare) {
+            // Meson's database names a bare cl or clang-cl, on PATH only in a
+            // developer prompt.
+            search.directories = {visual_studio_bin(path::stem(driver, path::Style::Windows))};
+            if(search.directories[0].empty() || sys::find_program(found, name, search)) {
+                return std::unexpected(std::format("the compiler {} is not on clice's PATH; {}",
+                                                   driver.str(),
+                                                   remedy));
+            }
+            return found;
+        }
+        return std::unexpected(
+            std::format("the compiler {} does not exist or cannot run; {}", name, remedy));
+    }
+    return found;
+}
+
+chrono::milliseconds query_bound() {
+    // Lets tests stand in a hung compiler without waiting out the bound, and
+    // the cases' warm-up wait out a cold compiler's first start.
+    if(auto ms = env_integer("CLICE_TEST_QUERY_BOUND_MS")) {
+        return chrono::milliseconds(*ms);
+    }
+    return chrono::seconds(10);
+}
+
 bool driver_found(const QuerySpec& spec) {
     return find_driver(spec.argv[0], spec.cwd).has_value();
 }
@@ -208,12 +212,7 @@ async::task<std::expected<Job, std::string>> query_one(const QuerySpec& spec) {
         }
         co_return std::move(read_as_clang(std::move(args), option_family(command), spec.cwd).job);
     }
-    // Lets tests stand in a hung compiler without waiting out the bound, and
-    // the cases' warm-up wait out a cold compiler's first start.
-    chrono::milliseconds bound = chrono::seconds(10);
-    if(auto ms = env_integer("CLICE_TEST_QUERY_BOUND_MS")) {
-        bound = chrono::milliseconds(*ms);
-    }
+    auto bound = query_bound();
     auto compiler = args[0];
     std::size_t driver_tokens = command.family == CompilerFamily::Zig ? 2 : 1;
     // Hang detection: a query answers in well under a second, a cold
@@ -249,10 +248,16 @@ ClangReading read_as_clang(std::vector<std::string> args,
     }
     auto parse_options = cli::ParseOptions{.visibility = family_visibility(family)};
     std::string named;
+    bool arm64ec = false;
     std::vector<std::string> flags(args.begin() + 1, args.end());
     for(auto& parsed: clang_options::table().parse(flags, parse_options)) {
-        if(parsed && parsed->id == clang_options::OPT_target) {
+        if(!parsed) {
+            continue;
+        }
+        if(parsed->id == clang_options::OPT_target) {
             named = parsed->values[0];
+        } else if(parsed->id == clang_options::OPT__SLASH_arm64EC) {
+            arm64ec = true;
         }
     }
 
@@ -266,7 +271,10 @@ ClangReading read_as_clang(std::vector<std::string> args,
     // clang reads a target off its program's name in its main alone, never
     // when its library builds a compilation.
     auto target = named.empty() ? name_target(args[0]) : named;
-    if(named.empty() && !target.empty()) {
+    if(target.empty() && family == CompilerFamily::MSVC) {
+        target = cl_path_target(args[0]);
+    }
+    if(named.empty() && !arm64ec && !target.empty()) {
         if(!quiet) {
             LOG_INFO("clang reads the command of {} for {}, the target its name sets",
                      args[0],

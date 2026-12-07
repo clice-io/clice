@@ -830,27 +830,46 @@ Reply::Reply(Completing& completing,
                            : !in_global_fragment(text, prefix.typed.begin, sema.getLangOpts());
     exports = named_module ? module->isModuleInterfaceUnit() : !declared;
 
-    if(member_access() && !context.getBaseExpr()) {
-        auto& [order, designated] = designators;
-        if(auto* record = llvm::dyn_cast_or_null<clang::RecordDecl>(
-               clang::HeuristicResolver(sema.getASTContext())
-                   .resolveTypeToTagDecl(context.getBaseType()))) {
-            order = designator_order(record);
+    if(completing.designating) {
+        auto& [order, may_follow, classes] = designators;
+        auto& ast = sema.getASTContext();
+        auto written = written_designators(text, prefix.typed.begin, sema.getLangOpts());
+        llvm::SmallVector<clang::QualType, 2> aggregates(completing.aggregates);
+        if(aggregates.empty()) {
+            aggregates.push_back(context.getBaseType());
         }
-        std::uint32_t passed = 0;
-        for(auto designator: written_designators(text, prefix.typed.begin, sema.getLangOpts())) {
-            if(designator.whole) {
-                designated.insert(designator.field);
+        std::uint32_t offset = 0;
+        for(auto aggregate: aggregates) {
+            auto* record = llvm::dyn_cast_or_null<clang::RecordDecl>(
+                clang::HeuristicResolver(ast).resolveTypeToTagDecl(aggregate));
+            if(!record) {
+                continue;
             }
-            if(auto it = order.find(designator.field);
-               sema.getLangOpts().CPlusPlus && it != order.end()) {
-                passed = std::max(passed, it->second);
+            auto own = designator_order(record);
+            std::uint32_t passed = 0;
+            for(auto& designator: written) {
+                if(auto it = own.find(designator.field);
+                   sema.getLangOpts().CPlusPlus && it != own.end()) {
+                    passed = std::max(passed, it->second);
+                }
             }
-        }
-        for(auto& [name, place]: order) {
-            if(place < passed) {
-                designated.insert(name);
+            auto& follows = may_follow[record->getCanonicalDecl()];
+            auto shown = display::type(ast, aggregate, completing.display_options).text;
+            for(auto& [name, place]: own) {
+                bool whole = ranges::any_of(written, [&](const WrittenDesignator& designator) {
+                    return designator.whole && designator.field == name;
+                });
+                if(place < passed || whole) {
+                    continue;
+                }
+                order.try_emplace(name, offset + place);
+                follows.insert(name);
+                if(aggregates.size() > 1) {
+                    auto& in = classes[name];
+                    in += in.empty() ? shown : ", " + shown;
+                }
             }
+            offset += own.size();
         }
     }
 }
@@ -903,6 +922,13 @@ bool Reply::arguments_follow(bool templated) const {
 }
 
 bool Reply::allowed(llvm::StringRef keyword) const {
+    // Inside a template, Sema offers `template` with the members `->`
+    // reaches after a `.` on a pointer, where only `->template` compiles.
+    if(keyword == "template" &&
+       context.getKind() == clang::CodeCompletionContext::CCC_DotMemberAccess &&
+       context.getBaseType()->isPointerType()) {
+        return false;
+    }
     return (keyword != "import" || imports) && (keyword != "export" || exports);
 }
 
@@ -1298,8 +1324,17 @@ bool Reply::left_out(const clang::CodeCompletionResult& candidate,
         return true;
     }
     if(auto* field = llvm::dyn_cast<clang::FieldDecl>(declaration);
-       field && designators.designated.contains(field->getName())) {
-        return true;
+       field && completing.designating) {
+        // A field of an anonymous member is designated in the class around
+        // the anonymous member.
+        const clang::RecordDecl* record = field->getParent();
+        while(record->isAnonymousStructOrUnion()) {
+            record = llvm::cast<clang::RecordDecl>(record->getDeclContext());
+        }
+        if(auto it = designators.may_follow.find(record->getCanonicalDecl());
+           it != designators.may_follow.end() && !it->second.contains(field->getName())) {
+            return true;
+        }
     }
     // A using-declaration is named where it is, not where its target is.
     const clang::NamedDecl* found = candidate.ShadowDecl;
@@ -1467,6 +1502,11 @@ void Reply::render(clang::CodeCompletionResult& candidate, Candidate item) {
     bool method = llvm::isa_and_present<clang::CXXMethodDecl>(declaration->getAsFunction());
     std::size_t parameters;
     item.signature = extract_signature(ccs, /*qualifiers=*/method, &parameters);
+    if(auto* field = llvm::dyn_cast<clang::FieldDecl>(declaration)) {
+        if(auto it = designators.classes.find(field->getName()); it != designators.classes.end()) {
+            item.signature += std::format(" ({})", it->second);
+        }
+    }
     // Where Sema gives a parameter list and a type, they are printed
     // as every feature prints them.
     auto& display_options = completing.display_options;

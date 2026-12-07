@@ -1,0 +1,14 @@
+[[answers.flexible.code_actions]]
+kind = "refactor.rewrite.designatedInitializers"
+title = "Use designated initializers"
+compiles = true
+
+[answers.flexible.code_actions.edits]
+"main.c" = '''
+
+ int use(void) {
+-    struct Buffer buffer = {1};
++    struct Buffer buffer = {.size = 1};
+     return buffer.size;
+ }
+'''

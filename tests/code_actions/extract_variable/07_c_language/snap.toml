@@ -1,0 +1,34 @@
+[[answers.product.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.product.code_actions.edits]
+"main.c" = '''
+
+ int f(struct point* p, int scale) {
+-    int a = norm(*p) + scale * 2;
++    int extracted = scale * 2;
++    int a = norm(*p) + extracted;
+     int b = p->x + 1;
+     p->y = a + b;
+'''
+
+[[answers.member.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.member.code_actions.edits]
+"main.c" = '''
+ int f(struct point* p, int scale) {
+     int a = norm(*p) + scale * 2;
+-    int b = p->x + 1;
++    int extracted = p->x;
++    int b = extracted + 1;
+     p->y = a + b;
+     return a + b;
+'''
+
+[answers.written]
+code_actions = []

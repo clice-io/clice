@@ -55,10 +55,15 @@ constexpr inline protocol::integer worker_lost = -33003;
 constexpr inline protocol::integer worker_died = -33004;
 
 /// The worker's memory ran out: the pool killed it to free memory, or an
-/// allocation failed in it. The request is not charged; Error::data holds
-/// "memory", the bytes the worker had reached, and "alone", whether no
-/// other request ran beside it — then it does not fit this machine.
+/// allocation failed in it. Error::data holds "memory" (bytes reached),
+/// "alone" (whether no other request ran beside it), "named" (whether the
+/// failing allocation occurred in this request), and "death" (the dead
+/// incarnation's identity).
 constexpr inline protocol::integer out_of_memory = -33006;
+
+/// Background work was rejected before starting: free memory stayed below
+/// the scheduler's admission floor with nothing running.
+constexpr inline protocol::integer insufficient_memory = -33007;
 
 }  // namespace dispatch_errc
 
@@ -69,7 +74,8 @@ inline bool is_operational_error(const protocol::Error& error) {
            error.code == dispatch_errc::worker_unavailable ||
            error.code == dispatch_errc::worker_crashed ||
            error.code == dispatch_errc::worker_lost || error.code == dispatch_errc::worker_died ||
-           error.code == dispatch_errc::out_of_memory;
+           error.code == dispatch_errc::out_of_memory ||
+           error.code == dispatch_errc::insufficient_memory;
 }
 
 /// The stderr line a dying worker writes to name the request it was
@@ -104,7 +110,12 @@ inline codec::dyn::Value death_identity(std::size_t index, unsigned generation, 
 /// error carries none (locally synthesized failures).
 inline std::string_view death_of(const protocol::Error& error) {
     if(error.data.has_value()) {
-        return error.data->get_string().value_or(std::string_view{});
+        if(auto id = error.data->get_string()) {
+            return *id;
+        }
+        if(auto id = (*error.data)["death"].get_string()) {
+            return *id;
+        }
     }
     return {};
 }
@@ -586,6 +597,9 @@ struct FoldingRangeParams {
 struct CodeActionParams {
     std::string path;
     LocalSourceRange range;
+
+    /// The client's kind filter (feature::admits).
+    std::vector<protocol::CodeActionKind> only;
 };
 
 /// Request the selection ranges of an open file's AST around byte offsets

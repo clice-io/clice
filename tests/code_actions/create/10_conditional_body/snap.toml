@@ -1,0 +1,16 @@
+[[answers.call.code_actions]]
+kind = "quickfix"
+title = "Declare function 'compute'"
+compiles = false
+errors = ["use of undeclared identifier 'widen'"]
+
+[answers.call.code_actions.edits]
+"main.cpp" = '''
++int compute(int value);
++
+ // A conditional inside the function holding the call leaves the place
+ // before the function as it is: the declaration goes there. One splitting
+'''
+
+[answers.split_head]
+code_actions = []

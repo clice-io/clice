@@ -1,0 +1,14 @@
+[[answers.recursive.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'factorial'"
+compiles = true
+
+[answers.recursive.code_actions.edits]
+"main.cpp" = '''
+-int factorial(int n) {
+-    return n <= 1 ? 1 : n * factorial(n - 1);
+-}
+-
+ int main() {
+     return 0;
+'''

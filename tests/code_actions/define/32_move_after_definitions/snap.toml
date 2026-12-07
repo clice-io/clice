@@ -1,0 +1,155 @@
+[[answers.inspect.size.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::size'"
+compiles = true
+host = [
+    '''
+int ui::Widget::size() const {
+    return 1;
+}
+''',
+]
+
+[answers.inspect.size.code_actions.edits]
+"widget.h" = '''
+     void draw();
+
+-    int size() const {
+-        return 1;
+-    }
++    int size() const;
+
+     ::Helper make() const {
+'''
+
+[[answers.inspect.make.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::make'"
+compiles = true
+host = [
+    '''
+Helper ui::Widget::make() const {
+    return {};
+}
+''',
+]
+
+[answers.inspect.make.code_actions.edits]
+"widget.h" = '''
+     }
+
+-    ::Helper make() const {
+-        return {};
+-    }
++    ::Helper make() const;
+
+     int padded() const {
+'''
+
+[[answers.inspect.padded.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::padded'"
+compiles = true
+host = [
+    '''
+int ui::Widget::padded() const {
+    return ui::padding;
+}
+''',
+]
+
+[answers.inspect.padded.code_actions.edits]
+"widget.h" = '''
+     }
+
+-    int padded() const {
+-        return ui::padding;
+-    }
++    int padded() const;
+ };
+ }
+'''
+
+[[answers.server.size.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::size' to main.cpp"
+compiles = true
+
+[answers.server.size.code_actions.edits]
+"main.cpp" = '''
+ void Widget::draw() {}
+
++int Widget::size() const {
++    return 1;
++}
++
+ Widget::~Widget() = default;
+'''
+"widget.h" = '''
+     void draw();
+
+-    int size() const {
+-        return 1;
+-    }
++    int size() const;
+
+     ::Helper make() const {
+'''
+
+[[answers.server.make.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::make' to main.cpp"
+compiles = true
+
+[answers.server.make.code_actions.edits]
+"main.cpp" = '''
+ void Widget::draw() {}
+
++::Helper Widget::make() const {
++    return {};
++}
++
+ Widget::~Widget() = default;
+'''
+"widget.h" = '''
+     }
+
+-    ::Helper make() const {
+-        return {};
+-    }
++    ::Helper make() const;
+
+     int padded() const {
+'''
+
+[[answers.server.padded.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'ui::Widget::padded' to main.cpp"
+compiles = true
+
+[answers.server.padded.code_actions.edits]
+"main.cpp" = '''
+ void Widget::draw() {}
+
++int Widget::padded() const {
++    return ui::padding;
++}
++
+ Widget::~Widget() = default;
+'''
+"widget.h" = '''
+     }
+
+-    int padded() const {
+-        return ui::padding;
+-    }
++    int padded() const;
+ };
+ }
+'''
+
+["moved body compiles"."widget.h"]
+diagnostics = []
+
+["moved body compiles".errors]
+errors = []

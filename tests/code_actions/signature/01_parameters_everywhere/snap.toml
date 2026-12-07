@@ -1,0 +1,27 @@
+[test.unchanged]
+code_actions = []
+
+[[test.changed.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'area' everywhere"
+
+[test.changed.code_actions.edits]
+"area.cpp" = '''
+ #include "area.h"
+-int area(int width, int height) { return width * height; }
++int area(int height, int width, int depth) { return width * height; }
+'''
+"main.cpp" = '''
+ #include "area.h"
+-int main() { return area(2, 3) + area(4, 5); }
++int main() { return area(3, 2) + area(5, 4); }
+'''
+
+[test.applied]
+diagnostics = []
+
+[test."area.cpp"]
+errors = []
+
+[test."main.cpp"]
+errors = []

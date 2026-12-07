@@ -259,6 +259,16 @@ const clang::NamespaceDecl* outermost_namespace(const clang::Decl* decl) {
     return outermost;
 }
 
+bool declares_export(const clang::Decl* decl) {
+    // Clang marks what a named module exports visible to importers — a
+    // namespace too once it holds an exported declaration. What its purview
+    // declares in `extern "C++"` belongs to the global module, which
+    // `{fmt}`'s module exports its headers' declarations from.
+    auto* module = decl->getOwningModule();
+    return module && (module->isNamedModule() || module->isImplicitGlobalModule()) &&
+           decl->getModuleOwnershipKind() == clang::Decl::ModuleOwnershipKind::VisibleWhenImported;
+}
+
 bool is_exported(const clang::Decl* decl) {
     // A concept's or alias template's parameters sit in the enclosing
     // context, the `export` block included.
@@ -266,14 +276,7 @@ bool is_exported(const clang::Decl* decl) {
        !decl->getDeclContext()->getRedeclContext()->isFileContext()) {
         return false;
     }
-    // Clang marks what a named module exports visible to importers — a
-    // namespace too once it holds an exported declaration.
-    return ranges::any_of(decl->redecls(), [](const clang::Decl* redecl) {
-        auto* module = redecl->getOwningModule();
-        return module && module->isNamedModule() &&
-               redecl->getModuleOwnershipKind() ==
-                   clang::Decl::ModuleOwnershipKind::VisibleWhenImported;
-    });
+    return ranges::any_of(decl->redecls(), declares_export);
 }
 
 namespace {
@@ -436,6 +439,10 @@ bool fixed_std_utility(const clang::NamedDecl* decl) {
 auto instantiated_from(const clang::NamedDecl* decl) -> const clang::NamedDecl* {
     assert(decl);
     if(auto CTSD = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(decl)) {
+        if(const auto* def = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+               CTSD->getDefinition())) {
+            CTSD = def;
+        }
         auto kind = CTSD->getTemplateSpecializationKind();
         if(kind == clang::TSK_Undeclared && explicitly_specialized(CTSD)) {
             return CTSD;
@@ -450,7 +457,11 @@ auto instantiated_from(const clang::NamedDecl* decl) -> const clang::NamedDecl* 
             return CTSD;
         }
 
-        return CTSD->getTemplateInstantiationPattern();
+        if(const auto* pattern = CTSD->getTemplateInstantiationPattern()) {
+            const auto* def = pattern->getDefinition();
+            return def ? def : pattern;
+        }
+        return nullptr;
     }
 
     if(auto FD = llvm::dyn_cast<clang::FunctionDecl>(decl)) {
@@ -486,7 +497,11 @@ auto instantiated_from(const clang::NamedDecl* decl) -> const clang::NamedDecl* 
         if(CRD->getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization) {
             return CRD;
         }
-        return CRD->getInstantiatedFromMemberClass();
+        if(const auto* pattern = CRD->getInstantiatedFromMemberClass()) {
+            const auto* def = pattern->getDefinition();
+            return def ? def : pattern;
+        }
+        return nullptr;
     }
 
     /// For `FieldDecl` and `TypedefNameDecl`, clang will not store their instantiation information
@@ -792,6 +807,12 @@ template <typename TemplateDeclTy>
 clang::NamedDecl* only_instantiation_impl(TemplateDeclTy* TD) {
     clang::NamedDecl* Only = nullptr;
     for(auto* Spec: TD->specializations()) {
+        if constexpr(std::is_same_v<TemplateDeclTy, clang::ClassTemplateDecl>) {
+            if(auto* Def = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+                   Spec->getDefinition())) {
+                Spec = Def;
+            }
+        }
         if(Spec->getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization)
             continue;
         // A class template specialization the code only names, through a

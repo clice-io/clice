@@ -1,0 +1,2 @@
+[test.definition]
+definition = ["src/widget.cpp │ int Widget::⟦area⟧() const {"]

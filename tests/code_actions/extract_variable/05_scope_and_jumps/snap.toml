@@ -1,0 +1,46 @@
+[answers.sibling]
+code_actions = []
+
+[answers.condition]
+code_actions = []
+
+[answers.case_body]
+code_actions = []
+
+[answers.before_label]
+code_actions = []
+
+[answers.nested_case]
+code_actions = []
+
+[[answers.after_last_case.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.after_last_case.code_actions.edits]
+"main.cpp" = '''
+         default:
+             b = 2;
+-            b = g(b);
++            auto extracted = g(b);
++            b = extracted;
+     }
+     return b;
+'''
+
+[[answers.first_occurrence.code_actions]]
+kind = "refactor.extract.variable"
+title = "Extract into variable 'extracted'"
+compiles = true
+
+[answers.first_occurrence.code_actions.edits]
+"main.cpp" = '''
+ int first_occurrence(int x) {
+     int y = 1, z = (x + y) * 2;
+-    int w = (x + y) * 3;
++    auto extracted = x + y;
++    int w = (extracted) * 3;
+     return z + w;
+ }
+'''

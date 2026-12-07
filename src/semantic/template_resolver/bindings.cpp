@@ -63,6 +63,10 @@ unsigned PseudoInstantiator::push_parameters(clang::TemplateDecl* TD, TemplateAr
 
 unsigned
     PseudoInstantiator::push_specialization(const clang::ClassTemplateSpecializationDecl* spec) {
+    if(const auto* def =
+           llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(spec->getDefinition())) {
+        spec = def;
+    }
     auto from = spec->getSpecializedTemplateOrPartial();
     if(auto* partial = from.dyn_cast<clang::ClassTemplatePartialSpecializationDecl*>()) {
         auto frames = stack.size();

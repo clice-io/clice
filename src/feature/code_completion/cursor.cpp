@@ -86,6 +86,22 @@ std::optional<WrittenScope> written_scope(llvm::StringRef text,
     return scope;
 }
 
+bool opens_argument(llvm::StringRef text,
+                    std::uint32_t after,
+                    std::uint32_t brace,
+                    bool comma,
+                    const clang::LangOptions& dialect) {
+    Lexer lexer(text.substr(after), dialect);
+    auto next = lexer.advance();
+    if(comma) {
+        if(next.kind != clang::tok::comma) {
+            return false;
+        }
+        next = lexer.advance();
+    }
+    return after + next.range.begin == brace;
+}
+
 std::vector<WrittenDesignator> written_designators(llvm::StringRef text,
                                                    std::uint32_t offset,
                                                    const clang::LangOptions& dialect) {

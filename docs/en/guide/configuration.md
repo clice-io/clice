@@ -176,7 +176,7 @@ The most compile workers at once, the background index's, completion's, signatur
 | --------------------- | -------- | ------- |
 | `background_delay_ms` | `uint32` | `3000`  |
 
-How long the background index waits after the last edit or request before it starts, in milliseconds.
+How long the background index waits after the last edit or request before it starts, in milliseconds. Opening a file that needs units indexed starts it at once.
 
 </div>
 
@@ -214,7 +214,7 @@ Also run on open files the checks the `.clang-tidy` enables that are too slow fo
 | ---------- | ----------------- | ------- |
 | `suppress` | `array of string` | `[]`    |
 
-Diagnostics open files do not show, by their code: a compiler warning's option (`-Wunused-variable`), clang's name for any other diagnostic (`err_undeclared_var_use`), a clang-tidy check, or one of clice's own warnings (`toolchain-query-failed`). For code clang gets wrong: everything else works on the file as before, and `clice lint` still reports them.
+Diagnostics open files do not show, by their code: a compiler warning's option (`-Wunused-variable`), clang's name for any other diagnostic (`err_undeclared_var_use`), a clang-tidy check, or one of clice's own warnings (`toolchain-query-failed`); `clang-tidy-config` hides clang-tidy's warnings about the `.clang-tidy` they read, shown on that file. For code clang gets wrong: everything else works on the file as before, and `clice lint` still reports them.
 
 </div>
 
@@ -642,7 +642,7 @@ Glob patterns of the headers whose `#include`, added by completion or a code act
 | ---------------- | ------ | ------- |
 | `insert_imports` | `bool` | `true`  |
 
-With `all_scopes`, also offer names exported by modules the file does not import yet, adding the `import`. Where the project builds the `std` module, a file that imports modules or is a module unit takes the standard library's names with `import std;` rather than their headers.
+With `all_scopes`, also offer names exported by modules the file does not import yet, adding the `import`. A file that imports modules or is a module unit takes a header's name a module exports — by an exported using-declaration in the name's own namespace, or as an exported declaration of a header its interface includes — with the `import` of the module nearest it rather than the header, but in that module's own units, and, where the project builds the `std` module, the standard library's names with `import std;`. Without it, those names take their header's `#include`, with `insert_includes`.
 
 </div>
 

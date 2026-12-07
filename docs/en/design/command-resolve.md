@@ -21,7 +21,7 @@ What is missing hurts most: without the system headers, `#include <vector>` is "
 Each command is parsed once, with Clang's own option table, by option ID: every spelling of an option — joined, separate, cl's `/` — classifies alike. Each option is either left out or kept in a category:
 
 - **Left out**: what only the build reads — outputs, compile mode, dependency files, timings, the assembler's and the linker's options, GCC's module mapper, cl's module interface outputs, Clang's header modules and the layering check they enforce — and what only shapes the generated code (`-ffunction-sections`, `-fno-plt`, the paths debug information records). Options that look like code generation but change the preprocessor stay: `-O` defines `__OPTIMIZE__`, `-fPIC` defines `__PIC__`, `-fsanitize=address` changes what `__has_feature` answers, and `-g` decides `__GCC_HAVE_DWARF2_CFI_ASM` in a C file without unwind tables.
-- **Diagnostics**: warning options. They change which diagnostics show, nothing else.
+- **Diagnostics**: warning options. They change which diagnostics show, nothing else; one clang does not know is left out.
 - **User content**: what one file needs — include paths, macros, forced includes. It does not change what the compiler answers about itself.
 - **Semantic**: the rest — `-std`, `--target`, `-march` — which the compiler's answers depend on.
 - **Precompiled**: the PCH a command reads or writes, and whether it writes a module, which clice builds itself.
@@ -55,7 +55,7 @@ Each compiler family is asked in its own way, once per distinct question, and th
 - **nvcc**'s dry run gives the CUDA root, the host compiler, nvcc's macros and its header directories; a GCC or clang host is asked as above, and clang's driver builds a CUDA command.
 - **A compiler clice does not run** — a rule's `query_toolchain = false`, or one whose query fails — leaves the command to clang's own driver, which reads it as a clang installed under that name would; a failed query is shown at the top of each file it concerns.
 
-What the answer cannot carry over is adjusted to clang. GCC's private include directory mixes GCC's versions of clang's builtin headers, which clang cannot parse, with headers only GCC has (`omp.h`): clice keeps the directory and hides the files clang's own stand in for; CPU and ABI names clang does not know are dropped; the warnings GCC, cl and nvcc make errors stay warnings, since clang warns of things those compilers never report; GCC's `-fmodules` means C++20 modules, not clang's header modules. A launcher in front of the compiler (ccache, sccache, distcc, icecc) is taken off first.
+What the answer cannot carry over is adjusted to clang. GCC's private include directory mixes GCC's versions of clang's builtin headers, which clang cannot parse, with headers only GCC has (`omp.h`): clice keeps the directory and hides the files clang's own stand in for; CPU and ABI names clang does not know are dropped, and so are the warnings it does not know, the command's and those the driver adds; the warnings GCC, cl and nvcc make errors stay warnings, since clang warns of things those compilers never report; GCC's `-fmodules` means C++20 modules, not clang's header modules. A launcher in front of the compiler (ccache, sccache, distcc, icecc) is taken off first.
 
 At startup, every distinct question of the build is asked in parallel during the dependency scan, so the first compiles find their answers cached.
 

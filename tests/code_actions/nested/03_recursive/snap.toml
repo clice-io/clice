@@ -1,0 +1,20 @@
+[[answers.nested.code_actions]]
+kind = "quickfix"
+title = "Move 'fold' out of 'evaluate'"
+compiles = true
+
+[answers.nested.code_actions.edits]
+"main.cpp" = '''
+ namespace math {
+
++int fold(int value) {
++    return value <= 1 ? 1 : value * fold(value - 1);
++}
++
+ int evaluate(int input) {
+-    int fold(int value) {
+-        return value <= 1 ? 1 : value * fold(value - 1);
+-    }
+     return fold(input);
+ }
+'''

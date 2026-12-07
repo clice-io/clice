@@ -158,6 +158,22 @@ export class Session {
         return this.connected;
     }
 
+    /// The sessions of a run that failed, copied under the logging
+    /// directory's `failed/`, which clice's rotation of its sessions leaves
+    /// alone: a job's logs are uploaded at its end, past the latest twenty
+    /// sessions clice keeps.
+    keepFailedLogs(): void {
+        if (this.result.error === undefined) {
+            return;
+        }
+        const logs = loggingDir(this.context.workspace);
+        for (const session of this.result.logs ?? []) {
+            fs.cpSync(path.join(logs, session), path.join(logs, "failed", session), {
+                recursive: true,
+            });
+        }
+    }
+
     /// Another reason the run failed, after those before it: a request that
     /// timed out under a server that then turns out to have crashed is told
     /// as both, and fails as the worse.

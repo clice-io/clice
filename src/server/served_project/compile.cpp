@@ -90,13 +90,24 @@ bool ServedProject::attribute_crash(const std::shared_ptr<Session>& session,
                                     bool tidy,
                                     const std::optional<std::string>& consumed,
                                     const ipc::Error& error) {
+    bool out_of_memory = error.code == worker::dispatch_errc::out_of_memory;
     // Under another project the document compiles with another command,
     // which this crash says nothing about (record_crash logs it).
     if(!owns(*session)) {
         record_crash(session,
                      feature::RequestKind::Compile,
                      worker::death_of(error),
-                     error.message);
+                     error.message,
+                     out_of_memory);
+        return false;
+    }
+    if(out_of_memory) {
+        session->suspects.tidy.reset();
+        record_crash(session,
+                     feature::RequestKind::Compile,
+                     worker::death_of(error),
+                     error.message,
+                     true);
         return false;
     }
     auto path_id = session->path_id;
@@ -728,13 +739,13 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::modules() {
     for(auto& crash: imports.refused) {
         // Booked once: an attempt on unchanged inputs is no new crash.
         if(!session->crash_record(kind)) {
-            served.record_crash(session, kind, crash.death, crash.cause);
+            served.record_crash(session, kind, crash.death, crash.cause, crash.out_of_memory);
         }
         crashed = true;
     }
     for(auto module: imports.failed) {
         if(auto* crash = project.module_build_crash(module)) {
-            served.record_crash(session, kind, crash->death, crash->cause);
+            served.record_crash(session, kind, crash->death, crash->cause, crash->out_of_memory);
             crashed = true;
         }
     }
@@ -768,7 +779,7 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::pch() {
                       : built.result == Result::Failed ? project.pch_build_crash(*built.preamble)
                                                        : nullptr;
         if(crash) {
-            served.record_crash(session, PCH, crash->death, crash->cause);
+            served.record_crash(session, PCH, crash->death, crash->cause, crash->out_of_memory);
             co_return Result::Failed;
         }
         // Gated on the attempt's own validity: an edit or an invalidation
@@ -989,9 +1000,6 @@ void ServedProject::CompileAttempt::assemble(std::vector<feature::FileDiagnostic
     for(auto& choice: module_choices(imports.imports, project)) {
         diagnostics.push_back(feature::ambiguous_module(choice, session->text()));
     }
-    if(tidy_config && !tidy_config->error.empty()) {
-        diagnostics.insert(diagnostics.begin(), feature::invalid_tidy_config(*tidy_config));
-    }
 }
 
 Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
@@ -1057,6 +1065,22 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
         .source = source,
         .diagnostics = facts(),
     };
+    auto about_configuration = [](const feature::FileDiagnostic& diagnostic) {
+        return diagnostic.code == "clang-tidy-config";
+    };
+    ranges::copy_if(diagnostics,
+                    std::back_inserter(next->output->tidy_warnings),
+                    about_configuration);
+    std::erase_if(diagnostics, about_configuration);
+    if(tidy_config) {
+        next->output->tidy_errors = tidy_config->errors;
+        auto& files = tidy_config->files;
+        if(auto read =
+               ranges::find_if(files, [](const ReportedInput& file) { return !file.absent; });
+           read != files.end()) {
+            next->output->tidy_file = read->path;
+        }
+    }
     next->output->diagnostics.own = std::move(diagnostics);
     next->output->diagnostics.unconfirmed = std::move(unconfirmed);
     next->output->diagnostics.skipped = served.shown_skipped_diagnostics(*session, *next->output);
@@ -1126,13 +1150,17 @@ void ServedProject::adopt_pch(const Ticket& ticket,
     if(built.refused) {
         // Booked once: a request on unchanged inputs is no new crash.
         if(!session->crash_record(kind)) {
-            record_crash(session, kind, built.refused->death, built.refused->cause);
+            record_crash(session,
+                         kind,
+                         built.refused->death,
+                         built.refused->cause,
+                         built.refused->out_of_memory);
         }
         return;
     }
     if(built.preamble && built.result != Result::Success) {
         if(auto* crash = project.pch_build_crash(*built.preamble)) {
-            record_crash(session, kind, crash->death, crash->cause);
+            record_crash(session, kind, crash->death, crash->cause, crash->out_of_memory);
         }
         return;
     }

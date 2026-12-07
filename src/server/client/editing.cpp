@@ -3,6 +3,8 @@ module clice;
 import :command.search_config;
 import :feature.code_actions;
 import :feature.code_completion;
+import :feature.counterparts;
+import :feature.query;
 import :feature.protocol;
 import :feature.rename;
 import :feature.signature_help;
@@ -209,6 +211,7 @@ void LSPClient::register_editing() {
                     }
                     return open;
                 },
+            .std_modules = [&] { return project.std_module_candidates(path_id); },
             .query = project.query(),
             .documentation = settings.documentation,
         });
@@ -353,62 +356,134 @@ void LSPClient::register_editing() {
                         feature::RequestKind::CodeAction,
                         worker::CodeActionParams{
                             .range = session->positions().offset_range(params.range, encoding),
+                            .only = only,
                         },
                         ctx.cancellation)
                     .or_fail();
 
             auto shown = files.display(path_id);
             Fid host = project.host_of(path_id);
-            auto host_session = host.valid() ? server.find_session(host) : nullptr;
-            auto host_path = host.valid() ? files.display(host) : std::string();
-            // A closed host formats as the build spells it.
-            auto host_style_path =
-                host_session || !host.valid() ? host_path : files.spelling(host).str();
-            std::optional<SourceText> host_disk;
-            std::optional<SearchConfig> search;
-            std::optional<IncludeNames> names;
             auto query = project.editing_query();
+            // How the other files the actions edit show, and format: a closed
+            // one as the build spells it.
+            auto other = [&](llvm::StringRef identity) {
+                auto file = files.intern(Spelling::absolute(identity));
+                auto display = files.display(file);
+                auto style = server.find_session(file) ? display : files.spelling(file).str();
+                return feature::OtherFile{.shown = std::move(display),
+                                          .style_path = std::move(style)};
+            };
+            auto module_units = [&](llvm::StringRef module) {
+                feature::query::Context context{
+                    .query = query,
+                    .root = project.project.root,
+                    .documentation = project.project.settings.documentation,
+                };
+                return feature::module_units(context,
+                                             project.project.dep_graph,
+                                             project.project.members(),
+                                             path_id,
+                                             module);
+            };
+            std::optional<SearchConfig> search;
+            std::optional<feature::IncludeArguments> arguments;
             vfs::Scope scope(files.dirs);
-            auto resolved = feature::resolve_actions(
-                std::move(actions),
-                only,
-                {
-                    .query = &query,
-                    .file = path_id,
-                    .path = shown,
-                    .content = session->text(),
-                    .host = host,
-                    .host_path = host_path,
-                    .host_style_path = host_style_path,
-                    .host_text = [&]() -> SourceText* {
-                        if(host_session) {
-                            return host_session->source.get();
-                        }
-                        auto read = vfs::read_text(host_path);
-                        return read ? &host_disk.emplace(std::move(*read)) : nullptr;
-                    },
-                    .include_argument =
-                        [&](CanonicalRef header) {
-                            if(!names) {
-                                search = project.search_of(path_id);
-                                names.emplace(*search, files.spelling(path_id), scope);
-                            }
-                            return feature::include_argument(
-                                *names,
-                                project.project.settings.include_delimiters,
-                                header);
-                        },
-                });
+            // The other files the actions edit or read, as they are now.
+            std::deque<SourceText> disk_texts;
+            auto text_of = [&](Fid file) -> SourceText* {
+                if(auto open = server.find_session(file)) {
+                    return &project.text_of(*open);
+                }
+                auto read = vfs::read_text(files.display(file));
+                if(!read) {
+                    return nullptr;
+                }
+                auto& text = disk_texts.emplace_back(std::move(*read));
+                text.set_dialect(project.dialect(file));
+                return &text;
+            };
+            bool asks_uses = ranges::any_of(actions, [](const feature::CodeAction& action) {
+                return action.index && std::holds_alternative<feature::UsesRequest>(*action.index);
+            });
+            bool changes_signature = ranges::any_of(actions, [](const feature::CodeAction& action) {
+                return action.index &&
+                       std::holds_alternative<feature::SignatureRequest>(*action.index);
+            });
+            auto resolve = [&](const feature::RenameScope* rename_scope) {
+                // A change of signature is measured against the focus file as
+                // its shard read it, before the edit.
+                auto before_edit = query.closing(path_id);
+                return feature::resolve_actions(
+                    std::move(actions),
+                    only,
+                    {
+                        .query = &query,
+                        .before_edit = rename_scope ? &before_edit : nullptr,
+                        .files = &files,
+                        .scope = rename_scope,
+                        .graph = &project.project.dep_graph,
+                        .file = path_id,
+                        .path = shown,
+                        .content = session->text(),
+                        .host = host,
+                        .module_units = module_units,
+                        .other = other,
+                        .include_argument =
+                            [&](Fid header) {
+                                if(!arguments) {
+                                    search = project.search_of(path_id);
+                                    arguments.emplace(files,
+                                                      project.project.dep_graph,
+                                                      path_id,
+                                                      *search,
+                                                      scope,
+                                                      project.project.settings.include_delimiters);
+                                }
+                                return arguments->of(header);
+                            },
+                        .units_pending = (asks_uses || changes_signature) &&
+                                         project.project.units_pending([&](Fid unit) {
+                                             return query.serving(unit).has_value();
+                                         }),
+                        .text_of = text_of,
+                    });
+            };
+            auto resolved = changes_signature
+                                ? with_rename_scope(server,
+                                                    project,
+                                                    path_id,
+                                                    [&](const feature::RenameScope& rename_scope) {
+                                                        return resolve(&rename_scope);
+                                                    })
+                                : resolve(nullptr);
             result = feature::to_protocol(
                 std::move(resolved),
                 session->positions(),
                 encoding,
                 {.uri = feature::to_uri(path), .version = version},
-                {.uri = host.valid() ? feature::to_uri(host_path) : std::string(),
-                 .version = host_session ? std::optional(host_session->version) : std::nullopt});
+                [&](llvm::StringRef identity) -> std::optional<feature::EditedFile> {
+                    auto file = files.intern(Spelling::absolute(identity));
+                    auto* text = text_of(file);
+                    if(!text) {
+                        return std::nullopt;
+                    }
+                    auto open = server.find_session(file);
+                    return feature::EditedFile{
+                        .document = {.uri = feature::to_uri(files.display(file)),
+                                     .version = open ? std::optional(open->version) : std::nullopt},
+                        .text = text,
+                    };
+                });
+            if(!disabled_actions) {
+                std::erase_if(result, [](const protocol::CodeAction& action) {
+                    return action.disabled.has_value();
+                });
+            }
             if(!versioned_edits) {
                 for(auto& action: result) {
-                    unversion(*action.edit);
+                    if(action.edit) {
+                        unversion(*action.edit);
+                    }
                 }
             }
         }

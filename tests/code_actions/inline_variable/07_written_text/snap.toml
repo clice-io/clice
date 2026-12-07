@@ -1,0 +1,57 @@
+[[answers.converted_operand.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'sum'"
+compiles = true
+
+[answers.converted_operand.code_actions.edits]
+"main.cpp" = '''
+
+ Box converted_operand(int a, int b) {
+-    int sum = a + b;
+-    return Box(2) * sum;
++    return Box(2) * (a + b);
+ }
+'''
+
+[[answers.size_of.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'n'"
+compiles = true
+
+[answers.size_of.code_actions.edits]
+"main.cpp" = '''
+
+ int size_of(int* p, int a) {
+-    auto n = sizeof a;
+-    return n[p];
++    return (sizeof a)[p];
+ }
+'''
+
+[[answers.macro_argument.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'total'"
+compiles = true
+
+[answers.macro_argument.code_actions.edits]
+"main.cpp" = '''
+
+ int macro_argument() {
+-    int total = add<1, 2>();
+-    return ID(total);
++    return ID((add<1, 2>()));
+ }
+'''
+
+[[answers.one_line.code_actions]]
+kind = "refactor.inline.variable"
+title = "Inline variable 'total'"
+compiles = true
+
+[answers.one_line.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-int one_line(int a, int b) { int total = a + b; return total * 2; }
++int one_line(int a, int b) { return (a + b) * 2; }
+'''

@@ -1,0 +1,28 @@
+[[answers.conditional.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.conditional.code_actions.edits]
+"main.cpp" = '''
+
+ void check(bool ready, int count, Key a, Key b) {
+-    if (ready ? count : 0) yes(); else no();
++    if (!(ready ? count : 0)) no(); else yes();
+     if (a != b) yes(); else no();
+ }
+'''
+
+[[answers.rewritten.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.rewritten.code_actions.edits]
+"main.cpp" = '''
+ void check(bool ready, int count, Key a, Key b) {
+     if (ready ? count : 0) yes(); else no();
+-    if (a != b) yes(); else no();
++    if (!(a != b)) no(); else yes();
+ }
+'''

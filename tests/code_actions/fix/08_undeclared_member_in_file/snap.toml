@@ -1,0 +1,26 @@
+[[answers.local_member.code_actions]]
+kind = "quickfix"
+title = "Declare public 'local_member' in 'Local'"
+compiles = true
+
+[answers.local_member.code_actions.edits]
+"main.cpp" = '''
+ struct Local {
+     int value = 0;
++    void local_member();
+ };
+'''
+
+[[answers.local_member.code_actions]]
+kind = "quickfix"
+title = "Declare private 'local_member' in 'Local'"
+compiles = true
+
+[answers.local_member.code_actions.edits]
+"main.cpp" = '''
+ struct Local {
+     int value = 0;
++private:
++    void local_member();
+ };
+'''

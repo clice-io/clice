@@ -1,0 +1,19 @@
+[[answers.last.code_actions]]
+kind = "refactor.rewrite.define.outOfLine"
+title = "Move the body of 'last' to the private module fragment"
+compiles = true
+
+[answers.last.code_actions.edits]
+"solo.ixx" = '''
+ export module solo;
+
+-export int last() { return 1; }
+\ No newline at end of file
++export int last();
++
++module : private;
++
++int last() {
++  return 1;
++}
+'''

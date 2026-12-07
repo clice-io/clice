@@ -124,6 +124,13 @@ struct RelationKind {
         /// definition finds — each of them: which one a use runs is left to
         /// overload resolution or instantiation.
         Candidate,
+        /// Keyed by what a module's interface exports without declaring it
+        /// — the target of an exported using-declaration in the target's
+        /// namespace, an exported declaration of a header its purview
+        /// includes —, in the interface unit's own entries, without a range:
+        /// an import of the module reaches it. The last kind, so that a
+        /// symbol's relations end with it.
+        Export,
     };
 
     constexpr RelationKind() = default;
@@ -164,6 +171,11 @@ struct RelationKind {
                          Specialization,
                          Primary,
                          Guide);
+    }
+
+    /// Whether the relation is written with a range of its own.
+    constexpr bool ranged() const {
+        return !between_symbols() && !is_one_of(Export);
     }
 
 private:

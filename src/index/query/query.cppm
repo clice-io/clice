@@ -272,6 +272,13 @@ public:
         return query;
     }
 
+    /// The same queries with `file` read as closed, from its shard.
+    IndexQuery closing(Fid file) const {
+        auto query = *this;
+        std::erase_if(query.open, [&](const OpenBuffer& buffer) { return buffer.file == file; });
+        return query;
+    }
+
     /// The same queries over the written code alone, without what
     /// instantiations and macro expansions resolve: a rename edits names
     /// as the text spells them.

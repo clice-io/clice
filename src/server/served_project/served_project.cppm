@@ -2,6 +2,7 @@ module clice:server.served_project;
 
 import :command.database;
 import :command.search_config;
+import :compile.tidy;
 import :feature.diagnostics;
 import :feature.document_links;
 import :index.query;
@@ -68,6 +69,19 @@ struct CompileOutput {
 
     /// What the compile raised and what clice knows of how it compiled.
     feature::CompileDiagnostics diagnostics;
+
+    /// clang-tidy's warnings about its configuration, which show at the top
+    /// of tidy_file (LSPClient::publish_configuration_files), not on the
+    /// document.
+    std::vector<feature::FileDiagnostic> tidy_warnings;
+
+    /// The nearest .clang-tidy the configuration was read from; empty for
+    /// none.
+    std::string tidy_file;
+
+    /// Why the configuration does not take, which show on its files
+    /// (LSPClient::publish_configuration_files): clang-tidy did not run.
+    std::vector<tidy::ConfigError> tidy_errors;
 
     /// The compile failed before parsing: its diagnostics say why, and
     /// nothing else came of it.
@@ -522,7 +536,8 @@ public:
     void record_crash(const std::shared_ptr<Session>& session,
                       feature::RequestKind kind,
                       llvm::StringRef death,
-                      std::string cause);
+                      std::string cause,
+                      bool out_of_memory = false);
 
     /// Push the document's output again: its crash notes changed with no
     /// compile to carry them. A document that never compiled gets an empty
@@ -701,6 +716,10 @@ public:
     /// The module declaration of `text`, the open file's own up to a point,
     /// as the preprocessor reads it under the file's command.
     ScanResult declared_module(Fid path_id, llvm::StringRef text);
+
+    /// Toolchain-provided standard library modules (`std`, `std.compat`) for
+    /// `path_id`'s command, for `import` completion.
+    llvm::SmallVector<std::pair<std::string, Fid>, 2> std_module_candidates(Fid path_id);
 
     /// The preamble include links of a document's active PCH; empty when
     /// there is no PCH or its preamble no longer matches the buffer.
@@ -1113,7 +1132,11 @@ RequestResult<Params> ServedProject::send_ast(const Ticket& ticket,
             co_return co_await pool.send_stateful(session.path_id.raw, params, {.token = token});
         },
         [&](const ipc::Error& error) {
-            record_crash(ticket.session, kind, worker::death_of(error), error.message);
+            record_crash(ticket.session,
+                         kind,
+                         worker::death_of(error),
+                         error.message,
+                         error.code == worker::dispatch_errc::out_of_memory);
         });
 }
 
@@ -1198,7 +1221,11 @@ RequestResult<Params> ServedProject::send_stateless(const Ticket& ticket,
         false,
         [&] { return pool.send_stateless(params, {.cancel = token, .admitted = admitted}); },
         [&](const ipc::Error& error) {
-            record_crash(ticket.session, kind, worker::death_of(error), error.message);
+            record_crash(ticket.session,
+                         kind,
+                         worker::death_of(error),
+                         error.message,
+                         error.code == worker::dispatch_errc::out_of_memory);
         });
 }
 

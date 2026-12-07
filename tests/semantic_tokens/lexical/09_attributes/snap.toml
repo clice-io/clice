@@ -16,7 +16,7 @@ type = "attribute"
 
 [answers.vendor.semantic_token]
 text = "gnu"
-type = "attribute"
+type = "namespace"
 
 [answers.packed.semantic_token]
 text = "packed"
@@ -29,3 +29,11 @@ type = "attribute"
 [answers.using_prefix.semantic_token]
 text = "using"
 type = "keyword"
+
+[answers.using_vendor.semantic_token]
+text = "gnu"
+type = "namespace"
+
+[answers.using_attr.semantic_token]
+text = "hot"
+type = "attribute"

@@ -316,6 +316,16 @@ struct Project {
     /// them (module_build).
     llvm::DenseMap<Fid, ModuleContexts> module_contexts;
 
+    /// Toolchain-discovered standard library modules (`std`, `std.compat`),
+    /// owned outside DependencyGraph so explicit project modules never collide
+    /// with them.
+    struct ExternalStdModule {
+        std::string name;
+        llvm::SmallVector<CommandID, 2> commands;
+    };
+
+    llvm::DenseMap<Fid, ExternalStdModule> external_std_modules;
+
     /// module_compatibility of the arguments a command renders, by their
     /// hash with the directory's.
     llvm::DenseMap<std::uint64_t, ModuleCompatibility> compatibilities;
@@ -1044,6 +1054,33 @@ struct Project {
     /// back. Only the module that lost it builds again, the ones above it
     /// keep their builds: its content did not change.
     Work module_work(NodeId module);
+
+    /// Whether `file` is currently backed by a toolchain-discovered standard
+    /// library module (`std` or `std.compat`).
+    bool is_std_module(Fid file) const {
+        return external_std_modules.contains(file);
+    }
+
+    /// Module name provided by `file`: its explicit graph declaration, else
+    /// its external standard library module name (`std` / `std.compat`).
+    llvm::StringRef module_name_of(Fid file) const {
+        if(auto name = dep_graph.module_of(file); !name.empty()) {
+            return name;
+        }
+        if(auto it = external_std_modules.find(file); it != external_std_modules.end()) {
+            return it->second.name;
+        }
+        return {};
+    }
+
+    /// Restore `file` into `external_std_modules` from surviving project units
+    /// that transitively import it in `index`, when no explicit database
+    /// provider owns its module name.
+    bool restore_std_module(Fid file);
+
+    /// Standard library modules (`std`, `std.compat`) offered by `ref`'s
+    /// toolchain for `import` completion, without mutating project state.
+    llvm::SmallVector<std::pair<std::string, Fid>, 2> std_module_candidates(const CommandRef& ref);
 
     /// The PCM an import of `module` reads in a compile of `importer` under
     /// `command`: a build the compile can read (ModuleCompatibility::reads),

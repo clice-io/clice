@@ -32,6 +32,15 @@ struct QuerySpec {
 /// the query's language.
 async::task<std::expected<Job, std::string>> query_one(const QuerySpec& spec);
 
+/// The driver as a path: a bare name on PATH (or Visual Studio's bin dir for
+/// cl / clang-cl), a relative one in `cwd`. Never realpath'd, since the
+/// invoked name selects driver mode.
+std::expected<std::string, std::string> find_driver(llvm::StringRef driver, llvm::StringRef cwd);
+
+/// Timeout bound for a single toolchain driver query (10 s, overridable by
+/// `CLICE_TEST_QUERY_BOUND_MS`).
+chrono::milliseconds query_bound();
+
 /// Whether the query's driver is found where it would run.
 bool driver_found(const QuerySpec& spec);
 

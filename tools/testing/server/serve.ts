@@ -103,9 +103,10 @@ export interface WorkerFault {
     /// request.
     tidy?: string;
     /// How the request crashes its worker (CLICE_TEST_CRASH_KIND): a trap by
-    /// default, a write to a null pointer, abort(), LLVM's fatal error, a
-    /// stack overflow, or a trap on a thread the request started.
-    kind?: "segv" | "abort" | "fatal" | "overflow" | "thread";
+    /// default, a write to a null pointer, abort(), LLVM's fatal error, an
+    /// allocation failure, a stack overflow, or a trap on a thread the request
+    /// started.
+    kind?: "segv" | "abort" | "fatal" | "oom" | "overflow" | "thread";
     /// A crash the copy's files provoke on their own, as a damaged cache
     /// blob or a compile the pool kills past its deadline does: the crash
     /// is declared, and a PCH `t.disk.corrupt` damaged in its middle
@@ -334,7 +335,7 @@ export class Serve extends Client {
     faults(): Faults {
         const { crash, kill, anomalies } = this.options;
         return {
-            ...(crash === undefined ? {} : { crash }),
+            ...(crash === undefined || crash.kind === "oom" ? {} : { crash }),
             ...(kill === undefined
                 ? {}
                 : { kill: { ...kill, taken: this.workspace.exists(`${this.killFile}.taken`) } }),
@@ -722,11 +723,15 @@ export class Serve extends Client {
     ): Promise<string[]> {
         const context = this.context();
         const originals = new Map([...edits.keys()].map((rel) => [rel, this.text(rel)]));
+        const onDisk = [...edits.keys()].some((rel) => !this.documents.has(rel));
+        // A file not open is written and announced: unannounced, a server
+        // whose disk checks are slow trusts its last look (DiskState).
         const put = (rel: string, text: string): void => {
             if (this.documents.has(rel)) {
                 this.edit(rel, { text });
             } else {
                 this.workspace.write(rel, text);
+                this.live().save(this.uri(rel));
             }
         };
         for (const [rel, list] of edits) {
@@ -737,6 +742,11 @@ export class Serve extends Client {
             put(rel, text);
         }
         await this.diagnostics(file);
+        // The background index may have read an edited file meanwhile: the
+        // next request must find it indexed as restored, not changed since.
+        if (onDisk) {
+            await this.sync({ poll: true });
+        }
         return found;
     }
 
@@ -1228,7 +1238,7 @@ export class Serve extends Client {
         const env: Record<string, string> = { ...temp, ...this.options.env };
         if (
             this.options.anomalies === true ||
-            this.options.crash !== undefined ||
+            (this.options.crash !== undefined && this.options.crash.kind !== "oom") ||
             this.options.killWorkers === true
         ) {
             env["CLICE_ANOMALY_NO_TRAP"] = "1";

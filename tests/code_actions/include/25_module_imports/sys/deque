@@ -1,0 +1,10 @@
+#pragma once
+
+namespace std {
+inline namespace __1 {
+
+template <class T>
+class deque {};
+
+}  // namespace __1
+}  // namespace std

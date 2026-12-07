@@ -169,10 +169,10 @@ std::vector<std::byte> encode_record(const Internals& internals);
 /// arguments and the signature, each its size as a varint and its bytes;
 /// the parent, 8 bytes little-endian; the token modifiers and the flags as
 /// varints; the kind and the token kind, a byte each; the reference, the
-/// declaration and the definition files' sets, each its size as a varint
-/// and its bytes; the instantiation files' set to the end. A symbol below
-/// external scope has a record of its files alone, once several hold its
-/// entries.
+/// declaration, the definition and the export files' sets, each its size as
+/// a varint and its bytes; the instantiation files' set to the end. A symbol
+/// below external scope has a record of its files alone, once several hold
+/// its entries.
 std::vector<std::byte> encode_record(const Symbol& symbol);
 
 /// A version record, 12 bytes: the path id, 4 bytes little-endian, and the

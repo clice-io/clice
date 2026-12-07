@@ -1,0 +1,13 @@
+[[answers.designated.code_actions]]
+kind = "refactor.rewrite.designatedInitializers"
+title = "Use designated initializers"
+compiles = true
+
+[answers.designated.code_actions.edits]
+"main.cpp" = '''
+
+ Options make() {
+-    return {.height = 480};
++    return {.width = {}, .height = 480, .depth = {}};
+ }
+'''

@@ -3,7 +3,6 @@ module clice;
 import :command.argument;
 import :command.normalize;
 import :command.table;
-import :command.toolchains.gcc;
 import :command.toolchains.nvcc;
 import :command.toolchains.own_options;
 import :support.logging;
@@ -363,14 +362,6 @@ std::optional<CommandID> Normalizer::normalize(const Spelling& directory,
 
         auto local = commands.local_arg(parsed, parse_args);
         if(!local) {
-            continue;
-        }
-
-        /// g++ knows warnings clang does not (-Wlogical-op, -Wuseless-cast),
-        /// each of which clang would report as unknown on every file: in its
-        /// commands, and in what nvcc passes it.
-        if((family == CompilerFamily::GCC || command.host == CompilerFamily::GCC) &&
-           id == clang_options::OPT_W_Joined && !clang_warning(local->values[0])) {
             continue;
         }
 

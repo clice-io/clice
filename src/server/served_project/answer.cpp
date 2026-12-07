@@ -271,6 +271,12 @@ ScanResult ServedProject::declared_module(Fid path_id, llvm::StringRef text) {
                                    text);
 }
 
+llvm::SmallVector<std::pair<std::string, Fid>, 2>
+    ServedProject::std_module_candidates(Fid path_id) {
+    return project.std_module_candidates(
+        project.select_command(path_id, command_request(path_id)).ref);
+}
+
 std::vector<feature::DocumentLink> ServedProject::preamble_links(const Session& session) const {
     auto* document = find_document(session.path_id);
     auto preamble = document->latest ? document->latest->preamble_index : nullptr;

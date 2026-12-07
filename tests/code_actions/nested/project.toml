@@ -1,0 +1,2 @@
+# Every case writes a function definition inside another function.
+compiles = false

@@ -20,7 +20,7 @@ clice 为文档中的每个 Token 着色：名称按其声明或指代的实体�
 | `operator`                         | 运算符，无论内置还是重载                                                                                                                                                                                                    |
 | `bracket`                          | 模板实参和模板参数两侧，以及 Objective-C 协议和类型实参两侧的 `<` 与 `>`                                                                                                                                                    |
 | `directive`、`header`              | 预处理指令；头文件名                                                                                                                                                                                                        |
-| `namespace`、`module`              | 命名空间或命名空间别名；C++20 模块名；Objective-C 分类（category）                                                                                                                                                          |
+| `namespace`、`module`              | 命名空间或命名空间别名；属性命名空间；C++20 模块名；Objective-C 分类（category）                                                                                                                                            |
 | `class`、`struct`、`union`、`enum` | 类，按声明它的关键字区分；Objective-C 类                                                                                                                                                                                    |
 | `typeAlias`                        | `typedef` 或 `using` 别名                                                                                                                                                                                                   |
 | `typeParameter`                    | 模板类型参数或模板模板参数                                                                                                                                                                                                  |
@@ -31,7 +31,7 @@ clice 为文档中的每个 Token 着色：名称按其声明或指代的实体�
 | `variable`、`parameter`、`field`   | 变量、函数形参、数据成员，以及 Objective-C 属性或实例变量                                                                                                                                                                   |
 | `enumMember`、`label`              | 枚举项；标签                                                                                                                                                                                                                |
 | `macro`、`macroParameter`          | 宏；函数式宏定义中的形参                                                                                                                                                                                                    |
-| `attribute`                        | 属性名：`nodiscard`、`gnu::packed`                                                                                                                                                                                          |
+| `attribute`                        | 属性名：`nodiscard`、`packed`                                                                                                                                                                                               |
 | `unknown`                          | 只有实例化才能解析的依赖名（dependent name）：`T::reset()`、`value.size()`                                                                                                                                                  |
 | `conflict`                         | 同时指代不同种类实体的名称                                                                                                                                                                                                  |
 | `plain`                            | 未命中分支中本身没有种类的 Token，或关闭词法 Token 后其中的任意 Token，为携带 `inactive` 而发送                                                                                                                             |
@@ -268,7 +268,7 @@ tests/semantic_tokens/lexical/08_brackets
 
 **属性名称**
 
-属性名称为 `attribute` Token，其实参保留各自的种类
+属性名称为 `attribute` Token，属性命名空间为 `namespace` Token，其实参保留各自的种类
 
 ```case
 tests/semantic_tokens/lexical/09_attributes

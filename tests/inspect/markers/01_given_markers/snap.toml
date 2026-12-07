@@ -179,8 +179,49 @@ stdout = '''
     "main.cpp": {
       "result": null,
       "markers": {
-        "call": [],
-        "use": []
+        "call": [
+          {
+            "title": "Add argument name comments",
+            "kind": "refactor.rewrite.argumentComments",
+            "edits": [
+              {
+                "range": {
+                  "begin": 63,
+                  "end": 63
+                },
+                "text": "/*a=*/"
+              },
+              {
+                "range": {
+                  "begin": 66,
+                  "end": 66
+                },
+                "text": "/*b=*/"
+              }
+            ],
+            "files": null,
+            "unplaced": null,
+            "disabled": null
+          }
+        ],
+        "use": [
+          {
+            "title": "Remove 'use'",
+            "kind": "refactor.rewrite.removeFunction",
+            "edits": [
+              {
+                "range": {
+                  "begin": 40,
+                  "end": 72
+                },
+                "text": ""
+              }
+            ],
+            "files": null,
+            "unplaced": null,
+            "disabled": null
+          }
+        ]
       },
       "error": null,
       "diagnostics": null

@@ -1,0 +1,227 @@
+[[answers.id.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::Widget::id' to its declaration"
+compiles = true
+
+[answers.id.code_actions.edits]
+"main.cpp" = '''
+
+ namespace ns {
+-int Widget::id() const {
+-    return id_;
+-}
+
+ void Widget::resize(int width, int h) {
+'''
+"widget.h" = '''
+ class Widget : public Base {
+ public:
+-    int id() const;
++    int id() const {
++        return id_;
++    }
+     void resize(int, int height);
+     template <class T>
+'''
+
+[[answers.resize.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::Widget::resize' to its declaration"
+compiles = true
+
+[answers.resize.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-void Widget::resize(int width, int h) {
+-    id_ = width * h;
+-}
+-
+ template <class T>
+ void Widget::visit(T& visitor) {
+'''
+"widget.h" = '''
+ public:
+     int id() const;
+-    void resize(int, int height);
++    void resize(int width, int h) {
++        id_ = width * h;
++    }
+     template <class T>
+     void visit(T& visitor);
+'''
+
+[[answers.visit.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::Widget::visit' to its declaration"
+compiles = true
+
+[answers.visit.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-template <class T>
+-void Widget::visit(T& visitor) {
+-    visitor(id_);
+-}
+-
+ void Widget::draw() {
+     id_ = 1;
+'''
+"widget.h" = '''
+     void resize(int, int height);
+     template <class T>
+-    void visit(T& visitor);
++    void visit(T& visitor) {
++        visitor(id_);
++    }
+     int shifted() const;
+     void draw() override;
+'''
+
+[[answers.draw.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::Widget::draw' to its declaration"
+compiles = true
+
+[answers.draw.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-void Widget::draw() {
+-    id_ = 1;
+-}
+-
+ template <class T>
+ T Box<T>::get() const {
+'''
+"widget.h" = '''
+     void visit(T& visitor);
+     int shifted() const;
+-    void draw() override;
++    void draw() override {
++        id_ = 1;
++    }
+
+ private:
+'''
+
+[[answers.get.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::Box<T>::get' to its declaration"
+compiles = true
+
+[answers.get.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-template <class T>
+-T Box<T>::get() const {
+-    return value;
+-}
+-
+ template <class U>
+ U Box<U>::peek() const {
+'''
+"widget.h" = '''
+ template <class T>
+ struct Box {
+-    T get() const;
++    T get() const {
++        return value;
++    }
+     T peek() const;
+     T value{};
+'''
+
+[[answers.peek.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::Box<T>::peek' to its declaration"
+compiles = true
+
+[answers.peek.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-template <class U>
+-U Box<U>::peek() const {
+-    return value;
+-}
+-
+ int scale(int value) {
+     return value * 2;
+'''
+"widget.h" = '''
+ struct Box {
+     T get() const;
+-    T peek() const;
++    T peek() const {
++        return value;
++    }
+     T value{};
+ };
+'''
+
+[[answers.scale.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::scale' to its declaration"
+compiles = true
+
+[answers.scale.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-int scale(int value) {
+-    return value * 2;
+-}
+-
+ inline int doubled(int v) {
+     return v * 2;
+'''
+"widget.h" = '''
+ };
+
+-int scale(int value);
++inline int scale(int value) {
++    return value * 2;
++}
+ int doubled(int value);
+ }
+'''
+
+[[answers.doubled.code_actions]]
+kind = "refactor.rewrite.define.inline"
+title = "Move the body of 'ns::doubled' to its declaration"
+compiles = true
+
+[answers.doubled.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-inline int doubled(int v) {
+-    return v * 2;
+ }
+
+-}
+-
+ static int offset() {
+     return 1;
+'''
+"widget.h" = '''
+
+ int scale(int value);
+-int doubled(int value);
++inline int doubled(int v) {
++    return v * 2;
+ }
++}
+'''
+
+[answers.shifted]
+code_actions = []
+
+["moved body compiles"."main.cpp"]
+diagnostics = []
+
+["moved body compiles".errors]
+errors = []

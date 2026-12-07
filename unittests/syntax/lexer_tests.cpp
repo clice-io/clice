@@ -134,6 +134,21 @@ ZEST_CASE(OpenCLDialects) {
             clang::LangStandard::lang_openclcpp2021);
 }
 
+ZEST_CASE(DeclSpecDialects) {
+    const auto& plain = dialect_of("main.cpp");
+    ZEXPECT(keyword_kind("__declspec", keywords(plain)) == clang::tok::identifier);
+    ZEXPECT(keyword_kind("_declspec", keywords(plain)) == clang::tok::identifier);
+
+    const auto& declspec = dialect_of("main.cpp", std::nullopt, {}, {.declspec = true});
+    ZEXPECT(keyword_kind("__declspec", keywords(declspec)) == clang::tok::kw___declspec);
+    ZEXPECT(keyword_kind("_declspec", keywords(declspec)) == clang::tok::identifier);
+
+    const auto& ms =
+        dialect_of("main.cpp", std::nullopt, {}, {.declspec = true, .microsoft_ext = true});
+    ZEXPECT(keyword_kind("__declspec", keywords(ms)) == clang::tok::kw___declspec);
+    ZEXPECT(keyword_kind("_declspec", keywords(ms)) == clang::tok::kw___declspec);
+}
+
 ZEST_CASE(DigitSeparator) {
     llvm::StringRef content = "x = 1'000, y";
     Lexer lexer(content, dialect_of());

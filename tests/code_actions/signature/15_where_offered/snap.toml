@@ -1,0 +1,14 @@
+[[test.parameter.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'area' everywhere"
+
+[test.parameter.code_actions.edits]
+"main.cpp" = '''
+ }
+
+-int main() { return area(2, 3); }
++int main() { return area(3, 2); }
+'''
+
+[test.body]
+code_actions = []

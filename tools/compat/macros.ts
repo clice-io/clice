@@ -90,6 +90,7 @@ const MSVC_MACROS = [
     "_MSC_VER",
     "_WIN32",
     "_WIN64",
+    "_M_IX86",
     "_M_X64",
     "_M_ARM64",
     "_CPPRTTI",

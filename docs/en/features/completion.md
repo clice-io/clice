@@ -173,6 +173,26 @@ tests/code_completion/scopes/22_include_delimiters
 
 <!-- END CAPABILITY -->
 
+<!-- BEGIN CAPABILITY: supported -->
+
+**Names modules re-export**
+
+A header's name a module exports completes with the import of that module in a file using modules, and with the header's `#include` in any other
+
+A module exports such a name with a using-declaration in the name's own namespace, or as an exported
+declaration of a header its interface includes. A file that imports a module or is a module unit
+takes the import of the module nearest it, the first by path among equally near ones; a partition of
+the same module imports the partition, and a unit of the exporting module itself includes the
+header. A using-declaration that brings the name into another namespace, as
+`export using lib::global_function;` does at the global scope, exports it under a name the qualifier
+does not reach: the header's `#include` comes instead.
+
+```case
+tests/code_completion/scopes/23_reexported_names
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## Member Access
@@ -277,6 +297,20 @@ The one to initialize next comes first, though in a class with a virtual base it
 
 ```case
 tests/code_completion/member_access/22_constructor_initializers
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1175 -->
+
+**Designators of overloaded calls**
+
+`{ .` as an argument of an overloaded call lists the fields of every aggregate an overload takes there
+
+The designators written already leave out the aggregates without such a field, and in each aggregate the fields they designate and those declared before them. Where the aggregates are several, each field names the ones it may still be written for. An overload taking a pointer adds nothing: beside one taking a reference, the aggregate's fields are listed.
+
+```case
+tests/code_completion/member_access/23_overloaded_call_designators
 ```
 
 <!-- END CAPABILITY -->
@@ -482,11 +516,25 @@ A template the code calls with several types completes the names every one of th
 Each name is listed with the overloads each type declares for it. Inside a
 branch of an `if constexpr`, only the types that take the branch count. A
 call written before the template counts as well as one after it; past eight
-types, the first eight decide. When one of the types is not a class, no
-name is shared and nothing is offered.
+types, the first eight decide. A type without members, as `int`, shares no
+name, and nothing is offered.
 
 ```case
 tests/code_completion/templates/36_several_instantiations
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1177 -->
+
+**Members through a pointer**
+
+Inside a template, `.` on what an instantiation makes a pointer, or a class with an `operator->`, completes what `->` reaches, each item writing the `->`
+
+Several instantiations share a name only when each reaches it through the same operator. A dependent object that resolves to a pointer in a template nothing instantiates completes the same way. With `dot_to_arrow` off, what `->` reaches is not offered.
+
+```case
+tests/code_completion/templates/37_instantiated_pointers
 ```
 
 <!-- END CAPABILITY -->
