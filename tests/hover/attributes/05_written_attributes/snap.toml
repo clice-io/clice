@@ -173,6 +173,147 @@ static inline int twice(int x)
 '''
 range = "FORCE_INLINE int ⟦twice⟧(int x) {"
 
+[answers.nested_macro_with_specifiers.hover]
+markdown = '''
+**function** `thrice` · namespace `written_attributes`
+
+```cpp
+__attribute__((always_inline)) __attribute__((hot))
+static inline int thrice(int x)
+```
+'''
+range = "NESTED_INLINE int ⟦thrice⟧(int x) {"
+
+[answers.macro_arg_specifier_outer.hover]
+markdown = '''
+**function** `quadruple` · namespace `written_attributes`
+
+```cpp
+[[nodiscard]]
+static inline int quadruple(int x)
+```
+'''
+range = "FORCE_WRAP(NODISCARD) int ⟦quadruple⟧(int x) {"
+
+[answers.raw_arg_specifier_outer.hover]
+markdown = '''
+**function** `quintuple` · namespace `written_attributes`
+
+```cpp
+__attribute__((hot))
+static inline int quintuple(int x)
+```
+'''
+range = "FORCE_WRAP(__attribute__((hot))) int ⟦quintuple⟧(int x) {"
+
+[answers.macro_arg_specifier_inner.hover]
+markdown = '''
+**function** `sextuple` · namespace `written_attributes`
+
+```cpp
+__attribute__((always_inline)) __attribute__((hot))
+static inline int sextuple(int x)
+```
+'''
+range = "WRAP_ATTR(FORCE_INLINE) int ⟦sextuple⟧(int x) {"
+
+[answers.macro_arg_attributes_only.hover]
+markdown = '''
+**function** `septuple` · namespace `written_attributes`
+
+```cpp
+WRAP_ATTR(NODISCARD)
+int septuple(int x)
+```
+
+`WRAP_ATTR(NODISCARD)` is `[[nodiscard]] __attribute__((hot))`
+'''
+range = "WRAP_ATTR(NODISCARD) int ⟦septuple⟧(int x);"
+
+[answers.macro_with_type.hover]
+markdown = '''
+**function** `typed_result` · namespace `written_attributes`
+
+```cpp
+__attribute__((cold))
+my_int typed_result()
+```
+`my_int` is `int`
+'''
+range = "WITH_TYPE ⟦typed_result⟧();"
+
+[answers.macro_before_typedef.hover]
+markdown = '''
+**function** `typed_spin` · namespace `written_attributes`
+
+```cpp
+HOT_PATH
+my_int typed_spin()
+```
+`my_int` is `int`
+
+`HOT_PATH` is `__attribute__((hot)) __attribute__((noinline))`
+'''
+range = "HOT_PATH my_int ⟦typed_spin⟧();"
+
+[answers.typedef_with_type.hover]
+markdown = '''
+**type** `aligned_my_int` · namespace `written_attributes`
+
+```cpp
+__attribute__((aligned(8)))
+typedef my_int aligned_my_int
+```
+`my_int` is `int`
+'''
+range = "typedef ALIGNED_TYPE ⟦aligned_my_int⟧;"
+
+[answers.qualified_macro_with_type.hover]
+markdown = '''
+**function** `qualified_result` · namespace `written_attributes`
+
+```cpp
+__attribute__((cold))
+written_attributes::my_int qualified_result()
+```
+`written_attributes::my_int` is `int`
+'''
+range = "written_attributes::WITH_TYPE ⟦qualified_result⟧();"
+
+[answers.elaborated_macro_with_type.hover]
+markdown = '''
+**function** `elaborated_result` · namespace `written_attributes`
+
+```cpp
+__attribute__((cold))
+struct Empty elaborated_result()
+```
+'''
+range = "struct WITH_TAG ⟦elaborated_result⟧();"
+
+[answers.qualified_typedef_with_type.hover]
+markdown = '''
+**type** `qualified_aligned` · namespace `written_attributes`
+
+```cpp
+__attribute__((aligned(8)))
+typedef written_attributes::my_int qualified_aligned
+```
+`written_attributes::my_int` is `int`
+'''
+range = "typedef written_attributes::ALIGNED_TYPE ⟦qualified_aligned⟧;"
+
+[answers.required_empty_string_attr.hover]
+markdown = '''
+**function** `annotated` · namespace `written_attributes`
+
+```cpp
+__attribute__((annotate("")))
+static inline int annotated(int x)
+```
+'''
+range = "FORCE_ANNOTATE int ⟦annotated⟧(int x) {"
+
 [answers.pragma_region.hover]
 markdown = '''
 **function** `rarely_called` · namespace `written_attributes`
