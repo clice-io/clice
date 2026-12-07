@@ -54,7 +54,9 @@ ServedProject::ServedProject(MasterServer& server, CanonicalPath root) :
         bool stale = false;
         llvm::SmallVector<Fid> reading;
         for(auto id: path_ids) {
-            if(auto* document = find_document(id); document && command_moved(id, *document)) {
+            if(auto* document = find_document(id);
+               document && !(document->latest && document->latest->generation && !current(id)) &&
+               command_moved(id, *document)) {
                 inputs_changed(*this->server.find_session(id));
                 stale = stale || document->compiles;
             }

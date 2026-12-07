@@ -261,6 +261,7 @@ void ServedProject::choice_changed(Session& session) {
         // The TU index describes the buffer under the old identity, though
         // it compiled the same bytes.
         update_latest(path_id, [](DocumentCompile& compiled) {
+            compiled.in_context = false;
             compiled.pch_key.reset();
             compiled.pch_failed = false;
             compiled.base_pch_key.reset();
@@ -523,6 +524,10 @@ struct ServedProject::CompileAttempt {
     /// compiles read: the sends after it compile under this result, not the
     /// stored one, which a change of what they read meanwhile drops.
     struct Found {
+        SelfContainmentKey key;
+
+        Fid host;
+
         bool self_contained;
 
         Inputs read;
@@ -649,20 +654,22 @@ async::task<Result> ServedProject::CompileAttempt::run() {
                 LOG_INFO("{} has errors compiled on its own; compiling it in its host's context",
                          file_path);
                 comparison = {*self_containment, errors, text};
-                found = {false, std::move(inputs)};
+                found = {*self_containment, resolution.host, false, std::move(inputs)};
                 continue;
             }
         } else if(comparison) {
             auto alone = std::exchange(comparison, std::nullopt);
             auto& latest = served.find_document(path_id)->latest;
-            bool compiled_in_context = latest && latest->in_context;
+            bool compiled_in_context = latest && latest->in_context &&
+                                       latest->host == resolution.host &&
+                                       latest->command == resolution.ref.command;
             bool self_contained =
                 resolution.synthesized &&
                 (compiled_in_context ? errors > alone->errors : errors >= alone->errors);
             // The decision rests on both compiles, and this one's command on
             // what the alone compile read: a change to what either read
             // compares again.
-            found = {self_contained, read()};
+            found = {alone->key, resolution.host, self_contained, read()};
             project.commit_self_containment(alone->key, self_contained, alone->text, found->read);
             if(self_contained) {
                 LOG_INFO("{} has no fewer errors in its host's context; compiling it on its own",
@@ -702,6 +709,10 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::command() {
         },
         [&] { return ticket.fresh(); });
     if(!ticket.fresh()) {
+        co_return Result::Stale;
+    }
+    if(found && (resolution.host != found->host || resolution.self_containment != found->key)) {
+        project.graph.invalidate(ast_node(path_id));
         co_return Result::Stale;
     }
     // The command rests on what the check's compiles read, as on a stored
@@ -951,6 +962,8 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::send(worker::C
         bool setup_fail = reply.status == worker::CompileStatus::SetupFail;
         served.update_latest(path_id, [&](DocumentCompile& compiled) {
             compiled.generation.reset();
+            compiled.host = resolution.host;
+            compiled.command = resolution.ref.command;
             compiled.output = CompileOutput{
                 .version = setup_fail ? std::optional(session->version) : std::nullopt,
                 .source = source,
@@ -1007,7 +1020,8 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     bool still_current = attempt.current();
     if(still_current) {
         auto selected = project.select_command(path_id, served.command_request(path_id));
-        if(selected.ref.command != resolution.ref.command || selected.host != resolution.host) {
+        if(selected.ref.command != resolution.ref.command || selected.host != resolution.host ||
+           !inputs_hold(project.file_table, resolution.inputs, path_id)) {
             still_current = false;
             project.graph.invalidate(ast_node(path_id));
         }

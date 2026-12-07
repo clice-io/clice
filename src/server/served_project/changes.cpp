@@ -39,7 +39,7 @@ void ServedProject::commands_changed(CDBDiff delta) {
 }
 
 bool ServedProject::command_moved(Fid path_id, const ServedDocument& document) {
-    if(!document.latest || (!current(path_id) && !compile_stopped(*server.find_session(path_id)))) {
+    if(!document.latest || document.latest->command == invalid_command) {
         return false;
     }
     auto selected = project.select_command(path_id, command_request(path_id));
@@ -69,7 +69,8 @@ void ServedProject::follow(const Affected& affected) {
         if(ranges::contains(affected.stale, path_id)) {
             continue;
         }
-        if(!document.latest ? !commands.empty() : command_moved(path_id, document)) {
+        bool uncompiled = !document.latest || document.latest->command == invalid_command;
+        if(uncompiled ? !commands.empty() : command_moved(path_id, document)) {
             mark_stale(path_id);
         }
     }
