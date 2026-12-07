@@ -1647,6 +1647,10 @@ struct DeclarationPrinter {
     /// nothing but attributes: one that also writes a specifier, as
     /// `#define FORCE_INLINE static inline __attribute__((always_inline))`
     /// does, names no attribute.
+    // LIMITATION: reads only the `#define` text on each attribute's own macro
+    // chain, so a macro whose specifier comes from a nested specifier-only
+    // macro (`#define INL __inline__`, `#define M INL __attribute__((cold))`),
+    // a macro argument (`SPEC(inline)`), or `##` pasting still shows by name.
     bool attributes_only(clang::SourceLocation location) {
         auto& sources = context.getSourceManager();
         for(auto at = location; at.isMacroID();
