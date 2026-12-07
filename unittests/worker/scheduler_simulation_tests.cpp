@@ -253,12 +253,13 @@ ZEST_CASE(RandomWorkloads) {
 
 ZEST_CASE(StarvedMachineRejectsBackground) {
     // Once other programs push headroom below the lone admission floor
-    // (2048 - 1600 - 150 = 298 MiB < 341 MiB), remaining background units are
-    // rejected after memory_wait_limit while foreground typing still runs.
+    // (2048 - 1600 - 150 = 298 MiB < 341 MiB) before unit 0 finishes, the
+    // remaining background units are rejected after memory_wait_limit while
+    // foreground typing still runs.
     std::vector<UnitLoad> units(8, {.seconds = 5, .peak = 200});
     auto spec = on_box(units, 2 * GiB, 500 * MiB);
     spec.scheduler = {.background_jobs = 1, .max_workers = 1};
-    spec.machine.others.push_back({5, 1600 * MiB});
+    spec.machine.others.push_back({1, 1600 * MiB});
     spec.typing = {
         {.from = 10, .until = 20}
     };
@@ -271,12 +272,13 @@ ZEST_CASE(StarvedMachineRejectsBackground) {
 }
 
 ZEST_CASE(ShortMemoryDipWaitsAndCompletes) {
-    // Headroom drops below the lone admission floor for 30 s (< 60 s), then
-    // recovers: every unit finishes without OOM kills or rejections.
+    // Headroom drops below the lone admission floor for 30 s (< 60 s) after
+    // unit 0 finishes, then recovers: every unit finishes without OOM kills
+    // or rejections.
     std::vector<UnitLoad> units(4, {.seconds = 5, .peak = 200});
     auto spec = on_box(units, 2 * GiB, 500 * MiB);
     spec.scheduler = {.background_jobs = 1, .max_workers = 1};
-    spec.machine.others.push_back({5, 1600 * MiB});
+    spec.machine.others.push_back({1, 1600 * MiB});
     spec.machine.others.push_back({35, 500 * MiB});
     auto result = simulate(spec);
     expect_sound(spec, result);
