@@ -252,30 +252,36 @@ ZEST_CASE(RandomWorkloads) {
 }
 
 ZEST_CASE(StarvedMachineRejectsBackground) {
-    // 1 GiB machine where other programs plus the resting worker leave
-    // headroom below the lone admission floor (341 MiB): background indexing
-    // rejects instead of hanging forever while foreground typing still runs.
-    std::vector<UnitLoad> units(8, {.seconds = 5, .peak = 300});
-    auto spec = on_box(units, 1 * GiB, 600 * MiB);
+    // Once other programs push headroom below the lone admission floor
+    // (2048 - 1600 - 150 = 298 MiB < 341 MiB), remaining background units are
+    // rejected after memory_wait_limit while foreground typing still runs.
+    std::vector<UnitLoad> units(8, {.seconds = 5, .peak = 200});
+    auto spec = on_box(units, 2 * GiB, 500 * MiB);
+    spec.scheduler = {.background_jobs = 1, .max_workers = 1};
+    spec.machine.others.push_back({5, 1600 * MiB});
     spec.typing = {
-        {.from = 5, .until = 15}
+        {.from = 10, .until = 20}
     };
     auto result = simulate(spec);
-    ZEXPECT(result.completed == 0u);
-    ZEXPECT(result.rejected.size() == units.size());
+    ZEXPECT(result.oom_kills == 0u);
+    ZEXPECT(result.completed == 1u);
+    ZEXPECT(result.rejected.size() == units.size() - 1);
     ZEXPECT(result.wall < 120.0);
     ZEXPECT(max_wait(result) <= 0.5);
 }
 
 ZEST_CASE(ShortMemoryDipWaitsAndCompletes) {
-    // Headroom drops below the lone admission floor for shorter than
-    // memory_wait_limit, then recovers: every unit finishes without rejecting.
-    std::vector<UnitLoad> units(4, {.seconds = 5, .peak = 300});
-    auto spec = on_box(units, 2 * GiB, 1700 * MiB);
-    spec.machine.others.push_back({30, 500 * MiB});
+    // Headroom drops below the lone admission floor for 30 s (< 60 s), then
+    // recovers: every unit finishes without OOM kills or rejections.
+    std::vector<UnitLoad> units(4, {.seconds = 5, .peak = 200});
+    auto spec = on_box(units, 2 * GiB, 500 * MiB);
+    spec.scheduler = {.background_jobs = 1, .max_workers = 1};
+    spec.machine.others.push_back({5, 1600 * MiB});
+    spec.machine.others.push_back({35, 500 * MiB});
     auto result = simulate(spec);
     expect_sound(spec, result);
     ZEXPECT(result.completed == units.size());
+    ZEXPECT(result.wall >= 45.0);
 }
 
 };  // ZEST_SUITE(SchedulerSimulation)

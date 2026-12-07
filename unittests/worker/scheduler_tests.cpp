@@ -459,13 +459,15 @@ ZEST_CASE(QueuedBackgroundSpawns) {
 }
 
 ZEST_CASE(StarvedMachineHoldsAll) {
-    // Below where a request alone would be killed, nothing starts.
+    // Below where a request alone would be killed, nothing starts; recovery
+    // within memory_wait_limit lets it run.
     Core core(2);
     core.sample(128 * MiB);
     core.submit(1, Priority::Low, {.peak = 100 * MiB});
-    core.advance(minutes(10));
+    core.advance(WorkerScheduler::memory_wait_limit - seconds(1));
     core.sample(128 * MiB);
     ZEXPECT(!core.slot_of(1));
+    ZEXPECT(core.all<scheduler::Reject>().empty());
     core.sample(2 * GiB);
     ZEXPECT(core.slot_of(1).has_value());
 }

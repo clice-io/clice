@@ -2121,14 +2121,16 @@ ZEST_CASE(MemoryRejectFailsBackgroundRequest) {
         f.sample(200 * MiB);
 
         std::optional<ipc::Error> error;
-        async::task_group<> group;
-        group.spawn([&]() -> async::task<> {
-            auto reply = co_await f.pool.send_stateless(f.index_params(),
-                                                        {.priority = worker::Priority::Low});
+        auto send = [](WorkerPoolFixture& fixture,
+                       std::optional<ipc::Error>& out) -> async::task<> {
+            auto reply = co_await fixture.pool.send_stateless(fixture.index_params(),
+                                                              {.priority = worker::Priority::Low});
             if(!reply) {
-                error = reply.error();
+                out = reply.error();
             }
-        });
+        };
+        async::task_group<> group;
+        group.spawn(send(f, error));
         co_await async::yield();
         ZEXPECT(!error.has_value());
 
@@ -2151,13 +2153,14 @@ ZEST_CASE(RaisedRequestSurvivesMemoryReject) {
 
         Signal<> raised;
         bool succeeded = false;
+        auto send = [](WorkerPoolFixture& fixture, Signal<>& raise, bool& ok) -> async::task<> {
+            auto reply = co_await fixture.pool.send_stateless(
+                fixture.index_params(),
+                {.priority = worker::Priority::Low, .raised = &raise});
+            ok = reply.has_value();
+        };
         async::task_group<> group;
-        group.spawn([&]() -> async::task<> {
-            auto reply = co_await f.pool.send_stateless(
-                f.index_params(),
-                {.priority = worker::Priority::Low, .raised = &raised});
-            succeeded = reply.has_value();
-        });
+        group.spawn(send(f, raised, succeeded));
         co_await async::yield();
 
         // Reject first, then raise before the suspended coroutine resumes:
