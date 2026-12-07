@@ -26,6 +26,9 @@ void WorkerScheduler::submit(RequestId id,
                              RequestCost cost,
                              bool build,
                              SchedulerTime now) {
+    if(memory_rejected && !busy() && now - last_busy >= sample_interval()) {
+        memory_rejected = false;
+    }
     requests.emplace(id,
                      Request{.id = id,
                              .priority = priority,

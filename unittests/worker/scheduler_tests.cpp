@@ -918,6 +918,20 @@ ZEST_CASE(MemoryStarvationResetsOnRecoveryOrOtherWork) {
         ZEXPECT(core.all<scheduler::Reject>().size() == 1u);
     }
 
+    // Staying idle past a sample interval also clears the sticky rejected flag
+    // when new work arrives before the next sample tick.
+    {
+        Core core(1);
+        core.sample(200 * MiB);
+        core.submit(1, Priority::Low);
+        core.advance(WorkerScheduler::memory_wait_limit);
+        core.sample(200 * MiB);
+        ZASSERT(core.all<scheduler::Reject>().size() == 1u);
+        core.advance(core.scheduler.sample_interval());
+        core.submit(2, Priority::Low);
+        ZEXPECT(core.all<scheduler::Reject>().size() == 1u);
+    }
+
     // Waiting for a memory-killed worker to exit does not count as starvation.
     {
         Core core(2);
