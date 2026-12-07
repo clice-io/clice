@@ -21,8 +21,7 @@ const clang::NamedDecl* Builder::in_pattern(const clang::NamedDecl* decl) {
         return decl;
     }
     auto key = [](const clang::NamedDecl* named) {
-        return std::pair(named->getLocation().getRawEncoding(),
-                         static_cast<unsigned>(named->getKind()));
+        return std::pair(named->getLocation(), static_cast<unsigned>(named->getKind()));
     };
     auto [it, fresh] = pattern_locals.try_emplace(pattern);
     if(fresh) {
@@ -74,7 +73,11 @@ const static clang::Decl* pattern_of(const clang::Decl* decl) {
             pattern = definition ? definition : found;
         }
     } else if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl)) {
-        pattern = record->getTemplateInstantiationPattern();
+        const auto* target = record->getDefinition();
+        if(const auto* found = (target ? target : record)->getTemplateInstantiationPattern()) {
+            const auto* definition = found->getDefinition();
+            pattern = definition ? definition : found;
+        }
     }
     return pattern ? pattern : decl;
 }
@@ -267,13 +270,15 @@ void Builder::close_instantiation(const clang::NamedDecl* decl,
 }
 
 void Builder::project_bases(const clang::CXXRecordDecl* record) {
-    const auto* pattern = record->getTemplateInstantiationPattern();
-    if(!pattern || !record->hasDefinition() ||
+    record = record->getDefinition();
+    const auto* pattern = record ? record->getTemplateInstantiationPattern() : nullptr;
+    if(!pattern || !pattern->hasDefinition() ||
        ranges::none_of(pattern->bases(), [](const clang::CXXBaseSpecifier& base) {
            return base.getType()->isDependentType();
        })) {
         return;
     }
+    pattern = pattern->getDefinition();
     auto home = home_of(record);
     if(!walks(pattern, home)) {
         return;

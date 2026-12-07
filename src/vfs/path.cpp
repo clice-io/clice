@@ -58,12 +58,30 @@ Spelling Spelling::parent() const {
     return result;
 }
 
+Spelling Spelling::folded() const {
+    llvm::SmallString<256> result(text);
+    path::normalize(result);
+    return absolute(result);
+}
+
 CanonicalPath::CanonicalPath(const Spelling& spelled) {
     // FIXME: the OS fails `missing/../a.h` where the fold of the part that
     // does not exist names an existing a.h: an absent input spelled so looks
     // present, and its PCH rebuilds on every edit.
     fs::weakly_canonical(text, spelled);
     path::canonicalize(text);
+}
+
+RulePath RulePath::input(llvm::StringRef identity, const Spelling& reached) {
+    return {CanonicalRef(identity), reached};
+}
+
+llvm::SmallVector<llvm::StringRef, 2> RulePath::names() const {
+    llvm::SmallVector<llvm::StringRef, 2> result = {llvm::StringRef(identity)};
+    if(llvm::StringRef(spelled) != result.front()) {
+        result.push_back(spelled);
+    }
+    return result;
 }
 
 std::pair<std::size_t, std::size_t> path::tree_distance(llvm::StringRef path,
@@ -81,6 +99,20 @@ std::pair<std::size_t, std::size_t> path::tree_distance(llvm::StringRef path,
     }
     return {path.size() - shared,
             static_cast<std::size_t>(ranges::count_if(other.substr(shared), separator))};
+}
+
+std::size_t path::shared_trailing_directories(llvm::StringRef path, llvm::StringRef other) {
+    std::size_t shared = 0;
+    auto directory = path::parent(path);
+    auto other_directory = path::parent(other);
+    for(auto name = path::filename(directory);
+        !name.empty() && name == path::filename(other_directory);
+        name = path::filename(directory)) {
+        shared += 1;
+        directory = path::parent(directory);
+        other_directory = path::parent(other_directory);
+    }
+    return shared;
 }
 
 }  // namespace clice

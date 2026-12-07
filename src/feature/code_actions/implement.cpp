@@ -94,7 +94,7 @@ void implement_pure_virtuals(const Context& ctx, std::vector<CodeAction>& out) {
     const auto* record = ctx.node.get<clang::CXXRecordDecl>();
     // A class still being typed has no closing brace for the overrides to
     // go before.
-    if(!record || !record->isThisDeclarationADefinition() || record->isDependentType() ||
+    if(!record->isThisDeclarationADefinition() || record->isDependentType() ||
        record->getNumBases() == 0 || !record->isAbstract() ||
        record->getBraceRange().getEnd().isInvalid()) {
         return;
@@ -152,11 +152,12 @@ void implement_pure_virtuals(const Context& ctx, std::vector<CodeAction>& out) {
         return left.access < right.access;
     });
     if(auto edit = insert_members(unit, record, members)) {
-        out.push_back(CodeAction{
+        CodeAction action{
             .title = std::format("Implement pure virtual methods of '{}'", record->getName()),
             .kind = action_kind::implement_pure_virtuals,
-            .edits = {std::move(*edit)},
-        });
+        };
+        add_edits(unit, action, {std::move(*edit)});
+        out.push_back(std::move(action));
     }
 }
 

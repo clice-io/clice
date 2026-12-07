@@ -9,7 +9,6 @@ import :server.master;
 import :server.served_project;
 import :support.logging;
 import :support.version;
-import :vfs.path;
 
 namespace clice {
 
@@ -86,6 +85,16 @@ static protocol::PositionEncodingKind encoding_kind(PositionEncoding encoding) {
     std::unreachable();
 }
 
+/// Whether to offer the client semantic tokens of a range. Neovim 0.12 asks
+/// for a range beside the full tokens after a refresh, and when the range
+/// answer comes first, applies the next delta to it: the highlighting stays
+/// wrong until the file is reopened. Fixed in 0.13:
+/// https://github.com/neovim/neovim/pull/42356
+static bool offers_range_tokens(const protocol::optional<protocol::ClientInfo>& client) {
+    return !client || client->name != "Neovim" || !client->version ||
+           !client->version->starts_with("0.12.");
+}
+
 void LSPClient::register_lifecycle() {
     using StringVec = std::vector<std::string>;
 
@@ -110,15 +119,15 @@ void LSPClient::register_lifecycle() {
         // Every workspace folder is a project; a client without folder
         // support names its one root through rootUri.
         auto& folders = params.workspace_folders;
-        std::vector<Spelling> roots;
+        std::vector<std::string> roots;
         if(folders.has_value() && folders->has_value() && !(*folders)->empty()) {
             for(auto& folder: **folders) {
-                if(auto root = feature::to_path(folder.uri)) {
+                if(auto root = feature::written_path(folder.uri)) {
                     roots.push_back(std::move(*root));
                 }
             }
         } else if(params.root_uri.has_value()) {
-            if(auto root = feature::to_path(*params.root_uri)) {
+            if(auto root = feature::written_path(*params.root_uri)) {
                 roots.push_back(std::move(*root));
             }
         }
@@ -157,6 +166,8 @@ void LSPClient::register_lifecycle() {
                            params.capabilities.text_document->diagnostic.has_value();
 
         if(auto& text_document = params.capabilities.text_document) {
+            disabled_actions = text_document->code_action.has_value() &&
+                               text_document->code_action->disabled_support;
             auto& pushed = text_document->publish_diagnostics;
             auto& pulled = text_document->diagnostic;
             related_information =
@@ -279,7 +290,8 @@ void LSPClient::register_lifecycle() {
         caps.execute_command_provider = protocol::ExecuteCommandOptions{
             .commands = {std::string(switch_context_command),
                          std::string(reset_context_command),
-                         std::string(switch_configuration_command)},
+                         std::string(switch_configuration_command),
+                         std::string(feature::show_notice_command)},
         };
         // No inter-file dependencies: an edit reaches no other document's
         // diagnostics, open buffers are never depended upon (see Session).
@@ -305,7 +317,7 @@ void LSPClient::register_lifecycle() {
         result.capabilities.semantic_tokens_provider = protocol::SemanticTokensOptions{
             .legend = {.token_types = token_legend.types,
                        .token_modifiers = token_legend.modifiers},
-            .range = true,
+            .range = offers_range_tokens(params.client_info),
             .full = protocol::SemanticTokensFullDelta{.delta = true},
         };
 
@@ -332,7 +344,7 @@ void LSPClient::register_lifecycle() {
 
         this->client_ready = true;
         this->forward_notify_messages();
-        this->publish_settings_diagnostics();
+        this->publish_configuration_files();
         this->ask_for_restart();
 
         // Replay compile outputs that materialized while no ready client
@@ -344,7 +356,7 @@ void LSPClient::register_lifecycle() {
         for(auto& [path_id, document]: srv.documents) {
             auto* owner = document.owner;
             auto& session = *document.session;
-            if(owner && owner->current(path_id) && owner->latest_at(path_id, session.version)) {
+            if(owner && owner->current(path_id) && owner->latest_at(session)) {
                 this->push_output(*owner, session, /*compiled=*/true);
             }
         }
@@ -357,15 +369,15 @@ void LSPClient::register_lifecycle() {
         if(srv.shutting_down()) {
             return;
         }
-        std::vector<Spelling> removed;
+        std::vector<std::string> removed;
         for(auto& folder: params.event.removed) {
-            if(auto root = feature::to_path(folder.uri)) {
+            if(auto root = feature::written_path(folder.uri)) {
                 removed.push_back(std::move(*root));
             }
         }
-        std::vector<Spelling> added;
+        std::vector<std::string> added;
         for(auto& folder: params.event.added) {
-            if(auto root = feature::to_path(folder.uri)) {
+            if(auto root = feature::written_path(folder.uri)) {
                 added.push_back(std::move(*root));
             }
         }

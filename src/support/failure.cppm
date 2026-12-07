@@ -49,7 +49,8 @@ struct FailureRecord {
               llvm::StringRef death,
               std::string cause,
               Clock::time_point now,
-              bool editing = false);
+              bool editing = false,
+              bool out_of_memory = false);
 
     /// Whether the record stops the operation now: an attempt retrying it
     /// stops the others.
@@ -95,6 +96,9 @@ struct FailureRecord {
 
     /// The record shows in the diagnostics of the document it stops.
     bool shown = false;
+
+    /// The failure was an allocation failure in the worker, not a bug crash.
+    bool out_of_memory = false;
 };
 
 }  // namespace clice

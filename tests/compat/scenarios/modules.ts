@@ -1,10 +1,13 @@
-/// C++20 modules: GCC's and MSVC's, and `import std` from each standard
-/// library.
+/// C++20 modules: GCC's and MSVC's, one a package installed for clang
+/// to import, and `import std` from each standard library.
 
 import * as os from "node:os";
 import * as path from "node:path";
+import { REPO_ROOT } from "@clice/tools/repo";
 import type { Answer, Scenario } from "@clice/tools/compat/scenario";
 import { BOTH, cmake, cmakeNinja, CONDA, MSYS2_CLANG } from "./shared.ts";
+
+const XCLANG = path.join(REPO_ROOT, ".pixi", "envs", "toolchains", "opt", "xclang", "bin");
 
 /// CMake 4.5, the first whose `import std` needs no experimental gate,
 /// installed by the CI in the home directory.
@@ -14,6 +17,14 @@ const CMAKE_45 = path.join(
     "bin",
     process.platform === "win32" ? "cmake.exe" : "cmake",
 );
+
+const MIXED_STD_ANSWERS: Record<string, Answer[]> = {
+    "std/mixed.cpp": [
+        { at: "sort(", hover: "sort" },
+        { at: "values.front", offset: 7, completion: "front" },
+    ],
+    "std/use_compat.cpp": [{ at: "strlen", definition: "string.h" }],
+};
 
 /// What the editor answers in the units importing `std`, under every
 /// standard library: a name of the library leads into its headers, the
@@ -31,11 +42,7 @@ const STD_ANSWERS: Record<string, Answer[]> = {
         { at: "format(", definition: "format" },
     ],
     "std/geometry.cppm": [{ at: "pi *", hover: "std::numbers" }],
-    "std/mixed.cpp": [
-        { at: "sort(", hover: "sort" },
-        { at: "values.front", offset: 7, completion: "front" },
-    ],
-    "std/use_compat.cpp": [{ at: "strlen", definition: "string.h" }],
+    ...MIXED_STD_ANSWERS,
 };
 
 /// A CMake 4.5 build of the project with its units importing `std`, and
@@ -145,6 +152,60 @@ export const SCENARIOS: Scenario[] = [
             "src/use_greeting.cpp": { excludes: ["-reference", "/reference"] },
         },
     },
+    {
+        // A module of a package installed outside the project and found by
+        // find_package: CMake builds its BMI in a target of its own, whose
+        // entry (`--precompile`, with the module's options in a modmap)
+        // CMake 4.5 is the first to write. That entry provides the module
+        // to its importer, and the installed source compiles under it, its
+        // include directory with it.
+        name: "cmake ninja clang installed module",
+        platforms: ["linux"],
+        requires: [CMAKE_45, "ninja", "/usr/bin/clang-18", "/usr/bin/clang++-18"],
+        build: [
+            [
+                CMAKE_45,
+                "-S",
+                "package",
+                "-B",
+                "../package-build",
+                "-G",
+                "Ninja",
+                "-DCMAKE_CXX_COMPILER=/usr/bin/clang++-18",
+            ],
+            [CMAKE_45, "--build", "../package-build"],
+            [CMAKE_45, "--install", "../package-build", "--prefix", "../installed"],
+            [
+                CMAKE_45,
+                "-S",
+                ".",
+                "-B",
+                "build",
+                "-G",
+                "Ninja",
+                "-DCMAKE_C_COMPILER=/usr/bin/clang-18",
+                "-DCMAKE_CXX_COMPILER=/usr/bin/clang++-18",
+                "-DCMAKE_PREFIX_PATH=../installed",
+                "-DCOMPAT_PACKAGE=ON",
+            ],
+            [CMAKE_45, "--build", "build"],
+        ],
+        files: {
+            ...BOTH,
+            "src/use_package.cpp": {},
+            "../installed/modules/package.cppm": { recorded: [["--precompile"]] },
+        },
+        answers: {
+            "src/use_package.cpp": [
+                { at: "packaged()", definition: "installed/modules/package.cppm" },
+            ],
+            "../installed/modules/package.cppm": [
+                { at: "base()", definition: "compat_package/detail.h" },
+                { at: "base()", hover: "compat::detail" },
+                { at: "detail::", offset: 8, completion: "base" },
+            ],
+        },
+    },
     // `import std` from GCC 15's libstdc++.
     importStd(
         "cmake ninja conda gcc import std",
@@ -191,4 +252,108 @@ export const SCENARIOS: Scenario[] = [
         `${MSYS2_CLANG}/clang.exe`,
         `${MSYS2_CLANG}/clang++.exe`,
     ),
+    // #1203: `-fmodules-driver` builds `std` and `std.compat` behind the
+    // driver without writing their sources to compile_commands.json; clice
+    // discovers them from xclang's libc++.modules.json manifest.
+    {
+        name: "make bear xclang -fmodules-driver import std",
+        platforms: ["linux"],
+        requires: ["bear", "make", `${XCLANG}/clang`, `${XCLANG}/clang++`],
+        build: [
+            [
+                "bear",
+                "--",
+                "make",
+                "std",
+                `CC=${XCLANG}/clang`,
+                `CXX=${XCLANG}/clang++`,
+                "CXXFLAGS=-std=c++23 -fmodules-driver",
+            ],
+        ],
+        files: {
+            ...BOTH,
+            "std/mixed.cpp": {
+                recorded: [["-fmodules-driver"]],
+                excludes: ["-fmodules-driver"],
+            },
+            "std/use_compat.cpp": {
+                recorded: [["-fmodules-driver"]],
+                excludes: ["-fmodules-driver"],
+            },
+        },
+        answers: MIXED_STD_ANSWERS,
+    },
+    // GCC 15's `import std` and `import std.compat` when `gcm.cache` was
+    // prebuilt outside the recorded build, so compile_commands.json lists no
+    // `bits/std.cc` entry; clice discovers libstdc++.modules.json from g++.
+    {
+        name: "make bear conda gcc -fmodules import std",
+        platforms: ["linux"],
+        requires: [
+            "bear",
+            "make",
+            `${CONDA}/x86_64-conda-linux-gnu-gcc`,
+            `${CONDA}/x86_64-conda-linux-gnu-g++`,
+        ],
+        build: [
+            [
+                `${CONDA}/x86_64-conda-linux-gnu-g++`,
+                "-std=c++23",
+                "-fmodules",
+                "-fmodule-only",
+                "-c",
+                "-fsearch-include-path",
+                "bits/std.cc",
+                "bits/std.compat.cc",
+            ],
+            [
+                "bear",
+                "--",
+                "make",
+                "std",
+                `CC=${CONDA}/x86_64-conda-linux-gnu-gcc`,
+                `CXX=${CONDA}/x86_64-conda-linux-gnu-g++`,
+                "CXXFLAGS=-std=c++23 -fmodules",
+            ],
+        ],
+        files: {
+            ...BOTH,
+            "std/mixed.cpp": { recorded: [["-fmodules"]], excludes: ["-fmodules"] },
+            "std/use_compat.cpp": { recorded: [["-fmodules"]], excludes: ["-fmodules"] },
+        },
+        answers: MIXED_STD_ANSWERS,
+    },
+    // MSVC's `import std` and `import std.compat` when compile_commands.json
+    // omits the toolset's `std.ixx` / `std.compat.ixx` entries; clice
+    // discovers `<VCToolsInstallDir>/modules/modules.json`.
+    {
+        name: "cmake ninja msvc import std without std entry",
+        platforms: ["win32"],
+        msvc: true,
+        requires: [CMAKE_45, "ninja", "cl", "node"],
+        build: [
+            [
+                CMAKE_45,
+                "-S",
+                ".",
+                "-B",
+                "build",
+                "-G",
+                "Ninja",
+                "-DCMAKE_C_COMPILER=cl",
+                "-DCMAKE_CXX_COMPILER=cl",
+                "-DCOMPAT_IMPORT_STD=ON",
+            ],
+            [CMAKE_45, "--build", "build"],
+            [
+                "node",
+                "-e",
+                "const fs = require('node:fs'); const p = 'build/compile_commands.json'; " +
+                    "const db = JSON.parse(fs.readFileSync(p, 'utf8')); " +
+                    "fs.writeFileSync(p, JSON.stringify(db.filter(e => !/std(\\.compat)?\\.ixx$/i.test(e.file)), null, 2));",
+            ],
+        ],
+        files: BOTH,
+        answers: STD_ANSWERS,
+    },
 ];

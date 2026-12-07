@@ -90,6 +90,12 @@
       "type": "object",
       "title": "clice",
       "properties": {
+        "clice.enable": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Whether clice runs in this window. With `false` the extension starts no server, and its commands say clice is disabled. Set it to `false` in a workspace's settings to leave that workspace to another C/C++ extension, or in the user settings and to `true` in the workspaces clice serves. A change applies at once. One server serves the whole window: a multi-root workspace takes the value of its `.code-workspace` file, not of a folder's settings."
+        },
         "clice.executable": {
           "type": "string",
           "default": "",
@@ -132,7 +138,7 @@
         "clice.initializationOptions": {
           "type": "object",
           "default": {},
-          "markdownDescription": "Configuration sent to the server as `initializationOptions`, in the shape of `clice.toml`: `{ \"diagnostics\": { \"clang_tidy\": false } }`. A setting given here takes the place of the same setting in the project's `clice.toml` (see the [configuration guide](https://docs.clice.io/clice/guide/configuration)); it applies when the server restarts."
+          "markdownDescription": "Configuration sent to the server as `initializationOptions`, in the shape of `clice.toml`: `{ \"diagnostics\": { \"clang_tidy\": false } }`. A setting given here takes the place of the same setting in the configuration files — the user's, the project's `clice.toml` and its `.clice/clice.local.toml` — and rules given here replace theirs (see the [configuration guide](https://docs.clice.io/clice/guide/configuration)); it applies when the server restarts."
         },
         "clice.trace.server": {
           "type": "string",
@@ -206,6 +212,11 @@
         "category": "clice"
       },
       {
+        "command": "clice.refactor.rewrite.declare",
+        "title": "Declare in Module Interface",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.rewrite.implementPureVirtuals",
         "title": "Implement Pure Virtual Methods",
         "category": "clice"
@@ -216,8 +227,23 @@
         "category": "clice"
       },
       {
+        "command": "clice.refactor.rewrite.memberFromParameter",
+        "title": "Initialize Member from Constructor Parameter",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.declareSpecialMembers",
+        "title": "Declare Special Members",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.rewrite.populateSwitch",
         "title": "Add Missing Enum Cases to Switch",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.scopifyEnum",
+        "title": "Convert to Scoped Enum",
         "category": "clice"
       },
       {
@@ -226,13 +252,93 @@
         "category": "clice"
       },
       {
+        "command": "clice.refactor.rewrite.designatedInitializers",
+        "title": "Use Designated Initializers",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.argumentComments",
+        "title": "Add Argument Name Comments",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.rewrite.reorderDefinitions",
         "title": "Reorder Definitions by Declaration Order",
         "category": "clice"
       },
       {
+        "command": "clice.refactor.rewrite.changeSignature",
+        "title": "Apply New Signature Everywhere",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.removeFunction",
+        "title": "Remove Unused Function",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.usingDeclarations",
+        "title": "Replace Using-Directive with Using-Declarations",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.removeUsingNamespace",
+        "title": "Remove Using-Directive and Qualify Names",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.addUsing",
+        "title": "Add Using-Declaration",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.dropQualifiers",
+        "title": "Drop Redundant Qualifiers",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.extract.variable",
+        "title": "Extract Variable",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.inline.variable",
+        "title": "Inline Variable",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.extract.function",
+        "title": "Extract Function",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.removeBraces",
+        "title": "Remove Braces",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.swapIfBranches",
+        "title": "Swap If and Else Branches",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.swapOperands",
+        "title": "Swap Operands",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.rewrite.toggleRawString",
+        "title": "Toggle Raw String Literal",
+        "category": "clice"
+      },
+      {
         "command": "clice.refactor.inline.macro",
         "title": "Expand Macro",
+        "category": "clice"
+      },
+      {
+        "command": "clice.refactor.inline.macroOneLevel",
+        "title": "Expand Macro One Level",
         "category": "clice"
       },
       {
@@ -250,7 +356,7 @@
       {
         "command": "clice.switchSourceHeader",
         "key": "alt+o",
-        "when": "editorTextFocus && editorLangId in clice.languages"
+        "when": "editorTextFocus && editorLangId in clice.languages && config.clice.enable"
       }
     ],
     "semanticTokenTypes": [
@@ -1100,6 +1206,10 @@
           "when": "editorLangId in clice.languages"
         },
         {
+          "command": "clice.refactor.rewrite.declare",
+          "when": "editorLangId in clice.languages"
+        },
+        {
           "command": "clice.refactor.rewrite.implementPureVirtuals",
           "when": "editorLangId in clice.languages"
         },
@@ -1108,7 +1218,19 @@
           "when": "editorLangId in clice.languages"
         },
         {
+          "command": "clice.refactor.rewrite.memberFromParameter",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.declareSpecialMembers",
+          "when": "editorLangId in clice.languages"
+        },
+        {
           "command": "clice.refactor.rewrite.populateSwitch",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.scopifyEnum",
           "when": "editorLangId in clice.languages"
         },
         {
@@ -1116,11 +1238,75 @@
           "when": "editorLangId in clice.languages"
         },
         {
+          "command": "clice.refactor.rewrite.designatedInitializers",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.argumentComments",
+          "when": "editorLangId in clice.languages"
+        },
+        {
           "command": "clice.refactor.rewrite.reorderDefinitions",
           "when": "editorLangId in clice.languages"
         },
         {
+          "command": "clice.refactor.rewrite.changeSignature",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.removeFunction",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.usingDeclarations",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.removeUsingNamespace",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.addUsing",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.dropQualifiers",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.extract.variable",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.inline.variable",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.extract.function",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.removeBraces",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.swapIfBranches",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.swapOperands",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.rewrite.toggleRawString",
+          "when": "editorLangId in clice.languages"
+        },
+        {
           "command": "clice.refactor.inline.macro",
+          "when": "editorLangId in clice.languages"
+        },
+        {
+          "command": "clice.refactor.inline.macroOneLevel",
           "when": "editorLangId in clice.languages"
         },
         {
@@ -1135,22 +1321,22 @@
       "editor/context": [
         {
           "command": "clice.switchSourceHeader",
-          "when": "editorLangId in clice.languages",
+          "when": "editorLangId in clice.languages && config.clice.enable",
           "group": "0_clice@1"
         },
         {
           "command": "clice.switchContext",
-          "when": "editorLangId in clice.languages && clice.contextChoices",
+          "when": "editorLangId in clice.languages && config.clice.enable && clice.contextChoices",
           "group": "0_clice@2"
         },
         {
           "command": "clice.switchConfiguration",
-          "when": "editorLangId in clice.languages && clice.configurations",
+          "when": "editorLangId in clice.languages && config.clice.enable && clice.configurations",
           "group": "0_clice@3"
         },
         {
           "command": "clice.showCompileCommand",
-          "when": "editorLangId in clice.languages",
+          "when": "editorLangId in clice.languages && config.clice.enable",
           "group": "0_clice@4"
         }
       ],
@@ -1166,7 +1352,7 @@
       {
         "fileMatch": [
           "clice.toml",
-          ".clice/config.toml"
+          "clice.local.toml"
         ],
         "url": "https://docs.clice.io/clice-config.schema.json"
       }

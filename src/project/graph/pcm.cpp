@@ -2,6 +2,7 @@ module clice;
 
 import :command.database;
 import :command.invocation;
+import :command.toolchain;
 import :project.command;
 import :project.graph.pch;
 import :project.graph.pcm;
@@ -15,6 +16,7 @@ import :syntax.dependency_graph;
 import :syntax.header_context;
 import :syntax.preamble;
 import :syntax.scan;
+import :vfs.cache_store;
 import :vfs.file_system;
 import :vfs.file_table;
 import :vfs.path;
@@ -31,14 +33,20 @@ namespace {
 constexpr llvm::StringRef pcm_version = "7";
 
 /// The entry's PCM, or the PCH it was built over, left the disk: forget it,
-/// so the module's next attempt builds again. Returns whether it had.
-bool drop_evicted(PCMEntry& entry) {
+/// so the module's next attempt builds again. Returns whether it had. Both
+/// still there are used: importers read them while the node stays clean,
+/// which looks them up nowhere else.
+bool drop_evicted(CacheStore& store, PCMEntry& entry) {
     if(entry.path.empty()) {
         return false;
     }
-    if(!fs::exists(entry.path)) {
+    auto present = [&](llvm::StringRef ns, llvm::StringRef blob) {
+        auto path = store.lookup(ns, blob);
+        return path && fs::exists(*path);
+    };
+    if(!present("pcm", entry.blob)) {
         entry.blob.clear();
-    } else if(entry.pch.empty() || fs::exists(entry.pch)) {
+    } else if(entry.pch.empty() || present("pch", entry.pch)) {
         return false;
     }
     entry.path.clear();
@@ -136,13 +144,13 @@ llvm::StringRef revalidate(Project& project, NodeId module, llvm::StringRef pcm_
         miss = "its command, an import or its PCH changed";
     } else if(!inputs_hold(project.file_table, entry.inputs)) {
         miss = "a file it read changed";
-    } else if(entry.path.empty() || !project.store->lookup("pcm", entry.blob) ||
+    } else if(entry.path.empty() || !project.precompiled_store->lookup("pcm", entry.blob) ||
               !fs::exists(entry.path)) {
         miss = "the last one left the cache";
     } else {
         return {};
     }
-    entry.retire(*project.store, "pcm");
+    entry.retire(*project.precompiled_store, "pcm");
     entry.key.clear();
     entry.pch.clear();
     return miss;
@@ -226,22 +234,37 @@ ModuleCompatibility compatibility(Project& project, const Rendered& command) {
     return it->second;
 }
 
-/// ModuleContexts::listed of a module unit, from its entries.
+/// ModuleContexts::listed of a module unit, from its database entries (or
+/// synthesized std-module commands when no database lists it).
 llvm::SmallVector<ModuleContexts::Context, 2> list_module_contexts(Project& project, Fid unit) {
     llvm::SmallVector<ModuleContexts::Context, 2> listed;
     llvm::SmallVector<std::uint64_t, 2> hashes;
-    for(auto& entry: project.entries(unit)) {
-        auto hash = project.commands.command_hash(entry.command);
+    auto add = [&](CommandID command, std::optional<SourceID> source) {
+        auto hash = project.commands.command_hash(command);
         if(auto known = ranges::find(hashes, hash); known != hashes.end()) {
-            auto& databases = listed[known - hashes.begin()].databases;
-            if(!ranges::contains(databases, entry.source)) {
-                databases.push_back(entry.source);
+            if(source) {
+                auto& databases = listed[known - hashes.begin()].databases;
+                if(!ranges::contains(databases, *source)) {
+                    databases.push_back(*source);
+                }
             }
-            continue;
+            return;
         }
         hashes.push_back(hash);
-        listed.push_back(
-            {.id = listed.empty() ? 0 : context_id(hash), .databases = {entry.source}});
+        auto& ctx = listed.emplace_back(
+            ModuleContexts::Context{.id = listed.empty() ? 0 : context_id(hash)});
+        if(source) {
+            ctx.databases.push_back(*source);
+        }
+    };
+    if(auto entries = project.entries(unit); !entries.empty()) {
+        for(auto& entry: entries) {
+            add(entry.command, entry.source);
+        }
+    } else {
+        for(auto& candidate: project.candidates(unit)) {
+            add(candidate.base, std::nullopt);
+        }
     }
     if(listed.size() < 2) {
         return llvm::SmallVector<ModuleContexts::Context, 2>(1);
@@ -296,7 +319,7 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
     bp.arguments = resolution->arguments;
     bp.hidden = resolution->hidden;
     bp.indexing.function_bodies = project.rules.function_body_rules();
-    auto imports = co_await project.scan_imports(path_id, *resolution, std::nullopt);
+    auto imports = co_await project.scan_imports(path_id, *resolution, nullptr);
     project.graph.set_edges(attempt.node(), imports.declared);
 
     // A unit of a target with precompiled headers builds over clice's own
@@ -338,7 +361,7 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
                 co_return Result::Failed;
             }
             auto& entry = project.pcms[node];
-            entry.retire(*project.store, "pcm");
+            entry.retire(*project.precompiled_store, "pcm");
             entry.key.clear();
             entry.pch.clear();
             entry.failure = {{.import = failed_import}, std::move(imports.inputs)};
@@ -349,7 +372,7 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
     // Copied before any suspension below: while a PCM build is awaited, a
     // concurrent didSave can re-declare the file and drop the graph's
     // string.
-    std::string module_name(project.dep_graph.module_of(path_id));
+    std::string module_name(project.module_name_of(path_id));
     if(module_name.empty()) {
         LOG_INFO("PCM build for {} skipped: it declares no module",
                  project.file_table.resolve(path_id));
@@ -397,11 +420,15 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
                                           pch_blob}));
 
     auto why = revalidate(project, node, pcm_key);
-    if(why.empty()) {
+    if(why.empty() &&
+       (!own_command || !project.is_std_module(path_id) || project.index_holds(path_id))) {
         LOG_PERF("cache", "ns=pcm event=hit key={} module={}", pcm_key, module_name);
         // A record read back from the database names no PCH.
-        project.pcms.find(node)->second.pch = std::move(bp.pch);
+        project.pcms.find(node)->second.pch = std::move(pch_blob);
         co_return Result::Success;
+    }
+    if(why.empty()) {
+        why = "its index is outdated";
     }
     LOG_PERF("cache", "ns=pcm event=miss key={} module={}", pcm_key, module_name);
 
@@ -411,7 +438,7 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
 
     bp.module_name = module_name;
     auto blob = new_blob(pcm_key);
-    auto pending = project.store->begin_store("pcm", blob);
+    auto pending = project.precompiled_store->begin_store("pcm", blob);
     bp.output_path = pending.tmp_path;
     bp.pcms = project.imported_pcms(resolved);
     IndexTransfer transfer;
@@ -462,7 +489,7 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
         });
     if(!built) {
         if(built.error() == Result::Failed) {
-            project.pcms[node].retire(*project.store, "pcm");
+            project.pcms[node].retire(*project.precompiled_store, "pcm");
         }
         co_return built.error();
     }
@@ -471,26 +498,65 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
     }
 
     // Commit on the thread pool: it fsyncs the freshly written PCM.
-    auto committed =
-        co_await async::queue([&] { return project.store->commit(std::move(pending)); });
+    auto committed = co_await async::queue(
+        [&] { return project.precompiled_store->commit(std::move(pending)); });
     auto& entry = project.pcms[node];
     if(!committed.has_value()) {
-        entry.retire(*project.store, "pcm");
+        entry.retire(*project.precompiled_store, "pcm");
         LOG_WARN("Cannot store the PCM of module {}", module_name);
         co_return Result::Failed;
     }
-    entry.publish(*project.store,
+    entry.publish(*project.precompiled_store,
                   "pcm",
                   std::move(blob),
                   std::move(committed.value()),
                   project.read_inputs(*built, before));
     entry.key = std::move(pcm_key);
-    entry.pch = std::move(bp.pch);
+    entry.pch = std::move(pch_blob);
     LOG_DEBUG("The PCM of module {} is stored at {}", module_name, entry.path);
 
     project.mark_precompiled_dirty();
 
     co_return Result::Success;
+}
+
+Fid register_std_module(Project& project,
+                        const CommandRef& ref,
+                        const StdModuleEntry& entry,
+                        bool add_command = true) {
+    auto file = project.file_table.intern(Spelling::absolute(entry.source_path));
+    auto& mod = project.external_std_modules[file];
+    mod.name = entry.logical_name;
+    if(add_command || mod.commands.empty()) {
+        auto cmd = project.toolchain.std_module_command(ref, entry);
+        if(!ranges::contains(mod.commands, cmd)) {
+            mod.commands.push_back(cmd);
+            project.module_contexts[file].epoch = 0;
+        }
+    }
+    return file;
+}
+
+Fid resolve_std_module(Project& project, const CommandRef& ref, llvm::StringRef name) {
+    if(!clang::driver::types::isCXX(language_of(ref))) {
+        return {};
+    }
+    const auto& manifest = project.toolchain.std_modules(ref);
+    const auto* target = manifest.find(name);
+    if(!target) {
+        return {};
+    }
+    bool from_std = project.is_std_module(ref.file);
+    auto file = register_std_module(project, ref, *target, !from_std);
+    // std.compat re-exports std: register std under the same importer command
+    // when no explicit CDB provider owns it, so std builds with the importer's
+    // flags rather than std.compat's local arguments.
+    if(name == "std.compat" && !from_std && project.dep_graph.lookup_module("std").empty()) {
+        if(const auto* std_entry = manifest.find("std")) {
+            register_std_module(project, ref, *std_entry);
+        }
+    }
+    return file;
 }
 
 }  // namespace
@@ -504,7 +570,8 @@ bool Project::imports_present(llvm::ArrayRef<NodeId> modules) {
     bool present = true;
     for(auto module: module_closure(*this, modules)) {
         auto it = pcms.find(module);
-        if(it == pcms.end() || drop_evicted(it->second) || it->second.path.empty()) {
+        if(it == pcms.end() || drop_evicted(*precompiled_store, it->second) ||
+           it->second.path.empty()) {
             present = false;
         }
     }
@@ -526,22 +593,88 @@ bool Imports::modular() const {
            ranges::any_of(declared, [](NodeId dep) { return !is_unresolved_import(dep); });
 }
 
+bool Project::restore_std_module(Fid file) {
+    // Walk transitive importers in the index so `main.cpp -> std.compat -> std`
+    // reaches surviving project units.
+    llvm::DenseSet<Fid> seen{file};
+    llvm::SmallVector<Fid, 8> queue{file};
+    llvm::SmallVector<Fid, 8> units;
+    while(!queue.empty()) {
+        auto current = queue.pop_back_val();
+        index.for_each_importer(current, [&](Fid importer) {
+            if(!seen.insert(importer).second) {
+                return;
+            }
+            if(is_unit(importer) && !is_std_module(importer)) {
+                if(dep_graph.reaches_import(importer)) {
+                    units.push_back(importer);
+                }
+            } else {
+                queue.push_back(importer);
+            }
+        });
+    }
+    if(units.empty()) {
+        return false;
+    }
+
+    llvm::DenseSet<std::pair<std::uint32_t, const char*>> seen_cmds;
+    bool restored = false;
+    for(auto unit: units) {
+        for(const auto& candidate: candidates(unit)) {
+            auto ref = apply_rules(unit, candidate);
+            if(!clang::driver::types::isCXX(language_of(ref)) ||
+               !seen_cmds.insert({std::to_underlying(ref.command), ref.language.value}).second) {
+                continue;
+            }
+            for(const auto& entry: toolchain.std_modules(ref).modules) {
+                if(!dep_graph.lookup_module(entry.logical_name).empty()) {
+                    continue;
+                }
+                auto source = file_table.intern(Spelling::absolute(entry.source_path));
+                if(source != file) {
+                    continue;
+                }
+                register_std_module(*this, ref, entry);
+                restored = true;
+            }
+        }
+    }
+    return restored;
+}
+
+llvm::SmallVector<std::pair<std::string, Fid>, 2>
+    Project::std_module_candidates(const CommandRef& ref) {
+    llvm::SmallVector<std::pair<std::string, Fid>, 2> result;
+    if(!clang::driver::types::isCXX(language_of(ref))) {
+        return result;
+    }
+    for(const auto& entry: toolchain.std_modules(ref).modules) {
+        result.emplace_back(entry.logical_name,
+                            file_table.intern(Spelling::absolute(entry.source_path)));
+    }
+    return result;
+}
+
 async::task<Imports> Project::scan_imports(Fid path_id,
                                            const Resolution& resolution,
-                                           std::optional<llvm::StringRef> content) {
+                                           SourceText* source) {
     bool may_import = dep_graph.reaches_import(path_id) ||
-                      (resolution.host.valid() && dep_graph.reaches_import(resolution.host));
+                      (resolution.host.valid() && dep_graph.reaches_import(resolution.host)) ||
+                      module_name_of(path_id) == "std.compat";
     std::uint64_t directives = 0;
     std::uint32_t bound = 0;
-    if(content) {
+    std::optional<llvm::StringRef> content;
+    if(source) {
+        content = source->bytes();
         // Directives the scan never saw may include anything, so past the
         // graph only a project without module syntax is sure.
-        auto lexical = scan_quick(*content);
+        auto lexical = scan_quick(source->text());
         may_import |=
             lexical.has_module_syntax() || (dep_graph.has_import_candidates() &&
                                             !dep_graph.scanned(path_id, lexical.directives_hash));
         directives = lexical.directives_hash;
-        bound = preamble_bound(*content);
+        bound = preamble_bound(source->text());
     }
     if(!may_import) {
         co_return Imports{};
@@ -644,11 +777,14 @@ async::task<Imports> Project::scan_imports(Fid path_id,
         // LIMITATION: of several files providing one name, the nearest by
         // directory wins before any of its contexts is checked: a nearer one
         // the importer can read no context of beats a farther one it can.
-        imports.declared.push_back(
-            providers.empty() ? unresolved_import(name)
-                              : module_build(nearest_provider(file_table, providers, path_id),
-                                             path_id,
-                                             resolution));
+        Fid provider;
+        if(!providers.empty()) {
+            provider = nearest_provider(file_table, providers, path_id);
+        } else if(is_std_module_name(name)) {
+            provider = resolve_std_module(*this, resolution.ref, name);
+        }
+        imports.declared.push_back(provider.valid() ? module_build(provider, path_id, resolution)
+                                                    : unresolved_import(name));
     }
     co_return imports;
 }
@@ -720,7 +856,7 @@ std::vector<feature::ModuleFailure> Project::module_failures(llvm::ArrayRef<Node
             failure.more_errors = failed.error_count > 0 ? failed.error_count - 1 : 0;
         }
         for(auto unit: chain.modules) {
-            failure.chain.push_back(dep_graph.module_of(unit.file()).str());
+            failure.chain.push_back(module_name_of(unit.file()).str());
         }
         failures.push_back(std::move(failure));
     }
@@ -742,7 +878,7 @@ const FailureRecord* Project::module_build_crash(NodeId module) {
 }
 
 async::task<std::optional<BuiltImports>> Project::build_imports(Fid file,
-                                                                llvm::StringRef text,
+                                                                SourceText& source,
                                                                 const Resolution& resolution,
                                                                 BuildOptions options) {
     // Resolved fresh on every call, from the text the parse will consume
@@ -753,7 +889,7 @@ async::task<std::optional<BuiltImports>> Project::build_imports(Fid file,
     // unit being somebody else's saved file. The scan runs even for an empty
     // buffer: the command's injected -include prefix can still import.
     BuiltImports built{
-        .imports = co_await scan_imports(file, resolution, std::optional<llvm::StringRef>(text)),
+        .imports = co_await scan_imports(file, resolution, &source),
     };
     graph.set_edges(ast_node(file), built.imports.declared);
     // Still an edge when refused: the declaration above keeps it, so a later
@@ -779,7 +915,7 @@ async::task<std::optional<BuiltImports>> Project::build_imports(Fid file,
         LOG_INFO("Imports of {} failed to build: {}; the parse reports them",
                  file_table.resolve(file),
                  llvm::join(built.failed | views::transform([&](NodeId module) {
-                                return dep_graph.module_of(module.file());
+                                return module_name_of(module.file());
                             }),
                             ", "));
     }
@@ -857,7 +993,7 @@ std::unordered_map<std::string, std::string>
     std::unordered_map<std::string, std::string> paths;
     for(auto module: module_closure(*this, modules)) {
         auto* entry = built_pcm(module);
-        auto name = dep_graph.module_of(module.file());
+        auto name = module_name_of(module.file());
         if(entry && !name.empty()) {
             paths[name.str()] = entry->path;
         }

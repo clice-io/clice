@@ -19,16 +19,6 @@ namespace clice {
 
 namespace {
 
-/// The query working directory, empty when the wanted one does not exist
-/// (a stale CDB directory, or a foreign-platform path): querying from the
-/// process cwd degrades the answer instead of failing the spawn.
-std::string query_cwd(llvm::StringRef wanted) {
-    if(wanted.empty() || !fs::is_directory(wanted)) {
-        return {};
-    }
-    return wanted.str();
-}
-
 /// Every component of a search-path-style environment value is absolute and
 /// non-empty (an empty component means the cwd).
 bool components_all_absolute(llvm::StringRef value) {
@@ -243,7 +233,7 @@ void drop_sycl_integration_files(std::vector<std::string>& tokens) {
 std::size_t forwarded_start(llvm::ArrayRef<std::string> tokens, const Command& command) {
     llvm::SmallVector<llvm::StringRef> values;
     for(auto& arg: command.args) {
-        if(is_xclang_option(arg.opt_id)) {
+        if(arg.opt_id == clang_options::OPT_Xclang) {
             values.push_back(arg.values[0]);
         }
     }
@@ -265,6 +255,16 @@ Toolchain::Toolchain(CommandTable& commands,
 }
 
 Toolchain::~Toolchain() = default;
+
+/// The query working directory, empty when the wanted one does not exist
+/// (a stale CDB directory, or a foreign-platform path): querying from the
+/// process cwd degrades the answer instead of failing the spawn.
+std::string Toolchain::query_cwd(llvm::StringRef wanted) {
+    if(wanted.empty() || !fs::is_directory(wanted)) {
+        return {};
+    }
+    return wanted.str();
+}
 
 Toolchain::QueryKey Toolchain::query_key(CommandID id, InputKind input) {
     auto& command = commands.get(id);
@@ -441,7 +441,8 @@ Toolchain::Frontend Toolchain::frontend(const Job& job, const Command& command) 
         }
         // What a command leaves out goes here too: a newer external clang
         // may give a known codegen option a value the linked one cannot
-        // parse (-mframe-pointer=non-leaf-no-reserve).
+        // parse (-mframe-pointer=non-leaf-no-reserve), or name a warning
+        // the linked one does not know, as Apple clang's driver does.
         auto local = commands.local_arg(arg, tokens);
         if(!local) {
             continue;
@@ -526,7 +527,36 @@ Toolchain::ResolvedID Toolchain::synthesize(CommandID id, const Frontend& query)
     }
     stage(query.args.drop_front(query.forwarded));
 
-    resolved_configs.push_back({.frontend = &query, .args = commands.persist(staged)});
+    // The command's own -isystem may name a directory of hidden files by
+    // another spelling than the job's (a symlink, `..`): clang keeps the
+    // first spelling of a directory, and looks its files up by that one.
+    auto hidden = query.hidden;
+    if(hidden) {
+        std::vector<vfs::HiddenFiles::Dir> respelled;
+        for(auto& arg: command.args) {
+            // A directory of the sysroot (`=dir`, `$SYSROOT/dir`) stays
+            // unanchored.
+            if(arg.cls != ArgClass::UserContent || !names_search_dir(arg.opt_id) ||
+               !path::is_absolute(arg.values[0])) {
+                continue;
+            }
+            auto dir = Spelling::absolute(arg.values[0]);
+            for(auto& known: hidden->dirs) {
+                if(dir.str() != known.path &&
+                   files.intern(dir) == files.intern(Spelling::absolute(known.path))) {
+                    respelled.push_back({.path = dir.str(), .names = known.names});
+                }
+            }
+        }
+        if(!respelled.empty()) {
+            auto all = std::make_shared<vfs::HiddenFiles>(*hidden);
+            all->dirs.insert(all->dirs.end(), respelled.begin(), respelled.end());
+            hidden = std::move(all);
+        }
+    }
+
+    resolved_configs.push_back(
+        {.frontend = &query, .args = commands.persist(staged), .hidden = std::move(hidden)});
     return static_cast<ResolvedID>(resolved_configs.size() - 1);
 }
 
@@ -820,7 +850,7 @@ Toolchain::RenderedCommand Toolchain::render(const CommandRef& ref,
     argv.push_back(source.data());
     return {.argv = std::move(argv),
             .query_failure = std::move(resolution->query_failure),
-            .hidden = rc.frontend->hidden ? *rc.frontend->hidden : vfs::HiddenFiles{}};
+            .hidden = rc.hidden ? *rc.hidden : vfs::HiddenFiles{}};
 }
 
 std::vector<const char*> Toolchain::render_for_clang(const CommandRef& ref,
@@ -851,7 +881,7 @@ SearchConfig Toolchain::search_config(const CommandRef& ref) {
     auto [it, inserted] = search_configs.try_emplace(resolution->id);
     if(inserted) {
         it->second = extract_search_config(resolved(resolution->id).args, directory);
-        it->second.hidden = resolved(resolution->id).frontend->hidden;
+        it->second.hidden = resolved(resolution->id).hidden;
         // A directory the command names is the user's, however the driver
         // passes it on: clang-cl's /imsvc reaches cc1 as -internal-isystem.
         llvm::StringSet<> named;

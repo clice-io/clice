@@ -16,19 +16,30 @@ std::string join(llvm::StringRef base, const Parts&... parts) {
     return joined;
 }
 
-/// Windows accepts either separator and either drive case; LSP clients
-/// (vscode-uri) key documents by the lowercase-drive, forward-slash
-/// spelling, so every path clice keeps or emits is spelled that way. On
-/// POSIX a path is its raw bytes — '\' and "C:" are ordinary filename
-/// characters — and canonicalization must not touch it.
+/// Windows accepts either separator and either drive case, so every path
+/// clice keeps is spelled one way, with forward slashes and the drive in
+/// lower case; only the documents and folders the client names keep its
+/// own case (FileTable::show_as, FileTable::spell_root). On POSIX a path
+/// is its raw bytes — '\' and "C:" are ordinary filename characters — and
+/// canonicalization must not touch it.
 inline void canonicalize(kotatsu::buffer_ref p) {
     path::to_slash(p);
     path::lowercase_drive(p);
 }
 
+/// `path` with the drive letter of `written`, a path on the same drive, in
+/// the case `written` has it: canonicalization lowers it.
+inline std::string with_drive_of(std::string path, llvm::StringRef written) {
+    if(path::root(written).prefix == path::Prefix::Drive) {
+        path[0] = written[0];
+    }
+    return path;
+}
+
 }  // namespace path
 
 struct FileTable;
+struct RulePath;
 class CanonicalRef;
 class CanonicalPath;
 
@@ -88,6 +99,10 @@ public:
     /// The directory holding it, as spelled.
     Spelling parent() const;
 
+    /// The path with its `..` segments resolved as text, as if no
+    /// directory they climb out of were a symlink.
+    Spelling folded() const;
+
     friend auto operator<=>(const Spelling&, const Spelling&) = default;
 
 private:
@@ -102,11 +117,12 @@ private:
 /// is exactly what clang merges into one file there. Two spellings of one
 /// file compare equal whether it exists yet or not.
 ///
-/// Only resolution (CanonicalPath's constructor), the file table and the
-/// derivations below (parent(), and entry() on its caller's word) make
-/// one, and one never compares with a plain string: a spelling taken for
-/// an identity is a compile error. Either reads as a plain string wherever
-/// a spelling will do.
+/// Only resolution (CanonicalPath's constructor), the file table, the name
+/// a compile gives a file it read (RulePath::input) and the derivations
+/// below (parent(), and entry() on its caller's word) make one, and one
+/// never compares with a plain string: a spelling taken for an identity is
+/// a compile error. Either reads as a plain string wherever a spelling will
+/// do.
 class CanonicalRef {
 public:
     CanonicalRef() = default;
@@ -157,6 +173,7 @@ public:
 private:
     friend class CanonicalPath;
     friend struct FileTable;
+    friend struct RulePath;
 
     explicit CanonicalRef(llvm::StringRef text) : text(text) {}
 
@@ -240,12 +257,44 @@ template <typename L, typename R>
     requires (Canonical<L> != Canonical<R>)
 std::strong_ordering operator<=>(const L& lhs, const R& rhs) = delete;
 
+/// A file as rules see it: its identity, symlinks resolved, and the path the
+/// build reaches it by (FileTable::spelling), through the links its identity
+/// resolves. A pattern matching either of its names matches the file.
+struct RulePath {
+    /// A file known by its identity alone, as a walk names it.
+    RulePath(CanonicalRef identity) : identity(identity), spelled(identity.str()) {}
+
+    RulePath(const CanonicalPath& identity) : RulePath(CanonicalRef(identity)) {}
+
+    /// `spelled` with its `..` folded by text: a path climbing out of a
+    /// directory (Meson's `build/../src/a.c`) names no file in it.
+    RulePath(CanonicalRef identity, const Spelling& spelled) :
+        identity(identity), spelled(spelled.folded().str()) {}
+
+    /// A file a compile read, by the identity the compile names it by
+    /// (CompilationUnit::file_path) and the path clang reached it by.
+    static RulePath input(llvm::StringRef identity, const Spelling& reached);
+
+    /// What a pattern is matched against: the identity, then the spelled
+    /// path where it differs.
+    llvm::SmallVector<llvm::StringRef, 2> names() const;
+
+    CanonicalRef identity;
+    std::string spelled;
+};
+
 namespace path {
 
 /// How far `other` sits from `path` in the directory tree: how much of
 /// `path` lies past the directories the two share, then how many
 /// directories deeper `other` goes below them.
 std::pair<std::size_t, std::size_t> tree_distance(llvm::StringRef path, llvm::StringRef other);
+
+/// How many directory names the directories of the two files end in alike,
+/// from the innermost out: `include/clang/Sema/Sema.h` and
+/// `lib/Sema/SemaExpr.cpp` share one, as the sources of a part of a project
+/// mirror the directories of its headers.
+std::size_t shared_trailing_directories(llvm::StringRef path, llvm::StringRef other);
 
 /// How configuration and persisted names spell the project root.
 constexpr inline llvm::StringRef workspace_anchor = "${workspace}";

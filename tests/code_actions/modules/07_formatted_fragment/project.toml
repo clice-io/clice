@@ -1,0 +1,3 @@
+# clang knows no .ixx: its command says what it is.
+[units]
+"solo.ixx" = ["-x", "c++-module"]

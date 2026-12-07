@@ -1,0 +1,20 @@
+[answers.qualified]
+code_actions = []
+
+[[answers.corrected.code_actions]]
+kind = "quickfix"
+title = "change 'Point' to 'geo::Point'"
+compiles = true
+
+[answers.corrected.code_actions.edits]
+"geo.h" = '''
+
+ geo::Point origin;
+-Point corner;
++geo::Point corner;
+
+ namespace extra {
+'''
+
+[answers.header_directive]
+code_actions = []

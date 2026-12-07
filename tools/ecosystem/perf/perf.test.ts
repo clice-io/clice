@@ -3,6 +3,9 @@
 /// compared with the same variant of the other server, and what clice
 /// spends more of than a baseline.
 
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { expect, test } from "vitest";
 import { perfResults } from "../fixtures.ts";
 import { perfReport } from "../report.ts";
@@ -260,31 +263,52 @@ test("a measure sampled once a side is slower only past 1.5× the baseline", () 
 });
 
 test("with three pairs or more, slower past 1.2× in so many pairs that chance is unlikely", () => {
-    const edits = (clice: number[], baseline: number[]) =>
+    const opens = (clice: number[], baseline: number[]) =>
         slower(
-            results([
-                run("clice", "editLoop", { edit: clice }),
-                run("baseline", "editLoop", { edit: baseline }),
-            ]),
+            results(
+                clice.flatMap((ms, index) => [
+                    run("clice", "coldStart", { open: [ms] }, { run: index + 1 }),
+                    run(
+                        "baseline",
+                        "coldStart",
+                        { open: [baseline[index] ?? 0] },
+                        { run: index + 1 },
+                    ),
+                ]),
+            ),
         ).map(({ measure, samples }) => [measure, samples]);
     const base = [10, 10, 10, 10, 10];
-    expect(edits([12, 13, 11, 14, 12], base)).toEqual([["edit", 5]]);
+    expect(opens([12, 13, 11, 14, 12], base)).toEqual([["open", 5]]);
     // Five pairs need all five: four of five a coin shows too often.
-    expect(edits([12, 13, 9, 14, 12], base)).toEqual([]);
-    expect(edits([11, 11, 11, 11, 11], base)).toEqual([]);
+    expect(opens([12, 13, 9, 14, 12], base)).toEqual([]);
+    expect(opens([11, 11, 11, 11, 11], base)).toEqual([]);
     // Ten pairs need eight.
     const ten = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10];
-    expect(edits([13, 13, 13, 13, 13, 13, 13, 13, 9, 9], ten)).toEqual([["edit", 10]]);
-    expect(edits([13, 13, 13, 13, 13, 13, 13, 9, 9, 9], ten)).toEqual([]);
+    expect(opens([13, 13, 13, 13, 13, 13, 13, 13, 9, 9], ten)).toEqual([["open", 10]]);
+    expect(opens([13, 13, 13, 13, 13, 13, 13, 9, 9, 9], ten)).toEqual([]);
+});
+
+test("a run's series is one pair, its samples taken at their median", () => {
+    const repeats = (clice: number, baseline: number) =>
+        slower(
+            results([
+                run("clice", "warmRequests", { hover: Array<number>(30).fill(clice) }),
+                run("baseline", "warmRequests", { hover: Array<number>(30).fill(baseline) }),
+            ]),
+        ).map(({ measure, samples }) => [measure, samples]);
+    // One session of a binary can be slower than another of the same binary
+    // in every request it asks, as on macOS runners.
+    expect(repeats(13.7, 10)).toEqual([]);
+    expect(repeats(16, 10)).toEqual([["hover", 1]]);
 });
 
 test("runs that failed on either side pair with nothing", () => {
-    const start = (server: RunResult["server"], round: number, error?: string) =>
+    const start = (server: RunResult["server"], pair: number, error?: string) =>
         run(
             server,
             "coldStart",
             { initialize: [server === "clice" ? 200 : 100] },
-            { run: round, ...(error === undefined ? {} : { error }) },
+            { run: pair, ...(error === undefined ? {} : { error }) },
         );
     expect(
         slower(
@@ -299,15 +323,15 @@ test("runs that failed on either side pair with nothing", () => {
 });
 
 test("the pairs say which server ran first, and the order swaps run by run", () => {
-    const start = (server: RunResult["server"], ms: number, round: number) =>
-        run(server, "coldStart", { initialize: [ms] }, { run: round });
+    const start = (server: RunResult["server"], ms: number, pair: number) =>
+        run(server, "coldStart", { initialize: [ms] }, { run: pair });
     const order = (runs: RunResult[]) => slower(results(runs)).map((each) => each.order);
-    const rounds = [1, 2, 3].flatMap((round) =>
-        runOrder(["clice", "baseline"], round, 0).map((server) =>
-            start(server, server === "clice" ? 30 : 20, round),
+    const pairs = [1, 2, 3].flatMap((pair) =>
+        runOrder(["clice", "baseline"], pair, 0).map((server) =>
+            start(server, server === "clice" ? 30 : 20, pair),
         ),
     );
-    expect(rounds.map(({ server }) => server)).toEqual([
+    expect(pairs.map(({ server }) => server)).toEqual([
         "baseline",
         "clice",
         "clice",
@@ -315,13 +339,44 @@ test("the pairs say which server ran first, and the order swaps run by run", () 
         "baseline",
         "clice",
     ]);
-    expect(order(rounds)).toEqual(["both"]);
+    expect(order(pairs)).toEqual(["both"]);
     expect(
-        order(
-            [1, 2, 3].flatMap((round) => [start("clice", 30, round), start("baseline", 20, round)]),
-        ),
+        order([1, 2, 3].flatMap((pair) => [start("clice", 30, pair), start("baseline", 20, pair)])),
     ).toEqual(["clice first"]);
     expect(runOrder(["clice", "baseline"], 1, 1)).toEqual(["clice", "baseline"]);
+});
+
+test("a failed run's sessions are kept where clice's rotation leaves them", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "clice-perf-logs-"));
+    try {
+        const logs = path.join(workspace, ".clice", "logs");
+        for (const session of ["2026-12-03_10-00-00_1", "2026-12-03_10-05-00_2"]) {
+            fs.mkdirSync(path.join(logs, session), { recursive: true });
+            fs.writeFileSync(path.join(logs, session, "master.log"), session);
+        }
+        const keep = (session: string, error?: string) => {
+            new Session(
+                { workspace } as PerfContext,
+                run(
+                    "clice",
+                    "index",
+                    {},
+                    { logs: [session], ...(error === undefined ? {} : { error }) },
+                ),
+            ).keepFailedLogs();
+        };
+        keep("2026-12-03_10-00-00_1", "clice exited with code 1");
+        keep("2026-12-03_10-05-00_2");
+        expect(fs.readdirSync(path.join(logs, "failed"))).toEqual(["2026-12-03_10-00-00_1"]);
+        expect(
+            fs.readFileSync(
+                path.join(logs, "failed", "2026-12-03_10-00-00_1", "master.log"),
+                "utf8",
+            ),
+        ).toBe("2026-12-03_10-00-00_1");
+    } finally {
+        fs.rmSync(workspace, { recursive: true, force: true });
+    }
 });
 
 test("a perf job's summary lists what clice spends more of, with the command per scenario", () => {

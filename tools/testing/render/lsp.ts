@@ -32,6 +32,7 @@ import {
 import {
     readOnce,
     SourceText,
+    withoutBom,
     type Location,
     type Named,
     type Position,
@@ -70,7 +71,8 @@ export class AnswerContext {
 
     file(path: string): SourceText {
         const outside = outsidePath(path, this.roots);
-        const text = outside === undefined ? this.read(path) : fs.readFileSync(outside, "utf8");
+        const text =
+            outside === undefined ? this.read(path) : withoutBom(fs.readFileSync(outside, "utf8"));
         const cached = this.cache.get(path);
         if (cached?.text === text) {
             return cached;
@@ -324,11 +326,19 @@ export class AnswerContext {
             if (!("kind" in item)) {
                 throw new Error("clice replies with code actions of a kind, never commands");
             }
+            // The notice comes as the command the client runs once it applied
+            // the edits.
+            const notice =
+                item.command?.command === "clice.lsp.showNotice"
+                    ? (item.command.arguments?.[0] as proto.ShowMessageParams).message
+                    : undefined;
             return {
                 kind: item.kind,
                 title: item.title,
                 edits: this.workspaceEdit(item.edit ?? null),
                 host: [],
+                disabled: item.disabled?.reason,
+                notice,
             };
         });
     }

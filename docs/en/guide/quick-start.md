@@ -14,6 +14,8 @@ See [Editor Setup](./editors.md) for per-editor instructions: official plugins f
 
 Download the latest binary from the [Releases](https://github.com/clice-io/clice/releases) page.
 
+On Linux, the `linux-gnu` packages need glibc 2.17 or newer. The `linux-musl` ones are static programs, which run on any Linux: on Alpine and other musl systems, and on NixOS and Guix without patching.
+
 ### Build from Source
 
 See [build from source](./build.md) for detailed instructions.
@@ -22,7 +24,7 @@ See [build from source](./build.md) for detailed instructions.
 
 For clice to correctly understand your code (e.g., find header file locations), you need to provide a `compile_commands.json` file, also known as a [compilation database](https://clang.llvm.org/docs/JSONCompilationDatabase.html). The compilation database provides compilation options for each source file.
 
-By default, clice loads every `compile_commands.json` in the project's root directory and its immediate subdirectories (e.g. `build/`), and those in the directories between a file you open and the root, so a database deeper in the tree loads the first time a file in its directory, or below it, is opened. A subdirectory with a `clice.toml` or `.clice/config.toml` of its own is a separate project, whose databases the outer one never loads. This discovery turns off as soon as any rule sets `compile_commands` or `default_command`. The [Configuration Guide](./config-guide.md#compile-commands) shows how to name the databases in `clice.toml`, and how to compile files that have no database entry.
+By default, clice loads every `compile_commands.json` in the project's root directory and its immediate subdirectories (e.g. `build/`), and those in the directories between a file you open and the root, so a database deeper in the tree loads the first time a file in its directory, or below it, is opened. A subdirectory with a `clice.toml`, `.clice/clice.toml` or `.clice/clice.local.toml` of its own is a separate project, whose databases the outer one never loads. This discovery turns off as soon as any rule sets `compile_commands` or `default_command`. The [Configuration Guide](./config-guide.md#compile-commands) shows how to name the databases in `clice.toml`, and how to compile files that have no database entry.
 
 ### CMake
 
@@ -44,8 +46,8 @@ Use the `compdb` module of clice's Bazel registry. Add the registry and the modu
 
 ```
 # .bazelrc
-common --registry=https://bazel.clice.io/
 common --registry=https://bcr.bazel.build/
+common --registry=https://bazel.clice.io/
 ```
 
 ```python

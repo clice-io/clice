@@ -32,6 +32,7 @@ import :support.prelude;
 import :support.signal;
 import :syntax.dependency_graph;
 import :syntax.scan;
+import :syntax.source_text;
 import :vfs.cache_store;
 import :vfs.file_table;
 import :vfs.path;
@@ -41,7 +42,7 @@ import :worker.protocol;
 
 namespace clice {
 
-/// On-disk cache layout version (CacheStore root `cache/v{N}`).
+/// On-disk cache layout version (the stores' `v{N}`).
 /// Bump to discard the whole cache after incompatible format changes.
 constexpr inline std::uint32_t cache_format_version = 15;
 
@@ -158,13 +159,19 @@ struct Project {
 
     ProvisionalMembers provisional;
 
-    /// Unified on-disk blob store for PCH, PCM and index blobs.  Opened by
-    /// open(): a run that builds has it — one whose store does not open
-    /// runs nothing (Opened::unwritable) — and a run reading the index has
-    /// it once an index was built.  Owns blob lifecycle (atomic writes, LRU,
+    /// The store in the cache directory holding the index database and
+    /// the blobs a worker hands over in a file.  Opened by open(): a run
+    /// that builds has it — one whose store does not open runs nothing
+    /// (Opened::unwritable) — and a run reading the index has it once an
+    /// index was built.
+    std::optional<CacheStore> store;
+
+    /// The store of the PCHs and PCMs, the project's directory in
+    /// `precompiled_dir`, opened by open() for a run that compiles.  Owns
+    /// blob lifecycle (atomic writes, LRU, removal of what goes unused,
     /// crash recovery); validity metadata (deps snapshots) lives in the
     /// index database, written by write_database.
-    std::optional<CacheStore> store;
+    std::optional<CacheStore> precompiled_store;
 
     /// The cache directory's writer lock, taken by a session that persists
     /// its index and held until the project dies — after `database`, so
@@ -298,7 +305,7 @@ struct Project {
 
     /// The PCHs the cache holds, keyed by content key (preamble text +
     /// canonical flags), so files with identical preambles share one PCH:
-    /// a mirror of the cache store's state, which names their paths, with
+    /// a mirror of the precompiled store's state, which names their paths, with
     /// what failed of building and reading them.
     llvm::StringMap<PCHEntry> pchs;
 
@@ -308,6 +315,16 @@ struct Project {
     /// The contexts each module unit's PCM builds in, as importers pick
     /// them (module_build).
     llvm::DenseMap<Fid, ModuleContexts> module_contexts;
+
+    /// Toolchain-discovered standard library modules (`std`, `std.compat`),
+    /// owned outside DependencyGraph so explicit project modules never collide
+    /// with them.
+    struct ExternalStdModule {
+        std::string name;
+        llvm::SmallVector<CommandID, 2> commands;
+    };
+
+    llvm::DenseMap<Fid, ExternalStdModule> external_std_modules;
 
     /// module_compatibility of the arguments a command renders, by their
     /// hash with the directory's.
@@ -361,8 +378,8 @@ struct Project {
             Members,
         };
 
-        /// How the cache — the store of PCHs and PCMs, the index database in
-        /// it — opens.
+        /// How the cache — the index database in its store, and the store
+        /// of PCHs and PCMs — opens.
         enum class Cache : std::uint8_t {
             None,
             /// Both read-only, without the writer lock, for a run reading
@@ -455,7 +472,7 @@ struct Project {
     /// declares (discovered ones) — those still on disk before the
     /// vanished, shallower before deeper, then by path. While the rules
     /// declare sources, one only inactive rules declare is left out.
-    llvm::SmallVector<SourceID, 4> source_order(CanonicalRef path) const;
+    llvm::SmallVector<SourceID, 4> source_order(Fid file) const;
 
     /// Whether discovery registered the source: no rule hides it
     /// (Rules::hiding_databases).
@@ -475,7 +492,7 @@ struct Project {
     /// The interned default command of the first matching rule declaring
     /// one; nullopt when no rule does or its command is not a compile
     /// command.
-    std::optional<CommandID> default_command(CanonicalRef path);
+    std::optional<CommandID> default_command(Fid file);
 
     /// The builtin command of a file nothing gives one
     /// (CommandSource::Fallback), run from the file's directory: the driver
@@ -934,9 +951,9 @@ struct Project {
         return !rules.parses_every_body() && !imports.modular();
     }
 
-    /// The PCH of the preamble of `text`, the buffer of `file` compiled under
-    /// `arguments` from `directory` as `resolution` resolved them, with
-    /// `imports` its imports: keyed by the preamble text and the
+    /// The PCH of the preamble of `source`, the buffer of `file` compiled
+    /// under `arguments` from `directory` as `resolution` resolved them,
+    /// with `imports` its imports: keyed by the preamble's bytes and the
     /// frontend-relevant flags, so files with the same preamble share it.
     /// `base` is the key of the precompiled header the build declares for
     /// the command, built already; empty for none, and `forced` when the
@@ -945,20 +962,20 @@ struct Project {
     /// completion's parse stops: the preamble ends before the line holding
     /// it, so the lines typed there keep the PCH of the lines above them.
     PreamblePCH preamble_pch(Fid file,
-                             llvm::StringRef text,
+                             SourceText& source,
                              std::optional<std::uint32_t> point,
                              const Resolution& resolution,
                              const Imports& imports,
                              llvm::StringRef base,
                              bool forced);
 
-    /// Build the PCHs a parse of `text`, the buffer of `file` under
+    /// Build the PCHs a parse of `source`, the buffer of `file` under
     /// `resolution` with `imports` its imports, loads: the precompiled header
     /// the build declares for the command, then the preamble's over it (see
     /// preamble_pch) — none under readonly = "on", the profile's stated
     /// trade. None when the attempt was overtaken or the graph shut down.
     async::task<std::optional<BuiltPCH>> build_pch(Fid file,
-                                                   llvm::StringRef text,
+                                                   SourceText& source,
                                                    std::optional<std::uint32_t> point,
                                                    const Resolution& resolution,
                                                    const Imports& imports,
@@ -982,20 +999,24 @@ struct Project {
     /// releases it. Returns whether it had failed.
     bool forget_pch_failure(llvm::StringRef pch_key);
 
-    /// Discard a pair the frontend could not consume: remove both blobs from
-    /// the store and drop the idle cache entry, so the next acquisition misses
-    /// and rebuilds instead of trusting corrupt bytes for the life of the
-    /// store.
-    void discard_pch(llvm::StringRef pch_key);
+    /// A document using the key's PCH was saved: its next build looks again
+    /// for the files this one did not find or open, which may have appeared
+    /// where its lookups record no place (a framework directory, a header
+    /// map) or been let go by a program holding them. A build in flight
+    /// looked before the save: it is overtaken, unless an earlier save
+    /// already waits for it.
+    void look_again(llvm::StringRef pch_key);
 
-    /// A parse reading the pair died or found it unreadable: discard it AND
-    /// count a failure of its consumption — unless the pair was gone from the
-    /// store by then: evicted under the parse, which says nothing of its bytes,
-    /// or discarded by a failure counted already. Each successful rebuild
-    /// clears the build's failure, so the consumption keeps a record of its
-    /// own; enough failures stop the key and acquisitions fail fast, so
-    /// consumers fall back to compiling without a PCH instead of rebuilding and
-    /// failing forever over failing storage.
+    /// A parse reading the pair died or found it unreadable: remove both
+    /// blobs from the store and drop the idle cache entry, so the next
+    /// acquisition rebuilds instead of trusting corrupt bytes for the life of
+    /// the store, AND count a failure of its consumption — unless the pair
+    /// was gone from the store by then: evicted under the parse, which says
+    /// nothing of its bytes, or discarded by a failure counted already. Each
+    /// successful rebuild clears the build's failure, so the consumption
+    /// keeps a record of its own; enough failures stop the key and
+    /// acquisitions fail fast, so consumers fall back to compiling without a
+    /// PCH instead of rebuilding and failing forever over failing storage.
     void pch_consume_failed(llvm::StringRef pch_key);
 
     /// A parse read the key's pair and completed: its consumption failures were
@@ -1031,6 +1052,33 @@ struct Project {
     /// keep their builds: its content did not change.
     Work module_work(NodeId module);
 
+    /// Whether `file` is currently backed by a toolchain-discovered standard
+    /// library module (`std` or `std.compat`).
+    bool is_std_module(Fid file) const {
+        return external_std_modules.contains(file);
+    }
+
+    /// Module name provided by `file`: its explicit graph declaration, else
+    /// its external standard library module name (`std` / `std.compat`).
+    llvm::StringRef module_name_of(Fid file) const {
+        if(auto name = dep_graph.module_of(file); !name.empty()) {
+            return name;
+        }
+        if(auto it = external_std_modules.find(file); it != external_std_modules.end()) {
+            return it->second.name;
+        }
+        return {};
+    }
+
+    /// Restore `file` into `external_std_modules` from surviving project units
+    /// that transitively import it in `index`, when no explicit database
+    /// provider owns its module name.
+    bool restore_std_module(Fid file);
+
+    /// Standard library modules (`std`, `std.compat`) offered by `ref`'s
+    /// toolchain for `import` completion, without mutating project state.
+    llvm::SmallVector<std::pair<std::string, Fid>, 2> std_module_candidates(const CommandRef& ref);
+
     /// The PCM an import of `module` reads in a compile of `importer` under
     /// `command`: a build the compile can read (ModuleCompatibility::reads),
     /// under an entry of the database the compile's command comes from before
@@ -1060,7 +1108,7 @@ struct Project {
                                      llvm::ArrayRef<NodeId> modules,
                                      llvm::function_ref<void(NodeId)> failed = {});
 
-    /// Scan the imports of a parse of `text`, the buffer of `file` under
+    /// Scan the imports of a parse of `source`, the buffer of `file` under
     /// `resolution` (scan_imports), declare them as the edges of the file's
     /// node, and build their modules. The import list is scanner truth, not
     /// build output: declared before the wait, a parse that fails stays
@@ -1071,7 +1119,7 @@ struct Project {
     /// own diagnostics. None when the attempt was overtaken or the graph shut
     /// down.
     async::task<std::optional<BuiltImports>> build_imports(Fid file,
-                                                           llvm::StringRef text,
+                                                           SourceText& source,
                                                            const Resolution& resolution,
                                                            BuildOptions options);
 
@@ -1099,10 +1147,10 @@ struct Project {
     /// `resolution` renders, the ones its compile runs: a context choice or a
     /// header's host cannot diverge between the scan and the parse.
     /// Consumers declare the full edge set and wait on the resolved subset. The
-    /// header context the arguments name is served to the scan from memory. An
-    /// engaged `content` scans it in place of the file's on-disk text — even
-    /// when empty (an open buffer's imports count before they are saved, and
-    /// an emptied buffer has none).
+    /// header context the arguments name is served to the scan from memory. A
+    /// `source` is scanned in place of the file on disk — even when empty (an
+    /// open buffer's imports count before they are saved, and an emptied
+    /// buffer has none).
     ///
     /// The scan is a preprocessor run over the whole unit: it runs on the
     /// thread pool, the event loop only resolves the names it found. A unit
@@ -1114,7 +1162,7 @@ struct Project {
     /// stream stays the same too.
     async::task<Imports> scan_imports(Fid path_id,
                                       const Resolution& resolution,
-                                      std::optional<llvm::StringRef> content);
+                                      SourceText* source);
 
     /// The PCMs a compile importing `modules` reads, under their modules'
     /// names: theirs and, below each that built, those of the modules it
@@ -1253,7 +1301,7 @@ struct Project {
     /// (on_index_changed).
     void take_report(const index::IndexReport& report);
 
-    /// Persist the index and the cache store's manifest as they stand, a
+    /// Persist the index and the precompiled store's manifest as they stand, a
     /// pass running or not: a cold pass covers the whole project, and a
     /// process killed mid-pass loses only what merged since the last
     /// checkpoint; then forget the PCHs the store evicted.
@@ -1328,7 +1376,7 @@ struct Project {
     std::string serialize_precompiled_records();
 
     /// Restore the precompiled records a database held: the PCH and PCM entries
-    /// whose blobs the cache store still has, and the self-containment checks.
+    /// whose blobs the precompiled store still has, and the self-containment checks.
     void load_precompiled_records(llvm::StringRef bytes);
 };
 

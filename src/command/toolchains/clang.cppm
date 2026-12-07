@@ -19,11 +19,14 @@ struct Job {
 
 /// The job clang's own driver builds for `args` (a driver, its flags and
 /// the input) when run in `cwd`, the process's own when empty: its first
-/// clang job, a SYCL compilation's host job. The errors the driver reports
+/// clang job, a SYCL compilation's host job. `target` is the driver's
+/// default target triple when non-empty (overridden by config files and
+/// command-line flags), else the host's. The errors the driver reports
 /// though it builds one go to `errors`, else the log.
 std::expected<Job, std::string> query_driver(llvm::ArrayRef<std::string> args,
                                              llvm::StringRef cwd,
-                                             std::vector<std::string>* errors = nullptr);
+                                             std::vector<std::string>* errors = nullptr,
+                                             llvm::StringRef target = {});
 
 /// `args` (a driver and its flags) as clang's own driver is handed them,
 /// with `mode` (what the driver's name does not tell clang) ahead of the
@@ -34,7 +37,8 @@ std::vector<std::string> clang_argv(llvm::ArrayRef<std::string> args,
 /// The job clang's own driver builds for clang_argv(args, mode).
 std::expected<Job, std::string> ask_clang(llvm::ArrayRef<std::string> args,
                                           llvm::ArrayRef<std::string> mode,
-                                          llvm::StringRef cwd);
+                                          llvm::StringRef cwd,
+                                          llvm::StringRef target = {});
 
 /// The CPU, tuning and ABI names clang's target for a triple knows. A name
 /// it does not know fails the whole compile: GCC accepts names of its own
@@ -84,8 +88,12 @@ bool names_standard(llvm::ArrayRef<Arg> args);
 /// `-Werror=<group>` is `-W<group>`, since clang warns of what it does not
 /// and its build never shows those as errors; GCC's `-fmodules` goes,
 /// its C++20 modules, which clang's C++20 has, where to clang it would mean
-/// header modules; and cl's runtime checks (`/RTC1`), which clang ignores,
-/// become the `__MSVC_RUNTIME_CHECKS` cl defines for them. The flags of any
+/// header modules; Andes GCC's size levels (`-Os1`, `-Os2`) are `-Os`; and
+/// what clang-cl ignores but cl defines macros for
+/// becomes those macros: the runtime checks (`/RTC1`, `/GZ`) cl's
+/// `__MSVC_RUNTIME_CHECKS`, `/sdl` its `_GUARDOVERFLOW_CRT_ALLOCATORS`,
+/// `/guard:cf` its `_CONTROL_FLOW_GUARD` and `/utf-8` its `_UTF8`, the last of
+/// `/sdl` and `/sdl-`, `/guard:cf` and `/guard:cf-` deciding. The flags of any
 /// other family stay as they are.
 std::vector<std::string> flags_for_clang(llvm::ArrayRef<std::string> flags, CompilerFamily family);
 

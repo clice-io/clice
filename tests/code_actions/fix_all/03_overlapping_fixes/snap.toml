@@ -1,0 +1,40 @@
+[[answers.each.code_actions]]
+kind = "quickfix"
+title = "change 'typedef int count_type' to 'using count_type = int'"
+
+[answers.each.code_actions.edits]
+"main.cpp" = '''
+ // waits for the next run.
+
+-typedef int count_type;
++using count_type = int;
+ count_type total = 0;
+'''
+
+[[answers.each.code_actions]]
+kind = "quickfix"
+title = "invalid case style for typedef 'count_type'"
+
+[answers.each.code_actions.edits]
+"main.cpp" = '''
+ // waits for the next run.
+
+-typedef int count_type;
+-count_type total = 0;
++typedef int CountType;
++CountType total = 0;
+'''
+
+[[answers.all.code_actions]]
+kind = "source.fixAll"
+title = "Apply every fix in the file"
+compiles = true
+
+[answers.all.code_actions.edits]
+"main.cpp" = '''
+ // waits for the next run.
+
+-typedef int count_type;
++using count_type = int;
+ count_type total = 0;
+'''

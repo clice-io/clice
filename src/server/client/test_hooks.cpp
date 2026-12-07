@@ -190,7 +190,7 @@ void LSPClient::register_test_hooks() {
             auto count = std::min<std::uint32_t>(params.count, 100'000);
             auto size = std::clamp<std::uint32_t>(params.size, 16, 4096);
             std::string padding(size, 'f');
-            for(std::uint32_t i = 0; i < count; ++i) {
+            for(std::uint32_t i = 0; i < count; i += 1) {
                 LOG_INFO("[stderr-flood {}] {}", i, padding);
             }
             co_return to_raw(ext::LogFloodResult{count});
@@ -218,9 +218,11 @@ void LSPClient::register_test_hooks() {
                 stats.index_shard_content_bytes += project.index.shard_bytes();
                 stats.last_save_shards += project.index.last_save_shards();
 
-                if(project.store) {
-                    stats.pending_tmp_files +=
-                        static_cast<std::uint32_t>(project.store->pending_tmp_files());
+                for(auto* store: {&project.store, &project.precompiled_store}) {
+                    if(*store) {
+                        stats.pending_tmp_files +=
+                            static_cast<std::uint32_t>((*store)->pending_tmp_files());
+                    }
                 }
 
                 project.hosting.contexts.for_each([&](Fid, const auto& entry) {

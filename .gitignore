@@ -34,6 +34,7 @@
 # Build & Toolchain
 *build*/
 !/src/**/*build*/
+!/.agents/skills/build-and-test/
 temp/
 .cache/
 
@@ -62,8 +63,6 @@ node_modules/
 # Python & Testing
 __pycache__/
 /docs/cards/
-.pytest_cache/
-unittests/Local/
 
 # IDEs & Editors
 /.vscode/*
@@ -79,9 +78,6 @@ unittests/Local/
 !.pixi/config.toml
 
 .codex
-.claude/*
-!.claude/CLAUDE.md
-!.claude/skills/
-!.claude/skills/build/
+.claude/
 /user.bazelrc
 MODULE.bazel.lock

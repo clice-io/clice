@@ -1,0 +1,12 @@
+[[test.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'area' everywhere"
+compiles = true
+
+[test.actions.code_actions.edits]
+"main.cpp" = '''
+ int area(int height, int width) { return width * height; }
+
+-int use() { return area<Box<Box<int>>>(2, 3) + area<int>(4, 5); }
++int use() { return area<Box<Box<int>>>(3, 2) + area<int>(5, 4); }
+'''

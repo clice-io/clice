@@ -101,11 +101,11 @@ struct RelationKind {
         /// names: navigation from the keyword reaches it, but the keyword
         /// is no reference to it.
         Deduced,
-        /// At a keyword that leads to a declaration it does not spell —
-        /// `override` and `final` to the methods they override, `new` to
-        /// the constructor it runs, which its parentheses reference — the
-        /// declaration: navigation from the keyword reaches it, but the
-        /// keyword is no reference to it.
+        /// At a token that leads to a declaration it does not spell —
+        /// `override` and `final` to the methods they override, `new` and
+        /// the parenthesis of `Widget(1)` to the constructor the class's
+        /// name calls — the declaration: navigation from the token reaches
+        /// it, but the token is no reference to it.
         Implied,
         /// At an explicit instantiation's name (`template struct Box<int>;`),
         /// the specialization it instantiates, with the directive's extent:
@@ -124,6 +124,13 @@ struct RelationKind {
         /// definition finds — each of them: which one a use runs is left to
         /// overload resolution or instantiation.
         Candidate,
+        /// Keyed by what a module's interface exports without declaring it
+        /// — the target of an exported using-declaration in the target's
+        /// namespace, an exported declaration of a header its purview
+        /// includes —, in the interface unit's own entries, without a range:
+        /// an import of the module reaches it. The last kind, so that a
+        /// symbol's relations end with it.
+        Export,
     };
 
     constexpr RelationKind() = default;
@@ -164,6 +171,11 @@ struct RelationKind {
                          Specialization,
                          Primary,
                          Guide);
+    }
+
+    /// Whether the relation is written with a range of its own.
+    constexpr bool ranged() const {
+        return !between_symbols() && !is_one_of(Export);
     }
 
 private:

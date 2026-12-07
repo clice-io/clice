@@ -157,6 +157,34 @@ tests/code_completion/scopes/20_written_qualifiers
 
 <!-- END CAPABILITY -->
 
+<!-- BEGIN CAPABILITY: partial -->
+
+**包含指令的定界符**
+
+插入的 `#include` 按找到头文件的目录选用双引号或尖括号，配置另有指定时除外
+
+位于当前文件同目录下或经 `-iquote`、`-I` 找到的头文件使用双引号；经 `-isystem`、`-idirafter` 找到的头文件使用尖括号。`angled_includes` 与 `quoted_includes` 则改为按头文件的路径选择，两者都匹配的头文件使用双引号。标准库的头文件始终使用尖括号。
+
+```case
+tests/code_completion/scopes/22_include_delimiters
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**模块再导出的名称**
+
+模块导出的头文件名称，在使用模块的文件中补全时会同时导入该模块，在其他文件中则插入该头文件的 `#include`
+
+模块导出这类名称的方式有两种：在名称所属的命名空间中用 using 声明导出，或作为其接口所包含头文件中导出的声明。导入了模块的文件或模块单元会导入距它最近的模块，距离相同时取路径排在最前的一个；同一模块的分区导入该分区，导出该名称的模块自身的单元则包含头文件。若 using 声明把名称引入另一个命名空间（如 `export using lib::global_function;` 将其引入全局作用域），导出的便是所写限定符访问不到的名称，此时改为插入头文件的 `#include`。
+
+```case
+tests/code_completion/scopes/23_reexported_names
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 ## 成员访问
@@ -247,6 +275,34 @@ tests/code_completion/member_access/10_out_of_line_definitions
 
 ```case
 tests/code_completion/member_access/17_dot_on_pointer
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: partial -->
+
+**构造函数初始化列表**
+
+在构造函数的 `:` 之后，会列出尚未初始化的基类和成员，基类在前，按声明顺序排列
+
+接下来该初始化的那一项排在最前，但在有虚基类的类中未必如此。每一项都按其构造函数的形参插入占位符；有多个构造函数的基类或成员只算一个补全项，圆括号内留空，除非设置为重载分开列出。此处不提供其他命名空间中的名称。
+
+```case
+tests/code_completion/member_access/22_constructor_initializers
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1175 -->
+
+**重载调用中的指定初始化器**
+
+在重载调用的实参处输入 `{ .`，会列出各重载在该位置接受的每个聚合类型的字段
+
+已写出的指定初始化器会排除没有对应字段的聚合类型，并在每个聚合类型中排除它们指定的字段及声明在其前的字段。聚合类型不止一个时，每个字段后注明还能为它写出的类型。接受指针的重载不增加任何字段：与接受引用的重载并存时，列出的是该聚合类型的字段。
+
+```case
+tests/code_completion/member_access/23_overloaded_call_designators
 ```
 
 <!-- END CAPABILITY -->
@@ -447,10 +503,24 @@ tests/code_completion/templates/29_library_specialization_members
 
 代码以多种类型调用的模板，会补全所有这些类型共有的名称
 
-每个名称都会列出各个类型为它声明的重载。在 `if constexpr` 的分支内，只计入实际走入该分支的类型。写在模板前后的调用都会计入；超过八种类型时，由前八种决定。只要其中有一种类型不是类类型，就不存在共有名称，也不会提供任何补全项。
+每个名称都会列出各个类型为它声明的重载。在 `if constexpr` 的分支内，只计入实际走入该分支的类型。写在模板前后的调用都会计入；超过八种类型时，由前八种决定。没有成员的类型（如 `int`）不与其他类型共有任何名称，也不会提供任何补全项。
 
 ```case
 tests/code_completion/templates/36_several_instantiations
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported clice#1177 -->
+
+**经指针访问的成员**
+
+在模板内，实例化后为指针或带 `operator->` 的类的对象，在 `.` 之后补全 `->` 能到达的成员，每项都会写出 `->`
+
+多次实例化时，只有每种类型都经同一个运算符到达的名称才算共有。在没有任何实例化的模板里，解析为指针的依赖对象也同样补全。关闭 `dot_to_arrow` 时，不提供 `->` 到达的成员。
+
+```case
+tests/code_completion/templates/37_instantiated_pointers
 ```
 
 <!-- END CAPABILITY -->

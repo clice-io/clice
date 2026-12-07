@@ -1,0 +1,22 @@
+[test."main.cpp"]
+diagnostics = []
+
+[test.".clang-tidy"]
+pushes = [
+    [
+        {
+            at = '⟦⟧Checks: "-*,bugprone-integer-division',
+            severity = "error",
+            message = "clang-tidy does not run under this configuration: Map value must not be empty",
+            source = "clice",
+            code = "invalid-clang-tidy-config",
+        },
+        {
+            at = "HeaderFilterRegex: [⟦⟧",
+            severity = "error",
+            message = "clang-tidy does not run under this configuration: Expected quote at end of scalar",
+            source = "clice",
+            code = "invalid-clang-tidy-config",
+        },
+    ],
+]

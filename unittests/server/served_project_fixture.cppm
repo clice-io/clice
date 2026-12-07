@@ -95,8 +95,11 @@ struct ServedProjectFixture : zest::LoopFixture {
         });
     }
 
-    bool attribute_crash(const std::shared_ptr<Session>& session, bool tidy, ipc::Error error) {
-        return served->attribute_crash(session, tidy, std::nullopt, error);
+    bool attribute_crash(const std::shared_ptr<Session>& session,
+                         bool tidy,
+                         ipc::Error error,
+                         std::optional<std::string> consumed = std::nullopt) {
+        return served->attribute_crash(session, tidy, consumed, error);
     }
 
     /// The PCH step of a request's own parse (completion, signature help)
@@ -115,12 +118,9 @@ struct ServedProjectFixture : zest::LoopFixture {
             .command = project.fallback_command(project.file_table.resolve(session->path_id))};
         resolution.directory = directory;
         resolution.arguments = arguments;
-        auto built = co_await project.build_pch(session->path_id,
-                                                session->text(),
-                                                std::nullopt,
-                                                resolution,
-                                                {},
-                                                {});
+        auto source = session->source;
+        auto built =
+            co_await project.build_pch(session->path_id, *source, std::nullopt, resolution, {}, {});
         if(!built) {
             co_return false;
         }

@@ -6,17 +6,19 @@ import :support.prelude;
 
 namespace clice::tidy {
 
-/// A place in a configuration file, a byte offset into it, and what is
-/// wrong there.
-struct ErrorLocation {
+/// Why a configuration file does not take, in it: where the parser points,
+/// a line from 1 and a byte column from 0 of its text, or line 0 for a
+/// reason it holds nowhere in particular.
+struct ConfigError {
     std::string path;
-    std::uint32_t offset = 0;
+    std::uint32_t line = 0;
+    std::uint32_t column = 0;
     std::string message;
 };
 
 /// The effective clang-tidy configuration for a file, and the places the
 /// resolution looked for a .clang-tidy: those it read, by the hash of
-/// their text, and those it found none at — a change at any of them can
+/// their bytes, and those it found none at — a change at any of them can
 /// change the configuration.
 struct TidyResolution {
     TidyParams params;
@@ -27,8 +29,10 @@ struct TidyResolution {
     /// resolution reads on past it as clang-tidy does.
     std::string error;
 
-    /// The places in the configuration files `error` points at.
-    std::vector<ErrorLocation> locations;
+    /// Each reason `error` gives, in the configuration file it is about: a
+    /// parse error where the parser points, the others in the nearest file
+    /// read.
+    std::vector<ConfigError> errors;
 };
 
 /// Resolve the effective clang-tidy configuration for `file` from its
@@ -109,12 +113,19 @@ public:
 /// checks classified fast only unless TidyParams::slow_checks, minus those
 /// unusable on code mid-edit, over the focus file's top-level
 /// declarations, suppression comments read there only.
-/// `preamble_inactive` holds the inactive regions of the consumed PCH's
-/// preamble share (flat begin/end offset pairs), whose `#include`s the
-/// preamble replay skips.
-std::unique_ptr<ClangTidyChecker> configure(clang::CompilerInstance& instance,
-                                            const TidyParams& params,
-                                            bool batch,
-                                            llvm::ArrayRef<std::uint32_t> preamble_inactive);
+/// `preamble_bound` is how much of the focus file's text the consumed
+/// PCH's preamble holds, 0 for none, and `preamble_inactive` its inactive
+/// regions (flat begin/end offset pairs), whose `#include`s the preamble
+/// replay skips. `checker`, the unit's, holds the pass while its checks
+/// are made: a warning a check gives about the configuration as it is
+/// made reaches the unit's recorder, which names it clang-tidy's through
+/// the checker (adjust_diag).
+void configure(CompilationUnit& unit,
+               std::unique_ptr<ClangTidyChecker>& checker,
+               clang::CompilerInstance& instance,
+               const TidyParams& params,
+               bool batch,
+               std::uint32_t preamble_bound,
+               llvm::ArrayRef<std::uint32_t> preamble_inactive);
 
 }  // namespace clice::tidy

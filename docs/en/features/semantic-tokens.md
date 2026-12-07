@@ -27,7 +27,7 @@ the names it knows, and the configuration renames clice's to those.
 | `operator`                         | an operator, built-in or overloaded                                                                                                                                                                                                                                              |
 | `bracket`                          | the `<` and `>` around template arguments and parameters, and around Objective-C protocols and type arguments                                                                                                                                                                    |
 | `directive`, `header`              | a preprocessor directive; a header name                                                                                                                                                                                                                                          |
-| `namespace`, `module`              | a namespace or namespace alias; a C++20 module name; an Objective-C category                                                                                                                                                                                                     |
+| `namespace`, `module`              | a namespace or namespace alias; an attribute namespace; a C++20 module name; an Objective-C category                                                                                                                                                                             |
 | `class`, `struct`, `union`, `enum` | a class by the keyword that declares it; an Objective-C class                                                                                                                                                                                                                    |
 | `typeAlias`                        | a `typedef` or `using` alias                                                                                                                                                                                                                                                     |
 | `typeParameter`                    | a template type or template template parameter                                                                                                                                                                                                                                   |
@@ -38,7 +38,7 @@ the names it knows, and the configuration renames clice's to those.
 | `variable`, `parameter`, `field`   | a variable, a function parameter, a data member, an Objective-C property or instance variable                                                                                                                                                                                    |
 | `enumMember`, `label`              | an enumerator; a label                                                                                                                                                                                                                                                           |
 | `macro`, `macroParameter`          | a macro; a parameter of a function-like macro, in its definition                                                                                                                                                                                                                 |
-| `attribute`                        | an attribute name: `nodiscard`, `gnu::packed`                                                                                                                                                                                                                                    |
+| `attribute`                        | an attribute name: `nodiscard`, `packed`                                                                                                                                                                                                                                         |
 | `unknown`                          | a dependent name only an instantiation resolves: `T::reset()`, `value.size()`                                                                                                                                                                                                    |
 | `conflict`                         | a name meaning entities of different kinds at once                                                                                                                                                                                                                               |
 | `plain`                            | a token in an untaken branch with no kind of its own, or any with lexical tokens off, sent for its `inactive`                                                                                                                                                                    |
@@ -133,7 +133,8 @@ The `[semantic_tokens]` section of `clice.toml`, or the same keys in the
 editor's `initializationOptions`, holds the switch for lexical tokens and the
 two renaming tables. The names are announced once, when the editor connects:
 they come from the editor's settings and the first workspace folder's
-`clice.toml`, and a change takes a server restart. See the
+configuration files, the user's among them, and a change takes a server
+restart. See the
 [configuration reference](../guide/configuration.md#semantic-tokens) for details.
 
 <!-- BEGIN GENERATED ITEMS: semantic_tokens/options -->
@@ -301,7 +302,7 @@ tests/semantic_tokens/lexical/08_brackets
 
 **Attribute names**
 
-Attribute names are `attribute` tokens, and their arguments keep their own kinds
+Attribute names are `attribute` tokens, their namespaces are `namespace` tokens, and their arguments keep their own kinds
 
 ```case
 tests/semantic_tokens/lexical/09_attributes

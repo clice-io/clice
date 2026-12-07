@@ -804,10 +804,23 @@ ZEST_CASE(AllocationFailureChargesNothing) {
     auto death = f.death(0, false);
     ZEXPECT(death->out_of_memory);
     ZEXPECT(death->alone);
-    ZEXPECT(death->named.empty());
+    ZASSERT(death->named.size() == 1u);
+    ZEXPECT(death->named[0] == "clice/worker/compileUnit /a.cpp");
     ZEXPECT(death->cause == "ran out of memory");
     ZEXPECT(f.crash_streak(0) == 1u);
     ZEXPECT(f.anomalies.trapped.empty());
+
+    auto own = WorkerPoolFixture::death_error(*death, "clice/worker/compileUnit /a.cpp");
+    ZEXPECT(own.code == worker::dispatch_errc::out_of_memory);
+    ZASSERT(own.data.has_value());
+    ZEXPECT((*own.data)["named"].get_bool() == true);
+    ZEXPECT((*own.data)["alone"].get_bool() == true);
+    ZEXPECT(worker::death_of(own) == "sf:0:1");
+
+    auto other = WorkerPoolFixture::death_error(*death, "clice/worker/compileUnit /b.cpp");
+    ZEXPECT(other.code == worker::dispatch_errc::out_of_memory);
+    ZASSERT(other.data.has_value());
+    ZEXPECT((*other.data)["named"].get_bool() == false);
 }
 
 ZEST_CASE(StoppedPoolSchedulesNothing) {
@@ -1148,6 +1161,29 @@ ZEST_CASE(DeathCountsCompany) {
 
     ZEXPECT(lone->in_flight == 1u);
     ZEXPECT(shared->in_flight == 2u);
+    ZEXPECT(!lone->alone);
+    ZEXPECT(!shared->alone);
+
+    WorkerPoolFixture solo;
+    solo.add_stateful(true);
+    solo.stateful_request(0, true);
+    auto alone = solo.death(0, true);
+    solo.mark_dead(0, true);
+    ZEXPECT(alone->in_flight == 1u);
+    ZEXPECT(alone->alone);
+
+    // A lone stateful request on a worker that also holds other resident
+    // documents is not alone: those peers may have filled the worker's memory.
+    WorkerPoolFixture crowded;
+    crowded.add_stateful(true);
+    crowded.assign_worker(1);
+    crowded.assign_worker(2);
+    crowded.stateful_request(0, true);
+    auto peers = crowded.death(0, true);
+    crowded.mark_dead(0, true);
+    ZEXPECT(peers->in_flight == 1u);
+    ZEXPECT(peers->documents == 2u);
+    ZEXPECT(!peers->alone);
 }
 
 ZEST_CASE(DeathFreesDocuments) {
@@ -1203,6 +1239,70 @@ ZEST_CASE(DeliverResendsVictimsOnce) {
     ZEXPECT(delivery.sends == 2);
     ZEXPECT(delivery.charges == 1);
     ZEXPECT(!delivery.answered);
+}
+
+ZEST_CASE(DeliverChargesOwnAllocationFailure) {
+    using worker::dispatch_errc::out_of_memory;
+    auto oom = [](bool named, bool alone) {
+        return protocol::Error{
+            out_of_memory,
+            "ran out of memory",
+            codec::dyn::Value{{"memory", std::uint64_t{0}},
+                              {"alone", alone},
+                              {"named", named},
+                              {"death", worker::death_identity(0, 0, true)}},
+        };
+    };
+
+    // An allocation failure named on this request while running alone charges
+    // immediately without a redundant retry.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({oom(true, true)});
+        ZEXPECT(delivery.sends == 1);
+        ZEXPECT(delivery.charges == 1);
+        ZEXPECT(!delivery.answered);
+    }
+
+    // Running beside other requests, a named allocation failure retries once;
+    // a second named failure charges, while a clean retry charges nothing.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({oom(true, false)});
+        ZEXPECT(delivery.sends == 2);
+        ZEXPECT(delivery.charges == 0);
+        ZEXPECT(delivery.answered);
+    }
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({oom(true, false), oom(true, false)});
+        ZEXPECT(delivery.sends == 2);
+        ZEXPECT(delivery.charges == 1);
+        ZEXPECT(!delivery.answered);
+    }
+
+    // An earlier unrelated resend (e.g. worker_lost) does not turn a single
+    // non-alone named allocation failure into a charge.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({
+            protocol::Error{worker::dispatch_errc::worker_lost, "lost"},
+            oom(true, false),
+        });
+        ZEXPECT(delivery.sends == 2);
+        ZEXPECT(delivery.charges == 0);
+        ZEXPECT(!delivery.answered);
+    }
+
+    // Another request's OOM or a pool memory kill (named = false) retries once
+    // and never charges this request.
+    {
+        WorkerPoolFixture f;
+        auto delivery = f.deliver_failing({oom(false, false), oom(false, false)});
+        ZEXPECT(delivery.sends == 2);
+        ZEXPECT(delivery.charges == 0);
+        ZEXPECT(!delivery.answered);
+    }
 }
 
 ZEST_CASE(DeliverWaitsForCapacity) {
@@ -1500,7 +1600,7 @@ ZEST_CASE(StatefulTimedFromStart) {
         worker::CompileParams params;
         params.path = f.unit;
         params.version = 1;
-        params.text = "int x = 1;\n";
+        params.bytes = "int x = 1;\n";
         params.directory = "/tmp";
         params.arguments = make_args(f.unit);
         auto gate = f.gate(params);

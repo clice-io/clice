@@ -1,4 +1,4 @@
-/// CliceClient — LSP client for the case framework, the ecosystem rounds and
+/// CliceClient — LSP client for the case framework, the ecosystem jobs and
 /// the Zed suite, on vscode-languageserver-protocol.
 ///
 /// The client owns its whole lifecycle: spawn, typed requests including
@@ -160,6 +160,8 @@ export interface InitializeOptions {
     /// The position encodings the client offers (general.positionEncodings)
     /// beside those capabilities; none, which leaves UTF-16, by default.
     positionEncodings?: string[] | undefined;
+    /// The client's name and version (clientInfo); none by default.
+    clientInfo?: proto.ClientInfo | undefined;
     /// The workspace folders to announce, workspace-relative; the
     /// workspace root alone when omitted, no root at all (neither folders
     /// nor rootUri) when empty, and the root through rootUri alone — a
@@ -361,7 +363,7 @@ export class CliceClient {
             this.progressWaiters = this.progressWaiters.filter((waiter) => !waiter.ready());
         });
         // Requests the test client does not model are answered with null
-        // instead of "method not found", mirroring pygls' lenient client.
+        // instead of "method not found".
         // The methods are recorded so tests can assert that a refresh (or
         // any other server-initiated request) was actually sent.
         raw.onRequest((method) => {
@@ -505,6 +507,7 @@ export class CliceClient {
                     textDocument: {
                         hover: { contentFormat: ["markdown", "plaintext"] },
                         rename: { prepareSupport: true },
+                        codeAction: { disabledSupport: true },
                         publishDiagnostics: { relatedInformation: true },
                         documentSymbol: {
                             hierarchicalDocumentSymbolSupport: true,
@@ -518,6 +521,9 @@ export class CliceClient {
             rootUri: options.folders?.length === 0 ? null : wsUri,
             initializationOptions,
         };
+        if (options.clientInfo !== undefined) {
+            params.clientInfo = options.clientInfo;
+        }
         if (options.folders === undefined) {
             params.workspaceFolders = [{ uri: wsUri, name: "test" }];
         } else if (options.folders !== null) {
@@ -749,10 +755,11 @@ export class CliceClient {
     /// [uri, content], the URI as sent.
     ///
     /// `text` overrides the on-disk content (an editor buffer may differ
-    /// from disk).
+    /// from disk), which is sent as editors send it: without a byte order
+    /// mark.
     open(filepath: string, version = 0, options: { text?: string } = {}): [string, string] {
         const target = this.resolvePath(filepath);
-        const content = options.text ?? fs.readFileSync(target, "utf8");
+        const content = options.text ?? fs.readFileSync(target, "utf8").replace(/^\uFEFF/, "");
         const sentUri = URI.file(target).toString();
         void this.sendNotification(proto.DidOpenTextDocumentNotification.type, {
             textDocument: {

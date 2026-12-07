@@ -14,6 +14,17 @@ namespace clice {
 /// byte becomes U+FFFD. Nullopt when the bytes are UTF-8.
 std::optional<std::string> repaired_database_text(llvm::StringRef bytes);
 
+/// The compiler `argv` runs past any launcher (wrapper_prefix_len), when it
+/// is spelled as a POSIX path, as Cygwin and MSYS2 programs spell paths.
+std::optional<std::string_view> posix_compiler(kotatsu::string_list_ref argv);
+
+/// Whether a database entry was written inside Cygwin or MSYS2, its paths
+/// POSIX paths and its `command` quoted for sh: its directory is a POSIX
+/// path, or it is relative (`.`) and its compiler is one. `argv` is the
+/// command as sh splits it. Never off Windows, where every such path is
+/// native.
+bool posix_entry(llvm::StringRef directory, kotatsu::string_list_ref argv);
+
 /// A loaded compilation database file. Ids are stable for the database's
 /// lifetime; a source reloads or unloads in place.
 enum class SourceID : std::uint32_t {};
@@ -150,10 +161,10 @@ public:
     ///
     /// Entry identity is the command hash (CommandTable::command_hash), the
     /// same identity the rest of the system uses to pin a CDB entry (e.g.
-    /// clice/switchContext). A change confined to codegen-only flags (-g,
-    /// -ffunction-sections, ...) is therefore not reported as `changed` — this is
-    /// deliberate. (Optimization level -O* is semantic, not codegen-only: it
-    /// defines __OPTIMIZE__, so changing it does count.)
+    /// clice/switchContext). A change confined to options a command leaves out
+    /// (-ffunction-sections, -fno-plt, ...) is therefore not reported as
+    /// `changed` — this is deliberate. (Optimization level -O* is semantic,
+    /// not codegen-only: it defines __OPTIMIZE__, so changing it does count.)
     ///
     /// If the file cannot be read or does not hold a JSON array, the old
     /// entries are kept and nullopt is returned — the caller must retry

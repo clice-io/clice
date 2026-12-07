@@ -7,11 +7,19 @@ namespace clice {
 
 namespace {
 
+struct DialectKey {
+    clang::Language language;
+    clang::LangStandard::Kind standard;
+    RawDialectOptions options;
+
+    auto operator<=>(const DialectKey&) const = default;
+};
+
 /// Every dialect raw_dialect() made and the keyword tables keywords()
 /// built of them. Stable addresses: callers hold both by reference.
 struct RawDialects {
     std::mutex mutex;
-    std::map<std::pair<clang::Language, clang::LangStandard::Kind>, clang::LangOptions> dialects;
+    std::map<DialectKey, clang::LangOptions> dialects;
     std::map<const clang::LangOptions*, clang::IdentifierTable> keywords;
 
     static RawDialects& get() {
@@ -23,10 +31,11 @@ struct RawDialects {
 }  // namespace
 
 const clang::LangOptions& raw_dialect(clang::Language language,
-                                      clang::LangStandard::Kind standard) {
+                                      clang::LangStandard::Kind standard,
+                                      RawDialectOptions dialect_options) {
     auto& raw = RawDialects::get();
     std::lock_guard lock(raw.mutex);
-    auto [it, inserted] = raw.dialects.try_emplace({language, standard});
+    auto [it, inserted] = raw.dialects.try_emplace({language, standard, dialect_options});
     if(inserted) {
         auto& options = it->second;
         std::vector<std::string> includes;
@@ -40,13 +49,16 @@ const clang::LangOptions& raw_dialect(clang::Language language,
         options.CPlusPlusModules = options.CPlusPlus20;
         options.GNUKeywords = options.GNUMode;
         options.LineComment = true;
+        options.DeclSpecKeyword = dialect_options.declspec;
+        options.MicrosoftExt = dialect_options.microsoft_ext;
     }
     return it->second;
 }
 
 const clang::LangOptions& dialect_of(llvm::StringRef path,
                                      std::optional<clang::Language> language,
-                                     llvm::StringRef standard) {
+                                     llvm::StringRef standard,
+                                     RawDialectOptions dialect_options) {
     if(!language) {
         language = path.ends_with(".c")       ? clang::Language::C
                    : path.ends_with(".m")     ? clang::Language::ObjC
@@ -73,7 +85,7 @@ const clang::LangOptions& dialect_of(llvm::StringRef path,
             }
         }
     }
-    return raw_dialect(*language, kind);
+    return raw_dialect(*language, kind, dialect_options);
 }
 
 const clang::IdentifierTable& keywords(const clang::LangOptions& dialect) {
@@ -83,7 +95,10 @@ const clang::IdentifierTable& keywords(const clang::LangOptions& dialect) {
             ? (dialect.OpenCLCPlusPlus ? clang::Language::OpenCLCXX : clang::Language::OpenCL)
         : dialect.CPlusPlus ? clang::Language::CXX
                             : clang::Language::C;
-    const auto& raw = raw_dialect(language, dialect.LangStd);
+    const auto& raw = raw_dialect(language,
+                                  dialect.LangStd,
+                                  {.declspec = static_cast<bool>(dialect.DeclSpecKeyword),
+                                   .microsoft_ext = static_cast<bool>(dialect.MicrosoftExt)});
     auto& dialects = RawDialects::get();
     std::lock_guard lock(dialects.mutex);
     return dialects.keywords.try_emplace(&raw, raw).first->second;
@@ -134,8 +149,8 @@ void Lexer::lex(Token& token) {
     token.is_at_start_of_line = raw_token.isAtStartOfLine();
     token.is_pp_keyword = parse_pp_keyword;
 
-    // The fake location maps the buffer start, so raw locations decode
-    // straight to offsets into `content`.
+    // Clang's offsets: the fake location maps the buffer start, so raw
+    // locations decode straight to offsets into `content`.
     auto offset = raw_token.getLocation().getRawEncoding() - fake_loc.getRawEncoding();
     token.range = LocalSourceRange{offset, offset + raw_token.getLength()};
 

@@ -176,7 +176,7 @@ ZEST_CASE(ChoiceChangedResets) {
     auto compiled = std::make_shared<DocumentCompile>();
     compiled->pch_key = "key";
     compiled->base_pch_key = "base";
-    compiled->output = CompileOutput{.version = 3};
+    compiled->output = CompileOutput{.version = 3, .source = session->source};
     compiled->generation = fixture.generation(pid);
     entry.latest = std::move(compiled);
     entry.inputs.emplace();
@@ -226,6 +226,34 @@ ZEST_CASE(CrashAfterMoveIgnored) {
     ZEXPECT(session->crash_record(feature::RequestKind::Compile) == nullptr);
 }
 
+ZEST_CASE(OutOfMemorySkipsSuspectsAndClearsTidy) {
+    // An allocation failure never blames clang-tidy or retracts the PCH, and
+    // clears any clang-tidy suspect left from an earlier non-OOM crash.
+    ServedProjectFixture fixture;
+    auto session = fixture.open("/proj/oom.cpp", "int x;\n");
+    ipc::Error oom{
+        worker::dispatch_errc::out_of_memory,
+        "ran out of memory",
+        codec::dyn::Value{{"death", "sf:0:0"}},
+    };
+    ZEXPECT(!fixture.attribute_crash(session, true, oom, std::string("pch-key")));
+    ZEXPECT(!session->suspects.tidy);
+    ZEXPECT(session->suspects.pch.empty());
+    auto notes = session->crash_notes();
+    ZASSERT(notes.size() == 1u);
+    ZEXPECT(notes[0].kind == feature::RequestKind::Compile);
+    ZEXPECT(notes[0].out_of_memory);
+
+    // If a prior crash made clang-tidy a suspect and the retry without tidy
+    // runs out of memory, the suspect is cleared so a later healthy compile
+    // does not falsely blame clang-tidy.
+    auto session2 = fixture.open("/proj/oom2.cpp", "int y;\n");
+    ZEXPECT(fixture.attribute_crash(session2, true, ipc::Error{"killed by signal 11 (SIGSEGV)"}));
+    ZEXPECT(session2->suspects.tidy.has_value());
+    ZEXPECT(!fixture.attribute_crash(session2, false, oom));
+    ZEXPECT(!session2->suspects.tidy);
+}
+
 ZEST_CASE(CrashPublishesNote) {
     // A recorded compile crash publishes its note at once — the progress
     // end that follows publishes nothing more — and takes the old diagnostics down:
@@ -233,9 +261,10 @@ ZEST_CASE(CrashPublishesNote) {
     ServedProjectFixture fixture;
     auto& served = *fixture.served;
     auto session = fixture.open("/proj/poison.cpp", "int x;\n");
-    fixture.update_latest(session->path_id, [](DocumentCompile& compiled) {
+    fixture.update_latest(session->path_id, [&](DocumentCompile& compiled) {
         compiled.output = CompileOutput{
             .version = 1,
+            .source = session->source,
             .diagnostics = {.own = {feature::file_warning("old")}},
         };
     });

@@ -43,7 +43,9 @@ struct DiagnosticsOptions {
                   "clang's name for any other diagnostic "
                   "(`err_undeclared_var_use`), a clang-tidy check, or "
                   "one of clice's own warnings "
-                  "(`toolchain-query-failed`). "
+                  "(`toolchain-query-failed`); `clang-tidy-config` "
+                  "hides clang-tidy's warnings about the `.clang-tidy` "
+                  "they read, shown on that file. "
                   "For code clang gets wrong: everything else works on "
                   "the file as before, and `clice lint` still reports "
                   "them.")
@@ -98,7 +100,8 @@ struct FileDiagnostic {
     /// The page documenting the code; empty for none.
     std::string link;
 
-    /// The message as reported, without where it came from.
+    /// The message as reported, without where it came from, and a paragraph
+    /// each the notes clang gave no location.
     std::string message;
 
     DiagnosticOrigin origin = DiagnosticOrigin::File;
@@ -231,8 +234,8 @@ struct ModuleFailure {
 /// `message`, when it is that report for one of `failures`, says instead
 /// which module did not build, why, and through which imports. The failure
 /// it names, none for any other message. An import of `std` or
-/// `std.compat` that no unit provides, the build system's to list, says to
-/// check it.
+/// `std.compat` that neither the compilation database nor the toolchain's
+/// module manifest provides says to check them.
 const ModuleFailure* explain_failed_import(std::string& message,
                                            llvm::ArrayRef<ModuleFailure> failures);
 
@@ -261,9 +264,9 @@ struct ModuleChoice {
 /// module it took; on the file's top for an import it does not write.
 FileDiagnostic ambiguous_module(const ModuleChoice& choice, llvm::StringRef text);
 
-/// The warning at a file's top that clang-tidy does not run on it while
-/// its configuration fails to parse, each place the error names a note.
-FileDiagnostic invalid_tidy_config(const tidy::TidyResolution& resolution);
+/// The error, at `offset` of a .clang-tidy, that clang-tidy does not run
+/// under the configuration for `reason` (tidy::TidyResolution::errors).
+FileDiagnostic invalid_tidy_config(std::uint32_t offset, llvm::StringRef reason);
 
 /// What a compile reports in place of an index that could not be handed
 /// over.
@@ -311,6 +314,9 @@ struct CrashNote {
 
     /// Only a save retries: the crashes in a row ran out.
     bool save_only = false;
+
+    /// The worker ran out of memory rather than hitting a bug crash.
+    bool out_of_memory = false;
 };
 
 /// Where clice takes bug reports.

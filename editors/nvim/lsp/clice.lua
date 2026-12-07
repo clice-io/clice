@@ -11,7 +11,8 @@
 --- - `:LspCliceSwitchConfiguration`: select the build configuration (the `configuration` tags of
 ---   the `clice.toml` rules) and restart clice under it; before Neovim 0.12, from its next start.
 --- - `:LspCliceRefactor {kind}`: apply the refactoring of a code action kind at the cursor, such as
----   `refactor.rewrite.populateSwitch`, offering a choice when several apply.
+---   `refactor.rewrite.populateSwitch`, offering a choice when several apply; `source.fixAll`
+---   applies every fix the buffer's diagnostics carry.
 --- - `:LspCliceSwitchSourceHeader`: open the file the buffer pairs with — a header's source, a
 ---   source's header, a module's interface or implementation — or pick one when several qualify.
 
@@ -216,6 +217,29 @@ return {
   cmd_env = { CLICE_LOG_LEVEL = 'warn' },
   filetypes = { 'c', 'cpp', 'cuda', 'objc', 'objcpp', 'opencl', 'hip' },
   root_markers = { 'clice.toml', 'compile_commands.json', '.git' },
+  -- A file below no root marker, such as an installed package's module that go
+  -- to definition opens, joins a running clice, a project's rather than one
+  -- started for a file alone: the project's database may list the file, and a
+  -- clice started for a file alone reads none.
+  -- LIMITATION: with several projects open, it joins the first one started.
+  reuse_client = function(client, config)
+    if client.name ~= config.name or client:is_stopped() then
+      return false
+    end
+    local function serves_project(other)
+      return #(other.workspace_folders or {}) > 0
+    end
+    if not config.root_dir then
+      -- `_uninitialized` (internal, what Neovim's own lsp.lua passes) also
+      -- lists a project's clice still starting, as in a restored session.
+      local running = vim.lsp.get_clients({ name = config.name, _uninitialized = true })
+      return serves_project(client) or not vim.iter(running):any(serves_project)
+    end
+    local root = vim.uri_from_fname(config.root_dir)
+    return vim.iter(client.workspace_folders or {}):any(function(folder)
+      return folder.uri == root
+    end)
+  end,
   capabilities = restarts and { experimental = { restartServer = true } } or nil,
   handlers = restarts and {
     ['clice/restartServer'] = function()
@@ -244,7 +268,7 @@ return {
       nargs = 1,
       complete = function(lead)
         return vim.tbl_filter(function(kind)
-          return vim.startswith(kind, 'refactor.') and vim.startswith(kind, lead)
+          return (vim.startswith(kind, 'refactor.') or kind == 'source.fixAll') and vim.startswith(kind, lead)
         end, client.server_capabilities.codeActionProvider.codeActionKinds)
       end,
       desc = 'Apply the refactoring of a code action kind',

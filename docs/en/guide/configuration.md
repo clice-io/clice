@@ -6,23 +6,23 @@ outline: 2
 
 This page lists every option; the [Configuration Guide](./config-guide.md) walks through the common cases.
 
-clice reads configuration from `clice.toml` in the project root, or from `.clice/config.toml` if the former does not exist. Configuration can also be passed via LSP `initializationOptions` (JSON format); values from `initializationOptions` override the config file, and defaults fill in whatever remains unset after the merge.
+clice reads configuration from three files, each laid over the one before: the user's file, `clice/clice.toml` in the user's configuration directory — `$XDG_CONFIG_HOME` wherever it is set to an absolute path, else `~/.config` on Linux and macOS and `%APPDATA%` on Windows — which applies to every project; the project's `clice.toml` in its root, or `.clice/clice.toml` if the former does not exist; and the project's local file `.clice/clice.local.toml`, a developer's own settings beside a committed `clice.toml`, which the default cache directory's `.gitignore` keeps out of Git (with `cache_dir` set elsewhere, ignore it yourself). Configuration can also be passed via LSP `initializationOptions` (JSON format), laid over all three. A later layer's value replaces an earlier one's, a table's keys each on their own, while a list and a table of names (`[semantic_tokens.kinds]`) are replaced whole. The rules add up instead: the local file's come first, then the project's, then the user's, so that the more specific file's rules decide a field first, while their `append` and `remove` edit the command after the others', so that its flags come last; rules given in `initializationOptions` replace those of every file. Defaults fill in whatever remains unset after the merge. `clice inspect config` lists the files a project reads and each setting they change from its default, with the file and line setting it; `clice command <file>` names the rule deciding each setting of a file.
 
-Configuration is read once, when the server starts; there is no hot reload. When a project's configuration file is saved, created or deleted, the server asks the editor to restart it: VS Code (unless it connects to a server over a socket) and Neovim 0.12 or later restart it on their own; other editors show a diagnostic on the file, or a message for a deleted one, saying the change applies once clice restarts.
+Configuration is read once, when the server starts; there is no hot reload. When a project's configuration file, its local file or the user's file is saved, created or deleted, the server asks the editor to restart it: VS Code (unless it connects to a server over a socket) and Neovim 0.12 or later restart it on their own; other editors show a diagnostic on the file, or a message for a deleted one, saying the change applies once clice restarts.
 
-A configuration clice cannot honor is an error: a file that does not parse, a value of the wrong type, a value outside an option's choices, a worker count or a limit of zero, a pattern that does not compile or holds a backslash, a variable that is not set, a `default_configuration` no rule's tag names, a key of the layout before clice 1.0 (the error names where it went). The server shows each problem as an error diagnostic on the file and serves nothing of that project until the fixed file is saved; a command-line run names each problem with its place and exits with code 2. A key clice does not know is a warning on the file, and the rest applies. An error in the settings from `initializationOptions` is shown as a message, and nothing of the project is served until they are fixed and clice restarts.
+A configuration clice cannot honor is an error: a file that does not parse, a value of the wrong type, a value outside an option's choices, a worker count or a limit of zero, a size of `[cache]` it cannot read, a pattern that does not compile or holds a backslash, a variable that is not set, a `default_configuration` no rule's tag names, a key of the layout before clice 1.0 (the error names where it went). The server shows each problem as an error diagnostic on the file setting the value — a rule's problem on the file the rule is written in — and serves nothing of that project until the fixed file is saved, nothing of any project for a problem of the user's file; a command-line run names each problem with its place and exits with code 2. A key clice does not know is a warning on the file, and the rest applies. An error in the settings from `initializationOptions` is shown as a message, and nothing of the project is served until they are fixed and clice restarts.
 
-A JSON schema of the whole configuration is published at [`clice-config.schema.json`](/clice-config.schema.json); editors that validate TOML or JSON against a schema can point at it. The VS Code extension associates it with both files for [Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml), which then completes and checks them; elsewhere a first line `#:schema https://docs.clice.io/clice-config.schema.json` points taplo, the TOML language server of Zed and Neovim setups alike, at it.
+A JSON schema of the whole configuration is published at [`clice-config.schema.json`](/clice-config.schema.json); editors that validate TOML or JSON against a schema can point at it. The VS Code extension associates it with every configuration file for [Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml), which then completes and checks them; elsewhere a first line `#:schema https://docs.clice.io/clice-config.schema.json` points taplo, the TOML language server of Zed and Neovim setups alike, at it.
 
-Relative paths and patterns resolve against the project root, whether they are written in `clice.toml`, in `.clice/config.toml` or in `initializationOptions`.
+Relative paths and patterns resolve against the project root, whichever file or `initializationOptions` they are written in: in the user's file, they name a place in each project.
 
-Settings come in two kinds. What applies to the whole server — its cache and log directories, how often it looks at the disk, how many workers it runs — is a top-level key or sits in `[workers]`. What can differ from one file to another — whether the background index compiles it, whether its function bodies are parsed and indexed, how it is served, linted and formatted — is a field of `[[rules]]`: to set it for every file, write it on a last rule without `patterns`. The feature sections (`[hover]`, `[inlay_hints]`, …) hold the preferences of each feature.
+Settings come in two kinds. What applies to the whole server — its cache, PCH and log directories, how often it looks at the disk, how many workers it runs — is a top-level key or sits in `[cache]` or `[workers]`. What can differ from one file to another — whether the background index compiles it, whether its function bodies are parsed and indexed, how it is served, linted and formatted — is a field of `[[rules]]`: to set it for every file, write it on a last rule without `patterns`. The feature sections (`[hover]`, `[inlay_hints]`, …) hold the preferences of each feature.
 
 ## Several Folders
 
-Each workspace folder the editor opens is a project of its own, with its own `clice.toml`, compilation databases and cache directory, as long as it holds a `clice.toml` or a `compile_commands.json` (in the folder itself or one of its immediate subdirectories without a `clice.toml` of their own, where discovery looks). A folder with neither that sits inside another open folder is part of that folder's project instead. Inside a folder, a directory holding its own `clice.toml` or `.clice/config.toml` is a project of its own: the folder's project loads no database in it and takes none of its files as default sources or provisional members, though a database of the folder's own that lists them still compiles them there. A directory holding only a database serves, as a project of its own, the files the folder's project does not build. A file opened outside every folder belongs to the nearest directory above it holding a `clice.toml` or a `compile_commands.json` (directly or in its `build/` directory), which is then served as if it were open, unless a served project loads that database already; a file with no such directory above it that no project compiles is served apart, under the default command, taking nothing from the folders' projects. Such files keep their cache in clice's temporary directory, removed when the server exits, and a rename from one of them is made when its edits stay in that file. A file is compiled by the project whose database lists it; a header without an entry of its own borrows a host from a project whose sources include it, preferring the project whose folder holds it. Workspace symbol search spans every project, and navigation — references, definitions and declarations, call and type hierarchies, implementations — reaches into the projects that declare the symbol in the same file. A file open in the editor answers only through the project serving it, so its unsaved edits are what every query sees.
+Each workspace folder the editor opens is a project of its own, with its own `clice.toml`, compilation databases and cache directory, as long as it holds a configuration file (`clice.toml`, `.clice/clice.toml` or `.clice/clice.local.toml`) or a `compile_commands.json` (in the folder itself or one of its immediate subdirectories without a configuration file of their own, where discovery looks). A folder with neither that sits inside another open folder is part of that folder's project instead. Inside a folder, a directory holding its own `clice.toml`, `.clice/clice.toml` or `.clice/clice.local.toml` is a project of its own: the folder's project loads no database in it and takes none of its files as default sources or provisional members, though a database of the folder's own that lists them still compiles them there. A directory holding only a database serves, as a project of its own, the files the folder's project does not build. A file opened outside every folder belongs to the nearest directory above it holding a configuration file or a `compile_commands.json` (directly or in its `build/` directory), which is then served as if it were open, unless a served project loads that database already; a file with no such directory above it that no project compiles is served apart, under the default command, taking nothing from the folders' projects. Such files keep their cache in clice's temporary directory, removed when the server exits, and a rename from one of them is made when its edits stay in that file. A file is compiled by the project whose database lists it; a header without an entry of its own borrows a host from a project whose sources include it, preferring the project whose folder holds it. Workspace symbol search spans every project, and navigation — references, definitions and declarations, call and type hierarchies, implementations — reaches into the projects that declare the symbol in the same file. A file open in the editor answers only through the project serving it, so its unsaved edits are what every query sees.
 
-`initializationOptions` apply to every project, and a cache directory serves one project: a directory outside the project records the project that first used it, and another project, in this server or a later `clice index` run alike, falls back to the one its `clice.toml` names, then to `.clice` in its folder; the user is told where its cache went, and a project finding those taken too serves nothing until its `cache_dir` names a directory of its own. An absolute `cache_dir` in `initializationOptions` therefore goes to the first folder only. The worker counts are the largest any folder asks for at startup. Listing or switching configurations acts on the project of the file the request names — in VS Code, the active editor's — else on the first folder.
+The user's file and `initializationOptions` apply to every project: a rule in either naming databases or a default command turns the discovery of databases off in every project, as one in `clice.toml` does in its own. A cache directory serves one project: a directory outside the project records the project that first used it, and another project, in this server or a later `clice index` run alike, falls back to the one its `clice.toml` or local file names, then to `.clice` in its folder; the user is told where its cache went, and a project finding those taken too serves nothing until its `cache_dir` names a directory of its own. An absolute `cache_dir` in either therefore goes to the first folder only, unless it takes `${workspace_id}`: `cache_dir = "~/Library/Caches/clice/${workspace_id}"` gives each project a directory of its own. The worker counts are the largest any folder asks for at startup. Listing or switching configurations acts on the project of the file the request names — in VS Code, the active editor's — else on the first folder.
 
 ## Logs
 
@@ -32,12 +32,13 @@ The logs keep `info` and above whatever the log level; `CLICE_LOG_LEVEL` in the 
 
 ## Variable Substitution
 
-The following variables are supported in `cache_dir`, `logging_dir`, and a rule's `patterns`, `compile_commands`, `default_command`, `append` and `remove`:
+The following variables are supported in `cache_dir`, `precompiled_dir`, `logging_dir`, and a rule's `patterns`, `compile_commands`, `default_command`, `append` and `remove`:
 
-| Variable       | Description                                                                                                                                         |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `${workspace}` | The project's root directory                                                                                                                        |
-| `${env:NAME}`  | The environment variable `NAME` of the server; one that is not set is an error. An editor passes its own environment, VS Code `clice.serverEnv` too |
+| Variable          | Description                                                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `${workspace}`    | The project's root directory                                                                                                                        |
+| `${workspace_id}` | A name of the project's own: its root directory's name and a hash of its path (`app-1a2b3c4d`), for a directory set for every project               |
+| `${env:NAME}`     | The environment variable `NAME` of the server; one that is not set is an error. An editor passes its own environment, VS Code `clice.serverEnv` too |
 
 In a pattern a variable's value matches literally, never as glob syntax; in a `default_command` written as one string, a value with spaces stays one argument.
 
@@ -48,6 +49,8 @@ Top-level options, written before any section.
 clice looks at files on disk in the background to notice changes made outside the editor (a `git checkout`, a regenerated `compile_commands.json`, an agent or a code generator writing files), so the server picks them up without a restart. A project file is also looked at before every request that depends on it; headers the toolchain installed are looked at every few minutes, whenever their environment is updated, and at every save. Setting `poll_seconds` to `0` turns the background polling off.
 
 The index lives in the cache directory, so it must be on a local disk clice can write: a project whose cache directory is on a network filesystem (NFS, SMB, a Windows drive under WSL) or cannot be written serves nothing, and clice says why; point `cache_dir` at a local directory and restart clice. On macOS, Time Machine and iCloud back up and sync a cache directory inside the project; a `cache_dir` under `~/Library/Caches` keeps them away.
+
+The PCHs and PCMs clice builds live in `precompiled_dir`, by default beside the index in the cache directory, each project's in a directory of its own. Losing them costs only building them again, so clice removes the ones no clice used for 15 days and keeps each project's within the sizes of the `[cache]` section; in a `precompiled_dir` several projects share, it also removes the directory of a project no clice opened for 15 days.
 
 <!-- BEGIN GENERATED CONFIG: root -->
 
@@ -67,7 +70,17 @@ The build configuration to fall back on when neither `--configuration` nor a per
 | ----------- | -------- | ------- |
 | `cache_dir` | `string` | `""`    |
 
-Directory for the unified on-disk cache (PCHs, PCMs and the index), relative to the project root. Empty defaults to `${workspace}/.clice`, which keeps itself out of version control and backups via generated .gitignore and CACHEDIR.TAG markers (a `.clice/config.toml` stays visible to Git; backup tools honoring CACHEDIR.TAG skip the whole directory); an explicitly configured directory is never marked. It must be a directory clice can write on a local disk: a project whose cache directory cannot be written or is on a network file system (NFS, SMB, a Windows drive under WSL) serves nothing, and clice says why. Files outside every workspace folder keep theirs in clice's temporary directory, removed when the server exits. The resolved path is printed at startup.
+Directory for the index, relative to the project root. Empty defaults to `${workspace}/.clice`, which keeps itself out of version control and backups via generated .gitignore and CACHEDIR.TAG markers (a `.clice/clice.toml` stays visible to Git, a `.clice/clice.local.toml` does not; backup tools honoring CACHEDIR.TAG skip the whole directory); an explicitly configured directory is never marked. A cache directory serves one project: one set for every project, in the user's file or the editor's settings, takes `${workspace_id}` to give each its own. It must be a directory clice can write on a local disk: a project whose cache directory cannot be written or is on a network file system (NFS, SMB, a Windows drive under WSL) serves nothing, and clice says why. A file served apart from every project keeps its cache in clice's temporary directory, removed when the server exits. The resolved path is printed at startup.
+
+</div>
+
+<div class="config-option">
+
+| Option            | Type     | Default |
+| ----------------- | -------- | ------- |
+| `precompiled_dir` | `string` | `""`    |
+
+Directory for the PCHs and PCMs clice builds, relative to the project root; empty derives `${cache_dir}/precompiled`. Each project keeps them in a subdirectory of its own, so several projects can name one directory. A PCH or PCM no clice used for 15 days is removed, and so is the subdirectory of a project no clice opened for 15 days. A directory the system empties at boot makes a restart of the machine remove them, each built again when next needed; on many Linux systems `/tmp` is one, held in memory. A file served apart from every project keeps them in clice's temporary directory, removed when the server exits.
 
 </div>
 
@@ -88,6 +101,34 @@ Directory for log files, relative to the project root; empty derives `${cache_di
 | `poll_seconds` | `uint32` | `30`    |
 
 Longest interval in seconds between two background looks at a project file: the interval doubles at every look that finds the file unchanged, up to this. 0 disables background polling, compilation databases included.
+
+</div>
+
+<!-- END GENERATED CONFIG -->
+
+## `[cache]`
+
+The `[cache]` section bounds the disk the PCHs and PCMs of each project take.
+
+<!-- BEGIN GENERATED CONFIG: cache -->
+
+<div class="config-option">
+
+| Option     | Type     | Default |
+| ---------- | -------- | ------- |
+| `pch_size` | `string` | `"4G"`  |
+
+The most disk the PCHs of a project take: a whole number above 0 followed by K, M, G or T, in binary multiples (`4G` is 4 GiB). Past it the least recently used go, each built again when a file needing it opens.
+
+</div>
+
+<div class="config-option">
+
+| Option     | Type     | Default |
+| ---------- | -------- | ------- |
+| `pcm_size` | `string` | `"8G"`  |
+
+The most disk the PCMs (C++20 module interfaces) of a project take, written as `pch_size`. Past it the least recently used go; a size below what the modules a file imports take together makes clice build them over and over.
 
 </div>
 
@@ -135,7 +176,7 @@ The most compile workers at once, the background index's, completion's, signatur
 | --------------------- | -------- | ------- |
 | `background_delay_ms` | `uint32` | `3000`  |
 
-How long the background index waits after the last edit or request before it starts, in milliseconds.
+How long the background index waits after the last edit or request before it starts, in milliseconds. Opening a file that needs units indexed starts it at once.
 
 </div>
 
@@ -173,7 +214,7 @@ Also run on open files the checks the `.clang-tidy` enables that are too slow fo
 | ---------- | ----------------- | ------- |
 | `suppress` | `array of string` | `[]`    |
 
-Diagnostics open files do not show, by their code: a compiler warning's option (`-Wunused-variable`), clang's name for any other diagnostic (`err_undeclared_var_use`), a clang-tidy check, or one of clice's own warnings (`toolchain-query-failed`). For code clang gets wrong: everything else works on the file as before, and `clice lint` still reports them.
+Diagnostics open files do not show, by their code: a compiler warning's option (`-Wunused-variable`), clang's name for any other diagnostic (`err_undeclared_var_use`), a clang-tidy check, or one of clice's own warnings (`toolchain-query-failed`); `clang-tidy-config` hides clang-tidy's warnings about the `.clang-tidy` they read, shown on that file. For code clang gets wrong: everything else works on the file as before, and `clice lint` still reports them.
 
 </div>
 
@@ -577,11 +618,31 @@ With `all_scopes`, also offer names declared, and macros defined, in headers the
 
 <div class="config-option">
 
+| Option            | Type              | Default |
+| ----------------- | ----------------- | ------- |
+| `angled_includes` | `array of string` | `[]`    |
+
+Glob patterns of the headers whose `#include`, added by completion or a code action, takes angle brackets, matched against the path written between them (`fmt/core.h`) with the syntax of a rule's `patterns`: `fmt/**` matches every header below `fmt/`. A header neither this nor `quoted_includes` matches takes quotes when found next to the file or through `-iquote` or `-I`, and angle brackets when found through `-isystem`, `-idirafter` or a framework directory; one an IWYU pragma names to include instead keeps the pragma's. A header found through the toolchain's own directories, the standard library's, always takes angle brackets. A pattern is followed even where its delimiters do not find the header: angle brackets do not search the file's own directory or `-iquote`.
+
+</div>
+
+<div class="config-option">
+
+| Option            | Type              | Default |
+| ----------------- | ----------------- | ------- |
+| `quoted_includes` | `array of string` | `[]`    |
+
+Glob patterns of the headers whose `#include`, added by completion or a code action, takes quotes, as `angled_includes` describes. A header both match takes quotes: `angled_includes = ["**"]` with `quoted_includes = ["myproj/**"]` gives every header angle brackets but the project's own.
+
+</div>
+
+<div class="config-option">
+
 | Option           | Type   | Default |
 | ---------------- | ------ | ------- |
 | `insert_imports` | `bool` | `true`  |
 
-With `all_scopes`, also offer names exported by modules the file does not import yet, adding the `import`. Where the project builds the `std` module, a file that imports modules or is a module unit takes the standard library's names with `import std;` rather than their headers.
+With `all_scopes`, also offer names exported by modules the file does not import yet, adding the `import`. A file that imports modules or is a module unit takes a header's name a module exports — by an exported using-declaration in the name's own namespace, or as an exported declaration of a header its interface includes — with the `import` of the module nearest it rather than the header, but in that module's own units, and, where the project builds the `std` module, the standard library's names with `import std;`. Without it, those names take their header's `#include`, with `insert_includes`.
 
 </div>
 
@@ -635,7 +696,7 @@ Maximum number of locations a references request answers with, or `"unlimited"`.
 
 ## `[[rules]]`
 
-A rule names files by pattern and says where they take their compile commands from, how those commands are edited, and how the files are indexed, served, linted and formatted. Every rule matching a file applies, in declaration order: an earlier rule's databases rank first among the file's candidates, `append` and `remove` accumulate with a later `remove` cancelling an earlier `append`, and every other field — `default_command`, `background_index`, `readonly`, `lint`, … — is decided by the first matching rule that sets it, the default deciding when none does. A rule for some files therefore goes before a rule for all of them: a rule without `patterns` that is not last and sets a field a later rule sets too is a warning, as that later value never applies. A rule carrying a `configuration` tag applies only while that configuration is active; the distinct tags form the configuration menu. `clice command <file>` shows, for a file, the value of each field below from `query_toolchain` on, and the rule deciding it.
+A rule names files by pattern and says where they take their compile commands from, how those commands are edited, and how the files are indexed, served, linted and formatted. Every rule matching a file applies, in declaration order: an earlier rule's databases rank first among the file's candidates, `append` and `remove` accumulate with a later `remove` cancelling an earlier `append`, and every other field — `default_command`, `background_index`, `readonly`, `lint`, … — is decided by the first matching rule that sets it, the default deciding when none does. A rule for some files therefore goes before a rule for all of them: a rule without `patterns` that is not last and sets a field a later rule of its file sets too is a warning, as that later value never applies. Across the configuration files, the local file's rules come first, then the project's, then the user's, while their `append` and `remove` apply the other way round, the user's first, so that the more specific file's flags come last. A rule carrying a `configuration` tag applies only while that configuration is active; the distinct tags form the configuration menu. `clice command <file>` shows, for a file, the value of each field below from `query_toolchain` on, and the rule deciding it.
 
 <!-- BEGIN GENERATED CONFIG: rules -->
 
@@ -645,7 +706,7 @@ A rule names files by pattern and says where they take their compile commands fr
 | ---------- | ----------------- | ------- |
 | `patterns` | `array of string` | `[]`    |
 
-Glob patterns selecting the files this rule applies to. A relative pattern is anchored at the project root (`..` segments allowed); an absolute pattern or one starting with `**` matches the file's absolute path. `*` matches within a path segment, `?` a single character, `**` any number of segments, `{a,b}` alternatives, `[0-9]` a character range, `[!...]` a negated range, `[*]` a literal `*`. Separators are `/` on every platform. Omitted means every file: such a rule belongs last, where it decides what no rule above it does.
+Glob patterns selecting the files this rule applies to. A relative pattern is anchored at the project root (`..` segments allowed); an absolute pattern or one starting with `**` matches the file's absolute path: its real path, symlinks resolved, or the path the build reaches it by, either one (Bazel's `external/...`, linked from elsewhere). `*` matches within a path segment, `?` a single character, `**` any number of segments, `{a,b}` alternatives, `[0-9]` a character range, `[!...]` a negated range, `[*]` a literal `*`. Separators are `/` on every platform. Omitted means every file: such a rule belongs last, where it decides what no rule above it does.
 
 </div>
 
@@ -665,7 +726,7 @@ Build configuration tag. A tagged rule applies only while that configuration is 
 | ------------------ | ----------------- | ------- |
 | `compile_commands` | `array of string` | `[]`    |
 
-Compilation databases, in priority order: a compile_commands.json or a directory containing one, relative to the project root. All of them load, and every entry applies to its own file whatever the patterns say; the patterns and the order decide which entry a file present in several databases gets by default. A rule without patterns names the project's databases. When no rule declares a source, every compile_commands.json in the project root and its immediate subdirectories loads, and so do the ones in the directories above a file when it is opened; a directory below the root with a clice.toml or .clice/config.toml of its own is another project, and none in it loads.
+Compilation databases, in priority order: a compile_commands.json or a directory containing one, relative to the project root. All of them load, and every entry applies to its own file whatever the patterns say; the patterns and the order decide which entry a file present in several databases gets by default. A rule without patterns names the project's databases. When no rule declares a source, every compile_commands.json in the project root and its immediate subdirectories loads, and so do the ones in the directories above a file when it is opened; a directory below the root with a clice.toml, .clice/clice.toml or .clice/clice.local.toml of its own is another project, and none in it loads.
 
 </div>
 
@@ -695,7 +756,7 @@ The compile command for matching files without a database entry, without the sou
 | -------- | ----------------- | ------- |
 | `append` | `array of string` | `[]`    |
 
-Compilation flags appended for matching files, e.g. `["-std=c++20", "-DNDEBUG"]`. The flags of every matching rule apply, in declaration order.
+Compilation flags appended for matching files, e.g. `["-std=c++20", "-DNDEBUG"]`. The flags of every matching rule apply: those of the user's file first, then the project's, then its local file's, each file's in declaration order, so that a more specific file's flags come last.
 
 </div>
 

@@ -49,7 +49,7 @@ Switching configurations restarts the server, on purpose: a server holds one con
 
 Most headers are, and synthesizing a prefix for them is wasted work. clice tries first: it compiles the header alone under its host's command. Without errors, the header is self-contained. With errors, it compiles the header once more with the host's prefix, and the compile with fewer errors stands: fewer in the host's context makes the header not self-contained, a tie keeps it self-contained. No list of what an includer provides is needed — whatever the context fixes counts. Fragment extensions by convention (`.def`, `.inc`, `.inl`, `.tpp`, …) skip the check.
 
-The verdict is kept with the files the check read and holds while they do not change. A change of another file it read runs the check again. The header's own edits keep it — typing never checks again, or a half-typed name would keep switching it — except that saving a header judged self-contained while its compile has errors checks it again.
+The result is kept with the files the check read and holds while they do not change. A change of another file it read runs the check again. The header's own edits keep it — typing never checks again, or a half-typed name would keep switching it — except that saving a header judged self-contained while its compile has errors checks it again.
 
 ## Compiling a Header in Its Host's Context
 
@@ -98,5 +98,6 @@ A header's entries differ from context to context. Its index shard keeps the ent
 
 - **A host is tried under one command.** Of a host's several commands, the first that fits the header is tried; a header only another of them enters is hosted elsewhere, or nowhere.
 - **An include spelled through a macro cannot be cut** (`#include FT_FREETYPE_H`): a header entered that way that needs its includer's state compiles under the host's command alone.
+- **A header's compile ends where the header does**, or where the braces it sits in close. A template the header instantiates with a type its includers define only after including it, which the compiler instantiates at the end of the host, reports the type undefined in the header.
 - **A chosen host that includes the header through a macro stops holding when it changes**, until a compile reads its include tree again; choosing the host again restores it.
 - **Switching a build configuration restarts the server.**

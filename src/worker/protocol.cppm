@@ -55,9 +55,10 @@ constexpr inline protocol::integer worker_lost = -33003;
 constexpr inline protocol::integer worker_died = -33004;
 
 /// The worker's memory ran out: the pool killed it to free memory, or an
-/// allocation failed in it. The request is not charged; Error::data holds
-/// "memory", the bytes the worker had reached, and "alone", whether no
-/// other request ran beside it — then it does not fit this machine.
+/// allocation failed in it. Error::data holds "memory" (bytes reached),
+/// "alone" (whether no other request ran beside it), "named" (whether the
+/// failing allocation occurred in this request), and "death" (the dead
+/// incarnation's identity).
 constexpr inline protocol::integer out_of_memory = -33006;
 
 }  // namespace dispatch_errc
@@ -104,7 +105,12 @@ inline codec::dyn::Value death_identity(std::size_t index, unsigned generation, 
 /// error carries none (locally synthesized failures).
 inline std::string_view death_of(const protocol::Error& error) {
     if(error.data.has_value()) {
-        return error.data->get_string().value_or(std::string_view{});
+        if(auto id = error.data->get_string()) {
+            return *id;
+        }
+        if(auto id = (*error.data)["death"].get_string()) {
+            return *id;
+        }
     }
     return {};
 }
@@ -152,7 +158,8 @@ struct IndexRequest {
 struct CompileParams {
     std::string path;
     int version;
-    std::string text;
+    /// The document's bytes (Session::source).
+    std::string bytes;
     std::string directory;
     /// See CompilationInput::project_root.
     std::string project_root;
@@ -195,21 +202,22 @@ enum class CompileStatus : uint8_t {
     Cancelled,
     /// The frontend failed before parsing began: bad invocation, or a
     /// prebuilt input (PCH/PCM) clang could not read. Whether the consumed
-    /// PCH is suspect is a separate signal (pch_suspect).
+    /// PCH is at fault is a separate signal (pch_consume_failure).
     SetupFail,
 };
 
 struct CompileResult {
     CompileStatus status = CompileStatus::Done;
 
-    /// The parse failed and its diagnostics point at the consumed PCH — they
-    /// name the blob's path, or they are AST-deserialization errors naming
-    /// no other prebuilt input. Holds whether the reader rejected the blob
-    /// at setup or hit a fatal error past it (a Done status with real,
-    /// publishable diagnostics). Either way the PCH is at fault:
-    /// the master should retract the pair and rebuild instead of trusting
-    /// the corrupt bytes until the preamble changes.
-    bool pch_suspect = false;
+    /// What clang said of the consumed PCH when the parse failed on it: the
+    /// messages of the diagnostics pointing at it, which name the blob's path
+    /// or are AST-deserialization errors naming no other prebuilt input.
+    /// Set whether the reader rejected the blob at setup or hit a fatal error
+    /// past it (a Done status with real, publishable diagnostics). Either way
+    /// the PCH is at fault: the master retracts the pair and rebuilds it
+    /// instead of trusting it until the preamble changes. Empty when the
+    /// parse did not fail on the PCH.
+    std::string pch_consume_failure;
 
     int version;
     std::vector<feature::FileDiagnostic> diagnostics;
@@ -245,12 +253,13 @@ struct BuildPCHParams {
     /// a header context's synthesized fragments.
     SynthesizedFiles synthesized;
 
-    /// The preamble content, remapped over the file.
-    std::string content;
+    /// The bytes of the document whose preamble is built, remapped over the
+    /// file up to `preamble_bound`, a place in their text.
+    std::string bytes;
     uint32_t preamble_bound = UINT32_MAX;
 
     /// Build the PCH of the whole file as it is on disk: a precompiled
-    /// header the build declares (Project::pch_writer). content and
+    /// header the build declares (Project::pch_writer). bytes and
     /// preamble_bound are unused.
     bool whole_file = false;
 
@@ -354,7 +363,9 @@ struct CompletionParams {
     /// a header context's synthesized fragments.
     SynthesizedFiles synthesized;
 
-    std::string text;
+    /// The document's bytes (Session::source), and the place of the cursor
+    /// in their text.
+    std::string bytes;
     uint32_t offset = 0;
     std::pair<std::string, uint32_t> pch;
     std::unordered_map<std::string, std::string> pcms;
@@ -393,7 +404,9 @@ struct SignatureHelpParams {
     /// a header context's synthesized fragments.
     SynthesizedFiles synthesized;
 
-    std::string text;
+    /// The document's bytes (Session::source), and the place of the cursor
+    /// in their text.
+    std::string bytes;
     uint32_t offset = 0;
     std::pair<std::string, uint32_t> pch;
     std::unordered_map<std::string, std::string> pcms;
@@ -522,8 +535,8 @@ struct CompileUnitResult {
     /// `skipped_diagnostics`).
     std::vector<feature::FileDiagnostic> skipped_diagnostics;
 
-    /// The hash of the text skipped_diagnostics describe.
-    std::uint64_t text_hash = 0;
+    /// The hash of the bytes skipped_diagnostics describe.
+    std::uint64_t hash = 0;
 };
 
 /// Preprocess a unit for its include tree: where its compile enters each
@@ -579,6 +592,9 @@ struct FoldingRangeParams {
 struct CodeActionParams {
     std::string path;
     LocalSourceRange range;
+
+    /// The client's kind filter (feature::admits).
+    std::vector<protocol::CodeActionKind> only;
 };
 
 /// Request the selection ranges of an open file's AST around byte offsets

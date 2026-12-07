@@ -17,6 +17,40 @@ struct WarmOptions {
     bool retry = false;
 };
 
+constexpr bool is_std_module_name(llvm::StringRef name) {
+    return name == "std" || name == "std.compat";
+}
+
+/// One standard library module (`std` or `std.compat`) from a toolchain
+/// manifest (P3286) or MSVC toolset layout.
+struct StdModuleEntry {
+    std::string logical_name;
+
+    std::string source_path;
+
+    std::vector<std::string> include_dirs;
+
+    std::vector<std::string> system_include_dirs;
+
+    std::vector<std::string> defines;
+
+    std::vector<std::string> undefines;
+};
+
+/// Standard library modules (`std`, `std.compat`) provided by a toolchain.
+struct StdModuleManifest {
+    std::vector<StdModuleEntry> modules;
+
+    const StdModuleEntry* find(llvm::StringRef name) const {
+        auto it = ranges::find(modules, name, &StdModuleEntry::logical_name);
+        return it != modules.end() ? &*it : nullptr;
+    }
+
+    bool empty() const {
+        return modules.empty();
+    }
+};
+
 /// Resolves driver-level commands into full cc1-level configurations by
 /// querying the compiler driver, in two layers:
 ///
@@ -95,6 +129,13 @@ public:
     /// (cc1) command — memoized — else from the driver-level command.
     SearchConfig search_config(const CommandRef& ref);
 
+    /// Standard library modules (`std`, `std.compat`) provided by the
+    /// toolchain of `ref`, probed on demand and cached per toolchain.
+    const StdModuleManifest& std_modules(const CommandRef& ref);
+
+    /// Synthesize a command in `commands` building `entry` compatibly with `ref`.
+    CommandID std_module_command(const CommandRef& ref, const StdModuleEntry& entry);
+
     std::string query_key_for(CommandID id, InputKind input) {
         return query_key(id, input).key;
     }
@@ -130,6 +171,8 @@ private:
 
     QueryArgv query_argv(const Command& command);
 
+    static std::string query_cwd(llvm::StringRef wanted);
+
     /// What a query's job sets up, shared by every command of its key.
     struct Frontend {
         /// The program of the job.
@@ -161,12 +204,16 @@ private:
     /// A synthesized full compile configuration, self-contained: rendering
     /// it needs no trip back to the source command.
     struct Resolved {
-        /// The query's frontend, whose driver, hidden files and shadowed
-        /// directories it keeps; `queries` never moves or drops one.
+        /// The query's frontend, whose driver and shadowed directories it
+        /// keeps; `queries` never moves or drops one.
         const Frontend* frontend = nullptr;
 
         /// Frontend-level args (cc1): render as `driver -cc1 <args>`.
         llvm::ArrayRef<Arg> args;
+
+        /// The frontend's hidden files, also under the spelling the
+        /// command's own search directories give their directories.
+        std::shared_ptr<const vfs::HiddenFiles> hidden;
     };
 
     const Resolved& resolved(ResolvedID id) const {
@@ -177,8 +224,9 @@ private:
     /// queried for `command` or another command of its key: what only the
     /// query asked for goes (its action, input and outputs),
     /// and so does what clice's frontend cannot take — flags our cc1 does
-    /// not know, codegen flags, CPU and ABI names clang's target does not
-    /// know. Another clang's builtin headers go behind ours.
+    /// not know, codegen flags, warnings it does not know, CPU and ABI names
+    /// clang's target does not know. Another clang's builtin headers go
+    /// behind ours.
     Frontend frontend(const Job& job, const Command& command);
 
     /// The frontend with the command's own user content re-attached.
@@ -245,6 +293,12 @@ private:
     std::vector<Resolved> resolved_configs;
 
     llvm::DenseMap<std::uint32_t, SearchConfig> search_configs;
+
+    using StdModuleKey = std::pair<std::uint32_t, const char*>;
+
+    llvm::DenseMap<StdModuleKey, StdModuleManifest> std_module_cache;
+
+    llvm::DenseMap<StdModuleKey, FailureRecord> std_module_failed;
 };
 
 }  // namespace clice

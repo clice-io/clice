@@ -1,0 +1,25 @@
+[answers.outer]
+code_actions = []
+
+[[answers.inner.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.inner.code_actions.edits]
+"main.cpp" = '''
+     if (value == 1) {
+         first();
+-    } else if (value == 2) {
+-        second();
+-    } else {
++    } else if (value != 2) {
+         third();
++    } else {
++        second();
+     }
+     if (value == 1)
+'''
+
+[answers.open_else]
+code_actions = []

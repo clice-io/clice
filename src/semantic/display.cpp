@@ -241,8 +241,7 @@ auto identifier_of(const clang::Expr* expr) -> llvm::StringRef {
 
 namespace {
 
-/// The bare declaration name, printed with the hand-rolled switch the bare
-/// form historically used. It diverges from DeclarationName::print where
+/// The bare declaration name. It diverges from DeclarationName::print where
 /// a deduction guide prints the plain template name.
 std::string bare_name(const clang::NamedDecl* decl, const Options& options) {
     llvm::SmallString<128> result;
@@ -1090,13 +1089,18 @@ auto token_text(const clang::ASTContext& context,
                 clang::CharSourceRange range,
                 llvm::ArrayRef<clang::SourceRange> elided) -> std::optional<std::string> {
     auto& sources = context.getSourceManager();
-    auto [fid, begin] = sources.getDecomposedLoc(range.getBegin());
-    auto end = sources.getFileOffset(range.getEnd());
+    auto decomposed = [&](clang::SourceLocation location) {
+        // Clang's offsets: the text is read in clang's buffer of it, the
+        // bodies left out too.
+        return sources.getDecomposedLoc(location);
+    };
+    auto [fid, begin] = decomposed(range.getBegin());
+    auto end = decomposed(range.getEnd()).second;
     auto buffer = sources.getBufferData(fid);
     llvm::SmallVector<std::pair<std::uint32_t, std::uint32_t>> skipped;
     for(auto body: elided) {
-        auto first = sources.getDecomposedLoc(body.getBegin());
-        auto last = sources.getDecomposedLoc(body.getEnd());
+        auto first = decomposed(body.getBegin());
+        auto last = decomposed(body.getEnd());
         if(body.getBegin().isFileID() && body.getEnd().isFileID() && first.first == fid &&
            last.first == fid) {
             skipped.emplace_back(first.second, last.second);
@@ -1386,11 +1390,22 @@ bool is_reserved(const clang::Decl& member) {
     return named && clang::isReservedInAllContexts(named->isReserved(member.getLangOpts()));
 }
 
+/// Whether a class named first in a member's type, as `class Scope* push();`
+/// names one, belongs to the scope around: the class holds it only
+/// lexically. C's nested struct definitions belong there too, and are
+/// listed all the same.
+bool named_in_passing(const clang::Decl& member) {
+    const auto* tag = llvm::dyn_cast<clang::TagDecl>(&member);
+    return tag && !tag->isThisDeclarationADefinition() &&
+           tag->getDeclContext() != tag->getLexicalDeclContext();
+}
+
 /// Whether a class summary lists the member: its data and the types it
 /// declares. A type declared twice is listed once, and a specialization of
 /// a member template is left to the template.
 bool is_listed(const clang::Decl& member) {
     if(member.isImplicit() || !member.isFirstDecl() || is_reserved(member) ||
+       named_in_passing(member) ||
        llvm::isa<clang::ClassTemplateSpecializationDecl, clang::VarTemplateSpecializationDecl>(
            member)) {
         return false;
@@ -1633,6 +1648,7 @@ struct DeclarationPrinter {
                 continue;
             }
             /// The `#define`, from the line it begins on.
+            // Clang's offsets: read in clang's buffer of it.
             auto [file, offset] = sources.getDecomposedLoc(spelled);
             auto content = sources.getBufferData(file).substr(
                 logical_line_begin(sources.getBufferData(file), offset));
@@ -1903,6 +1919,9 @@ struct DeclarationPrinter {
         /// A parameter of the template the class is instantiated from, not
         /// of a template around it.
         const auto* record = spec->getTemplateInstantiationPattern();
+        if(const auto* def = record ? record->getDefinition() : nullptr) {
+            record = def;
+        }
         const auto* params = record ? record->getDescribedTemplateParams() : nullptr;
         const auto& arguments = spec->getTemplateInstantiationArgs();
         if(!params || param->getIndex() >= params->size() ||
@@ -2102,6 +2121,7 @@ struct DeclarationPrinter {
     static auto pattern_field(const clang::FieldDecl& field) -> const clang::FieldDecl* {
         const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(field.getParent());
         const auto* pattern = record ? record->getTemplateInstantiationPattern() : nullptr;
+        pattern = pattern ? pattern->getDefinition() : nullptr;
         if(!pattern) {
             return nullptr;
         }

@@ -103,9 +103,10 @@ export interface WorkerFault {
     /// request.
     tidy?: string;
     /// How the request crashes its worker (CLICE_TEST_CRASH_KIND): a trap by
-    /// default, a write to a null pointer, abort(), LLVM's fatal error, a
-    /// stack overflow, or a trap on a thread the request started.
-    kind?: "segv" | "abort" | "fatal" | "overflow" | "thread";
+    /// default, a write to a null pointer, abort(), LLVM's fatal error, an
+    /// allocation failure, a stack overflow, or a trap on a thread the request
+    /// started.
+    kind?: "segv" | "abort" | "fatal" | "oom" | "overflow" | "thread";
     /// A crash the copy's files provoke on their own, as a damaged cache
     /// blob or a compile the pool kills past its deadline does: the crash
     /// is declared, and a PCH `t.disk.corrupt` damaged in its middle
@@ -129,7 +130,7 @@ export function withLastRule(
     if (rules !== undefined) {
         return { ...config, rules: [...rules, last] };
     }
-    for (const name of ["clice.toml", path.join(".clice", "config.toml")]) {
+    for (const name of ["clice.toml", path.join(".clice", "clice.toml")]) {
         const file = path.join(root, name);
         if (!fs.existsSync(file)) {
             continue;
@@ -170,6 +171,8 @@ export interface ServerOptions {
     cacheDir?: string;
     /// The client's capabilities; the most conservative client by default.
     capabilities?: proto.ClientCapabilities;
+    /// The client's name and version (clientInfo); none by default.
+    clientInfo?: proto.ClientInfo;
     /// The client offers this encoding before UTF-16, and the server must
     /// take it.
     positionEncoding?: Exclude<PositionEncoding, "utf-16">;
@@ -332,7 +335,7 @@ export class Serve extends Client {
     faults(): Faults {
         const { crash, kill, anomalies } = this.options;
         return {
-            ...(crash === undefined ? {} : { crash }),
+            ...(crash === undefined || crash.kind === "oom" ? {} : { crash }),
             ...(kill === undefined
                 ? {}
                 : { kill: { ...kill, taken: this.workspace.exists(`${this.killFile}.taken`) } }),
@@ -720,11 +723,15 @@ export class Serve extends Client {
     ): Promise<string[]> {
         const context = this.context();
         const originals = new Map([...edits.keys()].map((rel) => [rel, this.text(rel)]));
+        const onDisk = [...edits.keys()].some((rel) => !this.documents.has(rel));
+        // A file not open is written and announced: unannounced, a server
+        // whose disk checks are slow trusts its last look (DiskState).
         const put = (rel: string, text: string): void => {
             if (this.documents.has(rel)) {
                 this.edit(rel, { text });
             } else {
                 this.workspace.write(rel, text);
+                this.live().save(this.uri(rel));
             }
         };
         for (const [rel, list] of edits) {
@@ -735,6 +742,11 @@ export class Serve extends Client {
             put(rel, text);
         }
         await this.diagnostics(file);
+        // The background index may have read an edited file meanwhile: the
+        // next request must find it indexed as restored, not changed since.
+        if (onDisk) {
+            await this.sync({ poll: true });
+        }
         return found;
     }
 
@@ -1172,7 +1184,8 @@ export class Serve extends Client {
         return this.steps.run("initialize", async () => {
             const client = this.live();
             this.recordToml("clice.toml");
-            const { capabilities, positionEncoding, foldersBeforeInitialized } = this.options;
+            const { capabilities, clientInfo, positionEncoding, foldersBeforeInitialized } =
+                this.options;
             const { lastRule } = this.options;
             const config =
                 lastRule === undefined
@@ -1189,6 +1202,7 @@ export class Serve extends Client {
                         ? undefined
                         : this.workspace.path(this.options.cacheDir),
                 capabilities,
+                clientInfo,
                 positionEncodings:
                     positionEncoding === undefined ? undefined : [positionEncoding, "utf-16"],
                 folders,
@@ -1224,7 +1238,7 @@ export class Serve extends Client {
         const env: Record<string, string> = { ...temp, ...this.options.env };
         if (
             this.options.anomalies === true ||
-            this.options.crash !== undefined ||
+            (this.options.crash !== undefined && this.options.crash.kind !== "oom") ||
             this.options.killWorkers === true
         ) {
             env["CLICE_ANOMALY_NO_TRAP"] = "1";
@@ -1348,11 +1362,13 @@ export class Serve extends Client {
         });
     }
 
-    /// Stop the server, remove its cache (the logs stay), start one again.
+    /// Stop the server, remove its cache, PCHs and PCMs (the logs stay),
+    /// start one again.
     cold(): Promise<void> {
         return this.steps.run("cold start", async () => {
             await this.stop();
             this.workspace.rm(".clice/cache");
+            this.workspace.rm(".clice/precompiled");
             await this.start();
         });
     }

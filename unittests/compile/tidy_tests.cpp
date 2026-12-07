@@ -410,10 +410,10 @@ ZEST_CASE(InvalidConfigLocated) {
     tmp.touch("a.cpp");
     auto resolution = tidy::resolve_tidy_params(tmp.path("a.cpp"));
     ZEXPECT(!resolution.error.empty());
-    ZASSERT(!resolution.locations.empty());
-    ZEXPECT(resolution.locations[0].path == tmp.path(".clang-tidy"));
+    ZASSERT(!resolution.errors.empty());
+    ZEXPECT(resolution.errors[0].path == tmp.path(".clang-tidy"));
     // On the second line, where the list starts and never ends.
-    ZEXPECT(resolution.locations[0].offset >= 13U);
+    ZEXPECT(resolution.errors[0].line == 2U);
 }
 
 ZEST_CASE(DottedExtensionRefused) {
@@ -422,6 +422,10 @@ ZEST_CASE(DottedExtensionRefused) {
     tmp.touch("a.cpp");
     auto resolution = tidy::resolve_tidy_params(tmp.path("a.cpp"));
     ZEXPECT(llvm::StringRef(resolution.error).contains("HeaderFileExtensions lists `.h`"));
+    // At the top of the file the options came from.
+    ZASSERT(resolution.errors.size() == 1);
+    ZEXPECT(resolution.errors[0].path == tmp.path(".clang-tidy"));
+    ZEXPECT(resolution.errors[0].line == 0U);
     // The defaults stand in, which a context built from them reads safely.
     ZEXPECT(!resolution.params.header_file_extensions);
 }
@@ -476,6 +480,30 @@ ZEST_CASE(ExtraArgsCommandSplit) {
     });
     std::vector<std::string> kept = {"-Xclang", "-fno-exceptions", "-Xclang"};
     ZASSERT(pairs.append == kept);
+}
+
+ZEST_CASE(ConfigWarningNamedOnce) {
+    // The check gives the value it cannot read as it is made, and again as
+    // it looks up the configuration for the header's directory: one
+    // warning, clang-tidy's, under the code `suppress` takes.
+    Sources sources = {
+        {"main.cpp",    "#include \"sub/names.h\"\nint value = NAMED;\n"},
+        {"sub/names.h", "#define NAMED 1\n"                             },
+    };
+    auto unit = compile_main(
+        sources,
+        {
+            .checks = "-*,readability-identifier-naming",
+            .options = {{"readability-identifier-naming.MacroDefinitionCase", "bogus"}},
+        });
+    ZASSERT(unit->completed());
+    auto diagnostics = unit->diagnostics();
+    ZASSERT(diagnostics.size() == 1);
+    ZEXPECT(diagnostics[0].id.source == DiagnosticSource::ClangTidy);
+    ZEXPECT(diagnostics[0].id.diagnostic_code() == "clang-tidy-config");
+    ZEXPECT(diagnostics[0].message ==
+            "invalid configuration value 'bogus' for option "
+            "'readability-identifier-naming.MacroDefinitionCase'");
 }
 
 };  // ZEST_SUITE(ClangTidy)

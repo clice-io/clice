@@ -76,13 +76,19 @@ struct Precompiled {
     /// no product.
     void retire(CacheStore& store, llvm::StringRef ns) {
         if(!blob.empty()) {
-            if(!previous.empty()) {
-                store.invalidate(ns, previous);
-            }
+            release_previous(store, ns);
             previous = std::exchange(blob, {});
         }
         path.clear();
         inputs.clear();
+    }
+
+    /// `previous` leaves the store's namespace `ns`: no compile is about to
+    /// read it any more, and no record names it.
+    void release_previous(CacheStore& store, llvm::StringRef ns) {
+        if(!previous.empty()) {
+            store.invalidate(ns, std::exchange(previous, {}));
+        }
     }
 
     /// A new build committed at `path` under `blob`, built from `inputs`.
@@ -126,6 +132,6 @@ std::string new_blob(llvm::StringRef key);
 
 /// The record of a build that failed with `cause`: `death` is the identity
 /// of the worker death it crashed, empty for errors in the user's code.
-FailureRecord failed_build(llvm::StringRef death, std::string cause);
+FailureRecord failed_build(llvm::StringRef death, std::string cause, bool out_of_memory = false);
 
 }  // namespace clice

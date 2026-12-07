@@ -236,18 +236,38 @@ struct Pairing {
         }
     }
 
+    /// Whether one of the two files includes the other, or reads it through
+    /// other headers from a directory named as the other's:
+    /// `lib/Sema/Sema.cpp` reaches `include/clang/Sema/Sema.h` through
+    /// `SemaInternal.h`, while nearly every source of a project reads its
+    /// `Support/` headers that way.
+    bool linked(Fid other, llvm::StringRef other_path) const {
+        auto includes = [&](Fid includer, Fid target) {
+            return ranges::contains(graph.get_all_includes(includer), target);
+        };
+        if(includes(file, other) || includes(other, file)) {
+            return true;
+        }
+        return path::shared_trailing_directories(self, other_path) > 0 &&
+               (graph.reaches(other, file) || graph.reaches(file, other));
+    }
+
     /// The project's files of the same name on the other side: in the
-    /// file's own directory, or elsewhere in the project when one of the
-    /// two includes the other — a header under `include/` and the source
-    /// under `src/` including it, not two files of separate parts sharing a
-    /// name, nor a system header and a project source. Of those the
-    /// nearest, and any other the evidence so far already holds.
+    /// file's own directory, or elsewhere in the project when the two are
+    /// linked — a header under `include/` and the source under `src/`
+    /// including it, not two files of separate parts sharing a name, nor a
+    /// system header and a project source. Of those the nearest — by
+    /// directory steps, then by the directory names the two end in alike,
+    /// as `clang/lib/Driver/` beats `clang/tools/driver/` for
+    /// `clang/include/clang/Driver/Driver.h` — and any other the evidence so
+    /// far already holds.
     void pair_by_name() {
         auto stem = path::stem(self);
         auto directory = path::parent(self);
         auto root = ctx.root;
         bool rooted = !root.empty() && path::is_within(self, root);
-        llvm::SmallVector<std::pair<Fid, std::uint32_t>> named;
+        using Nearness = std::pair<std::uint32_t, std::size_t>;
+        llvm::SmallVector<std::pair<Fid, Nearness>> named;
         for(auto other: graph.all_files()) {
             auto other_path = files.resolve(other);
             if(other == file || !llvm::StringRef(path::stem(other_path)).equals_insensitive(stem)) {
@@ -257,29 +277,71 @@ struct Pairing {
             if(other_side == Side::Fragment || other_side == side) {
                 continue;
             }
-            bool linked =
-                graph.count_includes(file, other) > 0 || graph.count_includes(other, file) > 0;
             if(path::parent(other_path) != directory &&
-               !(rooted && path::is_within(other_path, root) && linked)) {
+               !(rooted && path::is_within(other_path, root) && linked(other, other_path))) {
                 continue;
             }
             // Includers keep naming a header deleted from disk.
             if(!fs::is_file(other_path)) {
                 continue;
             }
-            named.emplace_back(other, distance_to(other_path));
+            named.emplace_back(other,
+                               Nearness(distance_to(other_path),
+                                        path::shared_trailing_directories(self, other_path)));
         }
-        auto nearest = std::numeric_limits<std::uint32_t>::max();
-        for(auto distance: views::values(named)) {
-            nearest = std::min(nearest, distance);
+        if(named.empty()) {
+            return;
         }
-        for(auto [other, distance]: named) {
-            if(distance == nearest || found.contains(other)) {
+        auto nearer = [](const Nearness& a, const Nearness& b) {
+            return std::pair(a.first, b.second) < std::pair(b.first, a.second);
+        };
+        auto nearest = ranges::min(views::values(named), nearer);
+        for(auto [other, nearness]: named) {
+            if(nearness == nearest || found.contains(other)) {
                 found[other].same_name = true;
             }
         }
     }
 };
+
+Pairing pairing_of(query::Context& ctx,
+                   const DependencyGraph& graph,
+                   llvm::ArrayRef<Fid> members,
+                   Fid file) {
+    auto& files = ctx.query.file_table();
+    return {
+        .ctx = ctx,
+        .files = files,
+        .graph = graph,
+        .members = members,
+        .file = file,
+        .self = files.resolve(file),
+        .side = classify(files, graph, ctx.query.project(), file),
+    };
+}
+
+/// The candidates every way of pairing finds that are on disk, ranked; none
+/// for a fragment.
+CounterpartRanking ranked(Pairing& pairing) {
+    if(pairing.side == Side::Fragment) {
+        return {};
+    }
+    pairing.pair_by_declarations();
+    pairing.pair_by_module();
+    pairing.pair_by_name();
+    std::vector<CounterpartCandidate> candidates;
+    for(auto& [other, candidate]: pairing.found) {
+        auto other_path = pairing.files.resolve(other);
+        if(!fs::is_file(other_path)) {
+            continue;
+        }
+        candidate.file = other;
+        candidate.path = pairing.files.display(other);
+        candidate.distance = pairing.distance_to(other_path);
+        candidates.push_back(std::move(candidate));
+    }
+    return rank_counterparts(std::move(candidates));
+}
 
 }  // namespace
 
@@ -328,36 +390,14 @@ query::Result<CounterpartsResult> counterparts(query::Context& ctx,
     auto& files = ctx.query.file_table();
     auto file = files.intern(path);
     CounterpartsResult result{.file = files.display(file)};
-    Pairing pairing{
-        .ctx = ctx,
-        .files = files,
-        .graph = graph,
-        .members = members,
-        .file = file,
-        .self = files.resolve(file),
-        .side = classify(files, graph, ctx.query.project(), file),
-    };
+    auto pairing = pairing_of(ctx, graph, members, file);
     if(pairing.side == Side::Fragment) {
         return result;
     }
     if(!ctx.query.project().shard(file)) {
         ctx.unindexed.push_back(result.file);
     }
-    pairing.pair_by_declarations();
-    pairing.pair_by_module();
-    pairing.pair_by_name();
-
-    std::vector<CounterpartCandidate> candidates;
-    for(auto& [other, candidate]: pairing.found) {
-        auto other_path = files.resolve(other);
-        if(!fs::is_file(other_path)) {
-            continue;
-        }
-        candidate.path = files.display(other);
-        candidate.distance = pairing.distance_to(other_path);
-        candidates.push_back(std::move(candidate));
-    }
-    auto ranking = rank_counterparts(std::move(candidates));
+    auto ranking = ranked(pairing);
     bool interface = pairing.side == Side::Interface;
     for(auto& candidate: ranking.candidates) {
         CounterpartEntry entry{.path = std::move(candidate.path)};
@@ -383,6 +423,63 @@ query::Result<CounterpartsResult> counterparts(query::Context& ctx,
         result.preferred = result.candidates.front().path;
     }
     return result;
+}
+
+std::vector<ModuleUnit> module_units(query::Context& ctx,
+                                     const DependencyGraph& graph,
+                                     llvm::ArrayRef<Fid> members,
+                                     Fid file,
+                                     llvm::StringRef module) {
+    auto pairing = pairing_of(ctx, graph, members, file);
+    llvm::DenseMap<Fid, ModuleUnit::Kind> units;
+    for(auto& entry: graph.modules()) {
+        auto [owner, partition] = entry.getKey().split(':');
+        if(owner != module) {
+            continue;
+        }
+        for(auto provider: entry.getValue()) {
+            units[provider] = graph.internal_partition(provider)
+                                  ? ModuleUnit::Kind::InternalPartition
+                                  : ModuleUnit::Kind::Interface;
+        }
+    }
+    for(auto unit: members) {
+        auto* scanned = pairing.declaration_of(unit);
+        if(scanned && scanned->is_implementation_unit() && scanned->module_name == module) {
+            units[unit] = ModuleUnit::Kind::Implementation;
+        }
+    }
+    units.erase(file);
+
+    pairing.pair_by_declarations();
+    pairing.pair_by_name();
+    std::vector<CounterpartCandidate> candidates;
+    for(auto [unit, kind]: units) {
+        auto unit_path = pairing.files.resolve(unit);
+        if(!fs::is_file(unit_path)) {
+            continue;
+        }
+        auto candidate = pairing.found.lookup(unit);
+        candidate.file = unit;
+        candidate.path = pairing.files.display(unit);
+        candidate.module = module.str();
+        candidate.distance = pairing.distance_to(unit_path);
+        candidates.push_back(std::move(candidate));
+    }
+    std::vector<ModuleUnit> ranked;
+    for(auto& candidate: rank_counterparts(std::move(candidates)).candidates) {
+        ranked.push_back({.file = candidate.file, .kind = units.lookup(candidate.file)});
+    }
+    return ranked;
+}
+
+llvm::SmallVector<Fid> counterpart_files(query::Context& ctx,
+                                         const DependencyGraph& graph,
+                                         llvm::ArrayRef<Fid> members,
+                                         Fid file) {
+    auto pairing = pairing_of(ctx, graph, members, file);
+    return ranges::to<llvm::SmallVector<Fid>>(ranked(pairing).candidates |
+                                              views::transform(&CounterpartCandidate::file));
 }
 
 }  // namespace clice::feature

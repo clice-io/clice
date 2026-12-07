@@ -82,6 +82,11 @@ struct UnitHistory {
     /// its worker over: the next compile leaves it out. Empty for none.
     std::string crashed_over_pch;
 
+    /// The last compile aborted inside this unit on an allocation failure while
+    /// another request ran beside it: a second one takes the unit for too big
+    /// instead of retrying beside slow work forever.
+    bool named_oom = false;
+
     /// The peak of the last finished compile, at least what a compile killed
     /// for memory before it reached, and the memory one killed since
     /// reached: ahead of the manifest's peak, which only an index that merged
@@ -138,8 +143,8 @@ struct UnitResult {
     /// (UnitRequest::skipped_diagnostics).
     std::vector<feature::FileDiagnostic> skipped_diagnostics;
 
-    /// The hash of the text skipped_diagnostics describe.
-    std::uint64_t text_hash = 0;
+    /// The hash of the bytes skipped_diagnostics describe.
+    std::uint64_t hash = 0;
 
     struct Perf {
         std::size_t bytes = 0;

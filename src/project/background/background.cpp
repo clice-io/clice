@@ -1,11 +1,15 @@
 module clice;
 
+import :feature.counterparts;
+import :feature.query;
 import :index.project_index;
 import :project.background;
 import :project.graph.unit;
 import :project.project;
 import :support.logging;
 import :support.process;
+import :syntax.dependency_graph;
+import :vfs.path;
 import :worker.pool;
 
 namespace clice {
@@ -70,10 +74,11 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
                 // inputs that changed.
                 if(auto pending = reindexes.peek(path_id);
                    wants_skipped && pending && pending->seq == taken.seq) {
-                    skipped[path_id] = {.text_hash = result->text_hash,
+                    skipped[path_id] = {.hash = result->hash,
                                         .diagnostics = std::move(result->skipped_diagnostics)};
                 }
                 indexed_units += 1;
+                current.indexed += 1;
                 LOG_INFO("[{}/{}] Indexed {} in {} ms", index, total, file_path, timer.ms());
                 LOG_PERF("index",
                          "progress={}/{} file={} bytes={} index_ms={} merge_ms={}",
@@ -284,6 +289,9 @@ async::task<> BackgroundIndex::feed(async::task_group<>& workers,
 }
 
 void BackgroundIndex::record(Fid file, LastAttempt attempt) {
+    if(attempt.failed) {
+        current.failed += 1;
+    }
     if(!attempt.failed && attempt.errors.empty()) {
         attempts.erase(file);
     } else {
@@ -342,8 +350,7 @@ async::task<> BackgroundIndex::run_pass() {
     // running pass, but staleness is re-judged per pass anyway.
     index.clear_staleness_cache();
 
-    auto total =
-        reindexes.begin_pass([&](Fid id) { return !project.dep_graph.module_of(id).empty(); });
+    auto total = reindexes.begin_pass([&](Fid id) { return !project.module_name_of(id).empty(); });
     std::size_t dispatched = 0;
     PassState pass;
 
@@ -362,7 +369,6 @@ async::task<> BackgroundIndex::run_pass() {
         [&](async::task_group<>& workers) { return feed(workers, pass, total, dispatched); });
 
     current.stage = Progress::Stage::End;
-    current.dispatched = dispatched;
     on_progress_changed.emit();
 
     // No dispatch loop takes from the queue any more.
@@ -376,8 +382,9 @@ async::task<> BackgroundIndex::run_pass() {
              timer.ms());
     co_await project.save(reindexes.queued() == 0 ? index::SearchRebuild::Idle
                                                   : index::SearchRebuild::Behind);
-    // The pass's merge buffers are freed by now; glibc would keep their
-    // pages, and the master its pass's peak, for the rest of the session.
+    // The pass's merge buffers are freed by now; without a collect the
+    // allocator would keep their pages, and the master its pass's peak, for
+    // the rest of the session.
     co_await release_free_memory_everywhere();
 
     // The pass owns the "active" gate through its save: releasing it
@@ -421,7 +428,8 @@ bool BackgroundIndex::enqueue(Fid file, ReindexReason reason, bool diagnostics) 
     // does not compile as a unit, or a rule's `index = false` keeps out,
     // stays out here, whichever path asked — a cascade reaching a unit the
     // same change took out of the build included.
-    if(!project.is_unit(file) || !project.rules.indexable(project.file_table.resolve(file))) {
+    if((!project.is_unit(file) && !project.is_std_module(file)) ||
+       !project.rules.indexable(rule_path(project.file_table, file))) {
         return false;
     }
     // A new pending reindex voids the running pass's freshness memos: one
@@ -442,6 +450,79 @@ void BackgroundIndex::index_first(Fid file, bool diagnostics) {
     }
     // The file someone is reading beats the bulk backlog.
     reindexes.move_to_front(file);
+    schedule(/*immediate=*/true);
+}
+
+void BackgroundIndex::index_related_first(Fid file) {
+    // With nothing queued, as in most sessions on a warm index, the search
+    // below would read every file the scan knows for nothing.
+    if(reindexes.queued() == 0) {
+        return;
+    }
+    llvm::SmallVector<Fid, related_limit> ahead;
+    auto full = [&] {
+        return ahead.size() == related_limit;
+    };
+    auto take = [&](Fid unit) {
+        if(!full() && reindexes.queued(unit) && !ranges::contains(ahead, unit)) {
+            ahead.push_back(unit);
+        }
+    };
+    take(file);
+    feature::query::Context context{
+        .query = project.index_query,
+        .root = project.root,
+        .documentation = project.settings.documentation,
+    };
+    auto& graph = project.dep_graph;
+    for(auto counterpart: feature::counterpart_files(context, graph, project.members(), file)) {
+        take(counterpart);
+    }
+    auto& files = project.file_table;
+    auto path = files.resolve(file);
+    llvm::DenseSet<Fid> seen{file};
+    llvm::SmallVector<Fid> level{file};
+    struct Reader {
+        std::pair<std::size_t, std::size_t> distance;
+        std::size_t shared_directories;
+        llvm::StringRef path;
+        Fid file;
+    };
+    auto nearer = [](const Reader& a, const Reader& b) {
+        return std::tuple(a.distance.first, b.shared_directories, a.distance.second, a.path) <
+               std::tuple(b.distance.first, a.shared_directories, b.distance.second, b.path);
+    };
+    while(!level.empty() && !full()) {
+        llvm::SmallVector<Fid> next;
+        llvm::SmallVector<Reader> queued_readers;
+        for(auto current: level) {
+            for(auto reader: llvm::concat<const Fid>(graph.get_includers(current),
+                                                     graph.get_forcing_units(current))) {
+                if(!seen.insert(reader).second) {
+                    continue;
+                }
+                next.push_back(reader);
+                if(reindexes.queued(reader)) {
+                    auto reader_path = files.resolve(reader);
+                    queued_readers.push_back({
+                        .distance = path::tree_distance(path, reader_path),
+                        .shared_directories = path::shared_trailing_directories(path, reader_path),
+                        .path = reader_path,
+                        .file = reader,
+                    });
+                }
+            }
+        }
+        ranges::sort(queued_readers, nearer);
+        for(auto& reader: queued_readers) {
+            take(reader.file);
+        }
+        level = std::move(next);
+    }
+    if(ahead.empty()) {
+        return;
+    }
+    reindexes.move_to_front(ahead);
     schedule(/*immediate=*/true);
 }
 

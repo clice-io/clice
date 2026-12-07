@@ -1,5 +1,6 @@
 module clice;
 
+import :feature.code_actions;
 import :feature.counterparts;
 import :feature.protocol;
 import :feature.query;
@@ -103,7 +104,7 @@ ext::SwitchConfigurationResult
         server.withdraw_restart(topic);
     } else {
         server.ask_restart({
-            .file = project->settings_file,
+            .file = project->settings_file().str(),
             .message = std::format("Build configuration {} selected", params.name),
             .topic = std::move(topic),
         });
@@ -154,6 +155,14 @@ LSPClient::RawResult LSPClient::execute_command(protocol::ExecuteCommandParams p
             tell(protocol::MessageType::Warning, "clice: cannot switch the compilation context");
         }
         co_return to_raw(result);
+    }
+    if(params.command == feature::show_notice_command) {
+        auto argument = argument_of<protocol::ShowMessageParams>(params);
+        if(!argument) {
+            co_await async::fail(std::move(argument.error()));
+        }
+        peer.send_notification(std::move(*argument));
+        co_return codec::raw_value{"null"};
     }
     if(params.command == switch_configuration_command) {
         auto argument = argument_of<ext::SwitchConfigurationParams>(params);

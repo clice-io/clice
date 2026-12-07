@@ -63,6 +63,10 @@ unsigned PseudoInstantiator::push_parameters(clang::TemplateDecl* TD, TemplateAr
 
 unsigned
     PseudoInstantiator::push_specialization(const clang::ClassTemplateSpecializationDecl* spec) {
+    if(const auto* def =
+           llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(spec->getDefinition())) {
+        spec = def;
+    }
     auto from = spec->getSpecializedTemplateOrPartial();
     if(auto* partial = from.dyn_cast<clang::ClassTemplatePartialSpecializationDecl*>()) {
         auto frames = stack.size();
@@ -329,6 +333,19 @@ struct ParameterFinder : clang::RecursiveASTVisitor<ParameterFinder> {
     llvm::function_ref<bool(const clang::NamedDecl*, unsigned, unsigned)> wanted;
 
     bool found = false;
+
+    llvm::DenseSet<const clang::Type*> seen;
+
+    /// Each type once: the types the resolver builds share their parts. One
+    /// built by a recursion through an undecided `std::conditional` holds
+    /// each layer in both branches of the next, and a walk of its paths
+    /// doubles with every layer.
+    bool TraverseType(clang::QualType type, bool qualifier = true) {
+        if(!type.isNull() && !seen.insert(type.getTypePtr()).second) {
+            return true;
+        }
+        return RecursiveASTVisitor::TraverseType(type, qualifier);
+    }
 
     bool VisitTemplateTypeParmType(clang::TemplateTypeParmType* T) {
         found |= wanted(T->getDecl(), T->getDepth(), T->getIndex());

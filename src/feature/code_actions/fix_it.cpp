@@ -1,8 +1,8 @@
 module clice;
 
 import :compile.compilation;
-import :feature.code_actions.action;
 import :feature.code_actions;
+import :feature.code_actions.action;
 import :feature.formatting;
 
 namespace clice::feature::action {
@@ -81,10 +81,55 @@ std::vector<TextReplacement> fix_edits(CompilationUnit& unit,
                          std::move(edits));
 }
 
+/// The main fixes of `diagnostics` applied together, in the file's order:
+/// a fix changing the text an earlier one changes, or at the place it
+/// does, which leaves their order to a guess, is left for the next time,
+/// once the file compiles again with the earlier one in place; an edit
+/// another fix makes alike (the include two fixes add) is made once.
+std::vector<TextReplacement> merged_fixes(CompilationUnit& unit,
+                                          llvm::ArrayRef<const Diagnostic*> diagnostics) {
+    std::vector<const Diagnostic*> ordered(diagnostics.begin(), diagnostics.end());
+    ranges::stable_sort(ordered, {}, [](const Diagnostic* diagnostic) {
+        return diagnostic->range.begin;
+    });
+    std::vector<TextReplacement> merged;
+    for(const auto* diagnostic: ordered) {
+        auto edits = fix_edits(unit, *diagnostic, diagnostic->fix);
+        std::erase_if(edits, [&](const TextReplacement& edit) {
+            return ranges::any_of(merged, [&](const TextReplacement& kept) {
+                return kept.range == edit.range && kept.text == edit.text;
+            });
+        });
+        if(ranges::any_of(edits, [&](const TextReplacement& edit) {
+               return ranges::any_of(merged, [&](const TextReplacement& kept) {
+                   return (kept.range.begin < edit.range.end &&
+                           edit.range.begin < kept.range.end) ||
+                          kept.range.begin == edit.range.begin;
+               });
+           })) {
+            continue;
+        }
+        merged.append_range(std::move(edits));
+    }
+    ranges::stable_sort(merged, {}, [](const TextReplacement& edit) { return edit.range.begin; });
+    return merged;
+}
+
+/// The focus file's diagnostics carrying a fix of their own.
+auto fixable(CompilationUnit& unit) {
+    return unit.diagnostics() | views::filter([&](const Diagnostic& diagnostic) {
+               return unit.focus_file().contains(diagnostic.fid) && !diagnostic.fix.empty();
+           }) |
+           views::transform([](const Diagnostic& diagnostic) { return &diagnostic; });
+}
+
 }  // namespace
 
 void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out) {
     auto content = unit.focus_file().content();
+    // A kind is what an editor shows a diagnostic by: a check, a warning
+    // option, else the diagnostic itself.
+    llvm::StringSet<> offered;
     for(const auto& main: unit.diagnostics()) {
         if(!unit.focus_file().contains(main.fid) || !main.range.intersects(selection)) {
             continue;
@@ -95,6 +140,20 @@ void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<Code
                 .kind = protocol::CodeActionKind::QuickFix,
                 .edits = fix_edits(unit, main, main.fix),
             });
+            auto code = main.id.diagnostic_code();
+            auto same_kind = ranges::to<std::vector<const Diagnostic*>>(
+                fixable(unit) | views::filter([&](const Diagnostic* diagnostic) {
+                    return !diagnostic->error_by_default &&
+                           diagnostic->id.source == main.id.source &&
+                           diagnostic->id.diagnostic_code() == code;
+                }));
+            if(same_kind.size() > 1 && offered.insert(code).second) {
+                out.push_back(CodeAction{
+                    .title = std::format("Apply every '{}' fix in the file", code),
+                    .kind = protocol::CodeActionKind::QuickFix,
+                    .edits = merged_fixes(unit, same_kind),
+                });
+            }
         }
         // A note's fix is an alternative the note itself describes.
         for(const auto& note: main.notes) {
@@ -106,6 +165,23 @@ void fix_its(CompilationUnit& unit, LocalSourceRange selection, std::vector<Code
                 });
             }
         }
+    }
+}
+
+void fix_all(CompilationUnit& unit, std::vector<CodeAction>& out) {
+    // An error's fix is the compiler's guess at what was meant, a typo's
+    // correction among them, which may well compile: each is the user's
+    // call, as clang-tidy's `--fix` leaves them without `--fix-errors`.
+    auto warnings = ranges::to<std::vector<const Diagnostic*>>(
+        fixable(unit) |
+        views::filter([](const Diagnostic* diagnostic) { return !diagnostic->error_by_default; }));
+    auto edits = merged_fixes(unit, warnings);
+    if(!edits.empty()) {
+        out.push_back(CodeAction{
+            .title = "Apply every fix in the file",
+            .kind = protocol::CodeActionKind::SourceFixAll,
+            .edits = std::move(edits),
+        });
     }
 }
 

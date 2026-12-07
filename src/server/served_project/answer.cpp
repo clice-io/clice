@@ -143,8 +143,7 @@ const static ServedDocument::MergedIndex* merged_index(const ServedProject& serv
     }
     auto& state = *compiled->index;
     auto& own = state.shard_of(state.focus_file());
-    if(!served.current(session.path_id) &&
-       !own.matches_content(session.text().size(), session.source->hash())) {
+    if(!served.current(session.path_id) && !own.matches_content(*session.source)) {
         document.merged.reset();
         return nullptr;
     }
@@ -152,7 +151,7 @@ const static ServedDocument::MergedIndex* merged_index(const ServedProject& serv
         return &*document.merged;
     }
     auto* stored = served.project.index.shard(session.path_id);
-    if(!stored || !stored->matches_content(session.text().size(), session.source->hash())) {
+    if(!stored || !stored->matches_content(*session.source)) {
         document.merged.reset();
         return nullptr;
     }
@@ -270,6 +269,12 @@ SearchConfig ServedProject::search_of(Fid path_id) {
 ScanResult ServedProject::declared_module(Fid path_id, llvm::StringRef text) {
     return project.declared_module(project.select_command(path_id, command_request(path_id)).ref,
                                    text);
+}
+
+llvm::SmallVector<std::pair<std::string, Fid>, 2>
+    ServedProject::std_module_candidates(Fid path_id) {
+    return project.std_module_candidates(
+        project.select_command(path_id, command_request(path_id)).ref);
 }
 
 std::vector<feature::DocumentLink> ServedProject::preamble_links(const Session& session) const {

@@ -220,8 +220,7 @@ private:
             // The token stream reads these from the text.
             case SemanticNode::Kind::MacroDefine:
             case SemanticNode::Kind::Include:
-            case SemanticNode::Kind::Comment:
-            case SemanticNode::Kind::Attr: {
+            case SemanticNode::Kind::Comment: {
                 break;
             }
 
@@ -271,7 +270,7 @@ private:
         for(auto& occurrence: occurrences) {
             // `override`, `final` and `new` spell none of the declarations
             // they lead to.
-            if(occurrence.kind.is_one_of(RelationKind::Implied)) {
+            if(occurrence.kind.is_one_of(RelationKind::Implied) || occurrence.outranked) {
                 continue;
             }
             if(occurrence.kind.is_one_of(RelationKind::Reference,

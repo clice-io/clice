@@ -38,7 +38,7 @@ export interface RunResult {
     /// tokens): the times compare only where both servers did the work.
     sizes: Record<string, number>;
     /// Single measures: seconds a churn took to settle, its CPU seconds,
-    /// the files an index round counted, megabytes on disk.
+    /// the files an index pass counted, megabytes on disk.
     values: Record<string, number>;
     /// The server's process tree: its peaks, at the end, each role's peak,
     /// its CPU seconds.
@@ -106,8 +106,8 @@ export interface Slower {
     clice: string;
     baseline: string;
     clicePerBaseline: number;
-    /// The pairs of samples compared: the two servers' of one file, one
-    /// run, one place in its series.
+    /// The pairs of samples compared: the two servers' runs of one file,
+    /// each run's series at its median.
     samples: number;
     /// Which server ran first in those pairs; absent in results recorded
     /// before the order was.

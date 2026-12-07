@@ -64,14 +64,14 @@ ZEST_CASE(KeyIgnoresPreprocessorDepfile) {
 }
 
 ZEST_CASE(KeyIgnoresCodegen) {
-    /// Debug info, section layout and colored diagnostics never change how
-    /// a driver sets up the parse; stack protection does, through its macros.
+    /// Section layout, the PLT and colored diagnostics never change how a
+    /// driver sets up the parse; stack protection does, through its macros.
     auto base = f.add("/fake", "/tmp/a.cpp", {"g++", "-std=c++23", "/tmp/a.cpp"});
     auto codegen = f.add("/fake",
                          "/tmp/b.cpp",
                          {"g++",
                           "-std=c++23",
-                          "-g",
+                          "-fno-plt",
                           "-ffunction-sections",
                           "-fdiagnostics-color=always",
                           "/tmp/b.cpp"});
@@ -113,9 +113,9 @@ ZEST_CASE(KeyTracksSemantics) {
 ZEST_CASE(KeyTracksWrittenAlias) {
     /// A GCC may know an option by one name alone; nvcc's query hands its
     /// arguments to clang's driver, which knows them all.
-    auto g = f.add("/fake", "/tmp/a.c", {"gcc", "-G", "8", "/tmp/a.c"});
-    auto limit = f.add("/fake", "/tmp/b.c", {"gcc", "-msmall-data-limit=8", "/tmp/b.c"});
-    ZEXPECT(f.key(g) != f.key(limit));
+    auto clang_name = f.add("/fake", "/tmp/a.c", {"gcc", "-ftrigraphs", "/tmp/a.c"});
+    auto gcc_name = f.add("/fake", "/tmp/b.c", {"gcc", "-trigraphs", "/tmp/b.c"});
+    ZEXPECT(f.key(clang_name) != f.key(gcc_name));
     auto offload = f.add("/fake", "/tmp/c.cu", {"nvcc", "--offload-host-only", "/tmp/c.cu"});
     auto cuda = f.add("/fake", "/tmp/d.cu", {"nvcc", "--cuda-host-only", "/tmp/d.cu"});
     ZEXPECT(f.key(offload) == f.key(cuda));
@@ -420,12 +420,14 @@ ZEST_CASE(ClangJobCleaned) {
     /// What only the query asked for goes — zig's dependency output among
     /// it —, and so does what the linked cc1 cannot take: a newer clang's
     /// flag with its value, a codegen flag's newer value, a CPU name the
-    /// target does not know.
+    /// target does not know, a warning it does not know (as Apple clang's
+    /// driver adds one).
     auto driver = fake_clang(clang_job_of(
-        R"("-cc1" "-triple" "x86_64-unknown-linux-gnu" "-E" "-dM" "-v" "-main-file-name" "query.cpp" "-clice-future-flag" "val" "-mframe-pointer=non-leaf-no-reserve" "-target-cpu" "clice-future-cpu" "-fmodules-reduced-bmi" "-fmodule-output=/tmp/query.pcm" "-dependency-file" "/tmp/zig/query.d" "-MT" "query.o" "-sys-header-deps" "-MV" "-o" "-" "-x" "c++" "/tmp/query.cpp")"));
+        R"("-cc1" "-triple" "x86_64-unknown-linux-gnu" "-E" "-dM" "-v" "-main-file-name" "query.cpp" "-clice-future-flag" "val" "-mframe-pointer=non-leaf-no-reserve" "-target-cpu" "clice-future-cpu" "-Wno-error=clice-future-group" "-Wno-error=unused-variable" "-fmodules-reduced-bmi" "-fmodule-output=/tmp/query.pcm" "-dependency-file" "/tmp/zig/query.d" "-MT" "query.o" "-sys-header-deps" "-MV" "-o" "-" "-x" "c++" "/tmp/query.cpp")"));
     auto argv = f.resolve(add("dir/a.cpp", {driver.c_str()}));
 
     ZEXPECT(contains(argv, "-fmodules-reduced-bmi"));
+    ZEXPECT(contains(argv, "-Wno-error=unused-variable"));
     ZEXPECT(ranges::count(argv, "-fsyntax-only"sv) == 1);
     ZEXPECT(ranges::count(argv, "-main-file-name"sv) == 1);
     ZEXPECT(adjacent(argv, "-main-file-name", "a.cpp"));
@@ -437,6 +439,7 @@ ZEST_CASE(ClangJobCleaned) {
         ZEXPECT(arg != "-clice-future-flag");
         ZEXPECT(arg != "val");
         ZEXPECT(arg != "clice-future-cpu");
+        ZEXPECT(arg != "-Wno-error=clice-future-group");
         ZEXPECT(!arg.starts_with("-mframe-pointer"));
         ZEXPECT(!arg.starts_with("-fmodule-output"));
         ZEXPECT(!arg.ends_with("query.cpp"));

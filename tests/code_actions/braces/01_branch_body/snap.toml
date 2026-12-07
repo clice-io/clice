@@ -1,0 +1,67 @@
+[[answers.if.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.if.code_actions.edits]
+"main.cpp" = '''
+
+ void run(bool ready, int count) {
+-    if (ready) {
++    if (ready)
+         step();
+-    } else {
++    else {
+         rest();
+     }
+'''
+
+[[answers.else.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.else.code_actions.edits]
+"main.cpp" = '''
+     if (ready) {
+         step();
+-    } else {
++    } else
+         rest();
+-    }
+     for (int i = 0; i < count; i += 1) {
+         step();
+'''
+
+[[answers.brace.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.brace.code_actions.edits]
+"main.cpp" = '''
+         rest();
+     }
+-    for (int i = 0; i < count; i += 1) {
++    for (int i = 0; i < count; i += 1)
+         step();
+-    }
+     while (count > 0) {
+         count -= 1;
+'''
+
+[[answers.while.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.while.code_actions.edits]
+"main.cpp" = '''
+         step();
+     }
+-    while (count > 0) {
++    while (count > 0)
+         count -= 1;
+-    }
+ }
+'''

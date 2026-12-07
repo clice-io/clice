@@ -70,7 +70,7 @@ tests/diagnostics/templates/01_instantiation_errors
 
 ## Notes
 
-The notes clang attaches to an error travel with it as related information; a client that takes no related information gets them in the message.
+The notes clang attaches to an error travel with it as related information; a client that takes no related information gets them in the message. A note clang gives no location, such as those on a flag it refuses or on a precompiled header it will not load, is part of the message for every client.
 
 <!-- BEGIN GENERATED ITEMS: diagnostics/notes -->
 
@@ -122,7 +122,7 @@ tests/diagnostics/guidance/01_no_database
 - A client that takes only pushed diagnostics gets them when a compile of the file finishes, and anew when it saves an edited file; closing the file clears them.
 - A saved header, or an edited `.clang-tidy`, brings the open files it affects up to date: a client that pulls diagnostics is asked to pull them again — Neovim 0.10 and 0.11 take no such request and show them at their next pull, after an edit — and the others get them recompiled and pushed. Diagnostics follow headers as saved, not their unsaved buffers, as in clangd.
 - In VS Code, Problems lists a file's diagnostics only while an editor or a tab shows the file, even when another extension keeps the file open after it is closed.
-- Each diagnostic carries a `code` — a warning's option (`-Wunused-variable`), clang's name for any other diagnostic, the clang-tidy check, or a name of clice's own (`module-not-built`, `inferred-compile-command`) — and its `source`: clang, clang-tidy or clice. A clang-tidy finding links to its check's documentation, a worker crash to clice's issue tracker.
+- Each diagnostic carries a `code` — a warning's option (`-Wunused-variable`), clang's name for any other diagnostic, the clang-tidy check, or a name of clice's own (`module-not-built`, `inferred-compile-command`) — and its `source`: clang, clang-tidy or clice. clang-tidy's warnings about a `.clang-tidy` itself, such as a deprecated check it enables, show on that file, under `clang-tidy-config`. A clang-tidy finding links to its check's documentation, a worker crash to clice's issue tracker.
 
 ## Diagnostic Suppression
 
@@ -263,6 +263,20 @@ tests/diagnostics/clang_tidy/20_slow_checks
 
 <!-- END CAPABILITY -->
 
+<!-- BEGIN CAPABILITY: supported -->
+
+**Configuration warnings**
+
+clang-tidy's warnings about the `.clang-tidy` show on that file
+
+A check enabled under a deprecated name, or an option value a check cannot read, is reported at the top of the `.clang-tidy`, once however many open files read it, and the open files show their findings alone. The warnings follow the file as it is saved, and `suppress = ["clang-tidy-config"]` hides them.
+
+```case
+tests/diagnostics/clang_tidy/26_configuration_warnings
+```
+
+<!-- END CAPABILITY -->
+
 <!-- END GENERATED ITEMS -->
 
 - Checks too slow for an editor run on open files only when `[diagnostics] slow_clang_tidy_checks` asks for them, and unless it says `false` clice names the ones it leaves out; those unreliable on code being edited are always left out; `clice lint` runs them all.
@@ -270,5 +284,5 @@ tests/diagnostics/clang_tidy/20_slow_checks
 - `.clang-tidy` edits apply to open files at their next compile.
 - A crash of a clang-tidy check pauses clang-tidy on that file, not its other features.
 - clang-tidy's warnings that originate in macros of system headers are left out ([clangd#1587](https://github.com/clangd/clangd/issues/1587), [clangd#2000](https://github.com/clangd/clangd/issues/2000)).
-- A malformed `.clang-tidy` is reported at the top of the files it configures, and runs no check ([clangd#2313](https://github.com/clangd/clangd/issues/2313)).
+- A malformed `.clang-tidy` is reported on itself, where it does not parse, and runs no check ([clangd#2313](https://github.com/clangd/clangd/issues/2313)).
 - `clice lint` lists the warnings of the whole project ([clangd#1973](https://github.com/clangd/clangd/issues/1973)).

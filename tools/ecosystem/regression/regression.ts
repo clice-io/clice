@@ -80,7 +80,7 @@ export interface Results {
         failed: number;
     };
     /// The files swept in full: whether a failing file was swept in an
-    /// earlier round tells a regression from what a new sample exposed.
+    /// earlier run tells a regression from what a new sample exposed.
     sweep?: Pick<
         SweepRun,
         "files" | "serverOnly" | "requests" | "inspectSeconds" | "serverSeconds" | "slow" | "memory"
@@ -310,7 +310,9 @@ async function sweepStep(context: Context, jobEnd: number): Promise<void> {
     // A machine asking fewer files at once samples fewer: a sweep takes the
     // same time everywhere.
     const sample = Math.ceil((job.sample * CONCURRENCY) / 3);
-    const hosts = await includedHeaders(checkout, options.clice, true);
+    // Files named to sweep need no index, which `--steps sweep` runs
+    // without: their hosts come from clice's scan alone.
+    const hosts = await includedHeaders(checkout, options.clice, options.files === undefined);
     // A unit that another unit includes too (CPython includes .c files) is
     // asked of both clients and checked as itself.
     for (const unit of units) {

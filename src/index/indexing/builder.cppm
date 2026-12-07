@@ -20,8 +20,7 @@ class Builder {
 public:
     Builder(CompilationUnit& unit, const TUIndexOptions& options);
 
-    /// The TU index, into `blob`, which arrives holding what a preamble's
-    /// own index adds on top of an ordinary build when `preamble` is set.
+    /// The TU index (build_tu_index).
     std::vector<std::byte> build();
 
 private:
@@ -104,12 +103,28 @@ private:
     /// (a macro's invocation that writes none), with the directive's extent.
     void add_instantiation(const clang::ExplicitInstantiationDecl& directive);
 
+    /// The Export relations of an exported declaration of the unit's module,
+    /// in the focus file's index: of what a using-declaration in its target's
+    /// namespace brings, of a declaration a header the purview includes
+    /// writes.
+    void add_exports(const clang::Decl& decl);
+
     /// A symbol-to-symbol relation (type-of, inheritance, overrides, ctor/dtor
     /// ownership); `anchor` decides which file's index receives it.
     void add_pair_relation(const clang::NamedDecl* decl,
                            RelationKind kind,
                            const clang::NamedDecl* target,
                            clang::SourceRange anchor);
+
+    /// The Interface and Implementation relations of an Objective-C method
+    /// to the methods it overrides or implements (decls::objc_overridden).
+    void relate_overrides(const clang::ObjCMethodDecl& method);
+
+    /// Those to the method of its selector a superclass has that this unit
+    /// sees no declaration of, which another unit's @implementation may
+    /// write: a symbol of that class and selector.
+    void relate_unseen_override(const clang::ObjCMethodDecl& method,
+                                const clang::ObjCInterfaceDecl& objc_class);
 
     /// The TypeDefinition relations of a value (a function's: its return
     /// value): the type it is declared with, and for a smart pointer also
@@ -122,6 +137,15 @@ private:
     /// a TypeDefinition relation spanning the name holds that type, beside
     /// the pattern's own, which carries no range.
     void add_specialized_type(const clang::NamedDecl* decl, clang::SourceRange name);
+
+    /// A construction written with an alias's name, or a class's calling a
+    /// constructor it inherits, constructs another type than the
+    /// constructor's class: at the name, `type`, which node `index` writes,
+    /// a TypeDefinition relation of each constructor the name calls spans it.
+    void add_constructed_type(const Semantics& semantics,
+                              std::uint32_t index,
+                              const NameOccurrence& type,
+                              clang::SourceRange name);
 
     /// A call edge, recorded at the call expression's location.
     void add_call_relation(const clang::NamedDecl* decl,
@@ -351,7 +375,7 @@ private:
     /// Per pattern function, its parameters and locals by location and kind.
     llvm::DenseMap<
         const clang::FunctionDecl*,
-        llvm::DenseMap<std::pair<clang::SourceLocation::UIntTy, unsigned>, const clang::NamedDecl*>>
+        llvm::DenseMap<std::pair<clang::SourceLocation, unsigned>, const clang::NamedDecl*>>
         pattern_locals;
 
     std::vector<BodyName> body_names;

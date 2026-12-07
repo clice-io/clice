@@ -54,7 +54,9 @@ bool instantiation_note(std::uint32_t id) {
 /// a page listing many warning flags, but it says too little to be worth
 /// linking.
 std::string document_uri(const DiagnosticID& id) {
-    if(id.source != DiagnosticSource::ClangTidy) {
+    // clang-tidy's warnings about its configuration name no check: no page
+    // documents them.
+    if(id.source != DiagnosticSource::ClangTidy || id.name == "clang-tidy-config") {
         return {};
     }
     // This won't correctly get the module for clang-analyzer checks, but as we
@@ -138,6 +140,20 @@ bool is_unused(const FileDiagnostic& diagnostic) {
     std::unreachable();
 }
 
+/// The diagnostic's message, the notes clang put nowhere a paragraph each
+/// after it: those about the command line, or about a PCH or a module clang
+/// refused, which an editor would show apart only at a place.
+std::string message_of(const Diagnostic& diagnostic) {
+    auto message = diagnostic.message;
+    for(const auto& note: diagnostic.notes) {
+        if(note.fid.isInvalid()) {
+            message += "\n\n";
+            message += note.message;
+        }
+    }
+    return message;
+}
+
 class Presenter {
 public:
     explicit Presenter(CompilationUnit& unit) : unit(unit) {}
@@ -158,7 +174,7 @@ public:
             .id = main.id.source == DiagnosticSource::Clang ? main.id.value : 0,
             .code = main.id.diagnostic_code(),
             .link = document_uri(main.id),
-            .message = main.message,
+            .message = message_of(main),
         };
         // One from the command line stays at the top of the file.
         if(main.fid.isValid() && !place(main, diagnostic)) {
@@ -298,7 +314,8 @@ private:
                   llvm::StringRef message) {
         /// A note can point into a synthetic buffer, e.g. a macro defined
         /// on the command line, or into what a header context adds to its
-        /// host's text; there is no file to link to.
+        /// host's text; there is no file to link to. One placed nowhere is
+        /// in the message (message_of).
         if(fid.isInvalid() || unit.is_builtin_file(fid) || !range.valid()) {
             return;
         }
@@ -335,7 +352,7 @@ auto diagnostics(CompilationUnit& unit) -> std::vector<FileDiagnostic> {
                     .source = main.id.source,
                     .id = main.id.value,
                     .code = main.id.diagnostic_code(),
-                    .message = main.message,
+                    .message = message_of(main),
                 });
             }
         }
@@ -533,8 +550,11 @@ static bool names_missing_std(llvm::StringRef message) {
 
 static std::string with_std_hint(llvm::StringRef message) {
     return std::format(
-        "{}: check whether your build system writes the command building it "
-        "into the compilation database",
+        "{}: neither the compilation database nor toolchain discovery provided it; "
+        "check that your toolchain ships a standard library module manifest "
+        "(e.g. libc++.modules.json, libstdc++.modules.json, or MSVC modules.json) "
+        "and `query_toolchain` is enabled, or ensure your build system writes "
+        "the command building it into the compilation database",
         message);
 }
 
@@ -617,19 +637,13 @@ FileDiagnostic ambiguous_module(const ModuleChoice& choice, llvm::StringRef text
     return warning;
 }
 
-FileDiagnostic invalid_tidy_config(const tidy::TidyResolution& resolution) {
-    auto warning = file_warning(
-        std::format("clang-tidy does not run on this file until its configuration parses. {}",
-                    resolution.error));
-    warning.code = "invalid-clang-tidy-config";
-    for(const auto& location: resolution.locations) {
-        warning.notes.push_back({
-            .path = location.path,
-            .range = {location.offset, location.offset},
-            .message = location.message,
-        });
-    }
-    return warning;
+FileDiagnostic invalid_tidy_config(std::uint32_t offset, llvm::StringRef reason) {
+    return {
+        .range = {offset, offset},
+        .level = DiagnosticLevel::Error,
+        .code = "invalid-clang-tidy-config",
+        .message = std::format("clang-tidy does not run under this configuration: {}", reason),
+    };
 }
 
 FileDiagnostic index_unavailable(llvm::StringRef cause) {
@@ -673,6 +687,16 @@ FileDiagnostic crash_note(const CrashNote& note, llvm::StringRef reports) {
                                 : "until this file or a header it includes changes, or until you "
                                   "save it";
     auto repeats = note.count > 1 ? std::format(" {} times in a row", note.count) : std::string();
+    if(note.out_of_memory) {
+        auto warning = file_warning(
+            std::format("clice's worker ran out of memory{} while {} this file. {} paused here {}.",
+                        repeats,
+                        work,
+                        stopped,
+                        retry));
+        warning.code = "out-of-memory";
+        return warning;
+    }
     auto report =
         reports.empty() ? std::string("clice's log") : std::format("the log directory {}", reports);
     auto warning = file_warning(

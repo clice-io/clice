@@ -37,21 +37,17 @@ editor = ["editor", "node"]
 #                                  DEPENDENCIES                                  #
 # ============================================================================== #
 [feature.build.dependencies]
-python = ">=3.13"
 # Bazel is npm's bazelisk (package.json), which runs the release of
 # .bazelversion; bazel/workspace_status.mjs runs on it too.
 nodejs = ">=24"
-# The LLVM tools the artifact checks run (scripts/check_artifact_deps.py), of
+# The LLVM tools the package checks run (tools/release/system_libraries.ts), of
 # the xclang release MODULE.bazel builds with.
-xclang = "==23.1.5.2"
+xclang = "==23.1.6.2"
 
 # nodejs bundles npm on every platform including win-arm64. Floor 24: the tools
 # run as bare .ts (type stripping, default since node 23.6) and the
-# cache tests use JSON.rawJSON (21+). python remains only for
-# scripts/symbolize.py; the scripts/ tools are not part of the TS
-# migration.
+# cache tests use JSON.rawJSON (21+).
 [feature.test.dependencies]
-python = ">=3.13"
 nodejs = ">=24"
 # `clice format` runs the clang-format found in PATH; the format cases
 # drive it on real files.
@@ -61,9 +57,9 @@ cmake = ">=3.30"
 ninja = "*"
 
 [feature.test.target.linux-64.dependencies]
-# scripts/symbolize.py reads the release's GSYM with llvm-gsymutil, here
+# tools/release/symbolize.ts reads the release's GSYM with llvm-gsymutil, here
 # xclang's.
-xclang = "==23.1.5.2"
+xclang = "==23.1.6.2"
 
 # The NVCC toolchain tests drive a real nvcc; cudart is the runtime the
 # query compiles against and curand is included unconditionally by clang's
@@ -78,7 +74,7 @@ libcurand-dev = "*"
 [feature.toolchains.target.linux-64.dependencies]
 gxx = "15.*"
 clangxx = "21.*"
-xclang = "==23.1.5.2"
+xclang = "==23.1.6.2"
 dpcpp_linux-64 = "2026.2.*"
 
 [feature.toolchains.target.win-64.dependencies]
@@ -89,34 +85,34 @@ libcurand-dev = "*"
 
 # The same tools on arm64 Linux.
 [feature.test.target.linux-aarch64.dependencies]
-xclang = "==23.1.5.2"
+xclang = "==23.1.6.2"
 
 # On macOS, the system Apple clang emits vendor-specific flags that upstream
 # LLVM cannot parse. Providing upstream clang in PATH prevents fallback to
 # /usr/bin/clang++ for the tests.
 [feature.test.target.osx-64.dependencies]
-xclang = "==23.1.5.2"
+xclang = "==23.1.6.2"
 
 [feature.test.target.osx-arm64.dependencies]
-xclang = "==23.1.5.2"
+xclang = "==23.1.6.2"
 
 # On Windows LLVM's tools alone, for llvm-gsymutil: the clang the tests find
 # stays the one they find without it.
 [feature.test.target.win-64.dependencies]
-llvm-tools = "==23.1.5"
+llvm-tools = "==23.1.6"
 
 [feature.test.target.win-arm64.dependencies]
-llvm-tools = "==23.1.5"
+llvm-tools = "==23.1.6"
 
 # Debug builds are ASAN-instrumented; macOS links the ASAN runtime as a
 # dylib resolved against the build env, which artifact-based test jobs
 # don't have. The activation script points DYLD_LIBRARY_PATH at this
 # env's copy instead.
 [feature.test.target.osx-64.activation]
-scripts = ["scripts/activate_asan_macos.sh"]
+scripts = ["bazel/activate_asan_macos.sh"]
 
 [feature.test.target.osx-arm64.activation]
-scripts = ["scripts/activate_asan_macos.sh"]
+scripts = ["bazel/activate_asan_macos.sh"]
 
 # ============================================================================== #
 #                                   BAZEL                                        #
@@ -130,10 +126,13 @@ cmd = "npx bazel build --config={{ type }} //:dist"
 depends-on = ["install-tests"]
 
 [feature.build.tasks.check-layers]
-cmd = "python3 scripts/check_layers.py"
+cmd = "node tools/precheck/layers.ts"
 
 [feature.build.tasks.check-timers]
-cmd = "python3 scripts/check_timers.py"
+cmd = "node tools/precheck/timers.ts"
+
+[feature.build.tasks.check-offsets]
+cmd = "node tools/precheck/offsets.ts"
 
 # Workspace-level (default feature) so every environment can run them —
 # the lint job uses the bare `node` env, local runs use `default`.
@@ -156,7 +155,7 @@ cmd = "node tools/docs/translations.ts report"
 cmd = "node tools/docs/translations.ts record"
 
 [tasks.docs-review]
-cmd = "node tools/docs/translations.ts review --glossary=.claude/skills/translate-docs/SKILL.md"
+cmd = "node tools/docs/translations.ts review --glossary=.agents/skills/write-docs/glossary.md"
 
 # One test at a time: many start workers and compilers of their own, and
 # running them side by side is not vetted for resource contention.
@@ -219,9 +218,10 @@ CLICE_EXECUTABLE=$PIXI_PROJECT_ROOT/build/{{ type }}/bin/bin/clice.exe npm run z
 depends-on = ["install-tests"]
 
 # Real build systems and toolchains over tests/compat/project; the tools each
-# scenario names come from the system (CI installs them, see compat-test.yml),
-# nvcc from the `cuda` environment (on Windows the `toolchains` one), conda's
-# compilers, Intel's and xclang from the `toolchains` one. Workspace-level so CI can run it from the bare
+# scenario names come from the system (on Linux the compat image of
+# tests/compat/Dockerfile, on Windows compat-test.yml's steps), nvcc from the
+# `cuda` environment (on Windows the `toolchains` one), conda's compilers,
+# Intel's and xclang from the `toolchains` one. Workspace-level so CI can run it from the bare
 # `node` env.
 [tasks.compat-test]
 args = [{ arg = "type", default = "RelWithDebInfo" }]
@@ -246,10 +246,10 @@ platforms = ["win-64", "linux-64", "osx-arm64", "osx-64", "linux-aarch64"]
 # Same mitigation as feature.test: the server the editors start queries
 # xclang's clang for the fixtures' commands.
 [feature.editor.target.osx-arm64.dependencies]
-xclang = "==23.1.5.2"
+xclang = "==23.1.6.2"
 
 [feature.editor.target.osx-64.dependencies]
-xclang = "==23.1.5.2"
+xclang = "==23.1.6.2"
 
 # The editors' fixtures (tests/editors/NN_name) copied for one editor's
 # end-to-end tests under .cache/editors/<editor>, each named after its
@@ -307,7 +307,7 @@ nodejs = ">=22"
 # The instant-build packaging strips test binaries before bundling them
 # into the vsix (an unstripped ELF carries ~700MB of DWARF).
 [feature.node.target.linux-64.dependencies]
-llvm-tools = "==23.1.5"
+llvm-tools = "==23.1.6"
 
 [feature.node.tasks]
 # The trailing "--" forwards extra `pixi run` arguments (--target, -p, ...)
@@ -337,7 +337,6 @@ outputs = ["node_modules/.package-lock.json"]
 platforms = ["win-64", "linux-64", "osx-arm64", "osx-64", "linux-aarch64"]
 
 [feature.format.dependencies]
-ruff = "*"
 tombi = "==1.8.5"
 stylua = "*"
 fd-find = "*"
@@ -346,20 +345,18 @@ clang-format = "==23.1.1"
 
 [feature.format.tasks]
 format-cpp = "fd -H -e cpp -e h -e cc -e hpp -e cppm -X clang-format -i"
-format-python = "ruff format ."
 format-lua = "stylua ."
 format-web = "fd -H -e js -e mjs -e ts -e css -X prettier --write"
 format-markdown = "fd -H -e md -X prettier --write"
 format-json = "fd -H -e json -E package-lock.json -E clice-config.schema.json -X prettier --write"
 format-toml = "fd -H -e toml -X tombi format"
 format-yaml = """
-fd -H -e yaml -e yml -E '*.snap.yml' -X prettier --write && \
+fd -H -e yaml -e yml -X prettier --write && \
 fd -H "^\\.clang-(format|tidy)$" -X prettier --write --parser yaml
 """
 format = {
     depends-on = [
         "format-cpp",
-        "format-python",
         "format-lua",
         "format-web",
         "format-markdown",
@@ -376,15 +373,6 @@ format-web = "fd -H -e js -e mjs -e ts -e css -X prettier.bat --write"
 format-markdown = "fd -H -e md -X prettier.bat --write"
 format-json = "fd -H -e json -E package-lock.json -E clice-config.schema.json -X prettier.bat --write"
 format-yaml = """
-fd -H -e yaml -e yml -E '*.snap.yml' -X prettier.bat --write && \
+fd -H -e yaml -e yml -X prettier.bat --write && \
 fd -H "^\\.clang-(format|tidy)$" -X prettier.bat --write --parser yaml
 """
-
-# ============================================================================== #
-#                                     LINT                                       #
-# ============================================================================== #
-[feature.format.tasks.lint-python]
-cmd = "ruff check ."
-
-[feature.build.tasks.lint]
-depends-on = ["lint-python"]

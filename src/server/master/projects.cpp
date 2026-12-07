@@ -28,7 +28,8 @@ static void add_progress(BackgroundIndex::Progress& into,
                          const BackgroundIndex::Progress& progress) {
     into.total += progress.total;
     into.completed += progress.completed;
-    into.dispatched += progress.dispatched;
+    into.indexed += progress.indexed;
+    into.failed += progress.failed;
 }
 
 ServedProject* MasterServer::compiling_project(Fid path_id) {
@@ -89,7 +90,6 @@ ServedProject& MasterServer::document_owner(Fid path_id) {
     projects.push_back(project);
     projects_generation += 1;
     project->configure(init_options, {});
-    log_settings(*project);
     if(lifecycle != ServerLifecycle::Ready) {
         return *project;
     }
@@ -241,16 +241,18 @@ std::size_t MasterServer::apply_disk_changes() {
     return changed.size();
 }
 
-void MasterServer::change_folders(std::vector<Spelling> removed, std::vector<Spelling> added) {
+void MasterServer::change_folders(std::vector<std::string> removed,
+                                  std::vector<std::string> added) {
     for(auto& root: removed) {
         files.unspell_root(root);
     }
     for(auto& root: added) {
         files.spell_root(root);
     }
-    auto identities = [](llvm::ArrayRef<Spelling> roots) {
-        return ranges::to<llvm::SmallVector<CanonicalPath>>(
-            views::transform(roots, [](auto& root) { return CanonicalPath(root); }));
+    auto identities = [](llvm::ArrayRef<std::string> roots) {
+        return ranges::to<llvm::SmallVector<CanonicalPath>>(views::transform(roots, [](auto& root) {
+            return CanonicalPath(Spelling::absolute(root));
+        }));
     };
     auto gone = identities(removed);
     auto fresh = identities(added);
@@ -340,7 +342,6 @@ void MasterServer::serve_folders() {
     // previous project still holds passes to it.
     for(auto* project: made) {
         project->configure(init_options, taken_cache_dirs(project->project.root));
-        log_settings(*project);
     }
     // A removed project holds its cache directory until it is gone: one
     // taking its root over waits for that, holding the root's documents.
@@ -387,7 +388,7 @@ void MasterServer::serve_folders() {
             }(*this, std::move(project)));
     }
     if(client) {
-        client->publish_settings_diagnostics();
+        client->publish_configuration_files();
     }
 }
 

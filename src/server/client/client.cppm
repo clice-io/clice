@@ -83,17 +83,20 @@ public:
     /// part or meet again.
     void publish_second_name(MasterServer::Document& document, MasterServer::SecondName& second);
 
-    /// Push every served project's clice.toml problems as diagnostics on the
-    /// configuration file's URI, and clear the ones of a configuration file
-    /// no project reads any more: the projects served changed, or the client
+    /// Push the diagnostics of the configuration files, each on its URI:
+    /// every served project's clice.toml problems, and clang-tidy's warnings
+    /// about its configuration from the open documents' latest compiles, at
+    /// the top of the nearest .clang-tidy each read, but those a document's
+    /// project suppresses; and clear the ones a file no longer has. The
+    /// projects served changed, a document compiled or closed, or the client
     /// just became ready.
-    void publish_settings_diagnostics();
+    void publish_configuration_files();
 
     /// publish_second_name for every second name of `document`.
     void publish_second_names(MasterServer::Document& document);
 
     /// A second name closed or took the file over: its diagnostics end.
-    void retract_second_name(llvm::StringRef spelling);
+    void retract_second_name(llvm::StringRef name);
 
     /// The server must restart (MasterServer::restart_reasons): ask a client
     /// that restarts it, once; else tell the user, a configuration file by a
@@ -210,11 +213,12 @@ private:
     // document.cpp
     void register_document_requests();
 
-    /// Shared front half of every document-addressed handler: URI → path →
-    /// interned path_id → a ticket on its open session (with none when the
-    /// document is not open) → the project serving it, held for the
-    /// request: a folder removed while the request runs keeps its project
-    /// alive until it completes.
+    /// Shared front half of every document-addressed handler: URI → path as
+    /// the client writes it (feature::written_path), which names the
+    /// document → interned path_id → a ticket on its open session (with
+    /// none when the document is not open) → the project serving it, held
+    /// for the request: a folder removed while the request runs keeps its
+    /// project alive until it completes.
     /// `version` is the document's as the request names it, a second name's
     /// own. The ticket is taken as the request is dispatched, ahead of the
     /// messages read with it: an edit among those arrives before the
@@ -229,8 +233,8 @@ private:
 
     ResolvedDoc resolve_uri(const std::string& uri);
 
-    /// The second name a document spelled `spelling` is open as, or null.
-    MasterServer::SecondName* second_name(llvm::StringRef spelling);
+    /// The second name a document named `name` is open as, or null.
+    MasterServer::SecondName* second_name(llvm::StringRef name);
 
     /// Registers the handler of a request on a document: the user is
     /// active, the document resolves to its project, and `answer` — given
@@ -397,6 +401,11 @@ private:
     /// a client refuses to apply them to a buffer that moved on.
     bool versioned_edits = false;
 
+    /// Whether the client shows a code action it cannot apply with the
+    /// reason (textDocument.codeAction.disabledSupport); without, such an
+    /// action is left out.
+    bool disabled_actions = false;
+
     /// What push_output last pushed of each path's compile output.
     struct Pushed {
         /// The document version and the generation (DocumentCompile::
@@ -427,8 +436,9 @@ private:
     /// (push_output) and as it closes.
     llvm::DenseSet<Fid> index_served;
 
-    /// The configuration files publish_settings_diagnostics published last.
-    llvm::StringSet<> published_settings_files;
+    /// The configuration files publish_configuration_files published, each
+    /// with the xxh3 of what it published last.
+    llvm::StringMap<std::uint64_t> published_configuration_files;
 
     /// Subscription to the test hook's parked replies (clice/internal/held);
     /// disconnects on destruction.

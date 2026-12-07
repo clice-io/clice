@@ -7,6 +7,8 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { withoutUserSettings } from "../process_gate.ts";
+
 /// What clice must make of one source file's compile command, beyond the
 /// checks every file gets (a database entry, a resolved toolchain, the
 /// real compiler's macro values, a clean parse).
@@ -59,6 +61,9 @@ export interface Scenario {
     /// e.g. "14.29"); the newest installed when unset.
     toolset?: string;
 
+    /// The MSVC target architecture that environment selects ("x64" when unset).
+    arch?: "x64" | "x86";
+
     /// Executables the scenario runs, by name or absolute path.
     requires: string[];
     /// Directories the toolchain's own programs need on PATH, where its
@@ -76,17 +81,20 @@ export interface Scenario {
     /// and its env runs the compiler as the build did.
     posix?: string;
 
-    /// Build steps run in order in the project copy, each an argv.
+    /// Build steps run in order in the project copy, each an argv. What
+    /// one writes beside the copy (`../installed`) stays in the scenario's
+    /// own temporary directory.
     build: [string, ...string[]][];
 
     /// The project's clice.toml: rules a user writes on top of the build.
     config?: string;
 
-    /// The project's source files under check, project-relative.
+    /// The source files under check, relative to the project copy: the
+    /// project's, or one a build step wrote beside it.
     files: Record<string, FileExpectation>;
 
-    /// What a server started as an editor starts it answers in the
-    /// project's files, project-relative, each opening with no error.
+    /// What a server started as an editor starts it answers in files
+    /// named as `files` names them, each opening with no error.
     answers?: Record<string, Answer[]>;
 }
 
@@ -123,15 +131,16 @@ export function systemEnv(): NodeJS.ProcessEnv {
 
 const developer = new Map<string, NodeJS.ProcessEnv | null>();
 
-/// What vcvars64.bat of the newest Visual Studio with the C++ tools sets
-/// on top of systemEnv() for `toolset` ("" for the newest); null without
+/// What vcvars of the newest Visual Studio with the C++ tools sets on top
+/// of systemEnv() for `toolset` ("" for the newest) and `arch`; null without
 /// one.
-function developerEnv(toolset: string): NodeJS.ProcessEnv | null {
-    const known = developer.get(toolset);
+function developerEnv(toolset: string, arch: "x64" | "x86"): NodeJS.ProcessEnv | null {
+    const key = `${arch}\0${toolset}`;
+    const known = developer.get(key);
     if (known !== undefined) {
         return known;
     }
-    developer.set(toolset, null);
+    developer.set(key, null);
     const vswhere = path.join(
         process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)",
         "Microsoft Visual Studio",
@@ -154,7 +163,13 @@ function developerEnv(toolset: string): NodeJS.ProcessEnv | null {
         ],
         { encoding: "utf8" },
     ).stdout.trim();
-    const vcvars = path.join(install, "VC", "Auxiliary", "Build", "vcvars64.bat");
+    const vcvars = path.join(
+        install,
+        "VC",
+        "Auxiliary",
+        "Build",
+        arch === "x86" ? "vcvarsamd64_x86.bat" : "vcvars64.bat",
+    );
     if (install === "" || !fs.existsSync(vcvars)) {
         return null;
     }
@@ -184,7 +199,7 @@ function developerEnv(toolset: string): NodeJS.ProcessEnv | null {
             env[line.slice(0, at)] = line.slice(at + 1);
         }
     }
-    developer.set(toolset, env);
+    developer.set(key, env);
     return env;
 }
 
@@ -200,7 +215,10 @@ function withPath(env: NodeJS.ProcessEnv, dirs: string[] | undefined): NodeJS.Pr
 /// when it needs a Visual Studio, or a toolset of it, the machine does not
 /// have.
 export function buildEnv(scenario: Scenario): NodeJS.ProcessEnv | null {
-    const env = scenario.msvc === true ? developerEnv(scenario.toolset ?? "") : systemEnv();
+    const env =
+        scenario.msvc === true
+            ? developerEnv(scenario.toolset ?? "", scenario.arch ?? "x64")
+            : systemEnv();
     return env === null ? null : withPath(env, scenario.path);
 }
 
@@ -212,7 +230,7 @@ export function cliceEnv(scenario: Scenario): NodeJS.ProcessEnv {
     const env = Object.fromEntries(
         Object.entries(systemEnv()).filter(([name]) => !prompt.has(name.toUpperCase())),
     );
-    return withPath(env, scenario.path);
+    return withoutUserSettings(withPath(env, scenario.path));
 }
 
 function locate(tool: string, env: NodeJS.ProcessEnv): string | undefined {
