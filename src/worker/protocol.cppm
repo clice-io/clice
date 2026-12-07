@@ -61,6 +61,10 @@ constexpr inline protocol::integer worker_died = -33004;
 /// incarnation's identity).
 constexpr inline protocol::integer out_of_memory = -33006;
 
+/// Background work was rejected before starting: free memory stayed below
+/// the scheduler's admission floor with nothing running.
+constexpr inline protocol::integer insufficient_memory = -33007;
+
 }  // namespace dispatch_errc
 
 /// True when a dispatch failure is an expected operational condition rather
@@ -70,7 +74,8 @@ inline bool is_operational_error(const protocol::Error& error) {
            error.code == dispatch_errc::worker_unavailable ||
            error.code == dispatch_errc::worker_crashed ||
            error.code == dispatch_errc::worker_lost || error.code == dispatch_errc::worker_died ||
-           error.code == dispatch_errc::out_of_memory;
+           error.code == dispatch_errc::out_of_memory ||
+           error.code == dispatch_errc::insufficient_memory;
 }
 
 /// The stderr line a dying worker writes to name the request it was

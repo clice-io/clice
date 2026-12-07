@@ -419,6 +419,9 @@ private:
 
         unsigned generation = 0;
 
+        /// Set by the scheduler's Reject: memory stayed too low to start it.
+        std::optional<ipc::Error> rejected;
+
         bool finished = false;
 
         PendingStateless(WorkerPool& pool, RequestId id) : pool(pool), id(id) {
@@ -849,8 +852,12 @@ RequestResult<Params> WorkerPool::dispatch_stateless(const Params& params,
         }
         scheduler.submit(id, priority, options.cost, worker::is_build<Params>, now());
         execute();
-        if(!request.slot) {
+        if(!request.slot && !request.rejected) {
             co_await request.ready.wait();
+        }
+        if(request.rejected && !options.cancel.cancelled() && !stop_scope.cancelled() &&
+           priority == worker::Priority::Low) {
+            co_await async::fail(std::move(*request.rejected));
         }
         if(!request.slot) {
             continue;

@@ -141,13 +141,24 @@ struct ScaleDown {
     std::size_t slot = 0;
 };
 
+/// Reject the queued background request: memory stayed below the admission
+/// floor with nothing running for `memory_wait_limit`.
+struct Reject {
+    RequestId request = 0;
+
+    std::uint64_t headroom = 0;
+
+    std::uint64_t needed = 0;
+};
+
 }  // namespace scheduler
 
 using SchedulerAction = std::variant<scheduler::Dispatch,
                                      scheduler::Cancel,
                                      scheduler::Kill,
                                      scheduler::Spawn,
-                                     scheduler::ScaleDown>;
+                                     scheduler::ScaleDown,
+                                     scheduler::Reject>;
 
 /// Every decision of the worker pool, as a function of what it was told:
 /// which queued stateless request runs where, which running one yields to
@@ -168,7 +179,9 @@ using SchedulerAction = std::variant<scheduler::Dispatch,
 ///     long_wait; then the queue waits for it. With no background request
 ///     running it starts at two thirds of the reserve with nothing else
 ///     running, a third above where it would be found too big, and at the
-///     reserve beside other work, where it would be killed.
+///     reserve beside other work, where it would be killed. If headroom
+///     stays below that floor with nothing running for `memory_wait_limit`,
+///     queued background work is rejected instead of waiting forever.
 ///   - Below the reserve, one background request is killed at a time, the
 ///     newest; the next only once that process has exited.
 ///   - A stateless request's deadline is its worker's CPU time; a stateful
@@ -321,6 +334,10 @@ public:
     /// back are logged at most this often.
     constexpr static chrono::seconds memory_log_interval{30};
 
+    /// How long queued background work waits with nothing running and
+    /// headroom below the lone admission floor before being rejected.
+    constexpr static chrono::seconds memory_wait_limit{60};
+
     /// The only request running is killed only once the headroom falls, or
     /// is about to fall, below this share of the reserve.
     constexpr static std::uint64_t lone_share = 3;
@@ -421,6 +438,10 @@ private:
     /// bounded by their estimates.
     std::uint64_t growth_soon() const;
 
+    /// The headroom needed to start a background request with nothing else
+    /// running.
+    std::uint64_t lone_admission_floor() const;
+
     /// Whether memory admits the queued background request on `slot`.
     bool memory_admits(const Request& request, const Slot& slot) const;
 
@@ -486,6 +507,16 @@ private:
 
     /// When the wait for memory was last logged.
     std::optional<SchedulerTime> memory_logged;
+
+    /// Since when the background queue has waited with nothing running and
+    /// headroom below the lone admission floor.
+    std::optional<SchedulerTime> memory_starved;
+
+    /// Set once `memory_wait_limit` elapses so follow-up requests in the
+    /// same pass fail at once instead of waiting another limit each;
+    /// cleared when memory recovers, a request starts, or the scheduler
+    /// stays idle past a sample interval.
+    bool memory_rejected = false;
 
     /// Since when a foreground request has waited with no idle worker.
     std::optional<SchedulerTime> starved_since;

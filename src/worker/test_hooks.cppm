@@ -221,7 +221,8 @@ template <typename Params, typename Result>
 async::task<> TestHooks::replied(const Params& params, const Result& result) {
     // Withdrawn, or never sent: no worker found to take it.
     if(!result.has_value() && (result.error().code == worker::dispatch_errc::cancelled ||
-                               result.error().code == worker::dispatch_errc::worker_unavailable)) {
+                               result.error().code == worker::dispatch_errc::worker_unavailable ||
+                               result.error().code == worker::dispatch_errc::insufficient_memory)) {
         co_return;
     }
     if constexpr(std::same_as<Params, worker::CompileParams>) {

@@ -61,6 +61,7 @@ void expect_sound(const SimSpec& spec, const SimResult& result) {
     ZEXPECT(result.oom_kills == 0u);
     ZEXPECT(result.deadline_kills == 0u);
     ZEXPECT(result.given_up.empty());
+    ZEXPECT(result.rejected.empty());
     ZEXPECT(result.completed + result.too_big.size() == spec.units.size());
     ZEXPECT(result.too_big.size() >= too_big_for(spec, false));
     ZEXPECT(result.too_big.size() <= too_big_for(spec, true));
@@ -248,6 +249,41 @@ ZEST_CASE(RandomWorkloads) {
         log_slower += std::log(slower);
     }
     ZEXPECT(std::exp(log_slower / rounds) <= 1.05);
+}
+
+ZEST_CASE(StarvedMachineRejectsBackground) {
+    // Once other programs push headroom below the lone admission floor
+    // (2048 - 1600 - 150 = 298 MiB < 341 MiB) before unit 0 finishes, the
+    // remaining background units are rejected after memory_wait_limit while
+    // foreground typing still runs.
+    std::vector<UnitLoad> units(8, {.seconds = 5, .peak = 200});
+    auto spec = on_box(units, 2 * GiB, 500 * MiB);
+    spec.scheduler = {.background_jobs = 1, .max_workers = 1};
+    spec.machine.others.push_back({1, 1600 * MiB});
+    spec.typing = {
+        {.from = 10, .until = 20}
+    };
+    auto result = simulate(spec);
+    ZEXPECT(result.oom_kills == 0u);
+    ZEXPECT(result.completed == 1u);
+    ZEXPECT(result.rejected.size() == units.size() - 1);
+    ZEXPECT(result.wall < 120.0);
+    ZEXPECT(max_wait(result) <= 0.5);
+}
+
+ZEST_CASE(ShortMemoryDipWaitsAndCompletes) {
+    // Headroom drops below the lone admission floor for 30 s (< 60 s) after
+    // unit 0 finishes, then recovers: every unit finishes without OOM kills
+    // or rejections.
+    std::vector<UnitLoad> units(4, {.seconds = 5, .peak = 200});
+    auto spec = on_box(units, 2 * GiB, 500 * MiB);
+    spec.scheduler = {.background_jobs = 1, .max_workers = 1};
+    spec.machine.others.push_back({1, 1600 * MiB});
+    spec.machine.others.push_back({35, 500 * MiB});
+    auto result = simulate(spec);
+    expect_sound(spec, result);
+    ZEXPECT(result.completed == units.size());
+    ZEXPECT(result.wall >= 45.0);
 }
 
 };  // ZEST_SUITE(SchedulerSimulation)

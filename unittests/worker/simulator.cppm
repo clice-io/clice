@@ -71,6 +71,10 @@ struct SimResult {
     /// often than the requeue budget allows.
     std::vector<std::size_t> given_up;
 
+    /// Units rejected before starting because headroom stayed below the lone
+    /// admission floor with nothing running.
+    std::vector<std::size_t> rejected;
+
     /// The units killed for memory, once for each kill.
     std::vector<std::size_t> memory_killed;
 
@@ -308,6 +312,16 @@ inline SimResult simulate(const SimSpec& spec) {
                     auto& proc = procs[scale_down->slot];
                     proc.exit_at = t + 0.1;
                     proc.respawn = false;
+                } else if(auto* reject = std::get_if<scheduler::Reject>(&action)) {
+                    auto it = waiting.find(reject->request);
+                    if(it != waiting.end()) {
+                        auto unit = it->second.unit;
+                        waiting.erase(it);
+                        if(unit) {
+                            in_flight -= 1;
+                            give_up(*unit, result.rejected);
+                        }
+                    }
                 }
             }
         }
