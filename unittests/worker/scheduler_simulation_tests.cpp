@@ -61,6 +61,7 @@ void expect_sound(const SimSpec& spec, const SimResult& result) {
     ZEXPECT(result.oom_kills == 0u);
     ZEXPECT(result.deadline_kills == 0u);
     ZEXPECT(result.given_up.empty());
+    ZEXPECT(result.rejected.empty());
     ZEXPECT(result.completed + result.too_big.size() == spec.units.size());
     ZEXPECT(result.too_big.size() >= too_big_for(spec, false));
     ZEXPECT(result.too_big.size() <= too_big_for(spec, true));
@@ -248,6 +249,33 @@ ZEST_CASE(RandomWorkloads) {
         log_slower += std::log(slower);
     }
     ZEXPECT(std::exp(log_slower / rounds) <= 1.05);
+}
+
+ZEST_CASE(StarvedMachineRejectsBackground) {
+    // 1 GiB machine where other programs plus the resting worker leave
+    // headroom below the lone admission floor (341 MiB): background indexing
+    // rejects instead of hanging forever while foreground typing still runs.
+    std::vector<UnitLoad> units(8, {.seconds = 5, .peak = 300});
+    auto spec = on_box(units, 1 * GiB, 600 * MiB);
+    spec.typing = {
+        {.from = 5, .until = 15}
+    };
+    auto result = simulate(spec);
+    ZEXPECT(result.completed == 0u);
+    ZEXPECT(result.rejected.size() == units.size());
+    ZEXPECT(result.wall < 120.0);
+    ZEXPECT(max_wait(result) <= 0.5);
+}
+
+ZEST_CASE(ShortMemoryDipWaitsAndCompletes) {
+    // Headroom drops below the lone admission floor for shorter than
+    // memory_wait_limit, then recovers: every unit finishes without rejecting.
+    std::vector<UnitLoad> units(4, {.seconds = 5, .peak = 300});
+    auto spec = on_box(units, 2 * GiB, 1700 * MiB);
+    spec.machine.others.push_back({30, 500 * MiB});
+    auto result = simulate(spec);
+    expect_sound(spec, result);
+    ZEXPECT(result.completed == units.size());
 }
 
 };  // ZEST_SUITE(SchedulerSimulation)

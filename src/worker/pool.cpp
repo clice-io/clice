@@ -807,6 +807,17 @@ void WorkerPool::execute() {
                 scale_up_worker();
             } else if(auto* scale_down = std::get_if<scheduler::ScaleDown>(&action)) {
                 scale_down_worker(scale_down->slot);
+            } else if(auto* reject = std::get_if<scheduler::Reject>(&action)) {
+                if(auto it = pending.find(reject->request); it != pending.end()) {
+                    it->second->rejected = ipc::Error{
+                        worker::dispatch_errc::insufficient_memory,
+                        std::format(
+                            "not enough free memory to start background work ({} MiB available, {} MiB needed)",
+                            reject->headroom >> 20,
+                            reject->needed >> 20),
+                    };
+                    it->second->ready.set();
+                }
             }
         }
     }
