@@ -187,9 +187,6 @@ async::task<std::expected<Job, std::string>> ask_cl(llvm::ArrayRef<std::string> 
     auto parsed = parse_cl_output(output->out);
 
     auto mode = cl_driver_mode(args[0], family);
-    if(!parsed.target.empty()) {
-        mode.push_back("--target=" + parsed.target);
-    }
     if(!reads_clang_config(family)) {
         mode.push_back(no_clang_config.str());
     }
@@ -201,7 +198,10 @@ async::task<std::expected<Job, std::string>> ask_cl(llvm::ArrayRef<std::string> 
     std::vector<std::string> flags = {args[0]};
     auto taken = flags_for_clang(args.drop_front(), family);
     flags.insert(flags.end(), taken.begin(), taken.end());
-    auto job = ask_clang(flags, mode, cwd);
+    // Pass the queried target as the driver's default triple rather than
+    // --target= in `mode`, so clang-cl config files (--config, clang-cl.cfg)
+    // and command-line flags keep their native precedence over it.
+    auto job = ask_clang(flags, mode, cwd, parsed.target);
     if(!job) {
         co_return job;
     }

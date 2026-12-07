@@ -271,10 +271,10 @@ ClangReading read_as_clang(std::vector<std::string> args,
     // clang reads a target off its program's name in its main alone, never
     // when its library builds a compilation.
     auto target = named.empty() ? name_target(args[0]) : named;
-    if(target.empty() && family == CompilerFamily::MSVC && !arm64ec) {
+    if(target.empty() && family == CompilerFamily::MSVC) {
         target = cl_path_target(args[0]);
     }
-    if(named.empty() && !target.empty()) {
+    if(named.empty() && !arm64ec && !target.empty()) {
         if(!quiet) {
             LOG_INFO("clang reads the command of {} for {}, the target its name sets",
                      args[0],

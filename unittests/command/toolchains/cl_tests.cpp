@@ -286,10 +286,23 @@ esac
     ZEXPECT(resolved_triple(f.resolve(add("arm.cpp", {cl_arm.c_str(), "/c"})))
                 .starts_with("thumbv7-pc-windows-msvc"));
 
-    // clang-cl's -m32 overrides its default x64 target.
+    // clang-cl's -m32 and --config target override its default x64 target,
+    // and default clang-cl.cfg retains its pinned triple version.
     auto clang_cl = fake_arch_cl("clang-cl", "echo 'm_x64 100'\n");
     ZEXPECT(resolved_triple(f.resolve(add("clang_cl_m32.cpp", {clang_cl.c_str(), "-m32", "/c"})))
                 .starts_with("i386-pc-windows-msvc"));
+
+    tmp.touch("x86.cfg", "--target=i686-pc-windows-msvc19.29.0\n");
+    auto cfg = "--config=" + tmp.path("x86.cfg");
+    auto cfg_argv = f.resolve(add("clang_cl_cfg.cpp", {clang_cl.c_str(), cfg.c_str(), "/c"}));
+    ZEXPECT(resolved_triple(cfg_argv) == "i686-pc-windows-msvc19.29.0");
+    ZEXPECT(contains(cfg_argv, "-fms-compatibility-version=19.29.0"));
+
+    tmp.mkdir("default_cfg");
+    tmp.touch("default_cfg/clang-cl.cfg", "--target=x86_64-pc-windows-msvc19.29.30133\n");
+    auto default_cfg_cl = fake_arch_cl("default_cfg/clang-cl", "echo 'm_x64 100'\n");
+    auto default_cfg_argv = f.resolve(add("clang_cl_default_cfg.cpp", {default_cfg_cl.c_str()}));
+    ZEXPECT(resolved_triple(default_cfg_argv) == "x86_64-pc-windows-msvc19.29.30133");
 }
 
 ZEST_CASE(UnqueriedCLPathTarget) {
@@ -301,6 +314,7 @@ ZEST_CASE(UnqueriedCLPathTarget) {
     auto x86 = path::join(toolset, "bin", "Hostx64", "x86", "cl.exe");
     auto arm64 = path::join(toolset, "bin", "Hostx64", "arm64", "cl.exe");
     auto arm = path::join(toolset, "bin", "Hostx64", "arm", "cl.exe");
+    auto prefixed_clang_cl = tmp.path("aarch64-pc-windows-msvc-clang-cl");
 
     ZEXPECT(resolved_triple(f.resolve(unqueried(add("a.cpp", {x86.c_str(), "/c"}))))
                 .starts_with("i686-pc-windows-msvc"));
@@ -313,6 +327,9 @@ ZEST_CASE(UnqueriedCLPathTarget) {
     ZEXPECT(resolved_triple(f.resolve(unqueried(
                                 add("e.cpp", {x86.c_str(), "--target=x86_64-pc-windows-msvc"}))))
                 .starts_with("x86_64-pc-windows-msvc"));
+    ZEXPECT(resolved_triple(
+                f.resolve(unqueried(add("f.cpp", {prefixed_clang_cl.c_str(), "/arm64EC", "/c"}))))
+                .starts_with("arm64ec-pc-windows-msvc"));
 }
 
 };  // ZEST_SUITE(CLTests)
