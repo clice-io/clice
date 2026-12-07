@@ -64,11 +64,13 @@ import :part;
 /// The tokens the index computes for the compiled unit equal, modifiers included,
 /// the AST's restricted to what the index records, a stream no answer shows;
 /// both under the Tester's C++20.
-void expect_tokens_match_ast() {
+void expect_tokens_match_ast(llvm::StringRef filename = "main.cpp",
+                             llvm::StringRef standard = "c++20",
+                             RawDialectOptions dialect_options = {}) {
     auto& source = unit->focus_file().text();
     auto ast =
         feature::semantic_token_stream(source, feature::semantic_token_facts(*unit, {}, true), {});
-    SourceText served(source.text(), dialect_of("main.cpp", std::nullopt, "c++20"));
+    SourceText served(source.text(), dialect_of(filename, std::nullopt, standard, dialect_options));
     auto from_index = feature::semantic_tokens(served, entries, resolver(), {});
 
     ZASSERT(from_index.size() == ast.size());
@@ -169,6 +171,173 @@ module :private;
     ZASSERT(compile_with_modules());
     extract_entries();
     expect_tokens_match_ast();
+}
+
+ZEST_CASE(AttributeTokensMatchAST) {
+    add_focus("main.cpp", R"cpp(
+struct __attribute__((capability("mutex"))) Mutex {};
+
+void release_int(int* p);
+
+constexpr int kLimit = 4;
+
+struct [[gnu::packed]] Box {
+    Mutex mu;
+    int value __attribute__((guarded_by(mu))) = 0;
+    int* [[clang::annotate_type("tag", kLimit)]] tagged;
+};
+
+[[using gnu: hot, noinline]] void run() {
+    int local __attribute__((cleanup(release_int))) = 0;
+    (void)local;
+}
+)cpp");
+    ZASSERT(compile());
+    extract_entries();
+    expect_tokens_match_ast();
+    auto tokens = feature::semantic_tokens(*unit, {});
+    auto text = unit->focus_file().text().text();
+    auto count = [&](llvm::StringRef needle, SemanticTokenKind kind) {
+        return ranges::count_if(tokens, [&](const feature::SemanticToken& t) {
+            return t.kind == kind && text.slice(t.range.begin, t.range.end) == needle;
+        });
+    };
+    ZEXPECT(count("gnu", SemanticTokenKind::Namespace) == 2);
+    ZEXPECT(count("packed", SemanticTokenKind::Attribute) == 1);
+    ZEXPECT(count("mu", SemanticTokenKind::Field) == 2);
+    ZEXPECT(count("kLimit", SemanticTokenKind::Variable) == 2);
+    ZEXPECT(count("release_int", SemanticTokenKind::Function) == 2);
+}
+
+ZEST_CASE(CountedByTokensMatchAST) {
+    add_focus("main.c", R"c(
+struct Buffer {
+    int len;
+    int* __attribute__((counted_by(len))) data;
+};
+)c");
+    ZASSERT(compile("-std=gnu11"));
+    extract_entries();
+    expect_tokens_match_ast("main.c", "gnu11");
+    auto tokens = feature::semantic_tokens(*unit, {});
+    auto text = unit->focus_file().text().text();
+    auto len_fields = ranges::count_if(tokens, [&](const feature::SemanticToken& t) {
+        return t.kind == SemanticTokenKind::Field &&
+               text.slice(t.range.begin, t.range.end) == "len";
+    });
+    ZEXPECT(len_fields == 2);
+}
+
+ZEST_CASE(DeclSpecTokensMatchAST) {
+    add_focus("main.cpp", R"cpp(
+struct __declspec(align(16)) Aligned {
+    int x;
+};
+
+__declspec(noinline) void exported();
+)cpp");
+    prepare();
+    params.input.arguments.push_back("-fdeclspec");
+    ZASSERT(try_compile());
+    extract_entries();
+    expect_tokens_match_ast("main.cpp", "c++20", {.declspec = true});
+    auto tokens = feature::semantic_tokens(*unit, {});
+    auto text = unit->focus_file().text().text();
+    auto has = [&](llvm::StringRef needle, SemanticTokenKind kind) {
+        return ranges::any_of(tokens, [&](const feature::SemanticToken& t) {
+            return t.kind == kind && text.slice(t.range.begin, t.range.end) == needle;
+        });
+    };
+    ZEXPECT(has("__declspec", SemanticTokenKind::Keyword));
+    ZEXPECT(has("align", SemanticTokenKind::Attribute));
+    ZEXPECT(has("noinline", SemanticTokenKind::Attribute));
+}
+
+ZEST_CASE(ObjCTrailingCommentAfterDoubleBracket) {
+    SourceText source("void f() { [[ /* receiver */", dialect_of("main.mm"));
+    feature::TokenFacts facts;
+    auto tokens = feature::semantic_token_stream(source, facts, {});
+    ZEXPECT(!tokens.empty());
+}
+
+ZEST_CASE(ObjCAttributePackExpansion) {
+    SourceText source("[[nodiscard...]] void f();", dialect_of("main.mm"));
+    feature::TokenFacts facts;
+    auto tokens = feature::semantic_token_stream(source, facts, {});
+    auto text = source.text();
+    auto has_attr = ranges::any_of(tokens, [&](const feature::SemanticToken& t) {
+        return t.kind == SemanticTokenKind::Attribute &&
+               text.slice(t.range.begin, t.range.end) == "nodiscard";
+    });
+    ZEXPECT(has_attr);
+}
+
+ZEST_CASE(DeclSpecMacroFollowsDialect) {
+    add_focus("main.cpp", R"cpp(
+#define __declspec __declspec
+__declspec(noinline) void f();
+)cpp");
+    prepare();
+    params.input.arguments.push_back("-fdeclspec");
+    ZASSERT(try_compile());
+    extract_entries();
+    expect_tokens_match_ast("main.cpp", "c++20", {.declspec = true});
+    auto tokens = feature::semantic_tokens(*unit, {});
+    auto text = unit->focus_file().text().text();
+    auto declspec_kw = ranges::count_if(tokens, [&](const feature::SemanticToken& t) {
+        return t.kind == SemanticTokenKind::Keyword &&
+               text.slice(t.range.begin, t.range.end) == "__declspec";
+    });
+    auto declspec_macros = ranges::count_if(tokens, [&](const feature::SemanticToken& t) {
+        return t.kind == SemanticTokenKind::Macro &&
+               text.slice(t.range.begin, t.range.end) == "__declspec";
+    });
+    auto noinline_attr = ranges::count_if(tokens, [&](const feature::SemanticToken& t) {
+        return t.kind == SemanticTokenKind::Attribute &&
+               text.slice(t.range.begin, t.range.end) == "noinline";
+    });
+    ZEXPECT(declspec_kw == 2);
+    ZEXPECT(declspec_macros == 1);
+    ZEXPECT(noinline_attr == 1);
+}
+
+ZEST_CASE(DeclSpecShimWithoutFlagStaysMacro) {
+    add_focus("main.cpp", R"cpp(
+#define __declspec(x)
+__declspec(noinline) void f();
+)cpp");
+    prepare();
+    params.input.arguments.push_back("-fno-declspec");
+    ZASSERT(try_compile());
+    auto tokens = feature::semantic_tokens(*unit, {});
+    auto text = unit->focus_file().text().text();
+    auto declspec_macros = ranges::count_if(tokens, [&](const feature::SemanticToken& t) {
+        return t.kind == SemanticTokenKind::Macro &&
+               text.slice(t.range.begin, t.range.end) == "__declspec";
+    });
+    ZEXPECT(declspec_macros == 2);
+}
+
+ZEST_CASE(MacroInsideAttributeList) {
+    add_focus("main.cpp", R"cpp(
+#define MY_NS gnu
+struct [[MY_NS::packed]] S {};
+)cpp");
+    ZASSERT(compile());
+    extract_entries();
+    expect_tokens_match_ast();
+    auto tokens = feature::semantic_tokens(*unit, {});
+    auto text = unit->focus_file().text().text();
+    auto macro_ns = ranges::count_if(tokens, [&](const feature::SemanticToken& t) {
+        return t.kind == SemanticTokenKind::Macro &&
+               text.slice(t.range.begin, t.range.end) == "MY_NS";
+    });
+    auto packed_attr = ranges::count_if(tokens, [&](const feature::SemanticToken& t) {
+        return t.kind == SemanticTokenKind::Attribute &&
+               text.slice(t.range.begin, t.range.end) == "packed";
+    });
+    ZEXPECT(macro_ns == 2);
+    ZEXPECT(packed_attr == 1);
 }
 
 };  // ZEST_SUITE(semantic_tokens)

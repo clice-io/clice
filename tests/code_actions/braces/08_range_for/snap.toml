@@ -1,0 +1,19 @@
+[[answers.keyword.code_actions]]
+kind = "refactor.rewrite.removeBraces"
+title = "Remove braces"
+compiles = true
+
+[answers.keyword.code_actions.edits]
+"main.cpp" = '''
+
+ void run(bool ready, int (&list)[3]) {
+-    for (int item : list) {
++    for (int item : list)
+         step();
+-    }
+     if (ready) {
+         for (int item : list) if (item) step();
+'''
+
+[answers.dangling]
+code_actions = []

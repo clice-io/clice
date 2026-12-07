@@ -1,0 +1,8 @@
+[answers.enum]
+code_actions = [
+    {
+        kind = "refactor.rewrite.scopifyEnum",
+        title = "Convert 'Flag' to a scoped enum",
+        disabled = "'Flag' converts to another type on lines 4, 8",
+    },
+]

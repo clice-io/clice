@@ -552,21 +552,31 @@ std::optional<codec::raw_value> run_selection_range(const FeatureParams& params)
     return to_raw_json(feature::selection_ranges(params.unit, {params.range.begin}).front());
 }
 
+/// Replacements of a file the compile read beside the focus file.
+struct RawFileEdits {
+    std::string path;
+    std::vector<TextReplacement> edits;
+};
+
 struct RawCodeAction {
     std::string title;
     std::string kind;
     std::vector<TextReplacement> edits;
-    /// The definitions a host-source request would place; the request
-    /// itself stays unresolved here, having no host and no index.
-    std::optional<std::vector<std::string>> host_definitions;
+    std::optional<std::vector<RawFileEdits>> files;
+    /// The texts a request for files of the project would place; the
+    /// request itself stays unresolved here, having no project and no
+    /// index.
+    std::optional<std::vector<std::string>> unplaced;
+    std::optional<std::string> disabled;
 };
 
 /// The actions resolved as an empty index would: definitions into the
-/// focus file are all kept, no header declares any name.
+/// focus file are all kept, no header declares any name, and nothing but
+/// the focus file names what an action changes.
 std::optional<codec::raw_value> run_code_action(const FeatureParams& params) {
     auto& unit = params.unit;
     std::vector<RawCodeAction> out;
-    auto actions = feature::resolve_actions(feature::code_actions(unit, params.range),
+    auto actions = feature::resolve_actions(feature::code_actions(unit, params.range, {}),
                                             {},
                                             {
                                                 .path = unit.file_path(unit.focus_file().file()),
@@ -577,9 +587,16 @@ std::optional<codec::raw_value> run_code_action(const FeatureParams& params) {
             .title = std::move(action.title),
             .kind = std::string(action.kind),
             .edits = std::move(action.edits),
+            .disabled = std::move(action.disabled),
         });
-        if(!action.host_definitions.empty()) {
-            out.back().host_definitions = std::move(action.host_definitions);
+        if(!action.files.empty()) {
+            auto& files = out.back().files.emplace();
+            for(auto& file: action.files) {
+                files.push_back({.path = std::move(file.path), .edits = std::move(file.edits)});
+            }
+        }
+        if(!action.unplaced.empty()) {
+            out.back().unplaced = std::move(action.unplaced);
         }
     }
     return to_raw_json(out);
@@ -638,6 +655,7 @@ std::optional<codec::raw_value> run_code_completion(const FeatureParams& params)
         .declared_module =
             [&](llvm::StringRef text) { return project.declared_module(params.command, text); },
         .open_units = [] { return std::vector<feature::OpenUnit>(); },
+        .std_modules = [&] { return project.std_module_candidates(params.command); },
         .query = project.index_query,
         .documentation = settings.documentation,
     });

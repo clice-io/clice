@@ -1,0 +1,34 @@
+[[answers.nested.code_actions]]
+kind = "quickfix"
+title = "Turn 'combine' into a lambda"
+compiles = false
+errors = ["function definition is not allowed here", "use of undeclared identifier 'shift'"]
+
+[answers.nested.code_actions.edits]
+"main.cpp" = '''
+ int evaluate(int input) {
+     int scale = 3;
+-    static int combine(int value) noexcept {
++    auto combine = [&](int value) noexcept -> int {
+         return value * scale;
+-    }
++    };
+     return combine(input);
+ }
+'''
+
+[[answers.parameter.code_actions]]
+kind = "quickfix"
+title = "Turn 'shift' into a lambda"
+compiles = false
+errors = ["function definition is not allowed here", "use of undeclared identifier 'combine'"]
+
+[answers.parameter.code_actions.edits]
+"main.cpp" = '''
+
+ int shifted(int base) {
+-    int shift(int value) { return value + base; }
++    auto shift = [&](int value) -> int { return value + base; };
+     return shift(1);
+ }
+'''

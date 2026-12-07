@@ -41,12 +41,15 @@ ZEST_CASE(CountsBuildsRun) {
     Compiled stopped = worker::CompileResult{.status = worker::CompileStatus::Cancelled};
     Compiled unsent = kotatsu::outcome_error(
         ipc::Error{worker::dispatch_errc::worker_unavailable, "No stateful workers available"});
+    Compiled rejected = kotatsu::outcome_error(
+        ipc::Error{worker::dispatch_errc::insufficient_memory, "not enough free memory"});
     Compiled done = worker::CompileResult{};
     worker::FormatParams format{.file = "/w/main.cpp"};
     kotatsu::outcome<worker::FormatResult, ipc::Error> formatted = worker::FormatResult{};
     run(hooks.replied(compile, withdrawn),
         hooks.replied(compile, stopped),
         hooks.replied(compile, unsent),
+        hooks.replied(compile, rejected),
         hooks.replied(compile, done),
         hooks.replied(format, formatted));
     ZEXPECT(hooks.builds["/w/main.cpp"][std::to_underlying(BuildKind::Compile)] == 1u);

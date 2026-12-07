@@ -1,0 +1,17 @@
+[answers.constructor]
+code_actions = []
+
+[answers.destructor]
+code_actions = []
+
+[answers.virtual]
+code_actions = []
+
+[answers.operator]
+code_actions = []
+
+[answers.deleted]
+code_actions = []
+
+[answers.entry]
+code_actions = []

@@ -459,13 +459,15 @@ ZEST_CASE(QueuedBackgroundSpawns) {
 }
 
 ZEST_CASE(StarvedMachineHoldsAll) {
-    // Below where a request alone would be killed, nothing starts.
+    // Below where a request alone would be killed, nothing starts; recovery
+    // within memory_wait_limit lets it run.
     Core core(2);
     core.sample(128 * MiB);
     core.submit(1, Priority::Low, {.peak = 100 * MiB});
-    core.advance(minutes(10));
+    core.advance(WorkerScheduler::memory_wait_limit - seconds(1));
     core.sample(128 * MiB);
     ZEXPECT(!core.slot_of(1));
+    ZEXPECT(core.all<scheduler::Reject>().empty());
     core.sample(2 * GiB);
     ZEXPECT(core.slot_of(1).has_value());
 }
@@ -817,6 +819,148 @@ ZEST_CASE(LearnedEstimateRunsCapped) {
     // Three run on 200 MiB each; the fourth, at 1.5 GiB, does not fit
     // beside them in 2 GiB.
     ZEXPECT(core.all<scheduler::Dispatch>().size() == WorkerScheduler::learned_runs);
+}
+
+ZEST_CASE(RejectsBackgroundAfterMemoryWaitLimit) {
+    Core core(1);
+    core.sample(200 * MiB);
+    core.submit(1, Priority::Low);
+    core.submit(2, Priority::Low);
+    ZEXPECT(core.all<scheduler::Dispatch>().empty());
+    ZEXPECT(core.all<scheduler::Reject>().empty());
+
+    core.advance(WorkerScheduler::memory_wait_limit - seconds(1));
+    core.sample(200 * MiB);
+    ZEXPECT(core.all<scheduler::Reject>().empty());
+
+    core.advance(seconds(1));
+    core.sample(200 * MiB);
+    auto rejects = core.all<scheduler::Reject>();
+    ZASSERT(rejects.size() == 2u);
+    ZEXPECT(rejects[0].request == 1u);
+    ZEXPECT(rejects[1].request == 2u);
+    ZEXPECT(rejects[0].headroom == 200 * MiB);
+    ZEXPECT(rejects[0].needed == 2 * (512 * MiB) / WorkerScheduler::lone_share);
+
+    // Follow-up submissions in the same pass fail at once while headroom
+    // remains below the floor.
+    core.submit(3, Priority::Low);
+    rejects = core.all<scheduler::Reject>();
+    ZASSERT(rejects.size() == 3u);
+    ZEXPECT(rejects[2].request == 3u);
+
+    // Memory recovery clears the rejected state so new work dispatches.
+    core.sample(400 * MiB);
+    core.submit(4, Priority::Low);
+    ZEXPECT(core.slot_of(4).has_value());
+}
+
+ZEST_CASE(MemoryStarvationResetsOnRecoveryOrOtherWork) {
+    // Recovery before the limit resets the wait timer.
+    {
+        Core core(1);
+        core.sample(200 * MiB);
+        core.submit(1, Priority::Low);
+        core.advance(WorkerScheduler::memory_wait_limit - seconds(5));
+        core.sample(200 * MiB);
+        ZEXPECT(core.all<scheduler::Reject>().empty());
+        core.sample(400 * MiB);
+        ZEXPECT(core.slot_of(1).has_value());
+        ZEXPECT(core.all<scheduler::Reject>().empty());
+    }
+
+    // Running foreground work clears the starvation wait while it runs.
+    {
+        Core core(2);
+        core.sample(200 * MiB);
+        core.submit(1, Priority::Low);
+        core.advance(WorkerScheduler::memory_wait_limit - seconds(10));
+        core.submit(2, Priority::High);
+        ZEXPECT(core.slot_of(2).has_value());
+        core.advance(seconds(20));
+        core.sample(200 * MiB);
+        ZEXPECT(core.all<scheduler::Reject>().empty());
+        core.finish(2);
+        core.advance(WorkerScheduler::memory_wait_limit - seconds(1));
+        core.sample(200 * MiB);
+        ZEXPECT(core.all<scheduler::Reject>().empty());
+        core.advance(seconds(1));
+        core.sample(200 * MiB);
+        ZASSERT(core.all<scheduler::Reject>().size() == 1u);
+        ZEXPECT(core.all<scheduler::Reject>()[0].request == 1u);
+    }
+
+    // Cancelling the queue before the limit resets the wait timer.
+    {
+        Core core(1);
+        core.sample(200 * MiB);
+        core.submit(1, Priority::Low);
+        core.advance(WorkerScheduler::memory_wait_limit - seconds(5));
+        core.scheduler.cancel(1, core.now);
+        core.take();
+        core.advance(seconds(10));
+        core.submit(2, Priority::Low);
+        ZEXPECT(core.all<scheduler::Reject>().empty());
+    }
+
+    // Staying idle past a sample interval clears the sticky rejected flag so
+    // a later pass gets fresh samples instead of an instant reject.
+    {
+        Core core(1);
+        core.sample(200 * MiB);
+        core.submit(1, Priority::Low);
+        core.advance(WorkerScheduler::memory_wait_limit);
+        core.sample(200 * MiB);
+        ZASSERT(core.all<scheduler::Reject>().size() == 1u);
+        core.advance(core.scheduler.sample_interval());
+        core.sample(200 * MiB);
+        core.submit(2, Priority::Low);
+        ZEXPECT(core.all<scheduler::Reject>().size() == 1u);
+    }
+
+    // Staying idle past a sample interval also clears the sticky rejected flag
+    // when new work arrives before the next sample tick.
+    {
+        Core core(1);
+        core.sample(200 * MiB);
+        core.submit(1, Priority::Low);
+        core.advance(WorkerScheduler::memory_wait_limit);
+        core.sample(200 * MiB);
+        ZASSERT(core.all<scheduler::Reject>().size() == 1u);
+        core.advance(core.scheduler.sample_interval());
+        core.submit(2, Priority::Low);
+        ZEXPECT(core.all<scheduler::Reject>().size() == 1u);
+    }
+
+    // Waiting for a memory-killed worker to exit does not count as starvation.
+    {
+        Core core(2);
+        core.submit(1, Priority::Low);
+        core.sample(100 * MiB,
+                    {
+                        {.slot = 0, .memory = 6 * GiB}
+        });
+        // First low-memory sample scales down slot 1; second kills slot 0.
+        core.sample(100 * MiB,
+                    {
+                        {.slot = 0, .memory = 6 * GiB}
+        });
+        ZASSERT(core.all<scheduler::Kill>().size() == 1u);
+        core.scheduler.worker_gone(0, false, core.now);
+        core.scheduler.worker_ready(2, core.now);
+        core.take();
+        core.submit(2, Priority::Low);
+        core.advance(WorkerScheduler::memory_wait_limit + seconds(10));
+        core.sample(100 * MiB);
+        ZEXPECT(core.all<scheduler::Reject>().empty());
+        core.scheduler.worker_exited(0);
+        core.sample(100 * MiB);
+        ZEXPECT(core.all<scheduler::Reject>().empty());
+        core.advance(WorkerScheduler::memory_wait_limit);
+        core.sample(100 * MiB);
+        ZASSERT(core.all<scheduler::Reject>().size() == 1u);
+        ZEXPECT(core.all<scheduler::Reject>()[0].request == 2u);
+    }
 }
 
 };  // ZEST_SUITE(WorkerScheduler)

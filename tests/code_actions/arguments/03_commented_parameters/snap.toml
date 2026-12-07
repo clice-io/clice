@@ -1,0 +1,13 @@
+[[answers.call.code_actions]]
+kind = "refactor.rewrite.argumentComments"
+title = "Add argument name comments"
+compiles = true
+
+[answers.call.code_actions.edits]
+"main.cpp" = '''
+
+ int draw(char* pixels) {
+-    return create_image(24, 2, pixels);
++    return create_image(/*depth=*/24, /*format=*/2, /*data=*/pixels);
+ }
+'''

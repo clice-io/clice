@@ -55,7 +55,7 @@ enum class SemanticTokenKind : std::uint8_t {
     Label,
     Macro,
     MacroParameter,
-    /// The name of an attribute: `nodiscard`, `gnu::always_inline`.
+    /// The name of an attribute: `nodiscard`, `always_inline`.
     Attribute,
     /// A name only an instantiation resolves: a member of a bare template
     /// parameter (`T::reset()`, `value.size()`).

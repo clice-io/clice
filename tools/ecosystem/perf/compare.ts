@@ -219,8 +219,11 @@ function agreeing(n: number): number {
     return 0;
 }
 
-/// The two columns' samples of one thing: one file, one run, one place in
-/// its series, each with the place of its run among the job's runs.
+/// The two columns' samples of one thing: one file and one run, each
+/// side's samples of the run taken at their median, with the place of its
+/// run among the job's runs. The samples of one run move together, as the
+/// state of its session does: a series of thirty requests in one session
+/// is one sample of that session, not thirty.
 function pairsOf(
     runs: readonly RunResult[],
     name: string,
@@ -244,13 +247,11 @@ function pairsOf(
             if (ofRun === undefined) {
                 return [];
             }
-            const a = valuesOf(ofRun.run);
-            const b = valuesOf(run);
-            return a.slice(0, b.length).map((value, index) => ({
-                of: value,
-                to: b[index] ?? 0,
-                ofFirst: ofRun.place < place,
-            }));
+            const a = medianOf(valuesOf(ofRun.run));
+            const b = medianOf(valuesOf(run));
+            return a === undefined || b === undefined
+                ? []
+                : [{ of: a, to: b, ofFirst: ofRun.place < place }];
         });
 }
 

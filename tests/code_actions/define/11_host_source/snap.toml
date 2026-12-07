@@ -116,10 +116,10 @@ compiles = true
  void Widget::done() {
  }
 +
-+ns::Widget::Widget(int id) {
++Widget::Widget(int id) {
  }
 
-+int ns::Widget::id() const {
++int Widget::id() const {
 +}
 +}
 +
@@ -168,7 +168,7 @@ compiles = true
  void Widget::done() {
  }
 +
-+int ns::Widget::id() const {
++int Widget::id() const {
  }
 +}
 

@@ -1,0 +1,106 @@
+[answers.inspect.used]
+code_actions = [
+    {
+        kind = "refactor.rewrite.removeFunction",
+        title = "Remove 'parse_value'",
+        disabled = "'parse_value' is used on line 10",
+    },
+]
+
+[[answers.inspect.unused.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'format_value'"
+compiles = true
+
+[answers.inspect.unused.code_actions.edits]
+"main.cpp" = '''
+ int parse_value(int text);
+
+-int format_value(int value);
+-
+ int stale_value(int value);
+'''
+
+[[answers.inspect.attributed.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'stale_value'"
+compiles = true
+
+[answers.inspect.attributed.code_actions.edits]
+"main.cpp" = '''
+ int format_value(int value);
+
+-int stale_value(int value);
+-
+ int main() {
+     return parse_value(1);
+'''
+
+[answers.server.used]
+code_actions = [
+    {
+        kind = "refactor.rewrite.removeFunction",
+        title = "Remove 'parse_value'",
+        disabled = "'parse_value' is used on line 10",
+    },
+]
+
+[[answers.server.unused.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'format_value'"
+compiles = true
+
+[answers.server.unused.code_actions.edits]
+"lib.cpp" = '''
+ #include "lib.h"
+
+-int format_value(int value) {
+-    return value;
+-}
+-
+ int parse_value(int text) {
+     return text;
+'''
+"lib.h" = '''
+ #pragma once
+
+-/// Formats nothing any more.
+-int format_value(int value);
+-
+ int parse_value(int text);
+'''
+"main.cpp" = '''
+ int parse_value(int text);
+
+-int format_value(int value);
+-
+ int stale_value(int value);
+'''
+
+[[answers.server.attributed.code_actions]]
+kind = "refactor.rewrite.removeFunction"
+title = "Remove 'stale_value'"
+compiles = true
+
+[answers.server.attributed.code_actions.edits]
+"lib.cpp" = '''
+ }
+
+-int stale_value(int value) {
+-    return value;
+-}
+'''
+"lib.h" = '''
+ int parse_value(int text);
+
+-[[deprecated]]
+-int stale_value(int value);
+'''
+"main.cpp" = '''
+ int format_value(int value);
+
+-int stale_value(int value);
+-
+ int main() {
+     return parse_value(1);
+'''

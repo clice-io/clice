@@ -1,0 +1,29 @@
+[[answers.unresolved.code_actions]]
+kind = "quickfix"
+title = "change 'Point' to 'geo::Point'"
+compiles = true
+
+[answers.unresolved.code_actions.edits]
+"main.cpp" = '''
+
+ int walk() {
+-    Point start{0};
++    geo::Point start{0};
+     return start.x;
+ }
+'''
+
+[[answers.unresolved.code_actions]]
+kind = "quickfix"
+title = "Add 'using geo::Point;'"
+compiles = true
+
+[answers.unresolved.code_actions.edits]
+"main.cpp" = '''
+ }  // namespace geo
+
++using geo::Point;
++
+ int walk() {
+     Point start{0};
+'''

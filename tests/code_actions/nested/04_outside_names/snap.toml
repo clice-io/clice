@@ -1,0 +1,104 @@
+[[answers.self.code_actions]]
+kind = "quickfix"
+title = "Turn 'current' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'answer'",
+    "use of undeclared identifier 'triple'",
+]
+
+[answers.self.code_actions.edits]
+"main.cpp" = '''
+
+ void Counter::tick() {
+-    int current() { return this->count; }
++    auto current = [&]() -> int { return this->count; };
+ }
+'''
+
+[[answers.callback.code_actions]]
+kind = "quickfix"
+title = "Move 'answer' out of 'callbacks'"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'triple'",
+]
+
+[answers.callback.code_actions.edits]
+"main.cpp" = '''
+ void consume(int (*)());
+
++int answer() { return 42; }
++
+ void callbacks() {
+-    int answer() { return 42; }
+     consume(answer);
+ }
+'''
+
+[[answers.callback.code_actions]]
+kind = "quickfix"
+title = "Turn 'answer' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'triple'",
+]
+
+[answers.callback.code_actions.edits]
+"main.cpp" = '''
+
+ void callbacks() {
+-    int answer() { return 42; }
++    auto answer = []() -> int { return 42; };
+     consume(answer);
+ }
+'''
+
+[[answers.macro_inside.code_actions]]
+kind = "quickfix"
+title = "Move 'triple' out of 'scaled'"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'answer'",
+]
+
+[answers.macro_inside.code_actions.edits]
+"main.cpp" = '''
+ }
+
++int triple(int value) { return value * SCALE; }
++
+ int scaled() {
+     int base = 1;
+-    int triple(int value) { return value * SCALE; }
+     return triple(base);
+ }
+'''
+
+[[answers.macro_inside.code_actions]]
+kind = "quickfix"
+title = "Turn 'triple' into a lambda"
+compiles = false
+errors = [
+    "function definition is not allowed here",
+    "function definition is not allowed here",
+    "use of undeclared identifier 'answer'",
+]
+
+[answers.macro_inside.code_actions.edits]
+"main.cpp" = '''
+ int scaled() {
+     int base = 1;
+-    int triple(int value) { return value * SCALE; }
++    auto triple = [](int value) -> int { return value * SCALE; };
+     return triple(base);
+ }
+'''

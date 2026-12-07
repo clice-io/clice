@@ -1,0 +1,141 @@
+[[answers.mixed.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.mixed.code_actions.edits]
+"main.cpp" = '''
+
+ int run(int value) {
+-    if (value) {
++    if (!value) return 1; else
++        {
+         step();
+-    } else
+-        return 1;
++    }
+     if (value) step(); else CHECK(value)
+     if (value) STEP(); else fail();
+'''
+
+[[answers.macro_branch.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.macro_branch.code_actions.edits]
+"main.cpp" = '''
+     } else
+         return 1;
+-    if (value) step(); else CHECK(value)
++    if (!value) CHECK(value) else step();
+     if (value) STEP(); else fail();
+     if (READY(value)) step(); else fail();
+'''
+
+[[answers.macro_call.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.macro_call.code_actions.edits]
+"main.cpp" = '''
+         return 1;
+     if (value) step(); else CHECK(value)
+-    if (value) STEP(); else fail();
++    if (!value) fail(); else STEP();
+     if (READY(value)) step(); else fail();
+     if (int next = step(); next > value) step(); else fail();
+'''
+
+[[answers.macro_condition.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.macro_condition.code_actions.edits]
+"main.cpp" = '''
+     if (value) step(); else CHECK(value)
+     if (value) STEP(); else fail();
+-    if (READY(value)) step(); else fail();
++    if (!(READY(value))) fail(); else step();
+     if (int next = step(); next > value) step(); else fail();
+     if (value) [[likely]] step(); else [[unlikely]] fail();
+'''
+
+[[answers.init.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.init.code_actions.edits]
+"main.cpp" = '''
+     if (value) STEP(); else fail();
+     if (READY(value)) step(); else fail();
+-    if (int next = step(); next > value) step(); else fail();
++    if (int next = step(); next <= value) fail(); else step();
+     if (value) [[likely]] step(); else [[unlikely]] fail();
+     if (value)
+'''
+
+[[answers.attributes.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.attributes.code_actions.edits]
+"main.cpp" = '''
+     if (READY(value)) step(); else fail();
+     if (int next = step(); next > value) step(); else fail();
+-    if (value) [[likely]] step(); else [[unlikely]] fail();
++    if (!value) [[unlikely]] fail(); else [[likely]] step();
+     if (value)
+ #ifdef FAST
+'''
+
+[answers.conditional]
+code_actions = []
+
+[[answers.flush.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.flush.code_actions.edits]
+"main.cpp" = '''
+     else
+         fail();
+-    if(value)return 1;else{return 2;}
++    if(!value){return 2;}else return 1;
+     if (value) asm volatile("nop"); else fail();
+     return 0;
+'''
+
+[[answers.assembly.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.assembly.code_actions.edits]
+"main.cpp" = '''
+         fail();
+     if(value)return 1;else{return 2;}
+-    if (value) asm volatile("nop"); else fail();
++    if (!value) fail(); else asm volatile("nop");
+     return 0;
+ }
+'''
+
+[[answers.dependent.code_actions]]
+kind = "refactor.rewrite.swapIfBranches"
+title = "Swap if and else branches"
+compiles = true
+
+[answers.dependent.code_actions.edits]
+"main.cpp" = '''
+ template <class T>
+ void order(T left, T right) {
+-    if (left < right) step(); else fail();
++    if (!(left < right)) fail(); else step();
+ }
+'''

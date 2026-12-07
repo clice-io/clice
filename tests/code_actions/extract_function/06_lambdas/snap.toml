@@ -1,0 +1,44 @@
+[[answers.body.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.body.code_actions.edits]
+"main.cpp" = '''
+ int g(int value);
+
++static int extracted(int base, int offset, int x) {
++    return g(x + base) * offset;
++}
++
+ int f(int base) {
+     int offset = 2;
+     auto apply = [&](int x) {
+-        return g(x + base) * offset;
++        return extracted(base, offset, x);
+     };
+     return apply(1);
+'''
+
+[[answers.loop_capture.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.loop_capture.code_actions.edits]
+"main.cpp" = '''
+ void use(int value);
+
+-int loop(int n) {
++static void extracted(int n) {
+     for(int i = 0; i < n; i += 1) {
+         auto read = [&] { return i; };
+         use(read());
+     }
++}
++
++int loop(int n) {
++    extracted(n);
+     return n;
+ }
+'''

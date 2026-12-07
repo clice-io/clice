@@ -51,6 +51,8 @@ export const SCENARIOS: Scenario[] = [
         "/opt/homebrew/opt/llvm@18/bin/clang++",
     ),
     cmakeNinja("cmake ninja msvc", ["win32"], "cl", "cl", { msvc: true }),
+    // x86 cl.exe targets i686, where __stdcall is distinct from __cdecl.
+    cmakeNinja("cmake ninja msvc x86", ["win32"], "cl", "cl", { msvc: true, arch: "x86" }),
     // An older toolset beside the newest: its cl.exe compiles with its own
     // headers (`_MSVC_STL_VERSION`), not the newest toolset's.
     cmakeNinja("cmake ninja msvc 14.29 toolset", ["win32"], "cl", "cl", {

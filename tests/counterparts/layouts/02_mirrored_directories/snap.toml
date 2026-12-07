@@ -1,0 +1,20 @@
+[answers."include/support/error.h".counterparts]
+preferred = "lib/support/error.cpp"
+candidates = [
+    { path = "lib/support/error.cpp", reasons = ["defines 1 of 1 declaration", "same name"] },
+]
+
+[answers."include/support/compiler.h".counterparts]
+candidates = []
+
+[answers."include/object/error.h".counterparts]
+preferred = "lib/object/error.cpp"
+candidates = [
+    { path = "lib/object/error.cpp", reasons = ["defines 1 of 1 declaration", "same name"] },
+]
+
+[answers."lib/object/error.cpp".counterparts]
+preferred = "include/object/error.h"
+candidates = [
+    { path = "include/object/error.h", reasons = ["declares 1 of 1 definition", "same name"] },
+]

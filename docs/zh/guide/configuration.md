@@ -176,7 +176,7 @@ clice 在独立的 worker 进程中执行编译。前台 worker 负责让已打�
 | --------------------- | -------- | ------ |
 | `background_delay_ms` | `uint32` | `3000` |
 
-最后一次编辑或请求之后、后台索引开始运行前的等待时间（毫秒）。
+最后一次编辑或请求之后、后台索引开始运行前的等待时间（毫秒）。打开一个需要索引某些翻译单元的文件时，后台索引立即开始。
 
 </div>
 
@@ -214,7 +214,7 @@ clice 在独立的 worker 进程中执行编译。前台 worker 负责让已打�
 | ---------- | ----------------- | ------ |
 | `suppress` | `array of string` | `[]`   |
 
-按诊断代码屏蔽已打开文件中的特定诊断：可填编译器警告选项（`-Wunused-variable`）、clang 内部的其他诊断名称（`err_undeclared_var_use`）、clang-tidy 检查项名称，或 clice 自身的警告代码（`toolchain-query-failed`）。适用于处理 clang 误报的代码：文件的其余功能照常工作，且 `clice lint` 仍会报告这些诊断。
+按诊断代码屏蔽已打开文件中的特定诊断：可填编译器警告选项（`-Wunused-variable`）、clang 内部的其他诊断名称（`err_undeclared_var_use`）、clang-tidy 检查项名称，或 clice 自身的警告代码（`toolchain-query-failed`）；`clang-tidy-config` 则隐藏 clang-tidy 针对这些文件所读 `.clang-tidy` 的警告，这类警告显示在该配置文件上。适用于处理 clang 误报的代码：文件的其余功能照常工作，且 `clice lint` 仍会报告这些诊断。
 
 </div>
 

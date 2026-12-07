@@ -19,11 +19,14 @@ struct Job {
 
 /// The job clang's own driver builds for `args` (a driver, its flags and
 /// the input) when run in `cwd`, the process's own when empty: its first
-/// clang job, a SYCL compilation's host job. The errors the driver reports
+/// clang job, a SYCL compilation's host job. `target` is the driver's
+/// default target triple when non-empty (overridden by config files and
+/// command-line flags), else the host's. The errors the driver reports
 /// though it builds one go to `errors`, else the log.
 std::expected<Job, std::string> query_driver(llvm::ArrayRef<std::string> args,
                                              llvm::StringRef cwd,
-                                             std::vector<std::string>* errors = nullptr);
+                                             std::vector<std::string>* errors = nullptr,
+                                             llvm::StringRef target = {});
 
 /// `args` (a driver and its flags) as clang's own driver is handed them,
 /// with `mode` (what the driver's name does not tell clang) ahead of the
@@ -34,7 +37,8 @@ std::vector<std::string> clang_argv(llvm::ArrayRef<std::string> args,
 /// The job clang's own driver builds for clang_argv(args, mode).
 std::expected<Job, std::string> ask_clang(llvm::ArrayRef<std::string> args,
                                           llvm::ArrayRef<std::string> mode,
-                                          llvm::StringRef cwd);
+                                          llvm::StringRef cwd,
+                                          llvm::StringRef target = {});
 
 /// The CPU, tuning and ABI names clang's target for a triple knows. A name
 /// it does not know fails the whole compile: GCC accepts names of its own

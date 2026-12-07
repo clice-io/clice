@@ -1,0 +1,2 @@
+# say_hello is defined out of the class, which declares no such member.
+compiles = false

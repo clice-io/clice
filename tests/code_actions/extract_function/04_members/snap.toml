@@ -1,0 +1,45 @@
+[[answers.in_class.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.in_class.code_actions.edits]
+"main.cpp" = '''
+ public:
+     void add(int amount) {
+-        total += amount;
+-        calls += 1;
++        extracted(amount);
+     }
+
+…
+     int total = 0;
+     int calls = 0;
++    void extracted(int amount) {
++        total += amount;
++        calls += 1;
++    }
+ };
+'''
+
+[[answers.out_of_line.code_actions]]
+kind = "refactor.extract.function"
+title = "Extract into function 'extracted'"
+compiles = true
+
+[answers.out_of_line.code_actions.edits]
+"main.cpp" = '''
+     int total = 0;
+     int calls = 0;
++    int extracted() const;
+ };
+
+-int Counter::average() const {
++int Counter::extracted() const {
+     return total / (calls + 1);
+ }
++
++int Counter::average() const {
++    return extracted();
++}
+'''

@@ -507,6 +507,7 @@ export class CliceClient {
                     textDocument: {
                         hover: { contentFormat: ["markdown", "plaintext"] },
                         rename: { prepareSupport: true },
+                        codeAction: { disabledSupport: true },
                         publishDiagnostics: { relatedInformation: true },
                         documentSymbol: {
                             hierarchicalDocumentSymbolSupport: true,

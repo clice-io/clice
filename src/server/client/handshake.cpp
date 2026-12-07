@@ -166,6 +166,8 @@ void LSPClient::register_lifecycle() {
                            params.capabilities.text_document->diagnostic.has_value();
 
         if(auto& text_document = params.capabilities.text_document) {
+            disabled_actions = text_document->code_action.has_value() &&
+                               text_document->code_action->disabled_support;
             auto& pushed = text_document->publish_diagnostics;
             auto& pulled = text_document->diagnostic;
             related_information =
@@ -288,7 +290,8 @@ void LSPClient::register_lifecycle() {
         caps.execute_command_provider = protocol::ExecuteCommandOptions{
             .commands = {std::string(switch_context_command),
                          std::string(reset_context_command),
-                         std::string(switch_configuration_command)},
+                         std::string(switch_configuration_command),
+                         std::string(feature::show_notice_command)},
         };
         // No inter-file dependencies: an edit reaches no other document's
         // diagnostics, open buffers are never depended upon (see Session).
@@ -341,7 +344,7 @@ void LSPClient::register_lifecycle() {
 
         this->client_ready = true;
         this->forward_notify_messages();
-        this->publish_settings_diagnostics();
+        this->publish_configuration_files();
         this->ask_for_restart();
 
         // Replay compile outputs that materialized while no ready client

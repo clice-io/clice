@@ -1,0 +1,16 @@
+[[test.actions.code_actions]]
+kind = "refactor.rewrite.changeSignature"
+title = "Apply the new signature of 'insert' everywhere"
+
+[test.actions.code_actions.edits]
+"list.c" = '''
+     struct node* next;
+ };
+-void insert(struct node* new, struct node* head) { new->next = head; }
++void insert(struct node* head, struct node* new) { new->next = head; }
+'''
+"main.c" = '''
+ #include "list.h"
+-void use(struct node* a, struct node* b) { insert(a, b); }
++void use(struct node* a, struct node* b) { insert(b, a); }
+'''
