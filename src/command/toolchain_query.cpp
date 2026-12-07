@@ -248,10 +248,16 @@ ClangReading read_as_clang(std::vector<std::string> args,
     }
     auto parse_options = cli::ParseOptions{.visibility = family_visibility(family)};
     std::string named;
+    bool arm64ec = false;
     std::vector<std::string> flags(args.begin() + 1, args.end());
     for(auto& parsed: clang_options::table().parse(flags, parse_options)) {
-        if(parsed && parsed->id == clang_options::OPT_target) {
+        if(!parsed) {
+            continue;
+        }
+        if(parsed->id == clang_options::OPT_target) {
             named = parsed->values[0];
+        } else if(parsed->id == clang_options::OPT__SLASH_arm64EC) {
+            arm64ec = true;
         }
     }
 
@@ -265,7 +271,10 @@ ClangReading read_as_clang(std::vector<std::string> args,
     // clang reads a target off its program's name in its main alone, never
     // when its library builds a compilation.
     auto target = named.empty() ? name_target(args[0]) : named;
-    if(named.empty() && !target.empty()) {
+    if(target.empty() && family == CompilerFamily::MSVC) {
+        target = cl_path_target(args[0]);
+    }
+    if(named.empty() && !arm64ec && !target.empty()) {
         if(!quiet) {
             LOG_INFO("clang reads the command of {} for {}, the target its name sets",
                      args[0],
