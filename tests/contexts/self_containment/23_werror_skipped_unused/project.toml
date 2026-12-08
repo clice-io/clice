@@ -1,0 +1,3 @@
+# The kernel builds with -Wall -Wundef -Werror, promoting warnings to errors.
+[units]
+"main.c" = ["-std=c11", "-Wall", "-Wundef", "-Werror"]
