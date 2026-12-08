@@ -11,5 +11,8 @@ markdown = '''
 '''
 range = "#include ⟦IMPL_HEADER⟧"
 
-["the includer's context".diagnostics]
+["the includer's context"."template.h"]
+diagnostics = []
+
+["the includer's context"."guarded.h"]
 diagnostics = []

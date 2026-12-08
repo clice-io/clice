@@ -6,12 +6,15 @@ answers("links in the header", async (a) => {
     await a.show("inc", a.hover(a.marker("inc")));
 });
 
-// Under -Wall -Werror, skipping function bodies in impl.h leaves static
-// helpers unused. Those unconfirmed warnings must not outweigh template.h's
-// missing-macro error and push it back to compiling alone.
+// Under -Wall -Wundef -Werror, warnings raised outside the focus file (such as
+// unused static helpers in impl.h when bodies are skipped) must not push
+// template.h back to compiling alone, while a -Werror warning in the focus
+// file itself (guarded.h's #if HOST_FLAG past the preamble) still triggers its
+// host's context.
 test("the includer's context", async (t) => {
     const s = await t.start();
     expect(await s.errors("main.c")).toEqual([]);
-    await t.show("diagnostics", s.diagnostics("template.h"));
-    expect((await s.stats()).synthesizedContexts).toBe(1);
+    await t.show("template.h", s.diagnostics("template.h"));
+    await t.show("guarded.h", s.diagnostics("guarded.h"));
+    expect((await s.stats()).synthesizedContexts).toBe(2);
 });

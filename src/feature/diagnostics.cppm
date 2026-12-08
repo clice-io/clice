@@ -121,14 +121,15 @@ auto skipped_diagnostics(CompilationUnit& unit) -> std::vector<FileDiagnostic>;
 
 /// How many errors the compiler raised in any of its files, those of an
 /// includer's context it compiles a header in among them, which its focus
-/// file's diagnostics leave out — but for the warnings -Werror raises
-/// there (the includer's code stops at the header, so what it uses only
-/// past it warns as unused) and the unused-declaration warnings a compile
-/// skipping bodies raises; clang-tidy's findings, whatever their
-/// level, are no part of whether code compiles. The warning that a struct a prototype
-/// names first is visible in that prototype alone counts as one: the
-/// includer declares the struct, and C compiles the header without it, its
-/// functions then taking a type no caller has.
+/// file's diagnostics leave out — but for the warnings -Werror raises outside
+/// the focus file (which diagnostics() leaves out too, such as unused
+/// declarations in the includer or in included headers whose bodies were
+/// skipped) and the unused-declaration warnings a compile skipping bodies
+/// raises; clang-tidy's findings, whatever their level, are no part of
+/// whether code compiles. The warning that a struct a prototype names first
+/// is visible in that prototype alone counts as one: the includer declares
+/// the struct, and C compiles the header without it, its functions then
+/// taking a type no caller has.
 std::size_t count_errors(CompilationUnit& unit);
 
 /// count_errors of diagnostics already gathered: those of a PCH's build.

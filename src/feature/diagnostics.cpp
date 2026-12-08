@@ -810,13 +810,14 @@ static bool counts_as_error(DiagnosticSource source, std::uint32_t id, Diagnosti
 }
 
 std::size_t count_errors(CompilationUnit& unit) {
+    auto focus = unit.focus_file();
     return ranges::count_if(unit.diagnostics(), [&](const Diagnostic& diagnostic) {
         bool raised_warning =
-            diagnostic.id.level == DiagnosticLevel::Error && !diagnostic.error_by_default;
+            diagnostic.id.level >= DiagnosticLevel::Error && !diagnostic.error_by_default;
         bool skipped_unused = unit.skips_bodies() &&
                               ranges::contains(unused_declaration_warnings, diagnostic.id.value);
         return counts_as_error(diagnostic.id.source, diagnostic.id.value, diagnostic.id.level) &&
-               !(raised_warning && unit.from_context(diagnostic.fid)) && !skipped_unused;
+               !(raised_warning && !focus.contains(diagnostic.fid)) && !skipped_unused;
     });
 }
 
