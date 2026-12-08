@@ -113,7 +113,7 @@ struct TreeRequest {
 
 /// Bumped whenever the self-containment check judges otherwise: the results
 /// persisted before are dropped at load.
-constexpr inline std::uint32_t self_containment_rule = 2;
+constexpr inline std::uint32_t self_containment_rule = 3;
 
 /// What a self-containment check found of a header under the command it
 /// borrows: whether it compiles alone, or with fewer errors in its
