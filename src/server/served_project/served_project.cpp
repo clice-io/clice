@@ -603,13 +603,16 @@ async::task<> ServedProject::checkpoint_task() {
     // background index waits for one to commit.
     constexpr std::uint64_t unsaved_limit = 256ull << 20;
     std::optional<ScopedPause> waiting;
+    auto previous = project.index.total_saved_shards();
     while(true) {
         // Time is the feature: the checkpoints' pace.
         co_await async::sleep(checkpoint_interval());
         co_await project.checkpoint();
-        if(project.index.last_save_shards() > 0) {
+        auto current = project.index.total_saved_shards();
+        if(current > previous) {
             server.hooks.happened(LoopEvent::Checkpoint);
         }
+        previous = current;
         if(project.unsaved_bytes <= unsaved_limit) {
             waiting.reset();
         } else if(!waiting) {

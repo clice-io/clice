@@ -572,7 +572,7 @@ async::task<index::IndexReport> Project::write_database(index::SearchRebuild sea
         co_return report;
     }
 
-    if(!co_await index.migrate_views(db, *loop, report)) {
+    if(!co_await index.migrate_views(db, *loop, batch, report)) {
         recover_corrupt_database(report);
     }
 

@@ -27,6 +27,10 @@ function expectLink(links: readonly { target: string }[], file: string): void {
     expect(links.map((link) => link.target)).toEqual([file]);
 }
 
+function canonical(file: string): string {
+    return file.replaceAll("\\", "/").replace(/^[A-Z]:/, (drive) => drive.toLowerCase());
+}
+
 test("file changes rescan only their file", async (t) => {
     prepare(t, ["-Ione", "-Itwo"]);
     const s = await t.start({ lastRule: { background_index: false } });
@@ -54,7 +58,7 @@ test("file changes rescan only their file", async (t) => {
         files: { source: boolean; includes: string[] }[];
     };
     const main = graph.files.find((file) => file.source);
-    expect(main?.includes).toEqual([path.join(t.root, "one/pick.h")]);
+    expect(main?.includes.map(canonical)).toEqual([canonical(path.join(t.root, "one/pick.h"))]);
     await expectRestart(s, 2);
 });
 

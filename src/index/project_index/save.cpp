@@ -23,9 +23,11 @@ std::uint32_t stored_count(const Records& records) {
 }  // namespace
 
 void ProjectIndex::begin_save(SaveBatch& batch, IndexReport& report) {
-    // Reset up front: a save that commits nothing must not keep exposing
-    // the previous pass's count as current.
-    saved_shards = 0;
+    // A metadata-only save leaves the last index save's count in place.
+    batch.update_saved_shards = has_unsaved_state();
+    if(batch.update_saved_shards) {
+        saved_shards = 0;
+    }
 
     // Compact the shards whose variant set shrank: queries already mask the
     // dead variants, this erases them for real before the blob reaches disk.
@@ -227,6 +229,7 @@ void ProjectIndex::abandon_save(SaveBatch& batch) {
 
 async::task<bool> ProjectIndex::migrate_views(BlobDatabase& db,
                                               async::event_loop& loop,
+                                              SaveBatch& batch,
                                               IndexReport& report) {
     // The records are read from the database the batch went to: the one
     // replacing a discarded database is bound at its first save.
@@ -268,8 +271,10 @@ async::task<bool> ProjectIndex::migrate_views(BlobDatabase& db,
     // The shards the batch wrote stay resident: they own their bytes until
     // the rebind below moves them onto the snapshot, as the ones read
     // before.
-    saved_shards =
-        stored_count(shard_records.written) + stored_count(instantiation_records.written);
+    if(batch.update_saved_shards) {
+        saved_shards =
+            stored_count(shard_records.written) + stored_count(instantiation_records.written);
+    }
     auto keep_written = [&]<typename Value>(Records<Value>& records) {
         for(auto& entry: records.written) {
             records.cached[entry.getKey()] = std::move(entry.second);
@@ -278,7 +283,11 @@ async::task<bool> ProjectIndex::migrate_views(BlobDatabase& db,
     };
     keep_written(shard_records);
     keep_written(instantiation_records);
-    co_return co_await rebind_views(db, loop, grew);
+    bool rebound = co_await rebind_views(db, loop, grew);
+    if(rebound && batch.update_saved_shards) {
+        total_shards += saved_shards;
+    }
+    co_return rebound;
 }
 
 async::task<bool> ProjectIndex::rebind_views(BlobDatabase& db,

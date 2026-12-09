@@ -107,10 +107,12 @@ void ProjectIndex::clear() {
     auto& table = files;
     auto root = std::move(project_root);
     auto generation = manifests_changed + 1;
+    auto total = total_shards;
     std::destroy_at(this);
     std::construct_at(this, table);
     project_root = std::move(root);
     manifests_changed = generation;
+    total_shards = total;
 }
 
 }  // namespace clice::index

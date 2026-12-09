@@ -241,20 +241,20 @@ export module disabled;
 ZEST_CASE(DeletedFilePrunedAndRecreated) {
     TempDir tmp;
     CanonicalPath root{Spelling::absolute(tmp.root)};
-    tmp.touch("main.cpp", "#include \"util.h\"\n");
-    tmp.touch("util.h", "inline int util() { return 0; }\n");
+    tmp.touch("main.cpp", "#include \"clice_test_deleted_header.h\"\n");
+    tmp.touch("clice_test_deleted_header.h", "inline int util() { return 0; }\n");
     tmp.touch("compile_commands.json",
               build_cdb_json({
                   {tmp.root, tmp.path("main.cpp"), {}}
     }));
     age_file(tmp.path("main.cpp"));
-    age_file(tmp.path("util.h"));
+    age_file(tmp.path("clice_test_deleted_header.h"));
     {
         ProjectSession session(root, Project::OpenOptions::Cache::Write);
         ZEXPECT(session.project.saved_quick_scans.size() == 2);
     }
 
-    fs::remove(tmp.path("util.h"));
+    fs::remove(tmp.path("clice_test_deleted_header.h"));
     {
         ProjectSession session(root, Project::OpenOptions::Cache::Write);
         ZEXPECT(session.opened.scan.total_files == 1);
@@ -262,18 +262,18 @@ ZEST_CASE(DeletedFilePrunedAndRecreated) {
         auto main = session.fid(tmp.path("main.cpp"));
         ZEXPECT(session.project.dep_graph.get_all_includes(main).empty());
         ZEXPECT(session.project.saved_quick_scans.size() == 1);
-        auto util = session.fid(tmp.path("util.h"));
+        auto util = session.fid(tmp.path("clice_test_deleted_header.h"));
         ZEXPECT(session.project.saved_quick_scans.find(util) == nullptr);
     }
 
-    tmp.touch("util.h", "inline int util() { return 1; }\n");
-    age_file(tmp.path("util.h"));
+    tmp.touch("clice_test_deleted_header.h", "inline int util() { return 1; }\n");
+    age_file(tmp.path("clice_test_deleted_header.h"));
     {
         ProjectSession session(root, Project::OpenOptions::Cache::Write);
         ZEXPECT(session.opened.scan.total_files == 2);
         ZEXPECT(session.opened.scan.scan_cache_hits == 1);
         auto main = session.fid(tmp.path("main.cpp"));
-        auto util = session.fid(tmp.path("util.h"));
+        auto util = session.fid(tmp.path("clice_test_deleted_header.h"));
         auto includes = session.project.dep_graph.get_all_includes(main);
         ZASSERT(includes.size() == 1);
         ZEXPECT(includes.front() == util);

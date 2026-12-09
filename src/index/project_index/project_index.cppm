@@ -116,6 +116,9 @@ struct SaveBatch {
 
     /// How many shard and instantiation blobs the index put in.
     std::uint32_t shards = 0;
+
+    /// Whether this save replaces last_save_shards; metadata-only saves preserve it.
+    bool update_saved_shards = false;
 };
 
 /// Which of the files holding a symbol's entries a question reads.
@@ -400,7 +403,10 @@ public:
     /// borrowing the previous snapshot move onto it. False when the
     /// database turned out corrupt or a shard diverged from its blob: the
     /// caller discards it.
-    async::task<bool> migrate_views(BlobDatabase& db, async::event_loop& loop, IndexReport& report);
+    async::task<bool> migrate_views(BlobDatabase& db,
+                                    async::event_loop& loop,
+                                    SaveBatch& batch,
+                                    IndexReport& report);
 
     /// Move the views borrowing an earlier read snapshot — resident shards
     /// and search segments — onto the database's current one, then retire
@@ -426,6 +432,11 @@ public:
     /// full-rewrite regressions.
     std::uint32_t last_save_shards() const {
         return saved_shards;
+    }
+
+    /// All shard and instantiation blobs saves committed in this session.
+    std::uint64_t total_saved_shards() const {
+        return total_shards;
     }
 
     /// Whether index state remains that no save committed.
@@ -809,6 +820,9 @@ private:
     mutable bool damage = false;
 
     std::uint32_t saved_shards = 0;
+
+    /// Monotonic across the database resets a clear performs.
+    std::uint64_t total_shards = 0;
 
     /// Per-pass FileVersion staleness results: many TUs share the same
     /// versions, and one stat (or repair) per version per pass is enough.

@@ -113,8 +113,16 @@ ZEST_CASE(SaveCommitsDirtyShard) {
     ZASSERT(it);
     ZASSERT(project.index.pending_shard_writes() == 0u);
     ZASSERT(project.index.last_save_shards() == 1u);
+    ZASSERT(project.index.total_saved_shards() == 1u);
     ZASSERT(it->content_hash() == llvm::xxh3_64bits("int flip_value() { return 1; }\n"));
     ZASSERT(contributions_of(project.index, path_id).contains(path_id));
+
+    // A metadata-only save leaves the last index save's count in place.
+    auto metadata_save = save_body();
+    loop.schedule(metadata_save);
+    loop.run();
+    ZASSERT(project.index.last_save_shards() == 1u);
+    ZASSERT(project.index.total_saved_shards() == 1u);
 }
 
 ZEST_CASE(SaveMigratesShardViews) {
