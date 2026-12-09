@@ -10,6 +10,25 @@ See [Editor Setup](./editors.md) for per-editor instructions: official plugins f
 
 ## Installation
 
+### Conda / Pixi
+
+Install the stable release from the [clice Conda channel](https://conda.clice.io) on Linux (glibc 2.17+), macOS (13+) or Windows (requires pixi >= 0.40, conda >= 24.5 or mamba >= 2.0):
+
+```shell
+pixi global install -c https://conda.clice.io clice
+conda install -c https://conda.clice.io clice
+```
+
+Or add the channel to `pixi.toml`:
+
+```toml
+[workspace]
+channels = ["conda-forge", "https://conda.clice.io"]
+
+[dependencies]
+clice = "*"
+```
+
 ### Download Prebuilt Binary
 
 Download the latest binary from the [Releases](https://github.com/clice-io/clice/releases) page.

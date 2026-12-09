@@ -10,6 +10,25 @@ clice 实现了[语言服务器协议](https://microsoft.github.io/language-serv
 
 ## 安装
 
+### Conda / Pixi
+
+通过 [clice Conda 频道](https://conda.clice.io) 在 Linux（glibc 2.17 及以上）、macOS（13 及以上）或 Windows 上安装稳定版（需要 pixi >= 0.40、conda >= 24.5 或 mamba >= 2.0）：
+
+```shell
+pixi global install -c https://conda.clice.io clice
+conda install -c https://conda.clice.io clice
+```
+
+也可以将该频道加入 `pixi.toml`：
+
+```toml
+[workspace]
+channels = ["conda-forge", "https://conda.clice.io"]
+
+[dependencies]
+clice = "*"
+```
+
 ### 下载预编译二进制文件
 
 从 [Releases](https://github.com/clice-io/clice/releases) 页面下载最新二进制文件。
