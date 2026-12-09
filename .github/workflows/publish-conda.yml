@@ -34,7 +34,89 @@ permissions:
   contents: read
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      package: ${{ steps.release.outputs.package }}
+      version: ${{ steps.release.outputs.version }}
+      epoch: ${{ steps.release.outputs.epoch }}
+      assets: ${{ steps.release.outputs.assets }}
+    steps:
+      - name: Resolve the stable release assets
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]*[02468]\.[0-9]+$ ]]; then
+            if [ "$EVENT" = "workflow_dispatch" ]; then
+              echo "::error::Expected a stable even-minor vX.Y.Z tag, got $TAG"
+              exit 1
+            fi
+            echo "::notice::Skipping Conda packaging for non-stable tag $TAG"
+            echo "package=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=${TAG#v}
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$TAG" --json isDraft,isPrerelease,assets,publishedAt > release.json; then
+              if jq -e '.isPrerelease' release.json > /dev/null; then
+                if [ "$EVENT" = "workflow_dispatch" ]; then
+                  echo "::error::$TAG must be a published stable release"
+                  exit 1
+                fi
+                echo "::notice::Skipping Conda packaging for pre-release $TAG"
+                echo "package=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              if jq -e '.isDraft | not' release.json > /dev/null; then
+                break
+              fi
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::$TAG must be a published stable release"
+              exit 1
+            fi
+            sleep 10
+          done
+          assets=$(jq -c --arg v "$version" '
+            [
+              "x86_64-unknown-linux-gnu.tar.gz",
+              "aarch64-unknown-linux-gnu.tar.gz",
+              "x86_64-apple-darwin.tar.gz",
+              "aarch64-apple-darwin.tar.gz",
+              "x86_64-w64-mingw32.zip",
+              "aarch64-w64-mingw32.zip"
+            ] as $required
+            | (.assets | map({ (.name): . }) | add // {}) as $by_name
+            | $required
+            | map(
+                . as $archive
+                | ($by_name["clice-" + $v + "." + $archive] // error("missing release asset clice-" + $v + "." + $archive)) as $a
+                | {
+                    key: $archive,
+                    value: {
+                      url: ($a.url // error("missing url for " + $archive)),
+                      sha256: ($a.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash)
+                    }
+                  }
+              )
+            | from_entries
+          ' release.json)
+          epoch=$(jq -er '.publishedAt | fromdateiso8601' release.json)
+          {
+            echo "package=true"
+            echo "version=$version"
+            echo "epoch=$epoch"
+            echo "assets=$assets"
+          } >> "$GITHUB_OUTPUT"
+
   package:
+    needs: resolve
+    if: ${{ needs.resolve.outputs.package == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,46 +134,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve the stable release archive
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.release_tag }}
-          ARCHIVE: ${{ matrix.asset }}
-        run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]*[02468]\.[0-9]+$ ]] || { echo "::error::Expected a stable even-minor vX.Y.Z tag"; exit 1; }
-          version=${TAG#v}
-          name="clice-$version.$ARCHIVE"
-          for attempt in 1 2 3 4 5; do
-            if gh release view "$TAG" --json isDraft,isPrerelease,assets,publishedAt > release.json; then
-              if jq -e '.isPrerelease' release.json > /dev/null; then
-                echo "::error::$TAG must be a published stable release"
-                exit 1
-              fi
-              if jq -e '.isDraft | not' release.json > /dev/null; then
-                break
-              fi
-            fi
-            if [ "$attempt" -eq 5 ]; then
-              echo "::error::$TAG must be a published stable release"
-              exit 1
-            fi
-            sleep 10
-          done
-          asset=$(jq -ec --arg name "$name" '.assets[] | select(.name == $name)' release.json | tr -d '\r')
-          digest=$(jq -er '.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash' <<< "$asset" | tr -d '\r')
-          url=$(jq -er '.url' <<< "$asset" | tr -d '\r')
-          epoch=$(jq -er '.publishedAt | fromdateiso8601' release.json | tr -d '\r')
-          {
-            echo "CLICE_VERSION=$version"
-            echo "CLICE_ARCHIVE_URL=$url"
-            echo "CLICE_ARCHIVE_SHA256=$digest"
-            echo "SOURCE_DATE_EPOCH=$epoch"
-          } >> "$GITHUB_ENV"
-
       - uses: prefix-dev/rattler-build-action@v0.2.39
         env:
+          CLICE_VERSION: ${{ needs.resolve.outputs.version }}
+          CLICE_ARCHIVE_URL: ${{ fromJSON(needs.resolve.outputs.assets)[matrix.asset].url }}
+          CLICE_ARCHIVE_SHA256: ${{ fromJSON(needs.resolve.outputs.assets)[matrix.asset].sha256 }}
+          SOURCE_DATE_EPOCH: ${{ needs.resolve.outputs.epoch }}
           CLICE_BUILD_NUMBER: ${{ inputs.build_number }}
         with:
           rattler-build-version: v0.76.1
@@ -107,8 +155,8 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: package
-    if: ${{ inputs.publish }}
+    needs: [resolve, package]
+    if: ${{ inputs.publish && needs.resolve.outputs.package == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
