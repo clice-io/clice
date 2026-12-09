@@ -589,7 +589,7 @@ async::task<> ServedProject::metadata_flush_task() {
     // Time is the feature: the debounce.
     co_await async::sleep(chrono::milliseconds(50));
     metadata_flush_scheduled = false;
-    co_await project.save();
+    co_await project.save(index::SearchRebuild::Never, /*include_index=*/false);
     if(project.precompiled_dirty || project.choices.dirty ||
        project.saved_quick_scans.has_unsaved_state(project)) {
         // Time is the feature: the retry's backoff.

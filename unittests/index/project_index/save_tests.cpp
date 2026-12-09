@@ -73,6 +73,10 @@ async::task<> async_save() {
     return fx.async_save();
 }
 
+async::task<> async_metadata_save() {
+    co_await project.save(index::SearchRebuild::Never, /*include_index=*/false);
+}
+
 /// How many hits the persisted search index alone gives `text`.
 std::size_t index_hits(llvm::StringRef text) {
     return project.index.search_index().search(*index::Locator::parse(text), 10, {}).hits.size();
@@ -117,12 +121,30 @@ ZEST_CASE(SaveCommitsDirtyShard) {
     ZASSERT(it->content_hash() == llvm::xxh3_64bits("int flip_value() { return 1; }\n"));
     ZASSERT(contributions_of(project.index, path_id).contains(path_id));
 
-    // A metadata-only save leaves the last index save's count in place.
-    auto metadata_save = save_body();
+    // Even with another shard pending, a metadata-only save commits only
+    // metadata and leaves the index batch and its statistics alone.
+    tmp.touch("main.cpp", "int flip_value() { return 2; }\n");
+    auto changed = index_file(tmp, src);
+    ZASSERT(!changed.data.empty());
+    merge(changed.data);
+    ZASSERT(project.index.pending_shard_writes() == 1u);
+    project.choices.dirty = true;
+    project.choices.bytes = "{}";
+
+    auto metadata_save = async_metadata_save();
     loop.schedule(metadata_save);
     loop.run();
+    ZASSERT(!project.choices.dirty);
+    ZASSERT(project.index.pending_shard_writes() == 1u);
     ZASSERT(project.index.last_save_shards() == 1u);
     ZASSERT(project.index.total_saved_shards() == 1u);
+
+    auto final_save = save_body();
+    loop.schedule(final_save);
+    loop.run();
+    ZASSERT(project.index.pending_shard_writes() == 0u);
+    ZASSERT(project.index.last_save_shards() == 1u);
+    ZASSERT(project.index.total_saved_shards() == 2u);
 }
 
 ZEST_CASE(SaveMigratesShardViews) {

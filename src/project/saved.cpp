@@ -349,18 +349,18 @@ async::task<> Project::checkpoint() {
     forget_evicted_pchs();
 }
 
-async::task<> Project::save(index::SearchRebuild search) {
+async::task<> Project::save(index::SearchRebuild search, bool include_index) {
     bool retry = true;
     bool owed = false;
     while(retry) {
-        auto report = co_await write_database(search);
+        auto report = co_await write_database(search, include_index);
         retry = report.owes_retry;
         owed |= !report.reindex().empty();
         take_report(report);
         // No more indexing is queued, so no save is due for a while: the
         // file may shrink — unless a file was queued while the save ran. A
         // shrink that discarded the database owes the fresh one a save.
-        if(!retry && search == index::SearchRebuild::Idle &&
+        if(!retry && include_index && search == index::SearchRebuild::Idle &&
            background_index.queue().queued() == 0) {
             report = co_await shrink_database();
             retry = report.owes_retry;
@@ -463,7 +463,8 @@ bool Project::has_unsaved_state() const {
            saved_quick_scans.has_unsaved_state(*this);
 }
 
-async::task<index::IndexReport> Project::write_database(index::SearchRebuild search) {
+async::task<index::IndexReport> Project::write_database(index::SearchRebuild search,
+                                                        bool include_index) {
     index::IndexReport report;
     // A read-only session (batch lint, stats) keeps its metadata in memory
     // and exits with it — it must never write into a database a concurrent
@@ -489,9 +490,11 @@ async::task<index::IndexReport> Project::write_database(index::SearchRebuild sea
         co_return report;
     }
 
-    co_await index.update_search(search);
     index::SaveBatch batch;
-    index.begin_save(batch, report);
+    if(include_index) {
+        co_await index.update_search(search);
+        index.begin_save(batch, report);
+    }
     auto& blobs = batch.blobs;
 
     // The members commit in the same transaction as the index state they
@@ -545,7 +548,9 @@ async::task<index::IndexReport> Project::write_database(index::SearchRebuild sea
     // be changed again or the final shutdown save sees nothing to commit and
     // reports saved progress that is absent after restart.
     auto restore = [&] {
-        index.abandon_save(batch);
+        if(include_index) {
+            index.abandon_save(batch);
+        }
         saved_quick_scans.abandon_save();
         if(members_bytes) {
             saved_members.owe_save();

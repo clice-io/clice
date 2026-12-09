@@ -1298,8 +1298,10 @@ struct Project {
     /// Save the index and take the report, again while a save owes a retry (a
     /// grown map can still be too small); an idle save then shrinks the
     /// database file when that is worth it (shrink_database). Reindexes the
-    /// saves queued start a pass when none runs.
-    async::task<> save(index::SearchRebuild search = index::SearchRebuild::Behind);
+    /// saves queued start a pass when none runs. With include_index false,
+    /// writes only metadata and leaves index batches to their owners.
+    async::task<> save(index::SearchRebuild search = index::SearchRebuild::Behind,
+                       bool include_index = true);
 
     /// Take an index report — of the load, a save or a unit's merge: book its
     /// reindexes, before the attempt that merged finishes and its waiters
@@ -1349,7 +1351,8 @@ struct Project {
     /// and the reindexes that owes come back in the report with owes_retry
     /// set.
     async::task<index::IndexReport>
-        write_database(index::SearchRebuild search = index::SearchRebuild::Behind);
+        write_database(index::SearchRebuild search = index::SearchRebuild::Behind,
+                       bool include_index = true);
 
     /// Whether state remains that no save committed. After a final save this
     /// means write failures whose retry never came — the one-shot `clice index`
