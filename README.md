@@ -65,19 +65,20 @@ Download the latest binary from the [releases page](https://github.com/clice-io/
 
 **Release channels:**
 
-| Channel        | Version                           | Where to get it                                                                                                                                                                                                                                                               |
-| -------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Stable**     | even minor, e.g. `v1.0.0`         | [releases page](https://github.com/clice-io/clice/releases) + [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=clice-io.clice) + [Open VSX](https://open-vsx.org/extension/clice-io/clice) + [Mason](https://mason-registry.dev/registry/list#clice) |
-| **Nightly**    | odd minor, e.g. `v1.1.2026112002` | [GitHub pre-releases](https://github.com/clice-io/clice/releases) + Marketplace and Open VSX pre-release channel (`Switch to Pre-Release Version` on the extension page)                                                                                                      |
-| **Per-commit** | untagged                          | artifacts on the [latest green `main` CI runs](https://github.com/clice-io/clice/actions/workflows/main.yml?query=branch%3Amain+is%3Asuccess)                                                                                                                                 |
+| Channel        | Version                           | Where to get it                                                                                                                                                                                                                                                                                                 |
+| -------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Stable**     | even minor, e.g. `v1.0.0`         | [releases page](https://github.com/clice-io/clice/releases) + [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=clice-io.clice) + [Open VSX](https://open-vsx.org/extension/clice-io/clice) + [Mason](https://mason-registry.dev/registry/list#clice) + [Conda](https://conda.clice.io) |
+| **Nightly**    | odd minor, e.g. `v1.1.2026112002` | [GitHub pre-releases](https://github.com/clice-io/clice/releases) + Marketplace and Open VSX pre-release channel (`Switch to Pre-Release Version` on the extension page)                                                                                                                                        |
+| **Per-commit** | untagged                          | artifacts on the [latest green `main` CI runs](https://github.com/clice-io/clice/actions/workflows/main.yml?query=branch%3Amain+is%3Asuccess)                                                                                                                                                                   |
 
 The versioning rule is the VS Code Marketplace convention: **even minor = stable, odd minor = pre-release**. Nightly patch numbers encode the UTC build time as `YYYYMMDDHH` (year, month, day, hour — e.g. `2026071902` is 2026-07-19 02:00 UTC), so newer is always higher; a nightly is published only when `main` gained commits, and only the newest 25 nightlies, none older than 30 days, are kept. Every published binary is the exact one that passed the full test suites — releases promote CI builds rather than rebuilding.
 
 For the freshest bits, every green [`main` CI run](https://github.com/clice-io/clice/actions/workflows/main.yml?query=branch%3Amain+is%3Asuccess) attaches installable artifacts (binaries and platform vsix) to its run page, so a fix can be tried the moment it merges (GitHub login required for artifact downloads).
 
-The [clice Conda channel](https://conda.clice.io) provides the stable language server and CLI for Linux, macOS and Windows.
+The [clice Conda channel](https://conda.clice.io) provides the stable language server and CLI for Linux, macOS and Windows (requires pixi >= 0.40, conda >= 24.5 or mamba >= 2.0):
 
 ```shell
+pixi global install -c https://conda.clice.io clice
 conda install -c https://conda.clice.io clice
 ```
 

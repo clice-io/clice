@@ -56,25 +56,38 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: clice-io/clice
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release_tag }}
           ARCHIVE: ${{ matrix.asset }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected a stable vX.Y.Z tag"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]*[02468]\.[0-9]+$ ]] || { echo "::error::Expected a stable even-minor vX.Y.Z tag"; exit 1; }
           version=${TAG#v}
           name="clice-$version.$ARCHIVE"
-          gh release view "$TAG" --json isDraft,isPrerelease,assets,publishedAt > release.json
-          if ! jq -e '(.isDraft or .isPrerelease) | not' release.json > /dev/null; then
-            echo "::error::$TAG must be a published stable release"
-            exit 1
-          fi
-          asset=$(jq -ec --arg name "$name" '.assets[] | select(.name == $name)' release.json)
-          digest=$(jq -er '.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash' <<< "$asset")
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$TAG" --json isDraft,isPrerelease,assets,publishedAt > release.json; then
+              if jq -e '.isPrerelease' release.json > /dev/null; then
+                echo "::error::$TAG must be a published stable release"
+                exit 1
+              fi
+              if jq -e '.isDraft | not' release.json > /dev/null; then
+                break
+              fi
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::$TAG must be a published stable release"
+              exit 1
+            fi
+            sleep 10
+          done
+          asset=$(jq -ec --arg name "$name" '.assets[] | select(.name == $name)' release.json | tr -d '\r')
+          digest=$(jq -er '.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash' <<< "$asset" | tr -d '\r')
+          url=$(jq -er '.url' <<< "$asset" | tr -d '\r')
+          epoch=$(jq -er '.publishedAt | fromdateiso8601' release.json | tr -d '\r')
           {
             echo "CLICE_VERSION=$version"
-            echo "CLICE_ARCHIVE_URL=$(jq -r '.url' <<< "$asset")"
+            echo "CLICE_ARCHIVE_URL=$url"
             echo "CLICE_ARCHIVE_SHA256=$digest"
-            echo "SOURCE_DATE_EPOCH=$(jq '.publishedAt | fromdateiso8601' release.json)"
+            echo "SOURCE_DATE_EPOCH=$epoch"
           } >> "$GITHUB_ENV"
 
       - uses: prefix-dev/rattler-build-action@v0.2.39
@@ -91,6 +104,7 @@ jobs:
           path: output/${{ matrix.subdir }}/*.conda
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
 
   publish:
     needs: package
