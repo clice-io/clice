@@ -78,6 +78,10 @@ enum class BlobKind : std::uint8_t {
     /// derived from the symbol records, keyed by a number_key of the
     /// segment id the header lists.
     SearchSegment,
+    /// The quick scanner's own schema header, key "header".
+    QuickScanHeader,
+    /// A reliable quick scan, keyed by the file's portable path.
+    QuickScan,
 };
 
 /// One blob read out of the database. `generation` says which lifetime

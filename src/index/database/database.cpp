@@ -52,6 +52,8 @@ char kind_prefix(BlobKind kind) {
         case BlobKind::PrecompiledRecords: return 'A';
         case BlobKind::ContextChoices: return 'X';
         case BlobKind::SearchSegment: return 'N';
+        case BlobKind::QuickScanHeader: return 'Q';
+        case BlobKind::QuickScan: return 'q';
     }
     std::unreachable();
 }

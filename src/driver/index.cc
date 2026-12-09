@@ -457,6 +457,8 @@ constexpr std::pair<index::BlobKind, llvm::StringLiteral> stored_kinds[] = {
     {index::BlobKind::Members,            "cdb"                 },
     {index::BlobKind::PrecompiledRecords, "precompiled records" },
     {index::BlobKind::ContextChoices,     "contexts"            },
+    {index::BlobKind::QuickScanHeader,    "quick scan header"   },
+    {index::BlobKind::QuickScan,          "quick scans"         },
 };
 
 /// The blobs of one kind stored in the database, whether the loaded index

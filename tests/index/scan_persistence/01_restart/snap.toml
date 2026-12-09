@@ -1,0 +1,24 @@
+["file changes rescan only their file"."$ clice scan --json"]
+stdout = '''
+{
+  "files": [
+    {
+      "path": "${WS}/main.cpp",
+      "source": true,
+      "modules": [],
+      "includes": [
+        "${WS}/one/pick.h"
+      ],
+      "unresolved": []
+    },
+    {
+      "path": "${WS}/one/pick.h",
+      "source": false,
+      "modules": [],
+      "includes": [],
+      "unresolved": []
+    }
+  ]
+}
+'''
+exit = 0

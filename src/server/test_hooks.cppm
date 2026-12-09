@@ -98,6 +98,9 @@ struct StatsResult {
     /// Preprocessor passes that looked for a unit's imports.
     std::uint64_t import_scans = 0;
 
+    /// Files whose latest dependency scan reused a quick scan.
+    std::uint64_t quick_scan_hits = 0;
+
     /// Whether no project has background indexing queued or running: what
     /// the index serves is all it will serve until the next change.
     bool index_idle = true;

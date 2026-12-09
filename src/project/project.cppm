@@ -24,6 +24,7 @@ import :project.graph.unit;
 import :project.members;
 import :project.memo;
 import :project.saved;
+import :project.quick_scans;
 import :semantic.symbol;
 import :settings.rules;
 import :settings.settings;
@@ -298,6 +299,12 @@ struct Project {
     /// precompiled record, the context choices: an owner saving on its own
     /// cadence saves it soon.
     Signal<> on_metadata_changed;
+
+    /// The raw scans persisted with the index.
+    SavedQuickScans saved_quick_scans;
+
+    /// Files whose latest full dependency scan reused a quick scan.
+    std::size_t scan_cache_hits = 0;
 
     /// Emitted when shards a read may serve changed — merged, re-masked,
     /// dropped or shed.

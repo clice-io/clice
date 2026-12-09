@@ -649,6 +649,7 @@ struct FileScanner {
                     files.disk.observe(path_id, observed->obs);
                     hash = observed->obs.hash;
                     scan = graph.quick_scans.scan_of(path_id, hash, observed->text);
+                    graph.quick_scans.observe(path_id, observed->obs, scan);
                 }
                 auto& group = graph.group(context.group);
                 auto rendered = toolchain.render(
@@ -750,9 +751,8 @@ struct FullScan {
         scans[index] = std::move(*scanned);
     }
 
-    /// The quick scan of `fid`'s bytes when a live stat the shared table's
-    /// pair confirms pins them: a rescan skips the read and the lex of
-    /// every unchanged file, at the cost of one stat.
+    /// The quick scan of `fid`'s bytes when a live stat matches a reliable
+    /// pair from this session or the persisted scans.
     std::optional<ScannedText> warm(Fid fid) {
         auto status = statuses.status(files.resolve(fid));
         if(!status) {
@@ -760,6 +760,9 @@ struct FullScan {
         }
         auto stamp = vfs::Stamp::of(*status);
         auto hash = files.disk.cached_hash(fid, stamp);
+        if(!hash) {
+            hash = files.disk.restored_hash(fid, stamp);
+        }
         if(!hash) {
             return std::nullopt;
         }
@@ -869,10 +872,9 @@ struct FullScan {
                 if(!scanned) {
                     continue;
                 }
+                files.disk.observe(file.fid, scanned->obs);
                 if(!file.warm) {
-                    files.disk.observe(file.fid, scanned->obs);
-                    graph.quick_scans.results.try_emplace({file.fid, scanned->obs.hash},
-                                                          scanned->result);
+                    graph.quick_scans.observe(file.fid, scanned->obs, scanned->result);
                 }
                 if(!scanned->result->utf8) {
                     report.not_utf8.push_back(file.fid);
@@ -947,12 +949,10 @@ void rescan_dependency_graph(CompilationDatabase& cdb,
             return;
         }
         files.disk.observe(fid, observed->obs);
+        auto scanned = graph.quick_scans.scan_of(fid, observed->obs.hash, observed->text);
+        graph.quick_scans.observe(fid, observed->obs, scanned);
         auto declared =
-            scanner.record(fid,
-                           graph.quick_scans.scan_of(fid, observed->obs.hash, observed->text),
-                           observed->obs.hash,
-                           contexts,
-                           reach);
+            scanner.record(fid, std::move(scanned), observed->obs.hash, contexts, reach);
         // A unit provides what its commands declare, as on the full scan;
         // a name it keeps declaring keeps its place among the providers.
         if(ranges::any_of(contexts, [](ScanContext context) { return context.unit; })) {

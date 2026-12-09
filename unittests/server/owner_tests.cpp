@@ -58,6 +58,7 @@ ZEST_CASE(MoveWatchesSettings) {
     server.projects.push_back(other);
     ServedProjectFixture::hold_flushes(*other);
     auto session = fixture.open(tmp.path("b/deep/sub/x.cpp"), "int x;\n");
+    server.user_settings.look();
     server.watch_settings();
 
     server.lifecycle = ServerLifecycle::Ready;

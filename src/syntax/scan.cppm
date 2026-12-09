@@ -155,6 +155,15 @@ struct QuickScanCache {
     std::shared_ptr<const ScanResult> scan_of(Fid fid,
                                               std::uint64_t content_hash,
                                               llvm::StringRef content);
+
+    /// Install a scan of the observed bytes and report reliable observations.
+    void observe(Fid fid,
+                 const DiskObservation& observation,
+                 const std::shared_ptr<const ScanResult>& scan);
+
+    /// Called after a reliable scan is installed.
+    std::function<void(Fid, const DiskObservation&, const std::shared_ptr<const ScanResult>&)>
+        on_observed;
 };
 
 /// The dependency directives of the headers the preprocessor scans read

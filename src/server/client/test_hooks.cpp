@@ -231,6 +231,7 @@ void LSPClient::register_test_hooks() {
                 });
 
                 stats.import_scans += served->project.import_scan_runs;
+                stats.quick_scan_hits += project.scan_cache_hits;
                 stats.index_idle = stats.index_idle && served->project.background_index.idle();
             }
             stats.sessions = static_cast<std::uint32_t>(this->server.documents.size());

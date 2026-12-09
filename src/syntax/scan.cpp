@@ -462,6 +462,15 @@ std::shared_ptr<const ScanResult> QuickScanCache::scan_of(Fid fid,
     return it->second;
 }
 
+void QuickScanCache::observe(Fid fid,
+                             const DiskObservation& observation,
+                             const std::shared_ptr<const ScanResult>& scan) {
+    results.try_emplace({fid, observation.hash}, scan);
+    if(observation.reliable && on_observed) {
+        on_observed(fid, observation, scan);
+    }
+}
+
 ScanResult scan_precise(DirectiveCache& cache,
                         llvm::ArrayRef<const char*> arguments,
                         llvm::StringRef directory,

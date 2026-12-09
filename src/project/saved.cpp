@@ -438,6 +438,7 @@ void Project::recover_corrupt_database(index::IndexReport& report) {
 
 void Project::reopen_fresh_database() {
     database->condemn();
+    saved_quick_scans.forget_persisted();
     database.reset();
     // The index reads its records in place: it starts over with the
     // database, as does the record of the members it was saved with.
@@ -448,6 +449,7 @@ void Project::reopen_fresh_database() {
     } else {
         LOG_WARN("{}; index persistence is disabled for this session", fresh.error());
     }
+    saved_quick_scans.load(*this);
     // The metadata blobs died with the condemned database while their
     // loaded state lives on in memory; without a re-dirty the next save
     // skips them and a restart loses the user's context choices and every
@@ -457,7 +459,8 @@ void Project::reopen_fresh_database() {
 }
 
 bool Project::has_unsaved_state() const {
-    return index.has_unsaved_state() || saved_members.owes_save(provisional.changes());
+    return index.has_unsaved_state() || saved_members.owes_save(provisional.changes()) ||
+           saved_quick_scans.has_unsaved_state(*this);
 }
 
 async::task<index::IndexReport> Project::write_database(index::SearchRebuild search) {
@@ -526,6 +529,8 @@ async::task<index::IndexReport> Project::write_database(index::SearchRebuild sea
         choices.dirty = false;
     }
 
+    saved_quick_scans.begin_save(*this, blobs, batch.removals);
+
     if(blobs.empty() && batch.removals.empty()) {
         co_return report;
     }
@@ -541,6 +546,7 @@ async::task<index::IndexReport> Project::write_database(index::SearchRebuild sea
     // reports saved progress that is absent after restart.
     auto restore = [&] {
         index.abandon_save(batch);
+        saved_quick_scans.abandon_save();
         if(members_bytes) {
             saved_members.owe_save();
         }
@@ -571,6 +577,7 @@ async::task<index::IndexReport> Project::write_database(index::SearchRebuild sea
     }
 
     if(committed) {
+        saved_quick_scans.commit_save();
         unsaved_bytes = 0;
         save_error.clear();
     } else if(!report.owes_retry) {

@@ -28,7 +28,7 @@ The scanner does not preprocess. Without macros or conditions evaluated, what a 
 - **Forced includes** kept apart from the include edges, as no directive in the source names them; host lookup climbs them too.
 - **Module names** mapped to the units declaring them, interfaces and partitions. A module declaration the directive scanner cannot read — one inside an `#if` — makes the preprocessor run on that file alone, up to the declaration.
 
-Each file's scan is kept against its content version and reused while the content holds. A changed file is rescanned and resolved as the startup scan reached it, which replaces its edges and scans the headers it newly reaches.
+Each file's raw scan is kept against its content version, in memory and in the project database with the file's size, timestamps and identity. On a later start, an exact stat match reuses the scan without reading or lexing the file; a changed or unreliable observation reads it again. Only lexical facts persist: include edges and preprocessor-resolved module declarations are always recomputed under the current commands. A changed file is resolved as the startup scan reached it, which replaces its edges and scans the headers it newly reaches.
 
 ### Exact Answers Where Needed
 

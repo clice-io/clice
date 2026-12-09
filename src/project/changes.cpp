@@ -340,6 +340,9 @@ Affected Project::files_changed(llvm::ArrayRef<Fid> files, llvm::ArrayRef<OpenFi
         index.mark_outdated(file);
         cascade.reindex(file, true);
     }
+    if(saved_quick_scans.has_unsaved_state(*this)) {
+        on_metadata_changed.emit();
+    }
     return std::move(cascade.affected);
 }
 
@@ -447,6 +450,11 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
             one ? "it" : "them");
     }
     changes.scan = std::move(report);
+    scan_cache_hits = changes.scan.scan_cache_hits;
+    saved_quick_scans.retain(*this, dep_graph.all_files());
+    if(saved_quick_scans.has_unsaved_state(*this)) {
+        on_metadata_changed.emit();
+    }
     return changes;
 }
 

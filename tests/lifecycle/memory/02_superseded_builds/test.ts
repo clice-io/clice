@@ -56,6 +56,7 @@ test(async (t) => {
                 "pchLoadedIndexes",
                 "pchIndexBytes",
                 "pendingTmpFiles",
+                "quickScanHits",
                 "sessions",
                 "workers",
             ]),

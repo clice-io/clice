@@ -318,6 +318,8 @@ export interface StatsResult {
     checksTrusted: number;
     /// Preprocessor passes that looked for a unit's imports.
     importScans: number;
+    /// Files whose latest dependency scan reused a quick scan.
+    quickScanHits: number;
     /// Whether no project has background indexing queued or running: what
     /// the index serves is all it will serve until the next change.
     indexIdle: boolean;

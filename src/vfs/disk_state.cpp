@@ -89,6 +89,23 @@ std::optional<std::uint64_t> DiskState::cached_hash(Fid fid, const Stamp& stamp)
     return hash;
 }
 
+void DiskState::restore_pair(Fid fid, const Stamp& stamp, std::uint64_t hash) {
+    if(!files.contains(fid)) {
+        restored.try_emplace(fid, Pair{.stamp = stamp, .hash = hash});
+    }
+}
+
+std::optional<std::uint64_t> DiskState::restored_hash(Fid fid, const Stamp& stamp) const {
+    if(files.contains(fid)) {
+        return std::nullopt;
+    }
+    auto it = restored.find(fid);
+    if(it == restored.end() || it->second.stamp != stamp) {
+        return std::nullopt;
+    }
+    return it->second.hash;
+}
+
 void DiskState::end_turn() {
     if(turn_looked != 0 && !turn_trusted) {
         measured_cost = turn_cost;
@@ -293,6 +310,7 @@ std::shared_ptr<const Flag> DiskState::watch(std::string path, std::function<voi
 }
 
 void DiskState::saw(Fid fid, std::optional<std::uint64_t> hash, bool stable) {
+    restored.erase(fid);
     auto [it, first] = files.try_emplace(fid);
     auto& file = it->second;
     if(first) {

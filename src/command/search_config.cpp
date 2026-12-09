@@ -9,7 +9,15 @@ namespace clice {
 using namespace clang_options;
 
 std::string SearchDir::identity() const {
-    auto key = CanonicalPath(Spelling::absolute(path)).str();
+    // A spelling keeps its identity until restart, as in FileTable.
+    static std::mutex mutex;
+    static llvm::StringMap<std::string> cache;
+    std::lock_guard lock(mutex);
+    auto [it, inserted] = cache.try_emplace(path);
+    if(inserted) {
+        it->second = CanonicalPath(Spelling::absolute(path)).str();
+    }
+    auto key = it->second;
     if(framework) {
         key += '\0';
     }

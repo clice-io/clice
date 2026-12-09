@@ -23,7 +23,13 @@ Project::Project(FileTable& file_table,
                  CanonicalPath root,
                  async::event_loop* loop,
                  WorkerPool* pool) :
-    loop(loop), pool(pool), root(std::move(root)), file_table(file_table) {}
+    loop(loop), pool(pool), root(std::move(root)), file_table(file_table) {
+    dep_graph.quick_scans.on_observed = [this](Fid fid,
+                                               const DiskObservation& observation,
+                                               const std::shared_ptr<const ScanResult>& scan) {
+        saved_quick_scans.record(*this, fid, observation, scan);
+    };
+}
 
 namespace {
 
@@ -186,6 +192,10 @@ std::string open_writer(Project& project, index::WriterLock lock) {
     }
     project.database = std::move(*database);
     project.writer_lock = std::move(lock);
+    project.saved_quick_scans.load(project);
+    if(project.saved_quick_scans.has_unsaved_state(project)) {
+        project.on_metadata_changed.emit();
+    }
     return {};
 }
 
@@ -307,6 +317,9 @@ void open_store(Project& project, const Project::OpenOptions& options, Project::
         auto database = index::open_database(*project.store, key, /*read_only=*/true);
         if(database) {
             project.database = std::move(*database);
+            if(options.load == Project::OpenOptions::Load::Members) {
+                project.saved_quick_scans.load(project);
+            }
             return;
         }
         if(!index::database_exists(*project.store, key)) {
@@ -414,10 +427,10 @@ Project::Opened Project::open(const OpenOptions& options) {
         auto above = databases_above(CanonicalRef(file).parent(), root);
         nearby.append(above.begin(), above.end());
     }
-    // LIMITATION: nothing of the load is kept for the next start: every start
+    // LIMITATION: the build's load is not kept for the next start: every start
     // reads the databases again, queries the compilers again (one process per
-    // command group, the slowest on Windows) and scans every file again, for
-    // seconds before the first answer on a project of LLVM's size.
+    // command group, the slowest on Windows) and stats every file to rebuild
+    // the graph, for seconds before the first answer on a project of LLVM's size.
     switch(options.load) {
         case Load::Rules: break;
         case Load::Databases: load_sources(*this, nearby); break;

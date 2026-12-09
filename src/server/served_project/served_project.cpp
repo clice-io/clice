@@ -590,7 +590,8 @@ async::task<> ServedProject::metadata_flush_task() {
     co_await async::sleep(chrono::milliseconds(50));
     metadata_flush_scheduled = false;
     co_await project.save();
-    if(project.precompiled_dirty || project.choices.dirty) {
+    if(project.precompiled_dirty || project.choices.dirty ||
+       project.saved_quick_scans.has_unsaved_state(project)) {
         // Time is the feature: the retry's backoff.
         co_await async::sleep(chrono::seconds(5));
         schedule_metadata_flush();

@@ -463,6 +463,48 @@ ZEST_CASE(EnvironmentInstallMakesDue) {
     ZASSERT(f.tick() == llvm::SmallVector<Fid>{fid});
 }
 
+ZEST_CASE(RestorePairIsNotObservation) {
+    Fixture f;
+    auto fid = f.file("src/a.h", "int a;\n");
+    auto status = fs::status(f.identity("src/a.h"));
+    ZASSERT(status);
+    auto stamp = vfs::Stamp::of(*status);
+
+    f.disk.restore_pair(fid, stamp, 11);
+    ZEXPECT(!f.disk.seen_missing(fid));
+    ZEXPECT(!f.disk.seen_hash(fid));
+    ZEXPECT(!f.disk.cached_hash(fid, stamp));
+    ZEXPECT(f.disk.restored_hash(fid, stamp).value() == 11);
+    ZEXPECT(f.disk.take_changes().empty());
+
+    f.disk.restore_pair(fid, stamp, 22);
+    ZEXPECT(f.disk.restored_hash(fid, stamp).value() == 11);
+    auto moved = stamp;
+    moved.size += 1;
+    ZEXPECT(!f.disk.restored_hash(fid, moved));
+
+    f.disk.observe(fid, {.stamp = stamp, .hash = 11, .paired = true, .reliable = true});
+    ZEXPECT(f.disk.seen_hash(fid).value() == 11);
+    ZEXPECT(f.disk.cached_hash(fid, stamp).value() == 11);
+    ZEXPECT(!f.disk.restored_hash(fid, stamp));
+    ZEXPECT(f.disk.take_changes().empty());
+}
+
+ZEST_CASE(MissingObservationWinsOverRestore) {
+    Fixture f;
+    auto fid = f.file("src/a.h", "int a;\n");
+    auto status = fs::status(f.identity("src/a.h"));
+    ZASSERT(status);
+    auto stamp = vfs::Stamp::of(*status);
+
+    f.disk.saw_missing(fid);
+    f.disk.restore_pair(fid, stamp, 11);
+    ZEXPECT(!f.disk.restored_hash(fid, stamp));
+
+    f.disk.observe(fid, {.stamp = stamp, .hash = 11, .paired = true, .reliable = true});
+    ZEXPECT(f.disk.take_changes() == llvm::SmallVector<Fid>{fid});
+}
+
 ZEST_CASE(ShadowReportsStaleTrust) {
     AnomalyCapture anomalies;
     Fixture f;

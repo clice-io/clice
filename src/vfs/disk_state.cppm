@@ -177,6 +177,13 @@ public:
     /// nothing to compare against, never fresh.
     CheckResult check(Fid fid, std::uint64_t hash);
 
+    /// Remember a persisted stamp/hash pair without creating an observation.
+    void restore_pair(Fid fid, const Stamp& stamp, std::uint64_t hash);
+
+    /// The restored hash at exactly this stamp; null once this session has
+    /// observed the file.
+    std::optional<std::uint64_t> restored_hash(Fid fid, const Stamp& stamp) const;
+
     /// Whether a file is there and readable now, for a place a build found
     /// empty.
     bool present(Fid fid);
@@ -339,6 +346,9 @@ private:
     /// FIXME: and none leaves: a place no compile looks up any more, or a
     /// removed project's file, is still looked at by tick() until a restart.
     llvm::DenseMap<Fid, File> files;
+
+    /// Persisted pairs awaiting restoration, not observations of the disk.
+    llvm::DenseMap<Fid, Pair> restored;
 
     llvm::SmallVector<Fid> changes;
     llvm::DenseSet<Fid> changed;
