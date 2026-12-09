@@ -3399,13 +3399,18 @@ ZEST_CASE(DependentNameForms) {
             template <typename U = typename T::type>
             void take(U);
             enum class Kind : typename T::type {};
+            enum OutOfLine : typename T::type;
         };
+        template <typename T>
+        enum Box<T>::OutOfLine : typename T::type { item };
         Box<A> box;
+        auto chosen = Box<A>::item;
     )");
     ZEXPECT(resolved() == std::vector<Resolved>{
                               {"T", Base, "A", "Box"},
                               {"type", Reference, "type"},
                               {"rebind", Reference, "rebind"},
+                              {"type", Reference, "type"},
                               {"type", Reference, "type"},
                               {"type", Reference, "type"},
     });

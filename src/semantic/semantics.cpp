@@ -564,7 +564,7 @@ private:
             if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl)) {
                 decls::member_types(
                     *record,
-                    [&](clang::SourceLocation, clang::TypeLoc type) { TraverseTypeLoc(type); },
+                    [&](const clang::Decl&, clang::TypeLoc type) { TraverseTypeLoc(type); },
                     options.member_included);
             } else {
                 TraverseDecl(const_cast<clang::Decl*>(decl));

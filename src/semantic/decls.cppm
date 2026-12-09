@@ -213,7 +213,7 @@ auto only_instantiation(clang::ParmVarDecl* param) -> clang::ParmVarDecl*;
 /// use needs them, and nothing of a nested class, a class of its own. When
 /// `include` is given, only members whose location satisfies it are visited.
 void member_types(const clang::CXXRecordDecl& record,
-                  llvm::function_ref<void(clang::SourceLocation member, clang::TypeLoc type)> visit,
+                  llvm::function_ref<void(const clang::Decl& member, clang::TypeLoc type)> visit,
                   llvm::function_ref<bool(clang::SourceLocation member)> include = {});
 
 /// The declaration `function` was instantiated from. A member template of a

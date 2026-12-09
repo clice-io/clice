@@ -163,11 +163,13 @@ bool Builder::note_dependent_types(const clang::Decl* pattern) {
     }
     DependentNameFinder finder;
     if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(pattern)) {
-        decls::member_types(*record, [&](clang::SourceLocation member, clang::TypeLoc type) {
+        decls::member_types(*record, [&](const clang::Decl& member, clang::TypeLoc type) {
             finder.hit = false;
             finder.TraverseTypeLoc(type);
             if(finder.hit) {
-                dependent_members.insert(member);
+                for(const auto* redecl: member.redecls()) {
+                    dependent_members.insert(redecl->getLocation());
+                }
             }
         });
     } else {

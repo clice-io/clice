@@ -344,16 +344,15 @@ const clang::CXXRecordDecl* getDeclContextForTemplateInstationPattern(const clan
 }  // namespace
 
 void member_types(const clang::CXXRecordDecl& record,
-                  llvm::function_ref<void(clang::SourceLocation member, clang::TypeLoc type)> visit,
+                  llvm::function_ref<void(const clang::Decl& member, clang::TypeLoc type)> visit,
                   llvm::function_ref<bool(clang::SourceLocation member)> include) {
     for(const auto* member: record.decls()) {
-        auto location = member->getLocation();
-        if(include && !include(location)) {
+        if(include && !include(member->getLocation())) {
             continue;
         }
         auto add = [&](const clang::TypeSourceInfo* written) {
             if(written) {
-                visit(location, written->getTypeLoc());
+                visit(*member, written->getTypeLoc());
             }
         };
         const clang::Decl* declared = member;
@@ -382,7 +381,7 @@ void member_types(const clang::CXXRecordDecl& record,
         }
         if(const auto* function = llvm::dyn_cast<clang::FunctionDecl>(declared)) {
             if(auto written = function->getFunctionTypeLoc()) {
-                visit(location, written.getReturnLoc());
+                visit(*member, written.getReturnLoc());
             }
             for(const auto* parameter: function->parameters()) {
                 add(parameter->getTypeSourceInfo());
