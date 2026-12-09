@@ -343,14 +343,19 @@ const clang::CXXRecordDecl* getDeclContextForTemplateInstationPattern(const clan
 
 }  // namespace
 
-auto member_types(const clang::CXXRecordDecl& record) -> llvm::SmallVector<clang::TypeLoc> {
-    llvm::SmallVector<clang::TypeLoc> types;
-    auto add = [&](const clang::TypeSourceInfo* written) {
-        if(written) {
-            types.push_back(written->getTypeLoc());
-        }
-    };
+void member_types(const clang::CXXRecordDecl& record,
+                  llvm::function_ref<void(clang::SourceLocation member, clang::TypeLoc type)> visit,
+                  llvm::function_ref<bool(clang::SourceLocation member)> include) {
     for(const auto* member: record.decls()) {
+        auto location = member->getLocation();
+        if(include && !include(location)) {
+            continue;
+        }
+        auto add = [&](const clang::TypeSourceInfo* written) {
+            if(written) {
+                visit(location, written->getTypeLoc());
+            }
+        };
         const clang::Decl* declared = member;
         if(const auto* befriended = llvm::dyn_cast<clang::FriendDecl>(member)) {
             if(!befriended->getFriendDecl()) {
@@ -377,7 +382,7 @@ auto member_types(const clang::CXXRecordDecl& record) -> llvm::SmallVector<clang
         }
         if(const auto* function = llvm::dyn_cast<clang::FunctionDecl>(declared)) {
             if(auto written = function->getFunctionTypeLoc()) {
-                types.push_back(written.getReturnLoc());
+                visit(location, written.getReturnLoc());
             }
             for(const auto* parameter: function->parameters()) {
                 add(parameter->getTypeSourceInfo());
@@ -390,7 +395,6 @@ auto member_types(const clang::CXXRecordDecl& record) -> llvm::SmallVector<clang
             add(enumeration->getIntegerTypeSourceInfo());
         }
     }
-    return types;
 }
 
 auto function_pattern(const clang::FunctionDecl& function) -> const clang::FunctionDecl* {

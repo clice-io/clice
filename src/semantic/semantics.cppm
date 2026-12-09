@@ -302,6 +302,10 @@ struct SemanticsOptions {
 
     llvm::function_ref<void(const clang::Decl* root)> leave;
 
+    /// When given, only class members whose location satisfies it are
+    /// traversed for a class instantiation.
+    llvm::function_ref<bool(clang::SourceLocation member)> member_included;
+
     /// With all_files, the written declarations to traverse in place of
     /// everything the unit parsed: a Content compile's own have the shape
     /// features share.

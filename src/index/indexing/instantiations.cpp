@@ -67,22 +67,26 @@ namespace {
 struct DependentNameFinder : clang::RecursiveASTVisitor<DependentNameFinder> {
     bool VisitDependentNameTypeLoc(clang::DependentNameTypeLoc loc) {
         found.insert(loc.getNameLoc());
+        hit = true;
         return true;
     }
 
     bool VisitTemplateSpecializationTypeLoc(clang::TemplateSpecializationTypeLoc loc) {
         if(!loc.getTypePtr()->getTemplateName().getAsTemplateDecl()) {
             found.insert(loc.getTemplateNameLoc());
+            hit = true;
         }
         return true;
     }
 
     bool VisitUnresolvedUsingTypeLoc(clang::UnresolvedUsingTypeLoc loc) {
         found.insert(loc.getNameLoc());
+        hit = true;
         return true;
     }
 
     llvm::DenseSet<clang::SourceLocation> found;
+    bool hit = false;
 };
 
 }  // namespace
@@ -125,23 +129,28 @@ bool Builder::walks(const clang::Decl* pattern, clang::FileID home) {
 std::vector<const clang::Decl*> Builder::walked_instantiations() {
     std::vector<const clang::Decl*> walked;
     for(const auto* decl: unit.instantiations()) {
+        const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
+        if(record && record->isLocalClass()) {
+            continue;
+        }
         // An instantiation runs its template's body, where the template is.
-        auto home = home_of(decl);
         const auto* pattern = pattern_of(decl);
+        auto home = unit.seen_at(pattern->getLocation()).file;
         if(!walks(pattern, home)) {
             continue;
         }
-        bool writes = note_dependent_types(pattern);
         // A class's member declarations resolve something only where they
-        // write a type by a dependent name; a local class is its function's.
-        if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
-           record && (!writes || record->isLocalClass())) {
+        // write a type by a dependent name.
+        if(record && !note_dependent_types(pattern)) {
             continue;
         }
         auto key = unit.get<EntityTable>().entity(llvm::cast<clang::NamedDecl>(decl));
         if(ranges::binary_search(known_instantiations, known_at(unit.file_path(home), key))) {
             resolved[home].skipped.push_back(key);
             continue;
+        }
+        if(!record) {
+            note_dependent_types(pattern);
         }
         walked.push_back(decl);
     }
@@ -154,9 +163,13 @@ bool Builder::note_dependent_types(const clang::Decl* pattern) {
     }
     DependentNameFinder finder;
     if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(pattern)) {
-        for(auto type: decls::member_types(*record)) {
+        decls::member_types(*record, [&](clang::SourceLocation member, clang::TypeLoc type) {
+            finder.hit = false;
             finder.TraverseTypeLoc(type);
-        }
+            if(finder.hit) {
+                dependent_members.insert(member);
+            }
+        });
     } else {
         // An instantiation can take its signature from a declaration before
         // the definition.
@@ -294,6 +307,8 @@ void Builder::project_instantiations(llvm::ArrayRef<const clang::Decl*> walked) 
                  close_instantiation(llvm::cast<clang::NamedDecl>(root), entries);
                  entries.clear();
              },
+         .member_included =
+             [&](clang::SourceLocation member) { return dependent_members.contains(member); },
          .written = llvm::ArrayRef<const clang::Decl*>()});
 }
 

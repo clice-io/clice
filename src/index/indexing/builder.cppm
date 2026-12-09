@@ -397,6 +397,10 @@ private:
     /// leave open, and elsewhere only what they say.
     llvm::DenseSet<clang::SourceLocation> dependent_type_names;
 
+    /// The class member declarations whose written types hold a dependent
+    /// type name: a class instantiation traverses those members alone.
+    llvm::DenseSet<clang::SourceLocation> dependent_members;
+
     /// Per pattern, note_dependent_types's answer.
     llvm::DenseMap<const clang::Decl*, bool> scanned_patterns;
 

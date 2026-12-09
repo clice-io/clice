@@ -562,9 +562,10 @@ private:
             visiting_root = decl;
             options.enter(decl);
             if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl)) {
-                for(auto type: decls::member_types(*record)) {
-                    TraverseTypeLoc(type);
-                }
+                decls::member_types(
+                    *record,
+                    [&](clang::SourceLocation, clang::TypeLoc type) { TraverseTypeLoc(type); },
+                    options.member_included);
             } else {
                 TraverseDecl(const_cast<clang::Decl*>(decl));
             }
