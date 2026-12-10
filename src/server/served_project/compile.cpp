@@ -643,18 +643,17 @@ async::task<Result> ServedProject::CompileAttempt::run() {
             return inputs;
         };
         if(self_containment) {
-            auto inputs = read();
             auto text = project.file_table.intern_version(path_id, source->hash());
             // LIMITATION: a process killed between the two compiles can have
             // saved this steering `false`; the header then compiles in its
             // host's context until what the check read changes, and stays
             // there when the comparison that change runs ties.
-            project.commit_self_containment(*self_containment, errors == 0, text, inputs);
+            found = {*self_containment, resolution.host, errors == 0, read()};
+            project.commit_self_containment(*self_containment, errors == 0, text, found->read);
             if(errors > 0) {
                 LOG_INFO("{} has errors compiled on its own; compiling it in its host's context",
                          file_path);
                 comparison = {*self_containment, errors, text};
-                found = {*self_containment, resolution.host, false, std::move(inputs)};
                 continue;
             }
         } else if(comparison) {
@@ -1020,13 +1019,39 @@ void ServedProject::CompileAttempt::assemble(std::vector<feature::FileDiagnostic
 
 Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     using enum feature::RequestKind;
+    if(found) {
+        merge_inputs(resolution.inputs, {&found->read});
+    }
     bool still_current = attempt.current();
     if(still_current) {
-        auto selected = project.select_command(path_id, served.command_request(path_id));
-        if(selected.ref.command != resolution.ref.command || selected.host != resolution.host ||
-           !inputs_hold(project.file_table, resolution.inputs, path_id)) {
+        // Unreadable or versionless inputs stay non-stale here so a persistent
+        // read error or unhashed file within the mtime guard cannot spin.
+        bool moved = false;
+        for(auto& dep: resolution.inputs) {
+            if(dep.absent) {
+                moved = project.file_table.disk.present(dep.file) || moved;
+            } else if(dep.version.valid() && dep.file != path_id) {
+                auto result = project.file_table.check_version(dep.version);
+                moved = result == vfs::DiskState::CheckResult::Stale ||
+                        result == vfs::DiskState::CheckResult::Missing || moved;
+            }
+        }
+        if(moved) {
+            served.server.apply_disk_changes();
+            if(!ticket.fresh()) {
+                return Result::Stale;
+            }
+        }
+        bool command_changed = !moved && [&] {
+            auto selected = project.select_command(path_id, served.command_request(path_id));
+            return selected.ref.command != resolution.ref.command ||
+                   selected.host != resolution.host;
+        }();
+        if(moved || command_changed) {
             still_current = false;
-            project.graph.invalidate(ast_node(path_id));
+            if(attempt.current() && served.owns(*session)) {
+                served.inputs_changed(*session);
+            }
         }
     }
 

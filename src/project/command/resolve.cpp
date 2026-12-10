@@ -270,16 +270,17 @@ Resolution Project::resolve_command(Fid path_id, const CommandRequest& request) 
         if(resolution.in_context) {
             auto command = apply_rules(path_id, resolution.candidate);
             auto context = synthesize(path_id, *entry, command);
+            merge_inputs(resolution.inputs, {&context.inputs});
             if(context.result.synthesized) {
                 resolution.synthesized = std::move(context.result.synthesized);
-                resolution.inputs.append(context.inputs.begin(), context.inputs.end());
             } else {
                 resolution.unmatched_host = entry->file;
             }
         }
         if(!resolution.synthesized) {
             for(auto chained: entry->chain) {
-                if(chained == path_id) {
+                if(chained == path_id ||
+                   ranges::contains(resolution.inputs, chained, &Input::file)) {
                     continue;
                 }
                 if(auto input = current_input(file_table, chained)) {
