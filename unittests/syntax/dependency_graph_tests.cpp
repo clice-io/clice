@@ -913,6 +913,36 @@ int main() {}
     ZEXPECT(includes("src/main.cpp") == llvm::SmallVector<Fid>{id("inc/util.h")});
 }
 
+ZEST_CASE(MultiSpellingUnitResolvesBothQuotedIncludes) {
+    tmp.touch("real/macros.h", "#define WHICH 2\n");
+    tmp.touch("link/macros.h", "#define WHICH 1\n");
+    tmp.touch("real/a.cc", "#include \"macros.h\"\nint x = WHICH;\n");
+    ZASSERT(!fs::create_symlink(tmp.path("real/a.cc"), tmp.path("link/a.cc")));
+
+    scan({
+        {tmp.root, tmp.path("link/a.cc"), {"-std=c++20"}},
+        {tmp.root, tmp.path("real/a.cc"), {"-std=c++20"}},
+    });
+    graph.build_reverse_map();
+
+    auto a = id("real/a.cc");
+    auto link_macros = id("link/macros.h");
+    auto real_macros = id("real/macros.h");
+    auto incs = graph.get_all_includes(a);
+    ZEXPECT(ranges::contains(incs, link_macros));
+    ZEXPECT(ranges::contains(incs, real_macros));
+    ZEXPECT(ranges::contains(graph.get_includers(link_macros), a));
+    ZEXPECT(ranges::contains(graph.get_includers(real_macros), a));
+
+    // Incremental rescan preserves both spellings' resolved quoted includes.
+    rescan_dependency_graph(cdb, toolchain, graph, a);
+    incs = graph.get_all_includes(a);
+    ZEXPECT(ranges::contains(incs, link_macros));
+    ZEXPECT(ranges::contains(incs, real_macros));
+    ZEXPECT(ranges::contains(graph.get_includers(link_macros), a));
+    ZEXPECT(ranges::contains(graph.get_includers(real_macros), a));
+}
+
 // TODO: add tests for:
 // - Circular includes (A→B→A) to verify BFS terminates correctly
 // - set_includes overwrite: calling twice with same (path_id, config_id)

@@ -18,13 +18,15 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
     auto command_hash = commands.command_hash(command.command);
     if(auto* entry = contexts.lookup(files, header)) {
         auto& known = entry->result;
-        if(known.host == host.file && known.command == command_hash && known.chain == host.chain &&
+        if(known.host == host.file && known.host_spelling == host.spelling &&
+           known.command == command_hash && known.chain == host.chain &&
            known.lines == host.lines && known.macro_braces == host.macro_braces) {
             return *entry;
         }
     }
     HeaderContext context{
         .host = host.file,
+        .host_spelling = host.spelling,
         .command = command_hash,
         .chain = host.chain,
         .lines = host.lines,
@@ -86,7 +88,9 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
         // on the first line of a host with the mark sees its columns three
         // less than the compiler gives them (__builtin_COLUMN()).
         contents.push_back(std::move(observed->text));
-        spellings.push_back(files.spelling(chain[i]));
+        spellings.push_back(i == 0 && chain[0] == host.file && !host.spelling.empty()
+                                ? host.spelling
+                                : files.spelling(chain[i]));
         entries.push_back({.path = spellings.back(),
                            .content = contents.back(),
                            .line = host.lines[i],

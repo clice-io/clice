@@ -63,7 +63,7 @@ stdout = '''
       "${WS}/build/include",
       "-D",
       "FROM_RULE",
-      "${WS}/build/../main.cpp"
+      "${WS}/main.cpp"
     ]
   }
 ]

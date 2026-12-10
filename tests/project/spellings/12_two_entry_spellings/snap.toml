@@ -1,0 +1,294 @@
+["clice command renders each entry with its own spelling"."$ clice command real/a.cc --json"]
+stdout = '''
+{
+  "file": "${WS}/real/a.cc",
+  "commands": [
+    {
+      "database": "${WS}/compile_commands.json",
+      "entry": {
+        "directory": "${WS}",
+        "file": "${WS}/link/a.cc",
+        "arguments": [
+          "${WS}/missing-cc",
+          "-std=c++20",
+          "-fsyntax-only",
+          "${WS}/link/a.cc"
+        ]
+      },
+      "resolved": {
+        "directory": "${WS}",
+        "arguments": [
+          "${WS}/missing-cc",
+          "--no-default-config",
+          "-fno-delayed-template-parsing",
+          "-resource-dir",
+          "${RESOURCE}",
+          "-std=c++20",
+          "-fsyntax-only",
+          "${WS}/link/a.cc"
+        ]
+      },
+      "toolchainError": "the compiler ${WS}/missing-cc does not exist or cannot run; install it, or regenerate compile_commands.json if it was written on another machine"
+    },
+    {
+      "database": "${WS}/compile_commands.json",
+      "entry": {
+        "directory": "${WS}",
+        "file": "${WS}/real/a.cc",
+        "arguments": [
+          "${WS}/missing-cc",
+          "-std=c++20",
+          "-fsyntax-only",
+          "${WS}/real/a.cc"
+        ]
+      },
+      "resolved": {
+        "directory": "${WS}",
+        "arguments": [
+          "${WS}/missing-cc",
+          "--no-default-config",
+          "-fno-delayed-template-parsing",
+          "-resource-dir",
+          "${RESOURCE}",
+          "-std=c++20",
+          "-fsyntax-only",
+          "${WS}/real/a.cc"
+        ]
+      },
+      "toolchainError": "the compiler ${WS}/missing-cc does not exist or cannot run; install it, or regenerate compile_commands.json if it was written on another machine"
+    }
+  ],
+  "settings": [
+    {
+      "name": "query_toolchain",
+      "value": "true"
+    },
+    {
+      "name": "background_index",
+      "value": "true"
+    },
+    {
+      "name": "skip_function_body",
+      "value": "unset"
+    },
+    {
+      "name": "index_function_body",
+      "value": "unset"
+    },
+    {
+      "name": "readonly",
+      "value": "off"
+    },
+    {
+      "name": "self_contained",
+      "value": "unset"
+    },
+    {
+      "name": "other_contexts",
+      "value": "true"
+    },
+    {
+      "name": "lint",
+      "value": "true"
+    },
+    {
+      "name": "format",
+      "value": "true"
+    }
+  ]
+}
+'''
+stderr = "warning: Cannot ask the compiler for its default settings: the compiler missing-cc does not exist or cannot run; install it, or regenerate compile_commands.json if it was written on another machine; clang's own driver reads its commands"
+exit = 0
+
+["opening real or link selects its own entry"."real context".current_context]
+automatic = true
+
+["opening real or link selects its own entry"."real context".current_context.context]
+label = "real/a.cc"
+description = "${WS}"
+host = "real/a.cc"
+
+["opening real or link selects its own entry"."real hover".hover]
+markdown = '''
+**variable** `pick`
+
+```cpp
+constexpr int pick = WHICH
+```
+**Value:** `2`
+'''
+range = "constexpr int ⟦pick⟧ = WHICH;"
+
+["opening real or link selects its own entry"."link context".current_context]
+automatic = true
+
+["opening real or link selects its own entry"."link context".current_context.context]
+label = "link/a.cc"
+description = "${WS}"
+host = "link/a.cc"
+
+["opening real or link selects its own entry"."link which".hover]
+markdown = '''
+**macro** `WHICH`
+
+```cpp
+#define WHICH 1
+```
+'''
+range = "constexpr int pick = ⟦WHICH⟧;"
+
+["opening real or link selects its own entry"."link links"]
+document_links = [
+    { at = '#include ⟦"macros.h"⟧', target = "link/macros.h" },
+    { at = '#include ⟦"../common.h"⟧', target = "common.h" },
+]
+
+["switching spelling context with unsaved edits and restart".contexts]
+contexts = [
+    { label = "link/a.cc", description = "${WS}", host = "real/a.cc" },
+    { label = "real/a.cc", description = "${WS}", host = "real/a.cc" },
+]
+
+["switching spelling context with unsaved edits and restart"."switched context".current_context]
+automatic = false
+
+["switching spelling context with unsaved edits and restart"."switched context".current_context.context]
+label = "link/a.cc"
+description = "${WS}"
+host = "real/a.cc"
+
+["switching spelling context with unsaved edits and restart"."switched hover".hover]
+markdown = '''
+**variable** `pick`
+
+```cpp
+constexpr int pick = WHICH
+```
+**Value:** `1`
+'''
+range = "constexpr int ⟦pick⟧ = WHICH;"
+
+["switching spelling context with unsaved edits and restart"."edited hover".hover]
+markdown = '''
+**variable** `pick`
+
+```cpp
+constexpr int pick = WHICH + EXTRA_PREAMBLE
+```
+**Value:** `11 (0xb)`
+'''
+range = "constexpr int ⟦pick⟧ = WHICH + EXTRA_PREAMBLE;"
+
+["switching spelling context with unsaved edits and restart"."after restart".current_context]
+automatic = false
+
+["switching spelling context with unsaved edits and restart"."after restart".current_context.context]
+label = "link/a.cc"
+description = "${WS}"
+host = "real/a.cc"
+
+["switching spelling context with unsaved edits and restart"."after restart hover".hover]
+markdown = '''
+**variable** `pick`
+
+```cpp
+constexpr int pick = WHICH
+```
+**Value:** `1`
+'''
+range = "constexpr int ⟦pick⟧ = WHICH;"
+
+["switching spelling context with unsaved edits and restart"."after reset".current_context]
+automatic = true
+
+["switching spelling context with unsaved edits and restart"."after reset".current_context.context]
+label = "real/a.cc"
+description = "${WS}"
+host = "real/a.cc"
+
+["switching spelling context with unsaved edits and restart"."after reset hover".hover]
+markdown = '''
+**variable** `pick`
+
+```cpp
+constexpr int pick = WHICH
+```
+**Value:** `2`
+'''
+range = "constexpr int ⟦pick⟧ = WHICH;"
+
+["database reload changing only spelling recompiles open document"."before reload".hover]
+markdown = '''
+**variable** `pick`
+
+```cpp
+constexpr int pick = WHICH
+```
+**Value:** `1`
+'''
+range = "constexpr int ⟦pick⟧ = WHICH;"
+
+["database reload changing only spelling recompiles open document"."before reload links"]
+document_links = [
+    { at = '#include ⟦"macros.h"⟧', target = "link/macros.h" },
+    { at = '#include ⟦"../common.h"⟧', target = "common.h" },
+]
+
+["database reload changing only spelling recompiles open document"."after reload".hover]
+markdown = '''
+**variable** `pick`
+
+```cpp
+constexpr int pick = WHICH
+```
+**Value:** `2`
+'''
+range = "constexpr int ⟦pick⟧ = WHICH;"
+
+["database reload changing only spelling recompiles open document"."after reload links"]
+document_links = [
+    { at = '#include ⟦"macros.h"⟧', target = "real/macros.h" },
+    { at = '#include ⟦"../common.h"⟧', target = "common.h" },
+]
+
+["header only included by second spelling finds host automatically"."real macros context".current_context]
+automatic = true
+
+["header only included by second spelling finds host automatically"."real macros context".current_context.context]
+label = "real/a.cc"
+description = "${WS}/real/a.cc"
+host = "real/a.cc"
+
+["header only included by second spelling finds host automatically"."real macros hosts"]
+contexts = [
+    { label = "real/a.cc", description = "${WS}/real/a.cc", host = "real/a.cc" },
+]
+
+["header only included by second spelling finds host automatically"."common hover in link".hover]
+markdown = '''
+**variable** `common_which`
+
+```cpp
+constexpr int common_which = WHICH
+```
+**Value:** `1`
+'''
+range = "constexpr int ⟦common_which⟧ = WHICH;"
+
+["header only included by second spelling finds host automatically"."common contexts"]
+contexts = [
+    { label = "link/a.cc", description = "${WS}/link/a.cc", host = "real/a.cc" },
+    { label = "real/a.cc", description = "${WS}/real/a.cc", host = "real/a.cc" },
+]
+
+["header only included by second spelling finds host automatically"."common hover in real".hover]
+markdown = '''
+**variable** `common_which`
+
+```cpp
+constexpr int common_which = WHICH
+```
+**Value:** `2`
+'''
+range = "constexpr int ⟦common_which⟧ = WHICH;"

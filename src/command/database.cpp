@@ -76,6 +76,24 @@ std::string json_problem(simdjson::error_code error) {
     return message.take_front(message.find("This is a fatal")).trim().rtrim('.').str();
 }
 
+llvm::StringRef intern_entry_spelling(CommandTable& commands,
+                                      const FileTable& files,
+                                      Fid path_id,
+                                      const Spelling& file) {
+    auto resolved = files.resolve(path_id);
+    if(llvm::StringRef(file) == llvm::StringRef(resolved)) {
+        return {};
+    }
+    if(auto folded = file.folded();
+       folded != file && CanonicalPath(folded.parent()) == CanonicalPath(file.parent())) {
+        if(llvm::StringRef(folded) == llvm::StringRef(resolved)) {
+            return {};
+        }
+        return commands.intern(folded);
+    }
+    return commands.intern(file);
+}
+
 }  // namespace
 
 std::string per_file_option(const CommandTable& commands,
@@ -303,14 +321,9 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
                           .inputs = &source.inputs,
                           .unreadable = &unreadable};
 
-    // A file several entries name, through links, is spelled as the first
-    // names it, whose command is its default.
-    // LIMITATION: across databases the last loaded spells it, whichever
-    // ranks first: two build directories whose databases name one source
-    // through different links compile it under the first's command from
-    // the other's path. A reload naming a source through another link, its
-    // command the same, changes no command: an open document compiles
-    // under the new name only at its next edit.
+    // The first entry naming a file in this database supplies FileTable's
+    // display/rule fallback spelling; each entry keeps its own spelling for
+    // command rendering.
     llvm::DenseSet<Fid> named;
 
     // A database written inside Cygwin or MSYS2 (CMake run from their shell)
@@ -525,6 +538,7 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
         if(named.insert(path_id).second) {
             file_table.intern_entry(file);
         }
+        auto entry_spelling = intern_entry_spelling(command_table, file_table, path_id, file);
 
         kotatsu::string_list_ref tokens = command ? Normalizer::split(*command, posix, views, args)
                                                   : kotatsu::string_list_ref(args);
@@ -544,8 +558,11 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
            (!c_family && !command_table.forces_c_family(*normalized))) {
             continue;
         }
-        new_entries.push_back(
-            {.file = path_id, .command = *normalized, .source = id, .ordinal = index});
+        new_entries.push_back({.file = path_id,
+                               .command = *normalized,
+                               .source = id,
+                               .ordinal = index,
+                               .spelling = entry_spelling});
     }
 
     if(broken) {
@@ -607,7 +624,8 @@ llvm::DenseMap<Fid, llvm::SmallVector<std::string, 1>>
     CompilationDatabase::command_hash_snapshot() {
     llvm::DenseMap<Fid, llvm::SmallVector<std::string, 1>> snapshot;
     for(auto& entry: entry_list) {
-        snapshot[entry.file].push_back(command_table.command_hash_hex(entry.command));
+        snapshot[entry.file].push_back(
+            command_table.command_hash_hex(entry.command, entry.spelling));
     }
     return snapshot;
 }
@@ -646,7 +664,9 @@ llvm::ArrayRef<CompilationEntry> CompilationDatabase::pch_writers(Fid pch) const
 }
 
 std::optional<CompilationEntry>
-    CompilationDatabase::append_test_command(Fid file, std::optional<CommandID> normalized) {
+    CompilationDatabase::append_test_command(Fid file,
+                                             const Spelling& file_spelling,
+                                             std::optional<CommandID> normalized) {
     if(!normalized) {
         return std::nullopt;
     }
@@ -659,12 +679,17 @@ std::optional<CompilationEntry>
         anonymous = source_files.end() - 1;
     }
     auto id = SourceID(anonymous - source_files.begin());
+    auto entry_spelling = intern_entry_spelling(command_table, file_table, file, file_spelling);
+    if(candidate_entries(file).empty()) {
+        file_table.intern_entry(file_spelling);
+    }
     CompilationEntry entry{
         .file = file,
         .command = *normalized,
         .source = id,
         .ordinal =
             static_cast<std::uint32_t>(ranges::count(entry_list, id, &CompilationEntry::source)),
+        .spelling = entry_spelling,
     };
     entry_list.push_back(entry);
     sort_entries();
@@ -676,18 +701,20 @@ std::optional<CompilationEntry>
                                      llvm::StringRef file,
                                      kotatsu::string_list_ref arguments) {
     auto base = Spelling::absolute(directory);
-    auto fid = file_table.intern(Spelling(file, base));
+    Spelling file_spelling(file, base);
+    auto fid = file_table.intern(file_spelling);
     Normalizer normalizer{.commands = command_table, .files = file_table};
-    return append_test_command(fid, normalizer.normalize(base, fid, arguments));
+    return append_test_command(fid, file_spelling, normalizer.normalize(base, fid, arguments));
 }
 
 std::optional<CompilationEntry> CompilationDatabase::add_command(llvm::StringRef directory,
                                                                  llvm::StringRef file,
                                                                  llvm::StringRef command) {
     auto base = Spelling::absolute(directory);
-    auto fid = file_table.intern(Spelling(file, base));
+    Spelling file_spelling(file, base);
+    auto fid = file_table.intern(file_spelling);
     Normalizer normalizer{.commands = command_table, .files = file_table};
-    return append_test_command(fid, normalizer.normalize(base, fid, command));
+    return append_test_command(fid, file_spelling, normalizer.normalize(base, fid, command));
 }
 
 }  // namespace clice

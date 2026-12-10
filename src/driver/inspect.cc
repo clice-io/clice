@@ -933,8 +933,10 @@ std::expected<CompilationInput, std::string> project_input(const SourceFile& fil
     CompilationInput input{.project_root = project.root.str()};
     auto path_id = project.file_table.intern(Spelling::absolute(file.path));
     auto resolve = [&] {
-        auto [resolved] = async::run(
-            project.resolve_with_trees(path_id, [&] { return CommandRequest{.choice = choice}; }));
+        auto [resolved] = async::run(project.resolve_with_trees(path_id, [&] {
+            return CommandRequest{.choice = choice,
+                                  .preferred_spelling = Spelling::absolute(file.path)};
+        }));
         auto& resolution = *resolved;
         input.directory = resolution.directory;
         input.arguments = resolution.arguments;
@@ -1137,10 +1139,12 @@ int run_inspect(const Options& opts, const FeatureSpec& spec) {
         LOG_ERROR("--host: {}", input.error());
         return 1;
     }
-    auto command = project
-                       .select_command(project.file_table.intern(Spelling::absolute(file->path)),
-                                       CommandRequest{.choice = choice ? &*choice : nullptr})
-                       .ref;
+    auto command =
+        project
+            .select_command(project.file_table.intern(Spelling::absolute(file->path)),
+                            CommandRequest{.choice = choice ? &*choice : nullptr,
+                                           .preferred_spelling = Spelling::absolute(file->path)})
+            .ref;
     run_feature(entry, spec, *file, *input, project, command);
     if(!input->pch.first.empty()) {
         fs::remove(input->pch.first);

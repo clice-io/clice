@@ -161,10 +161,14 @@ async::task<ext::SwitchContextResult>
     auto offers = [&](ServedProject& project) -> async::task<bool> {
         // The listing counts the places the host's compile enters the file
         // by its include tree.
-        ContextChoice wanted{.host = context_path_id};
-        co_await project.project.resolve_with_trees(path_id, [&] {
-            return project.command_request(path_id, &wanted);
-        });
+        if(context_path_id != path_id) {
+            ContextChoice wanted{.host = context_path_id,
+                                 .occurrence = params.occurrence,
+                                 .base = params.command_hash.value_or("")};
+            co_await project.project.resolve_with_trees(path_id, [&] {
+                return project.command_request(path_id, &wanted);
+            });
+        }
         ListedContext listed{
             .file = context_path_id,
             .occurrence = params.occurrence,
@@ -251,7 +255,7 @@ async::task<ext::CurrentContextResult> MasterServer::current_context(Fid path_id
     // The command line as its database or rule writes it, but for what
     // only the build reads, the rules applied, rather than the frontend's
     // the compile gets: the one a user recognizes.
-    auto file = project.file_table.spelling(path_id).str();
+    auto file = project.input_spelling(resolution.ref).str();
     for(auto* argument: project.commands.render_full(resolution.ref.command, file)) {
         command.arguments.emplace_back(argument);
     }

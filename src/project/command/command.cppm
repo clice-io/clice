@@ -29,6 +29,10 @@ struct Candidate {
     /// files the host's own command was from.
     llvm::SmallVector<Fid, 2> rules_from;
 
+    /// The entry's input file spelling when it differs from the file's
+    /// identity (interned in CommandTable); empty otherwise.
+    llvm::StringRef spelling;
+
     /// The file the command is the command of; invalid for the file's own.
     Fid from() const {
         return rules_from.empty() ? Fid{} : rules_from.back();
@@ -77,6 +81,10 @@ struct ContextChoice {
 /// from it to the header.
 struct Host {
     Fid file;
+
+    /// The input path the host's entry compiles under (for quoted includes
+    /// from chain[0]).
+    Spelling spelling;
 
     /// From the unit, or from a file its command forces in where the
     /// compile enters the header through one, to the header.
@@ -138,6 +146,8 @@ using SelfContainmentKey = std::pair<Fid, std::uint64_t>;
 /// the files restoring the includer's preprocessor state.
 struct HeaderContext {
     Fid host;
+
+    Spelling host_spelling;
 
     std::uint64_t command = 0;
 
@@ -219,6 +229,10 @@ clang::driver::types::ID language_of(const CommandRef& command);
 struct HostSearch {
     std::optional<Host> host;
 
+    /// The candidate of the host that entered the header, or whose include
+    /// tree `missing` waits for.
+    std::optional<Candidate> candidate;
+
     /// The place among the ones the host's compile enters the header at.
     std::uint32_t occurrence = 0;
 
@@ -273,6 +287,10 @@ struct CommandRequest {
     /// The user's context choice for the file (clice/switchContext).
     const ContextChoice* choice = nullptr;
 
+    /// The spelling the file was opened or asked for under: when no explicit
+    /// `choice` is set, own-entry selection prefers the entry matching it.
+    std::optional<Spelling> preferred_spelling;
+
     /// The file is open in the editor (see self_contained).
     bool open = false;
 
@@ -297,6 +315,10 @@ struct SelectedCommand {
     /// The host a Host selection compiles the file in; invalid for every
     /// other source.
     Fid host;
+
+    /// The host entry's spelling when it differs from the host's identity
+    /// (Candidate::spelling of the host candidate picked).
+    llvm::StringRef host_spelling;
 
     /// The place among the ones the host's compile enters the header at
     /// that the header compiles as (see include_chains).

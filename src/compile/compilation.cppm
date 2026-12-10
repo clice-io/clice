@@ -151,10 +151,10 @@ struct CompilationInput {
     llvm::StringMap<std::string> pcms;
 
     /// Serve the focus file's bytes from memory, as the open document holds
-    /// them.
-    void add_focus(llvm::StringRef path, llvm::StringRef bytes) {
+    /// them (or the preamble prefix up to `bound`).
+    void add_focus(llvm::StringRef path, llvm::StringRef bytes, std::uint32_t bound = -1) {
         focus = path.str();
-        add_remapped_file(path, bytes);
+        add_remapped_file(path, bytes, bound);
     }
 
     /// Serve a header context's synthesized files from memory.

@@ -1226,6 +1226,73 @@ ZEST_CASE(FailedContextRemembered) {
     ZEXPECT(context.result.synthesized != nullptr);
 };
 
+ZEST_CASE(MultiSpellingHostFindsSecondEntryAndSynthesizesFromOwnDir) {
+    /// A host listed under link/a.cc and real/a.cc with identical flags:
+    /// real/macros.h is only included by the second entry (real/a.cc), and
+    /// common.h included after "macros.h" synthesizes against the chosen
+    /// entry's directory.
+    TempDir tmp;
+    tmp.touch("link/macros.h", "#define WHICH 1\n");
+    tmp.touch("real/macros.h", "#define WHICH 2\n");
+    tmp.touch("common.h", "int value = WHICH;\n");
+    tmp.touch("real/a.cc", "#include \"macros.h\"\n#include \"../common.h\"\n");
+    ZASSERT(!fs::create_symlink(tmp.path("real/a.cc"), tmp.path("link/a.cc")));
+    tmp.touch("compile_commands.json",
+              build_cdb_json({
+                  {tmp.root, tmp.path("link/a.cc"), {"-std=c++20"}},
+                  {tmp.root, tmp.path("real/a.cc"), {"-std=c++20"}},
+    }));
+
+    FileTable files;
+    Project project{files};
+    project.root = CanonicalPath(Spelling::absolute(tmp.root));
+    project.commands.set_project_root(project.root);
+    skip_toolchain_query(project);
+    ZASSERT(project.cdb.load(tmp.path("compile_commands.json")));
+    project.rebuild_dependency_graph();
+
+    auto a = files.intern(Spelling::absolute(tmp.path("real/a.cc")));
+    auto link_macros = files.intern(Spelling::absolute(tmp.path("link/macros.h")));
+    auto real_macros = files.intern(Spelling::absolute(tmp.path("real/macros.h")));
+    auto common = files.intern(Spelling::absolute(tmp.path("common.h")));
+
+    // Take both include trees as resolve_with_trees would.
+    auto [res_real] =
+        async::run(project.resolve_with_trees(real_macros, [] { return CommandRequest{}; }));
+    ZEXPECT(res_real->host == a);
+    ZEXPECT(res_real->host_spelling.empty());
+
+    auto [res_link] =
+        async::run(project.resolve_with_trees(link_macros, [] { return CommandRequest{}; }));
+    ZEXPECT(res_link->host == a);
+    ZEXPECT(res_link->host_spelling == Spelling::absolute(tmp.path("link/a.cc")).str());
+
+    // list_contexts on real/macros.h lists only real/a.cc (link/a.cc never enters it).
+    auto real_contexts = project.list_contexts(real_macros);
+    ZASSERT(real_contexts.size() == 1u);
+    ZEXPECT(real_contexts[0].label == "real/a.cc");
+
+    // Synthesizing common.h under each entry resolves "macros.h" from that entry's dir.
+    auto common_contexts = project.list_contexts(common);
+    ZASSERT(common_contexts.size() == 2u);
+    ContextChoice choose_link{.host = a, .base = *common_contexts[0].command_hash};
+    ContextChoice choose_real{.host = a, .base = *common_contexts[1].command_hash};
+    auto [in_link] = async::run(
+        project.resolve_with_trees(common, [&] { return CommandRequest{.choice = &choose_link}; }));
+    auto [in_real] = async::run(
+        project.resolve_with_trees(common, [&] { return CommandRequest{.choice = &choose_real}; }));
+    ZASSERT(in_link->synthesized);
+    ZASSERT(in_real->synthesized);
+    ZEXPECT(in_link->synthesized->prefix != in_real->synthesized->prefix);
+    auto in_dir = [](const SynthesizedContext& ctx, llvm::StringRef dir) {
+        return ranges::any_of(ctx.files, [&](const SynthesizedFile& f) {
+            return llvm::StringRef(f.path).contains(dir);
+        });
+    };
+    ZEXPECT(in_dir(*in_link->synthesized, "/link/"));
+    ZEXPECT(in_dir(*in_real->synthesized, "/real/"));
+};
+
 };  // ZEST_SUITE(Hosting)
 
 }  // namespace

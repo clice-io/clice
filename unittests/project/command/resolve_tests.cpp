@@ -2,8 +2,11 @@ module clice;
 
 import :command.table;
 import :project.command;
+import :project.graph.pch;
+import :project.graph.pcm;
 import :project.project;
 import :syntax.lexer;
+import :syntax.source_text;
 import :unittests.utils;
 import :unittests.utils.cdb_helper;
 import :unittests.utils.project_fixture;
@@ -241,17 +244,17 @@ ZEST_CASE(DialectFollowsCommand) {
     project.dep_graph.build_reverse_map();
 
     ZASSERT(project.select_command(header).host == c_host);
-    auto& in_c = project.dialect(header, nullptr);
+    auto& in_c = project.dialect(header);
     ZEXPECT(!bool(in_c.CPlusPlus));
     ZEXPECT((in_c.LangStd == clang::LangStandard::lang_c11));
 
     ContextChoice choice{.host = cxx_host};
-    auto& in_cxx = project.dialect(header, &choice);
+    auto& in_cxx = project.dialect(header, {.choice = &choice});
     ZEXPECT(bool(in_cxx.CPlusPlus));
     ZEXPECT((in_cxx.LangStd == clang::LangStandard::lang_cxx17));
 
     ZASSERT(project.select_command(borrowing).ref.source == CommandSource::Borrowed);
-    auto& borrowed = project.dialect(borrowing, nullptr);
+    auto& borrowed = project.dialect(borrowing);
     ZEXPECT(bool(borrowed.CPlusPlus));
     ZEXPECT((borrowed.LangStd == clang::LangStandard::lang_cxx14));
 }
@@ -273,18 +276,18 @@ ZEST_CASE(DialectOfLanguage) {
         auto line = std::format("{} -c {}", command, tmp.path(file));
         return project.cdb.add_command(tmp.root, tmp.path(file), llvm::StringRef(line))->file;
     };
-    auto& objc = project.dialect(add("clang -std=c11", "shape.m"), nullptr);
+    auto& objc = project.dialect(add("clang -std=c11", "shape.m"));
     ZEXPECT(bool(objc.ObjC));
     ZEXPECT(!bool(objc.CPlusPlus));
     ZEXPECT((objc.LangStd == clang::LangStandard::lang_c11));
-    auto& objcxx = project.dialect(add("clang++", "shape.mm"), nullptr);
+    auto& objcxx = project.dialect(add("clang++", "shape.mm"));
     ZEXPECT(bool(objcxx.ObjC));
     ZEXPECT(bool(objcxx.CPlusPlus));
-    auto& opencl = project.dialect(add("clang -cl-std=CL3.0", "kernel.cl"), nullptr);
+    auto& opencl = project.dialect(add("clang -cl-std=CL3.0", "kernel.cl"));
     ZEXPECT(bool(opencl.OpenCL));
     ZEXPECT((opencl.LangStd == clang::LangStandard::lang_opencl30));
     ZEXPECT(keyword_kind("__global", keywords(opencl)) != clang::tok::identifier);
-    auto& openclcxx = project.dialect(add("clang -cl-std=clc++2021", "kernel.clcpp"), nullptr);
+    auto& openclcxx = project.dialect(add("clang -cl-std=clc++2021", "kernel.clcpp"));
     ZEXPECT(bool(openclcxx.OpenCLCPlusPlus));
     ZEXPECT((openclcxx.LangStd == clang::LangStandard::lang_openclcpp2021));
 
@@ -297,47 +300,40 @@ ZEST_CASE(DialectOfLanguage) {
     tmp.touch("compat_off.cpp", "");
     tmp.touch("compat_no_ext.cpp", "");
     tmp.touch("clang_cl_off.cpp", "");
-    auto& win = project.dialect(add("clang++ --target=x86_64-pc-windows-msvc", "win.cpp"), nullptr);
+    auto& win = project.dialect(add("clang++ --target=x86_64-pc-windows-msvc", "win.cpp"));
     ZEXPECT(bool(win.DeclSpecKeyword));
     ZEXPECT(bool(win.MicrosoftExt));
     ZEXPECT(keyword_kind("__declspec", keywords(win)) == clang::tok::kw___declspec);
-    auto& mingw = project.dialect(add("clang++ --target=x86_64-w64-mingw32", "mingw.cpp"), nullptr);
+    auto& mingw = project.dialect(add("clang++ --target=x86_64-w64-mingw32", "mingw.cpp"));
     ZEXPECT(!bool(mingw.DeclSpecKeyword));
     ZEXPECT(!bool(mingw.MicrosoftExt));
     auto& msvc_no_ext = project.dialect(
-        add("clang++ --target=x86_64-pc-windows-msvc -fno-ms-extensions", "msvc_no_ext.cpp"),
-        nullptr);
+        add("clang++ --target=x86_64-pc-windows-msvc -fno-ms-extensions", "msvc_no_ext.cpp"));
     ZEXPECT(!bool(msvc_no_ext.DeclSpecKeyword));
     ZEXPECT(!bool(msvc_no_ext.MicrosoftExt));
     auto& ms =
-        project.dialect(add("clang++ --target=x86_64-unknown-linux-gnu -fms-extensions", "ms.cpp"),
-                        nullptr);
+        project.dialect(add("clang++ --target=x86_64-unknown-linux-gnu -fms-extensions", "ms.cpp"));
     ZEXPECT(bool(ms.DeclSpecKeyword));
     ZEXPECT(bool(ms.MicrosoftExt));
-    auto& explicit_ds =
-        project.dialect(add("clang++ --target=x86_64-unknown-linux-gnu -fdeclspec", "explicit.cpp"),
-                        nullptr);
+    auto& explicit_ds = project.dialect(
+        add("clang++ --target=x86_64-unknown-linux-gnu -fdeclspec", "explicit.cpp"));
     ZEXPECT(bool(explicit_ds.DeclSpecKeyword));
     ZEXPECT(!bool(explicit_ds.MicrosoftExt));
     auto& disabled = project.dialect(
         add("clang++ --target=x86_64-unknown-linux-gnu -fms-extensions -fno-declspec",
-            "disabled.cpp"),
-        nullptr);
+            "disabled.cpp"));
     ZEXPECT(!bool(disabled.DeclSpecKeyword));
     auto& compat_off = project.dialect(
         add("clang++ --target=x86_64-unknown-linux-gnu -fms-compatibility -fno-ms-compatibility",
-            "compat_off.cpp"),
-        nullptr);
+            "compat_off.cpp"));
     ZEXPECT(!bool(compat_off.DeclSpecKeyword));
     ZEXPECT(!bool(compat_off.MicrosoftExt));
     auto& compat_no_ext = project.dialect(
         add("clang++ --target=x86_64-unknown-linux-gnu -fms-compatibility -fno-ms-extensions",
-            "compat_no_ext.cpp"),
-        nullptr);
+            "compat_no_ext.cpp"));
     ZEXPECT(bool(compat_no_ext.DeclSpecKeyword));
     ZEXPECT(bool(compat_no_ext.MicrosoftExt));
-    auto& clang_cl_off =
-        project.dialect(add("clang-cl /clang:-fno-declspec", "clang_cl_off.cpp"), nullptr);
+    auto& clang_cl_off = project.dialect(add("clang-cl /clang:-fno-declspec", "clang_cl_off.cpp"));
     ZEXPECT(!bool(clang_cl_off.DeclSpecKeyword));
 }
 
@@ -368,6 +364,78 @@ ZEST_CASE(IdentityIsEffectiveCommand) {
     auto other = identity(checkout, "-Iother");
     ZEXPECT(other != 0u);
     ZEXPECT(other != at_root);
+}
+
+ZEST_CASE(TwoEntrySpellingsIsolateContextAndPCH) {
+    /// One file listed under a symlink and its real path with identical flags
+    /// lists two distinct contexts, honors preferred_spelling and choice,
+    /// scopes path-patterned rule edits to the matching spelling, and produces
+    /// distinct PCH keys for each entry's directory.
+    TempDir tmp;
+    tmp.touch("real/macros.h", "#define WHICH 2\n");
+    tmp.touch("link/macros.h", "#define WHICH 1\n");
+    tmp.touch("real/a.cc", "#include \"macros.h\"\nint v = WHICH;\n");
+    ZASSERT(!fs::create_symlink(tmp.path("real/a.cc"), tmp.path("link/a.cc")));
+    tmp.touch("compile_commands.json",
+              build_cdb_json({
+                  {tmp.root, tmp.path("link/a.cc"), {"-std=c++20"}},
+                  {tmp.root, tmp.path("real/a.cc"), {"-std=c++20"}},
+    }));
+
+    FileTable files;
+    Project project{files};
+    project.root = CanonicalPath(Spelling::absolute(tmp.root));
+    project.commands.set_project_root(project.root);
+    project.settings.rules.push_back(Rule{
+        .patterns = {"${workspace}/link/**"},
+        .append = {"-DONLY_LINK"},
+    });
+    skip_toolchain_query(project);
+    ZASSERT(project.cdb.load(tmp.path("compile_commands.json")));
+
+    auto fid = files.intern(Spelling::absolute(tmp.path("real/a.cc")));
+    auto link_spelled = Spelling::absolute(tmp.path("link/a.cc"));
+    auto real_spelled = Spelling::absolute(tmp.path("real/a.cc"));
+
+    auto listed = project.list_contexts(fid);
+    ZASSERT(listed.size() == 2u);
+    ZEXPECT(listed[0].label.contains("link/a.cc"));
+    ZEXPECT(listed[1].label == "real/a.cc");
+    ZEXPECT(listed[0].command_hash != listed[1].command_hash);
+
+    // Preferred spelling picks the matching entry without an explicit choice.
+    auto for_real = project.resolve_command(fid, {.preferred_spelling = real_spelled});
+    ZEXPECT(project.input_spelling(for_real.ref) == real_spelled);
+    ZEXPECT(!has_arg(
+        ranges::to<llvm::SmallVector<const char*>>(
+            views::transform(for_real.arguments, [](const std::string& s) { return s.c_str(); })),
+        "ONLY_LINK"));
+    auto item_real = project.current_context_item(fid, for_real);
+    ZASSERT(item_real);
+    ZEXPECT(item_real->same_context(listed[1]));
+
+    // Explicit choice overrides preferred_spelling.
+    ContextChoice choose_link{.base = *listed[0].command_hash};
+    ZEXPECT(project.choice_holds(fid, choose_link));
+    auto for_link =
+        project.resolve_command(fid, {.choice = &choose_link, .preferred_spelling = real_spelled});
+    ZEXPECT(project.input_spelling(for_link.ref) == link_spelled);
+    ZEXPECT(has_arg(
+        ranges::to<llvm::SmallVector<const char*>>(
+            views::transform(for_link.arguments, [](const std::string& s) { return s.c_str(); })),
+        "ONLY_LINK"));
+    auto item_link = project.current_context_item(fid, for_link);
+    ZASSERT(item_link);
+    ZEXPECT(item_link->same_context(listed[0]));
+
+    // Preamble PCH keys differ by input spelling directory even on identical text.
+    SourceText source("#include \"macros.h\"\nint v = WHICH;\n");
+    Imports imports;
+    auto pch_link = project.preamble_pch(fid, source, std::nullopt, for_link, imports, "", false);
+    auto pch_real = project.preamble_pch(fid, source, std::nullopt, for_real, imports, "", false);
+    ZASSERT(pch_link.request);
+    ZASSERT(pch_real.request);
+    ZEXPECT(pch_link.request->pch_key != pch_real.request->pch_key);
 }
 
 };  // ZEST_SUITE(ResolveCommand)

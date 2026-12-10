@@ -502,11 +502,16 @@ struct FileScanner {
                                                 llvm::ArrayRef<ScanContext> contexts,
                                                 llvm::function_ref<void(Fid, ScanContext)> reach) {
         llvm::SmallVector<ProvidedModule, 1> declared;
+        llvm::SmallMapVector<std::uint32_t, llvm::SmallVector<IncludeEdge>, 2> by_group;
         for(auto context: contexts) {
-            if(auto module = record_under(path_id, context, scan, hash, reach);
+            auto& edges = by_group[context.group];
+            if(auto module = record_under(path_id, context, scan, hash, reach, edges);
                !module.name.empty()) {
                 declared.push_back(std::move(module));
             }
+        }
+        for(auto& [group, edges]: by_group) {
+            graph.set_includes(path_id, group, std::move(edges));
         }
         return declared;
     }
@@ -517,7 +522,8 @@ struct FileScanner {
                                 ScanContext context,
                                 std::shared_ptr<const ScanResult>& scan,
                                 std::uint64_t& hash,
-                                llvm::function_ref<void(Fid, ScanContext)> reach) {
+                                llvm::function_ref<void(Fid, ScanContext)> reach,
+                                llvm::SmallVector<IncludeEdge>& edges) {
         // LIMITATION: a file is scanned under the first configuration that
         // reaches it: a header two units reach through different -I orders
         // (config_a/config.h and config_b/config.h behind one shared.h)
@@ -543,12 +549,16 @@ struct FileScanner {
 
         // Quoted includes start from the directory the build reaches the
         // includer through, as clang's do.
-        auto includer_spelling = files.spelling(path_id).parent();
+        auto includer_path = context.unit
+                                 ? (context.spelling.empty() ? Spelling(files.resolve(path_id))
+                                                             : Spelling::absolute(context.spelling))
+                                 : files.spelling(path_id);
+        auto includer_spelling = includer_path.parent();
         llvm::StringRef includer_dir = includer_spelling;
         auto* includer_listing = &scope.list(includer_dir);
 
-        llvm::SmallVector<IncludeEdge> edges;
-        edges.reserve(scan->includes.size());
+        bool merging = !edges.empty();
+        edges.reserve(edges.size() + scan->includes.size());
         for(auto& include: scan->includes) {
             // An angled include resolves the same from every includer
             // under one group: resolve it once per scan. Most groups hold
@@ -588,10 +598,16 @@ struct FileScanner {
                 continue;
             }
             includes_resolved += 1;
+            if(merging) {
+                if(auto existing = ranges::find(edges, resolved.path_id, &IncludeEdge::fid);
+                   existing != edges.end()) {
+                    existing->conditional = existing->conditional && include.conditional;
+                    continue;
+                }
+            }
             edges.push_back({resolved.path_id, include.conditional});
             reached(resolved.path_id, resolved.found_dir_idx);
         }
-        graph.set_includes(path_id, context.group, std::move(edges));
         return module;
     }
 
@@ -651,9 +667,14 @@ struct FileScanner {
                     scan = graph.quick_scans.scan_of(path_id, hash, observed->text);
                 }
                 auto& group = graph.group(context.group);
-                auto rendered = toolchain.render(
-                    {path_id, group.command, group.language, CommandSource::Database},
-                    files.spelling(path_id));
+                auto input_path = context.spelling.empty() ? Spelling(files.resolve(path_id))
+                                                           : Spelling::absolute(context.spelling);
+                auto rendered = toolchain.render({path_id,
+                                                  group.command,
+                                                  group.language,
+                                                  CommandSource::Database,
+                                                  context.spelling},
+                                                 input_path);
                 auto declared = scan_module_decl(
                     *graph.directives,
                     rendered.argv,
@@ -789,7 +810,7 @@ struct FullScan {
                   graph.groups().size(),
                   lookup.precise_ms());
         for(auto& entry: cdb.entries()) {
-            unique_dirs.insert(files.spelling(entry.file).parent().str());
+            unique_dirs.insert(entry.input_path(files).parent().str());
         }
 
         std::size_t listed = 0;
@@ -826,11 +847,12 @@ struct FullScan {
                 it->second = graph.add_group(unit);
             }
             auto& contexts = unit_contexts[unit.file];
-            if(ranges::any_of(contexts,
-                              [&](ScanContext known) { return known.group == it->second; })) {
+            if(ranges::any_of(contexts, [&](const ScanContext& known) {
+                   return known.group == it->second && known.spelling == unit.spelling;
+               })) {
                 continue;
             }
-            ScanContext context{.group = it->second, .unit = true};
+            ScanContext context{.group = it->second, .unit = true, .spelling = unit.spelling};
             graph.add_context(unit.file, context);
             contexts.push_back(context);
         }

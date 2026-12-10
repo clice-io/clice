@@ -42,6 +42,9 @@ std::string flags_label(Project& project, CommandID command, llvm::ArrayRef<Comm
             others.push_back(state_flags(project, other));
         }
     }
+    if(others.empty() && group.size() > 1) {
+        return {};
+    }
     std::string label;
     for(auto& flag: state_flags(project, command)) {
         if(!others.empty() &&
@@ -72,6 +75,36 @@ llvm::SmallVector<CommandID, 2>
     return commands;
 }
 
+bool has_multiple_spellings(llvm::ArrayRef<Candidate> candidates) {
+    return candidates.size() > 1 && ranges::any_of(candidates, [&](const Candidate& candidate) {
+               return candidate.spelling != candidates.front().spelling;
+           });
+}
+
+/// A concise path naming the entry's input spelling, relative to the project
+/// root or a workspace folder when it lies inside one.
+std::string entry_label_path(const Project& project, Fid file, const Candidate& candidate) {
+    auto spelled = candidate.source == CommandSource::Database
+                       ? (candidate.spelling.empty() ? Spelling(project.file_table.resolve(file))
+                                                     : Spelling::absolute(candidate.spelling))
+                       : project.file_table.spelling(file);
+    if(!project.root.empty() && path::is_within(spelled, llvm::StringRef(project.root))) {
+        return llvm::StringRef(spelled).drop_front(project.root.size()).ltrim('/').str();
+    }
+    for(auto& folder: project.file_table.folders) {
+        if(path::is_within(spelled, llvm::StringRef(folder.identity))) {
+            return llvm::StringRef(spelled).drop_front(folder.identity.size()).ltrim('/').str();
+        }
+        if(path::is_within(spelled, llvm::StringRef(folder.shown))) {
+            return llvm::StringRef(spelled)
+                .drop_front(llvm::StringRef(folder.shown).size())
+                .ltrim('/')
+                .str();
+        }
+    }
+    return spelled.str();
+}
+
 /// The listing's item for `host` passing on its `index`th of `offered`, the
 /// commands it can compile the header `file` under: named by the host, the
 /// flags that set the command apart when there are several, and the place
@@ -82,14 +115,23 @@ ListedContext host_item(Project& project,
                         llvm::ArrayRef<Candidate> offered,
                         std::size_t index,
                         std::optional<std::uint32_t> occurrence) {
-    auto shown = project.file_table.display(host);
-    ListedContext item{.label = std::string(path::filename(shown)), .file = host};
+    bool multi_spelling = has_multiple_spellings(offered);
+    auto shown = multi_spelling
+                     ? (offered[index].spelling.empty() ? project.file_table.resolve(host).str()
+                                                        : offered[index].spelling.str())
+                     : project.file_table.display(host);
+    ListedContext item{
+        .label = multi_spelling ? entry_label_path(project, host, offered[index])
+                                : std::string(path::filename(shown)),
+        .file = host,
+    };
     if(offered.size() > 1) {
         auto commands = applied(project, file, host, offered);
         if(auto desc = flags_label(project, commands[index], commands); !desc.empty()) {
             item.label = std::format("{} [{}]", item.label, desc);
         }
-        item.command_hash = project.commands.command_hash_hex(offered[index].base);
+        item.command_hash =
+            project.commands.command_hash_hex(offered[index].base, offered[index].spelling);
     }
     if(occurrence) {
         item.label = std::format("{} (#{})", item.label, *occurrence + 1);
@@ -104,12 +146,19 @@ ListedContext
     own_item(Project& project, Fid file, std::size_t index, llvm::ArrayRef<Candidate> own) {
     auto commands = applied(project, file, {}, own);
     auto desc = flags_label(project, commands[index], commands);
+    std::string label;
+    if(has_multiple_spellings(own)) {
+        auto spelled = entry_label_path(project, file, own[index]);
+        label = desc.empty() ? std::move(spelled) : std::format("{} [{}]", spelled, desc);
+    } else {
+        label = desc.empty() ? std::format("command #{}", index) : std::move(desc);
+    }
     return {
-        .label = desc.empty() ? std::format("command #{}", index) : desc,
+        .label = std::move(label),
         .description = project.file_table.display(
             CanonicalPath(Spelling::absolute(project.commands.get(commands[index]).directory))),
         .file = file,
-        .command_hash = project.commands.command_hash_hex(own[index].base),
+        .command_hash = project.commands.command_hash_hex(own[index].base, own[index].spelling),
     };
 }
 
@@ -117,7 +166,8 @@ ListedContext
 llvm::SmallVector<Candidate, 2> own_entries(Project& project, Fid file) {
     llvm::SmallVector<Candidate, 2> own;
     for(auto& entry: project.entries(file)) {
-        own.push_back({.base = entry.command, .source = CommandSource::Database});
+        own.push_back(
+            {.base = entry.command, .source = CommandSource::Database, .spelling = entry.spelling});
     }
     return own;
 }
@@ -173,13 +223,13 @@ std::vector<ListedContext> Project::list_contexts(Fid file) {
         // place it does: each compiles the header under different
         // preprocessor state. One whose tree no run took yet is listed
         // once.
-        auto occurrences = count_occurrences(host, file).value_or(1);
-        if(occurrences == 0) {
-            continue;
-        }
         auto offered = candidates(file, host);
         auto commands = applied(*this, file, host, offered);
         for(std::size_t i = 0; i < offered.size(); i += 1) {
+            auto occurrences = count_occurrences(host, offered[i], file).value_or(1);
+            if(occurrences == 0) {
+                continue;
+            }
             if(self_contained({file, this->commands.command_hash(commands[i])}, true)
                    .value_or(false) &&
                !seen_commands.insert(this->commands.command_hash_hex(commands[i])).second) {
@@ -206,7 +256,8 @@ std::vector<ListedContext> Project::list_contexts(Fid file) {
     auto own = own_entries(*this, file);
     auto commands = applied(*this, file, {}, own);
     for(std::size_t i = 0; i < own.size(); i += 1) {
-        if(seen_commands.insert(this->commands.command_hash_hex(commands[i])).second) {
+        if(seen_commands.insert(this->commands.command_hash_hex(commands[i], own[i].spelling))
+               .second) {
             items.push_back(own_item(*this, file, i, own));
         }
     }
@@ -218,17 +269,19 @@ std::vector<ListedContext> Project::list_contexts(Fid file) {
 std::optional<ListedContext> Project::current_context_item(Fid file, const Resolution& resolution) {
     // What the resolution picked: the host the file compiles in, else the
     // file's own entry — not a rule's default command or a borrowed one.
-    auto index_of = [&](llvm::ArrayRef<Candidate> offered) {
-        auto it = ranges::find(offered, resolution.candidate.base, &Candidate::base);
+    auto index_of = [&](llvm::ArrayRef<Candidate> offered, llvm::StringRef spelling) {
+        auto it = ranges::find_if(offered, [&](const Candidate& candidate) {
+            return candidate.base == resolution.candidate.base && candidate.spelling == spelling;
+        });
         return it != offered.end() ? std::optional(it - offered.begin()) : std::nullopt;
     };
     if(auto host = resolution.host; host.valid()) {
         auto offered = candidates(file, host);
-        auto index = index_of(offered);
+        auto index = index_of(offered, resolution.host_spelling);
         if(!index) {
             return std::nullopt;
         }
-        auto several = count_occurrences(host, file).value_or(1) > 1;
+        auto several = count_occurrences(host, offered[*index], file).value_or(1) > 1;
         return host_item(*this,
                          file,
                          host,
@@ -240,7 +293,7 @@ std::optional<ListedContext> Project::current_context_item(Fid file, const Resol
         return std::nullopt;
     }
     auto own = own_entries(*this, file);
-    auto index = index_of(own);
+    auto index = index_of(own, resolution.candidate.spelling);
     return index ? std::optional(own_item(*this, file, *index, own)) : std::nullopt;
 }
 
@@ -254,16 +307,21 @@ bool Project::choice_holds(Fid file, const ContextChoice& choice) {
         // enters the file; it is taken only when a compile needs it. Without
         // one, the include graph tells whether the host still includes the
         // file — all but a macro include, which only a tree sees.
-        auto occurrences = count_occurrences(host, file);
-        if(occurrences == 0 || (!occurrences && !dep_graph.reaches(host, file))) {
-            return false;
+        auto holds_for = [&](const Candidate& candidate) {
+            auto occurrences = count_occurrences(host, candidate, file);
+            if(occurrences == 0 || (!occurrences && !dep_graph.reaches(host, file))) {
+                return false;
+            }
+            // A chosen occurrence can vanish while other inclusions of the
+            // header survive.
+            return !occurrences || !choice.occurrence.has_value() ||
+                   *choice.occurrence < *occurrences;
+        };
+        if(!choice.base.empty()) {
+            auto picked = chosen_candidate(offered, choice.base);
+            return picked && holds_for(*picked);
         }
-        // A chosen occurrence can vanish while other inclusions of the
-        // header survive.
-        if(occurrences && choice.occurrence.has_value() && *choice.occurrence >= *occurrences) {
-            return false;
-        }
-        return choice.base.empty() || chosen_candidate(offered, choice.base).has_value();
+        return ranges::any_of(offered, holds_for);
     }
     return !choice.base.empty() && chosen_candidate(own_entries(*this, file), choice.base);
 }

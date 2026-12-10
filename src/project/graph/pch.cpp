@@ -336,6 +336,7 @@ PCHRequest Project::declared_pch_request(const CommandRef& unit) {
     // guard it, and so do Visual Studio's stdafx.h and pch.h.
     auto declared = [&](const CommandRef& command) {
         auto rendered = render(command);
+        auto spelled = input_spelling(command);
         PCHRequest request{
             .params = {.file = std::string(file_table.resolve(command.file)),
                        .directory = std::move(rendered.directory),
@@ -349,7 +350,7 @@ PCHRequest Project::declared_pch_request(const CommandRef& unit) {
                                      body_rules_key(rules),
                                      database_key.str(),
                                      params.directory,
-                                     params.file,
+                                     spelled,
                                      canonicalize(params.arguments)});
         return request;
     };
@@ -470,8 +471,10 @@ PreamblePCH Project::preamble_pch(Fid path_id,
     if(auto it = pchs.find(base); it != pchs.end()) {
         base_blob = it->second.blob;
     }
+    auto spelled =
+        resolution.ref.file.valid() ? input_spelling(resolution.ref) : file_table.spelling(path_id);
     auto own_path = preamble_uses_macros(text, bound) || preamble_declares(text, bound)
-                        ? llvm::StringRef(path)
+                        ? llvm::StringRef(spelled)
                         : llvm::StringRef();
     bool skip_bodies = skips_header_bodies(imports);
     bool modular = imports.modular();
@@ -480,7 +483,7 @@ PreamblePCH Project::preamble_pch(Fid path_id,
                               body_rules_key(rules),
                               database_key.str(),
                               resolution.directory,
-                              path::parent(path),
+                              spelled.parent(),
                               own_path,
                               preamble,
                               canonicalize(resolution.arguments),

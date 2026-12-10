@@ -198,7 +198,7 @@ static worker::PrecompiledBuildResult
         .stop = stop,
     };
     if(!params.whole_file) {
-        cp.input.add_remapped_file(params.file, params.bytes, params.preamble_bound);
+        cp.input.add_focus(params.file, params.bytes, params.preamble_bound);
     }
     cp.input.add_synthesized(params.synthesized);
     hold_recent(use_precompiled(cp.input, {params.pch, 0}, params.pcms));

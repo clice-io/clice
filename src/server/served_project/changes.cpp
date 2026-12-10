@@ -60,7 +60,8 @@ void ServedProject::follow(const Affected& affected) {
             auto selected = project.select_command(path_id, command_request(path_id));
             auto& latest = document.latest;
             if(!latest || latest->command != selected.ref.command ||
-               latest->host != selected.host) {
+               latest->spelling != selected.ref.spelling || latest->host != selected.host ||
+               latest->host_spelling != selected.host_spelling) {
                 mark_stale(path_id);
             }
         }

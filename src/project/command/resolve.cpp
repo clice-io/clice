@@ -101,13 +101,10 @@ struct Tiers {
         }
         auto* choice = host_choice();
         bool chosen = choice && choice->host == host;
-        // The host search ranks only hosts with a command fitting the header.
-        auto offered = project.candidates(file, host);
-        auto picked =
-            chosen ? project.chosen_candidate(offered, choice->base).value_or(offered.front())
-                   : offered.front();
+        auto picked = *search.candidate;
         auto candidate = picked.passed_on(host, CommandSource::Host);
         selection.host = host;
+        selection.host_spelling = picked.spelling;
         // Until the host's include tree the search waits on is taken, the
         // header stands on that host's command, without its includer's
         // context: a compile takes the tree and resolves again.
@@ -163,10 +160,23 @@ struct Tiers {
         }
         auto candidates = project.candidates(file);
         auto* choice = host_choice() ? nullptr : request.choice;
-        if(!choice) {
-            return candidates.front();
+        if(choice) {
+            return project.chosen_candidate(candidates, choice->base).value_or(candidates.front());
         }
-        return project.chosen_candidate(candidates, choice->base).value_or(candidates.front());
+        if(request.preferred_spelling) {
+            auto it = ranges::find_if(candidates, [&](const Candidate& candidate) {
+                if(candidate.source != CommandSource::Database) {
+                    return false;
+                }
+                auto spelled = candidate.spelling.empty() ? Spelling(path)
+                                                          : Spelling::absolute(candidate.spelling);
+                return spelled == *request.preferred_spelling;
+            });
+            if(it != candidates.end()) {
+                return *it;
+            }
+        }
+        return candidates.front();
     }
 
     /// 3. The host that ranks first for the file, a header without a
@@ -202,7 +212,7 @@ struct Tiers {
 std::optional<Candidate> Project::chosen_candidate(llvm::ArrayRef<Candidate> candidates,
                                                    llvm::StringRef base) {
     auto it = ranges::find_if(candidates, [&](const Candidate& candidate) {
-        return commands.command_hash_hex(candidate.base) == base;
+        return commands.command_hash_hex(candidate.base, candidate.spelling) == base;
     });
     return it != candidates.end() ? std::optional(*it) : std::nullopt;
 }
@@ -230,9 +240,17 @@ SelectedCommand Project::select_command(Fid path_id, const CommandRequest& reque
     return selection;
 }
 
+Spelling Project::input_spelling(const CommandRef& ref) const {
+    if(ref.source == CommandSource::Database) {
+        return ref.spelling.empty() ? Spelling(file_table.resolve(ref.file))
+                                    : Spelling::absolute(ref.spelling);
+    }
+    return file_table.spelling(ref.file);
+}
+
 Rendered Project::render(const CommandRef& ref, const RenderOptions& options) {
     Rendered result{.directory = commands.get(ref.command).directory};
-    auto rendered = toolchain.render(ref, file_table.spelling(ref.file), options);
+    auto rendered = toolchain.render(ref, input_spelling(ref), options);
     result.arguments.assign(rendered.argv.begin(), rendered.argv.end());
     result.hidden = std::move(rendered.hidden);
     // The builtin command names a compiler no build chose: clang's own
@@ -320,8 +338,8 @@ async::task<Resolution> Project::resolve_with_trees(Fid file,
     co_return resolution;
 }
 
-const clang::LangOptions& Project::dialect(Fid file, const ContextChoice* choice) {
-    auto ref = select_command(file, {.choice = choice}).ref;
+const clang::LangOptions& Project::dialect(Fid file, const CommandRequest& request) {
+    auto ref = select_command(file, request).ref;
     using namespace clang::driver::types;
     auto type = language_of(ref);
     auto language = type == TY_C || type == TY_CHeader             ? clang::Language::C
@@ -408,7 +426,8 @@ std::optional<CommandRef> Project::pch_writer(Fid file,
                 return CommandRef{writer.file,
                                   applied,
                                   commands.input_kind(applied, file_table.resolve(writer.file)),
-                                  CommandSource::Database};
+                                  CommandSource::Database,
+                                  writer.spelling};
             }
         }
     }
