@@ -992,11 +992,11 @@ private:
 /// never reused.
 constexpr llvm::StringRef pch_build_rule(bool skip_bodies, bool modular) {
     if(modular) {
-        return skip_bodies ? "size,instantiated,undeferred,ended,skipped,modular"
-                           : "size,instantiated,undeferred,ended,modular";
+        return skip_bodies ? "size,instantiated,undeferred,ended,spelled,skipped,modular"
+                           : "size,instantiated,undeferred,ended,spelled,modular";
     }
-    return skip_bodies ? "size,instantiated,undeferred,ended,skipped"
-                       : "size,instantiated,undeferred,ended";
+    return skip_bodies ? "size,instantiated,undeferred,ended,spelled,skipped"
+                       : "size,instantiated,undeferred,ended,spelled";
 }
 
 /// The warnings that a declaration is unused: a use in a body skip_bodies

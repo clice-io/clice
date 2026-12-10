@@ -239,7 +239,18 @@ CommandRef Project::apply_rules(Fid file, const Candidate& candidate, ExtraArgs 
     auto path = file_table.resolve(file);
     bool foreign = candidate.from().valid() &&
                    (candidate.source != CommandSource::Borrowed || is_header_path(path));
-    auto language_path = foreign ? file_table.resolve(candidate.from()) : path;
+    auto spelling_or_path = [&](Fid id, CommandSource source, llvm::StringRef spelling) {
+        return source == CommandSource::Database && !spelling.empty()
+                   ? spelling
+                   : llvm::StringRef(file_table.resolve(id));
+    };
+    llvm::StringRef language_path;
+    if(foreign) {
+        auto& origin = candidate.rules_from.back();
+        language_path = spelling_or_path(origin.file, origin.source, origin.spelling);
+    } else {
+        language_path = spelling_or_path(file, candidate.source, candidate.spelling);
+    }
     return {file,
             applied,
             commands.input_kind(applied, language_path),

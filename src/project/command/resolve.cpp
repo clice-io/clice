@@ -424,9 +424,12 @@ std::optional<CommandRef> Project::pch_writer(Fid file,
                 auto applied = edited_commands.apply(
                     writer.command,
                     rule_edits(file, selection.candidate).options(request.extra));
+                auto writer_path = writer.spelling.empty()
+                                       ? llvm::StringRef(file_table.resolve(writer.file))
+                                       : writer.spelling;
                 return CommandRef{writer.file,
                                   applied,
-                                  commands.input_kind(applied, file_table.resolve(writer.file)),
+                                  commands.input_kind(applied, writer_path),
                                   CommandSource::Database,
                                   writer.spelling};
             }

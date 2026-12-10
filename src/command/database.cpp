@@ -81,13 +81,19 @@ llvm::StringRef intern_entry_spelling(CommandTable& commands,
                                       Fid path_id,
                                       const Spelling& file) {
     auto resolved = files.resolve(path_id);
-    if(llvm::StringRef(file) == llvm::StringRef(resolved)) {
-        return {};
-    }
     auto normalized = file.folded_safe();
-    if(llvm::StringRef(normalized) == llvm::StringRef(resolved)) {
+    llvm::StringRef text = normalized;
+    llvm::StringRef identity = resolved;
+    if(text == identity) {
         return {};
     }
+#ifdef _WIN32
+    // A drive-relative root path (`/fake/a.cpp`) anchors to the current drive
+    // on Windows (`d:/fake/a.cpp`); treat it as identical to its identity.
+    if(identity.size() == text.size() + 2 && identity[1] == ':' && identity.drop_front(2) == text) {
+        return {};
+    }
+#endif
     return commands.intern(normalized);
 }
 
@@ -677,8 +683,8 @@ std::optional<CompilationEntry>
     }
     auto id = SourceID(anonymous - source_files.begin());
     auto entry_spelling = intern_entry_spelling(command_table, file_table, file, file_spelling);
-    if(candidate_entries(file).empty()) {
-        file_table.intern_entry(file_spelling);
+    if(candidate_entries(file).empty() && !entry_spelling.empty()) {
+        file_table.intern_entry(Spelling::absolute(entry_spelling));
     }
     CompilationEntry entry{
         .file = file,

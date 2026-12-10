@@ -489,6 +489,30 @@ ZEST_CASE(DeclaredPCHWriterKeepsOwnSpelling) {
             Spelling::absolute(tmp.path("link/pch.h")).str());
 }
 
+ZEST_CASE(EntrySpellingDrivesLanguage) {
+    TempDir tmp;
+    tmp.touch("real.cpp", "int x;\n");
+    ZASSERT(!fs::create_symlink(tmp.path("real.cpp"), tmp.path("alias.c")));
+
+    FileTable files;
+    Project project{files, CanonicalPath(Spelling::absolute(tmp.root))};
+    skip_toolchain_query(project);
+    auto c_cmd = std::format("clang {}", tmp.path("alias.c"));
+    auto cpp_cmd = std::format("clang {}", tmp.path("real.cpp"));
+    ZASSERT(project.cdb.add_command(tmp.root, tmp.path("alias.c"), llvm::StringRef(c_cmd)));
+    ZASSERT(project.cdb.add_command(tmp.root, tmp.path("real.cpp"), llvm::StringRef(cpp_cmd)));
+
+    auto fid = files.intern(Spelling::absolute(tmp.path("real.cpp")));
+    auto c_sel =
+        project.select_command(fid,
+                               {.preferred_spelling = Spelling::absolute(tmp.path("alias.c"))});
+    auto cpp_sel =
+        project.select_command(fid,
+                               {.preferred_spelling = Spelling::absolute(tmp.path("real.cpp"))});
+    ZEXPECT(llvm::StringRef(c_sel.ref.language.value) == "c");
+    ZEXPECT(llvm::StringRef(cpp_sel.ref.language.value) == "c++");
+}
+
 };  // ZEST_SUITE(ResolveCommand)
 
 }  // namespace

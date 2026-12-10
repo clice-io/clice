@@ -505,6 +505,8 @@ struct ServedProject::CompileAttempt {
     /// there is a change that retries a stopped pass.
     std::optional<tidy::TidyResolution> tidy_config;
 
+    Spelling tidy_spelling;
+
     std::optional<Session::Dispatch> tidy_dispatch;
 
     std::vector<std::uint64_t> known_instantiations;
@@ -540,30 +542,6 @@ async::task<Result> ServedProject::CompileAttempt::run() {
               project.file_table.resolve(path_id),
               ticket.generation);
     served.enter_phase(path_id, CompilePhase::Command);
-    if(project.settings.diagnostics.clang_tidy &&
-       project.rules.lintable(rule_path(project.file_table, path_id))) {
-        auto selected = project.select_command(path_id, served.command_request(path_id));
-        tidy_config = tidy::resolve_tidy_params(project.input_spelling(selected.ref));
-        auto slow_checks = project.settings.diagnostics.slow_clang_tidy_checks;
-        tidy_config->params.slow_checks = slow_checks.value_or(false);
-        if(!slow_checks && tidy_config->error.empty() &&
-           served.named_slow_checks.insert(tidy_config->params.checks).second) {
-            if(auto checks = tidy::slow_checks(tidy_config->params); !checks.empty()) {
-                LOG_GUIDANCE(
-                    "The clang-tidy configuration of {} enables checks too slow for an editor, or "
-                    "not measured for one, which do not run on open files: {}. Set "
-                    "`slow_clang_tidy_checks = true` under `[diagnostics]` to run them, or "
-                    "`false` to leave them out without this message; `clice lint` runs them.",
-                    file_path,
-                    llvm::join(checks, ", "));
-            }
-        }
-        auto& suspects = session->suspects;
-        if(tidy_config->error.empty() && !suspects.tidy && suspects.pch.empty() &&
-           !session->crash_record(Compile) && !session->crash_stops(Tidy, Session::Clock::now())) {
-            tidy_dispatch.emplace(*session, Tidy);
-        }
-    }
     known_instantiations =
         project.index.known_instantiations(path_id, project.dep_graph.include_closure(path_id));
 
@@ -680,9 +658,6 @@ async::task<std::optional<Result>>
     source = session->source;
     params.bytes = source->bytes().str();
     params.project_root = project.root.str();
-    if(tidy_dispatch) {
-        params.tidy = tidy_config->params;
-    }
     resolution = co_await project.resolve_with_trees(
         path_id,
         [&] {
@@ -693,6 +668,38 @@ async::task<std::optional<Result>>
         [&] { return ticket.fresh(); });
     if(!ticket.fresh()) {
         co_return Result::Stale;
+    }
+    if(project.settings.diagnostics.clang_tidy &&
+       project.rules.lintable(rule_path(project.file_table, path_id))) {
+        auto spelled = project.input_spelling(resolution.ref);
+        if(!tidy_config || tidy_spelling != spelled) {
+            tidy_spelling = std::move(spelled);
+            tidy_dispatch.reset();
+            tidy_config = tidy::resolve_tidy_params(tidy_spelling);
+            auto slow_checks = project.settings.diagnostics.slow_clang_tidy_checks;
+            tidy_config->params.slow_checks = slow_checks.value_or(false);
+            if(!slow_checks && tidy_config->error.empty() &&
+               served.named_slow_checks.insert(tidy_config->params.checks).second) {
+                if(auto checks = tidy::slow_checks(tidy_config->params); !checks.empty()) {
+                    LOG_GUIDANCE(
+                        "The clang-tidy configuration of {} enables checks too slow for an editor, "
+                        "or not measured for one, which do not run on open files: {}. Set "
+                        "`slow_clang_tidy_checks = true` under `[diagnostics]` to run them, or "
+                        "`false` to leave them out without this message; `clice lint` runs them.",
+                        file_path,
+                        llvm::join(checks, ", "));
+                }
+            }
+            auto& suspects = session->suspects;
+            if(tidy_config->error.empty() && !suspects.tidy && suspects.pch.empty() &&
+               !session->crash_record(feature::RequestKind::Compile) &&
+               !session->crash_stops(feature::RequestKind::Tidy, Session::Clock::now())) {
+                tidy_dispatch.emplace(*session, feature::RequestKind::Tidy);
+            }
+        }
+        if(tidy_dispatch) {
+            params.tidy = tidy_config->params;
+        }
     }
     params.directory = resolution.directory;
     params.arguments = resolution.arguments;

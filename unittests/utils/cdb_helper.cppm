@@ -66,9 +66,11 @@ inline std::string build_cdb_json(llvm::ArrayRef<CDBEntry> entries) {
 
 /// The command the database lists for `entry`, its language read off it.
 inline CommandRef database_command(CompilationDatabase& cdb, const CompilationEntry& entry) {
+    auto path =
+        entry.spelling.empty() ? llvm::StringRef(cdb.files().resolve(entry.file)) : entry.spelling;
     return {entry.file,
             entry.command,
-            cdb.commands().input_kind(entry.command, cdb.files().resolve(entry.file)),
+            cdb.commands().input_kind(entry.command, path),
             CommandSource::Database,
             entry.spelling};
 }

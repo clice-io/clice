@@ -30,7 +30,7 @@ namespace {
 /// BMI or index its unit otherwise, or its key comes to name another build,
 /// so a blob or a record an older clice stored is not taken for the new
 /// one.
-constexpr llvm::StringRef pcm_version = "7";
+constexpr llvm::StringRef pcm_version = "8";
 
 /// The entry's PCM, or the PCH it was built over, left the disk: forget it,
 /// so the module's next attempt builds again. Returns whether it had. Both
