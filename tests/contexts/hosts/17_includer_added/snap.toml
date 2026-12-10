@@ -1,0 +1,57 @@
+["pull diagnostics".before]
+diagnostics = [
+    {
+        at = "⟦u8⟧ bar;",
+        severity = "error",
+        message = "unknown type name 'u8'",
+        source = "clang",
+        code = "err_unknown_typename",
+    },
+]
+
+["pull diagnostics".after]
+diagnostics = []
+
+["push diagnostics".before]
+pushes = [
+    [
+        {
+            at = "⟦u8⟧ bar;",
+            severity = "error",
+            message = "unknown type name 'u8'",
+            source = "clang",
+            code = "err_unknown_typename",
+        },
+    ],
+]
+
+["push diagnostics".after]
+pushes = [
+    [
+        {
+            at = "⟦u8⟧ bar;",
+            severity = "error",
+            message = "unknown type name 'u8'",
+            source = "clang",
+            code = "err_unknown_typename",
+        },
+    ],
+    [],
+]
+
+["include added mid-compile".after]
+diagnostics = []
+
+["conditional include enabled".before]
+diagnostics = [
+    {
+        at = "⟦u8⟧ bar;",
+        severity = "error",
+        message = "unknown type name 'u8'",
+        source = "clang",
+        code = "err_unknown_typename",
+    },
+]
+
+["conditional include enabled".after]
+diagnostics = []

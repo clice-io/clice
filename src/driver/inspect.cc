@@ -958,8 +958,9 @@ std::expected<CompilationInput, std::string> project_input(const SourceFile& fil
         });
     };
     if(auto key = resolution.self_containment; key && !resolution.self_contained) {
-        // As the server checks: alone, then in the host's context when that
-        // errs, the one with fewer errors standing, the header alone on a tie.
+        // As the server checks a header it has not compiled yet: alone, then
+        // in the host's context when that errs, the one with fewer errors
+        // standing, the header alone on a tie.
         auto alone = check();
         if(alone->completed()) {
             auto& files = project.file_table;
@@ -979,8 +980,7 @@ std::expected<CompilationInput, std::string> project_input(const SourceFile& fil
                     // the context embeds among what the host's read.
                     auto read =
                         intern_inputs(files, in_host->deps(), in_host->started_at().count());
-                    inputs.append(read.begin(), read.end());
-                    inputs.append(resolution.inputs.begin(), resolution.inputs.end());
+                    merge_inputs(inputs, {&read, &resolution.inputs});
                     bool self_contained = feature::count_errors(*in_host) >= errors;
                     project.commit_self_containment(*key, self_contained, text, std::move(inputs));
                     if(self_contained) {
