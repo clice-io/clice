@@ -996,6 +996,35 @@ int value = VALUE;
     ZEXPECT(!plain.unit->focus_file().parsed_by_pch(definitions[0]->getDefinitionLoc()));
 }
 
+ZEST_CASE(PreambleWithFocusSkipsAppendedSuffix) {
+    TempDir tmp;
+    tmp.touch("member.inc", "int member;\n");
+    auto path = tmp.path("member.inc");
+    auto host = tmp.path("host.cpp");
+    prepare();
+    params.kind = CompilationKind::Preamble;
+    params.output_file = tmp.path("member.pch");
+    params.input.directory = tmp.root;
+    params.input.vfs = llvm::makeIntrusiveRefCnt<vfs::View>();
+    params.input.arguments.back() = path;
+    params.input.add_focus(path, "int member;\n", 0);
+    std::vector<SynthesizedFile> synth = {
+        {.path = tmp.path("__open.h"),
+         .content = "struct S {\n",
+         .origin = {.source = host},
+         .entry = SynthesizedFile::Entry::Forced  },
+        {.path = tmp.path("__close.h"),
+         .content = "#define AFTER_INCLUDE 1\n};\n",
+         .origin = {.source = host},
+         .entry = SynthesizedFile::Entry::Appended},
+    };
+    params.input.add_synthesized(synth);
+    auto built = clice::compile(std::move(params));
+    ZASSERT(built->has_output());
+    ZEXPECT(built->diagnostics().empty());
+    ZEXPECT(built->macro_definitions("AFTER_INCLUDE").empty());
+}
+
 };  // ZEST_SUITE(CompilationUnit)
 
 }  // namespace

@@ -440,16 +440,15 @@ int run(ReadSymbol& question) {
 }
 
 int run(DocumentSymbols& question) {
-    return ask_file(question,
-                    /*with_build=*/false,
-                    [](Project& project, feature::query::Context& ctx, const Spelling& path) {
-                        return feature::query::document_symbols(
-                            ctx,
-                            path,
-                            [&](Fid file) -> const clang::LangOptions& {
-                                return project.dialect(file, nullptr);
-                            });
-                    });
+    return ask_file(
+        question,
+        /*with_build=*/false,
+        [](Project& project, feature::query::Context& ctx, const Spelling& path) {
+            return feature::query::document_symbols(
+                ctx,
+                path,
+                [&](Fid file) -> const clang::LangOptions& { return project.dialect(file); });
+        });
 }
 
 int run(Definition& question) {

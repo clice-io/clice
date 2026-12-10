@@ -125,7 +125,7 @@ std::vector<feature::FileDiagnostic>
                                              const CompileOutput& output) const {
     auto* skipped = project.background_index.skipped_diagnostics(session.path_id);
     if(!skipped || skipped->hash != session.source->hash() ||
-       output.diagnostics.source != CommandSource::Database || active_choice(session.path_id)) {
+       output.diagnostics.source != CommandSource::Database || uses_other_entry(session.path_id)) {
         return {};
     }
     return feature::confirmed_skipped(skipped->diagnostics, output.diagnostics);

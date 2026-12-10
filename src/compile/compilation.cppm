@@ -151,10 +151,10 @@ struct CompilationInput {
     llvm::StringMap<std::string> pcms;
 
     /// Serve the focus file's bytes from memory, as the open document holds
-    /// them.
-    void add_focus(llvm::StringRef path, llvm::StringRef bytes) {
+    /// them (or the preamble prefix up to `bound`).
+    void add_focus(llvm::StringRef path, llvm::StringRef bytes, std::uint32_t bound = -1) {
         focus = path.str();
-        add_remapped_file(path, bytes);
+        add_remapped_file(path, bytes, bound);
     }
 
     /// Serve a header context's synthesized files from memory.
@@ -992,11 +992,11 @@ private:
 /// never reused.
 constexpr llvm::StringRef pch_build_rule(bool skip_bodies, bool modular) {
     if(modular) {
-        return skip_bodies ? "size,instantiated,undeferred,ended,skipped,modular"
-                           : "size,instantiated,undeferred,ended,modular";
+        return skip_bodies ? "size,instantiated,undeferred,ended,spelled,skipped,modular"
+                           : "size,instantiated,undeferred,ended,spelled,modular";
     }
-    return skip_bodies ? "size,instantiated,undeferred,ended,skipped"
-                       : "size,instantiated,undeferred,ended";
+    return skip_bodies ? "size,instantiated,undeferred,ended,spelled,skipped"
+                       : "size,instantiated,undeferred,ended,spelled";
 }
 
 /// The warnings that a declaration is unused: a use in a body skip_bodies

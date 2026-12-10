@@ -34,6 +34,10 @@ struct ScanContext {
     std::uint32_t group;
     std::optional<unsigned> found_dir_idx;
     bool unit = false;
+
+    /// The entry's input file spelling when this unit context differs from the
+    /// file's identity (interned in CommandTable); empty otherwise.
+    llvm::StringRef spelling;
 };
 
 class DependencyGraph {

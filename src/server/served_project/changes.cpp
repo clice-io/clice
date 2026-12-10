@@ -57,10 +57,15 @@ void ServedProject::follow(const Affected& affected) {
     auto& commands = affected.commands;
     if(!commands.empty()) {
         for(auto& [path_id, document]: documents) {
+            if(!document.compiles && uses_other_entry(path_id)) {
+                start_compiling(path_id);
+                refresh = refresh || document.compiles;
+            }
             auto selected = project.select_command(path_id, command_request(path_id));
             auto& latest = document.latest;
             if(!latest || latest->command != selected.ref.command ||
-               latest->host != selected.host) {
+               latest->spelling != selected.ref.spelling || latest->host != selected.host ||
+               latest->host_spelling != selected.host_spelling) {
                 mark_stale(path_id);
             }
         }

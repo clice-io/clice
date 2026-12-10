@@ -53,25 +53,86 @@ ZEST_CASE(SymlinkedSourceSpelling) {
     ZEXPECT(llvm::StringRef(argv.back()) == tmp.path("real/main.cpp"));
 };
 
-ZEST_CASE(FirstEntrySpells) {
-    /// A source two entries name through two links is spelled as the first
-    /// names it, whose command is its default.
+ZEST_CASE(EachEntryKeepsOwnSpelling) {
+    /// Two entries naming one file through different paths keep their own
+    /// input spellings and distinct command hashes even with identical flags,
+    /// and a reload changing only the spelling reports the file changed.
     TempDir tmp;
     tmp.touch("real/main.cpp", "int main() {}\n");
-    ZASSERT(::symlink(tmp.path("real/main.cpp").c_str(), tmp.path("a.cpp").c_str()) == 0);
-    ZASSERT(::symlink(tmp.path("real/main.cpp").c_str(), tmp.path("b.cpp").c_str()) == 0);
+    tmp.mkdir("link");
+    ZASSERT(!fs::create_symlink(tmp.path("real/main.cpp"), tmp.path("link/main.cpp")));
+    ZASSERT(!fs::create_symlink(tmp.path("real/main.cpp"), tmp.path("other.cpp")));
     tmp.touch("compile_commands.json",
               build_cdb_json({
-                  {tmp.root, tmp.path("a.cpp"), {"-DA"}},
-                  {tmp.root, tmp.path("b.cpp"), {"-DB"}},
+                  {tmp.root, tmp.path("link/main.cpp"), {"-std=c++20"}},
+                  {tmp.root, tmp.path("real/main.cpp"), {"-std=c++20"}},
+                  {tmp.root, tmp.path("other.cpp"),     {"-std=c++20"}},
+    }));
+    FileTable file_table;
+    CommandTable commands;
+    CompilationDatabase database{file_table, commands};
+    auto source = database.add_source(Spelling::absolute(tmp.path("compile_commands.json")));
+    ZASSERT(database.load_source(source));
+
+    auto entries = database.candidate_entries(tmp.path("real/main.cpp"));
+    ZASSERT(entries.size() == 3u);
+    ZEXPECT(entries[0].command == entries[1].command);
+    ZEXPECT(entries[1].command == entries[2].command);
+    ZEXPECT(entries[0].input_path(file_table) == Spelling::absolute(tmp.path("link/main.cpp")));
+    ZEXPECT(entries[1].input_path(file_table) == Spelling::absolute(tmp.path("real/main.cpp")));
+    ZEXPECT(entries[2].input_path(file_table) == Spelling::absolute(tmp.path("other.cpp")));
+    ZEXPECT(entries[1].spelling.empty());
+    ZEXPECT(!entries[0].spelling.empty());
+    ZEXPECT(!entries[2].spelling.empty());
+
+    auto h0 = commands.command_hash_hex(entries[0].command, entries[0].spelling);
+    auto h1 = commands.command_hash_hex(entries[1].command, entries[1].spelling);
+    auto h2 = commands.command_hash_hex(entries[2].command, entries[2].spelling);
+    ZEXPECT(h0 != h1);
+    ZEXPECT(h1 != h2);
+    ZEXPECT(h0 != h2);
+    ZEXPECT(h1 == commands.command_hash_hex(entries[1].command));
+
+    // Reloading a 1-entry database with only the spelling changed (same count
+    // and identical flags) reports the file changed.
+    tmp.touch("compile_commands.json",
+              build_cdb_json({
+                  {tmp.root, tmp.path("link/main.cpp"), {"-std=c++20"}},
+    }));
+    ZASSERT(database.reload_and_diff(source));
+
+    tmp.touch("compile_commands.json",
+              build_cdb_json({
+                  {tmp.root, tmp.path("real/main.cpp"), {"-std=c++20"}},
+    }));
+    auto diff = database.reload_and_diff(source);
+    ZASSERT(diff);
+    auto fid = file_table.intern(Spelling::absolute(tmp.path("real/main.cpp")));
+    ZEXPECT(ranges::contains(diff->changed, fid));
+};
+
+ZEST_CASE(DotDotPastSymlinkKeptUnfolded) {
+    TempDir tmp;
+    tmp.touch("nested/a.cc", "int a;\n");
+    tmp.mkdir("nested/dir");
+    tmp.mkdir("plain");
+    ZASSERT(!fs::create_symlink(tmp.path("nested/dir"), tmp.path("sym_dir")));
+    tmp.touch("compile_commands.json",
+              build_cdb_json({
+                  {tmp.path("sym_dir"), "../a.cc",        {"-std=c++20"}},
+                  {tmp.path("plain"),   "../nested/a.cc", {"-std=c++20"}},
     }));
     FileTable file_table;
     CommandTable commands;
     CompilationDatabase database{file_table, commands};
     ZASSERT(database.load(tmp.path("compile_commands.json")));
-    auto argv = render_entry(database, tmp.path("real/main.cpp"));
-    ZASSERT(!argv.empty());
-    ZEXPECT(llvm::StringRef(argv.back()) == tmp.path("a.cpp"));
+
+    auto entries = database.candidate_entries(tmp.path("nested/a.cc"));
+    ZASSERT(entries.size() == 2u);
+    ZEXPECT(entries[0].input_path(file_table) == Spelling::absolute(tmp.path("sym_dir/../a.cc")));
+    ZEXPECT(!entries[0].spelling.empty());
+    ZEXPECT(entries[1].input_path(file_table) == Spelling::absolute(tmp.path("nested/a.cc")));
+    ZEXPECT(entries[1].spelling.empty());
 };
 #endif
 

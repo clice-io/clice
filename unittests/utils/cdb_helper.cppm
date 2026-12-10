@@ -66,10 +66,13 @@ inline std::string build_cdb_json(llvm::ArrayRef<CDBEntry> entries) {
 
 /// The command the database lists for `entry`, its language read off it.
 inline CommandRef database_command(CompilationDatabase& cdb, const CompilationEntry& entry) {
+    auto path =
+        entry.spelling.empty() ? llvm::StringRef(cdb.files().resolve(entry.file)) : entry.spelling;
     return {entry.file,
             entry.command,
-            cdb.commands().input_kind(entry.command, cdb.files().resolve(entry.file)),
-            CommandSource::Database};
+            cdb.commands().input_kind(entry.command, path),
+            CommandSource::Database,
+            entry.spelling};
 }
 
 /// Write a compile_commands.json into the temp dir and load it into the given CDB.
@@ -114,8 +117,9 @@ inline std::vector<const char*> render_entry(CompilationDatabase& cdb,
     CommandRef ref{entry.file,
                    applied,
                    commands.input_kind(applied, file),
-                   CommandSource::Database};
-    auto argv = commands.render_driver(ref, cdb.files().spelling(ref.file));
+                   CommandSource::Database,
+                   entry.spelling};
+    auto argv = commands.render_driver(ref, entry.input_path(cdb.files()));
     for(std::size_t i = 0; i + 1 < argv.size(); i += 1) {
         if(llvm::StringRef(argv[i]) == "-resource-dir") {
             argv.erase(argv.begin() + i, argv.begin() + i + 2);

@@ -30,7 +30,7 @@ namespace {
 /// BMI or index its unit otherwise, or its key comes to name another build,
 /// so a blob or a record an older clice stored is not taken for the new
 /// one.
-constexpr llvm::StringRef pcm_version = "7";
+constexpr llvm::StringRef pcm_version = "8";
 
 /// The entry's PCM, or the PCH it was built over, left the disk: forget it,
 /// so the module's next attempt builds again. Returns whether it had. Both
@@ -198,8 +198,10 @@ std::optional<Resolution> build_command(Project& project, NodeId module) {
         return project.resolve_command(unit);
     }
     for(auto& candidate: project.candidates(unit)) {
-        if(context_id(project.commands.command_hash(candidate.base)) == context) {
-            ContextChoice choice{.base = project.commands.command_hash_hex(candidate.base)};
+        if(context_id(project.commands.command_hash(candidate.base, candidate.spelling)) ==
+           context) {
+            ContextChoice choice{
+                .base = project.commands.command_hash_hex(candidate.base, candidate.spelling)};
             return project.resolve_command(unit, {.choice = &choice});
         }
     }
@@ -239,8 +241,8 @@ ModuleCompatibility compatibility(Project& project, const Rendered& command) {
 llvm::SmallVector<ModuleContexts::Context, 2> list_module_contexts(Project& project, Fid unit) {
     llvm::SmallVector<ModuleContexts::Context, 2> listed;
     llvm::SmallVector<std::uint64_t, 2> hashes;
-    auto add = [&](CommandID command, std::optional<SourceID> source) {
-        auto hash = project.commands.command_hash(command);
+    auto add = [&](CommandID command, llvm::StringRef spelling, std::optional<SourceID> source) {
+        auto hash = project.commands.command_hash(command, spelling);
         if(auto known = ranges::find(hashes, hash); known != hashes.end()) {
             if(source) {
                 auto& databases = listed[known - hashes.begin()].databases;
@@ -259,11 +261,11 @@ llvm::SmallVector<ModuleContexts::Context, 2> list_module_contexts(Project& proj
     };
     if(auto entries = project.entries(unit); !entries.empty()) {
         for(auto& entry: entries) {
-            add(entry.command, entry.source);
+            add(entry.command, entry.spelling, entry.source);
         }
     } else {
         for(auto& candidate: project.candidates(unit)) {
-            add(candidate.base, std::nullopt);
+            add(candidate.base, candidate.spelling, std::nullopt);
         }
     }
     if(listed.size() < 2) {
@@ -282,9 +284,11 @@ std::optional<SourceID> database_of(Project& project, Fid file, const Candidate&
     // The command is an entry of the first file it passed through, not of the
     // last: a header compiles in a provisional member under the command the
     // member borrowed.
-    auto owner = command.rules_from.empty() ? file : command.rules_from.front();
+    auto owner = command.rules_from.empty() ? file : command.rules_from.front().file;
+    auto owner_spelling =
+        command.rules_from.empty() ? command.spelling : command.rules_from.front().spelling;
     for(auto& entry: project.entries(owner)) {
-        if(entry.command == command.base) {
+        if(entry.command == command.base && entry.spelling == owner_spelling) {
             return entry.source;
         }
     }
@@ -405,6 +409,7 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
         }
         import_keys.push_back('\0');
     }
+    auto spelled = project.input_spelling(resolution->ref);
     auto safe_module_name = module_name;
     ranges::replace(safe_module_name, ':', '-');
     auto pcm_key = std::format("{}-{}",
@@ -414,7 +419,7 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
                                           body_rules_key(project.rules),
                                           project.database_key.str(),
                                           bp.directory,
-                                          file_path,
+                                          spelled,
                                           canonicalize(bp.arguments),
                                           import_keys,
                                           pch_blob}));

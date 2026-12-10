@@ -493,6 +493,10 @@ void ServedProject::decide_compiling(Fid path_id) {
     if(find_document(path_id)->compiles) {
         return;
     }
+    if(uses_other_entry(path_id)) {
+        start_compiling(path_id);
+        return;
+    }
     auto& session = *server.find_session(path_id);
     auto& background = project.background_index;
     if(auto* shard = project.index.shard(path_id)) {
@@ -672,12 +676,39 @@ async::task<> ServedProject::sources_poll_task() {
 }
 
 CommandRequest ServedProject::command_request(Fid path_id, const ContextChoice* candidate) const {
-    return {.choice = candidate ? candidate : active_choice(path_id), .open = true};
+    std::optional<Spelling> preferred;
+    if(auto shown = project.file_table.shown_as(path_id)) {
+        preferred = Spelling::absolute(*shown);
+    }
+    return {
+        .choice = candidate ? candidate : active_choice(path_id),
+        .preferred_spelling = std::move(preferred),
+        .open = true,
+    };
 }
 
 const ContextChoice* ServedProject::active_choice(Fid path_id) const {
     auto* entry = server.choice(path_id);
     return entry && entry->project == this && entry->active ? &entry->choice : nullptr;
+}
+
+bool ServedProject::uses_other_entry(Fid path_id) const {
+    if(active_choice(path_id)) {
+        return true;
+    }
+    auto shown = project.file_table.shown_as(path_id);
+    if(!shown) {
+        return false;
+    }
+    auto entries = project.entries(path_id);
+    if(entries.size() < 2) {
+        return false;
+    }
+    auto preferred = Spelling::absolute(*shown).folded_safe();
+    return entries.front().input_path(project.file_table) != preferred &&
+           ranges::any_of(llvm::ArrayRef(entries).drop_front(), [&](const CompilationEntry& entry) {
+               return entry.input_path(project.file_table) == preferred;
+           });
 }
 
 Fid ServedProject::host_of(Fid path_id) {
@@ -688,7 +719,7 @@ Fid ServedProject::host_of(Fid path_id) {
 }
 
 const clang::LangOptions& ServedProject::dialect(Fid path_id) {
-    return project.dialect(path_id, active_choice(path_id));
+    return project.dialect(path_id, command_request(path_id));
 }
 
 }  // namespace clice

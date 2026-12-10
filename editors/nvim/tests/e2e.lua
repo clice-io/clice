@@ -196,11 +196,29 @@ local function answered(buf, method, command)
     sync(buf)
 end
 
--- Waits for the clice that replaces `before` on `buf`.
-local function restarted(buf, before, what)
+-- Snapshot of every running clice client's id, so `restarted` waits for every
+-- client `:lsp restart clice` stops and respawns (including `alone`).
+local function clice_ids()
+    local ids, count = {}, 0
+    for _, client in ipairs(vim.lsp.get_clients { name = 'clice' }) do
+        ids[client.id] = true
+        count = count + 1
+    end
+    return ids, count
+end
+
+-- Waits for `:lsp restart clice` to replace every client in `before` and bring
+-- the replacement on `buf` up.
+local function restarted(buf, before, count, what)
     wait(60000, function()
         local clients = vim.lsp.get_clients { bufnr = buf, name = 'clice' }
-        return #clients == 1 and clients[1].id ~= before and clients[1].initialized
+        if #clients ~= 1 or before[clients[1].id] or not clients[1].initialized then
+            return false
+        end
+        local all = vim.lsp.get_clients { name = 'clice' }
+        return #all == count and vim.iter(all):all(function(c)
+            return not before[c.id] and c.initialized
+        end)
     end, what)
 end
 
@@ -410,9 +428,9 @@ if scenario.configurations then
             return name == configurations.switch
         end))
     end
-    local before = client_of(buf).id
+    local before, count = clice_ids()
     vim.cmd.LspCliceSwitchConfiguration()
-    restarted(buf, before, 'restart under ' .. configurations.switch)
+    restarted(buf, before, count, 'restart under ' .. configurations.switch)
     sync(buf)
     if active() ~= configurations.switch then
         fail('the restarted clice runs ' .. active() .. ', expected ' .. configurations.switch)
@@ -422,11 +440,11 @@ end
 -- A saved clice.toml makes clice ask to be restarted, which the config does
 -- through :lsp restart: another client attaches to the buffer.
 step 'save clice.toml'
-local before = client_of(buf).id
+local before, count = clice_ids()
 local file = assert(io.open(fixture_dir .. '/clice.toml', 'a'))
 file:write '\n# edited\n'
 file:close()
-restarted(buf, before, 'restart after clice.toml changed')
+restarted(buf, before, count, 'restart after clice.toml changed')
 
 step 'shutdown'
 for _, client in ipairs(vim.lsp.get_clients { name = 'clice' }) do

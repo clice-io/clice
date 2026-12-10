@@ -190,9 +190,12 @@ struct DocumentCompile {
     Fid host;
 
     /// The command the compile ran under (SelectedCommand::ref): a change of the
-    /// members that moves the document's selection — its command or its
-    /// host — recompiles it.
+    /// members that moves the document's selection — its command, its input
+    /// spelling, or its host — recompiles it.
     CommandID command = invalid_command;
+
+    std::string spelling;
+    std::string host_spelling;
 
     /// The key of the PCH the parse loaded.
     const std::optional<std::string>& loaded_pch() const {
@@ -558,6 +561,11 @@ public:
 
     /// The file's context choice while it is this project's and holds.
     const ContextChoice* active_choice(Fid path_id) const;
+
+    /// Whether the open document compiles under another entry than the one the
+    /// background index builds (an active choice, or a later entry matched by
+    /// the path the document was opened under).
+    bool uses_other_entry(Fid path_id) const;
 
     /// The host source of a header: its active choice's, else
     /// clice::host_of.

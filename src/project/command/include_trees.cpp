@@ -179,7 +179,7 @@ async::task<> run_tree(Project& project, TreeRequest request, std::shared_ptr<as
 TreeRequest Project::tree_request(Fid unit, const Candidate& candidate) {
     auto command = apply_rules(unit, candidate);
     return {
-        .key = {unit, commands.command_hash(command.command)},
+        .key = {unit, commands.command_hash(command.command, command.spelling)},
         .command = command
     };
 }

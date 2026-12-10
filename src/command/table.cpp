@@ -296,8 +296,24 @@ std::uint64_t CommandTable::command_hash(CommandID id) {
     return it->second;
 }
 
+std::uint64_t CommandTable::command_hash(CommandID id, llvm::StringRef spelling) {
+    auto base = command_hash(id);
+    if(spelling.empty()) {
+        return base;
+    }
+    llvm::SmallString<256> storage;
+    auto buf = std::format("{:016x}", base);
+    buf += '\0';
+    buf += path::portable(spelling, root, storage);
+    return llvm::xxh3_64bits(buf);
+}
+
 std::string CommandTable::command_hash_hex(CommandID id) {
     return std::format("{:016x}", command_hash(id));
+}
+
+std::string CommandTable::command_hash_hex(CommandID id, llvm::StringRef spelling) {
+    return std::format("{:016x}", command_hash(id, spelling));
 }
 
 llvm::StringRef CommandTable::forced_language(CommandID id) const {

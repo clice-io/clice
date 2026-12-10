@@ -54,7 +54,8 @@ async::task<Route> ServedProject::pick_route(const Ticket& ticket,
             // holds its first command's: a context the user chose, or one
             // the user wants alone, waits for its own compile.
             if(admitted && admitted->kind == index::IndexSource::Kind::Shard && compiled &&
-               (active_choice(session.path_id) || !server.shows_other_contexts(session.path_id))) {
+               (uses_other_entry(session.path_id) ||
+                !server.shows_other_contexts(session.path_id))) {
                 admitted.reset();
             }
             if(admitted) {

@@ -699,10 +699,9 @@ struct Project {
     std::optional<Candidate> chosen_candidate(llvm::ArrayRef<Candidate> candidates,
                                               llvm::StringRef base);
 
-    /// The dialect a file's text is lexed in, `choice` the user's context
-    /// choice for it, null for none: the one of the command it compiles under
-    /// (select_command).
-    const clang::LangOptions& dialect(Fid file, const ContextChoice* choice);
+    /// The dialect a file's text is lexed in, under `request`: the one of the
+    /// command it compiles under (select_command).
+    const clang::LangOptions& dialect(Fid file, const CommandRequest& request = {});
 
     /// The command a file compiles under, before anything is rendered: tries,
     /// in order, the chosen host, the file's own command, the host ranking
@@ -713,6 +712,11 @@ struct Project {
     /// stands in for a header without a command of its own, and the
     /// self-containment check whether it needs its includer's context.
     SelectedCommand select_command(Fid file, const CommandRequest& request = {});
+
+    /// The input path `ref` compiles under: a database entry's own spelling
+    /// (falling back to the file's identity when it matches), else the file
+    /// table's spelling (e.g. a header reached through a symlinked include dir).
+    Spelling input_spelling(const CommandRef& ref) const;
 
     /// `command` as a compile runs it: the arguments the toolchain renders,
     /// from its working directory.
@@ -795,8 +799,11 @@ struct Project {
     /// under its own entry has one too: the source its definitions belong in.
     Fid host_of(Fid header);
 
-    /// The places the compile of `host` under its first command fitting
-    /// `header` enters it; nullopt when no tree tells.
+    /// The places the compile of `host` under `candidate` (or its first command
+    /// fitting `header`) enters it; nullopt when no tree tells.
+    std::optional<std::uint32_t> count_occurrences(Fid host,
+                                                   const Candidate& candidate,
+                                                   Fid header);
     std::optional<std::uint32_t> count_occurrences(Fid host, Fid header);
 
     // command/include_trees.cpp

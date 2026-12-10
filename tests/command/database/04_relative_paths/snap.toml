@@ -34,7 +34,7 @@ stdout = '''
 ${WS}/compile_commands.json:
   directory: ${WS}/project/gen
   command:   missing-clang++ -std=c++23 ../src/./main.cpp
-  resolved:  missing-clang++ -fno-delayed-template-parsing -resource-dir ${RESOURCE} -std=c++23 ${WS}/project/gen/../src/main.cpp
+  resolved:  missing-clang++ -fno-delayed-template-parsing -resource-dir ${RESOURCE} -std=c++23 ${WS}/project/src/main.cpp
   error:     the compiler could not be queried: the compiler missing-clang++ is not on clice's PATH; install it, or regenerate compile_commands.json if it was written on another machine
 
 settings:  the defaults

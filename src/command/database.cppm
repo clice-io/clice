@@ -42,6 +42,16 @@ struct CompilationEntry {
     /// entries in configuration order, so this is the default-selection
     /// order within one source.
     std::uint32_t ordinal = 0;
+
+    /// The entry's input file spelling when it differs from the file's
+    /// identity (interned in CommandTable); empty otherwise.
+    llvm::StringRef spelling;
+
+    /// The input path this entry compiles: its own spelling when it differs
+    /// from the file's identity, else the identity itself.
+    Spelling input_path(const FileTable& files) const {
+        return spelling.empty() ? Spelling(files.resolve(file)) : Spelling::absolute(spelling);
+    }
 };
 
 /// The option whose value sets apart nearly every command `entries` compile
@@ -209,6 +219,7 @@ private:
     void sort_entries();
 
     std::optional<CompilationEntry> append_test_command(Fid file,
+                                                        const Spelling& file_spelling,
                                                         std::optional<CommandID> normalized);
 
 private:
