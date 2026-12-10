@@ -69,10 +69,10 @@ if not fixture_name then
     return
 end
 
--- `:lsp restart` restarts clice when it asks to: on a saved clice.toml, on a
--- switched build configuration.
-if vim.fn.exists ':lsp' ~= 2 then
-    fail 'this Neovim has no :lsp, which restarts clice when it asks to: Neovim 0.12 or later'
+-- `Client:_restart` restarts clice when it asks to: on a saved clice.toml, on
+-- a switched build configuration.
+if type(vim.lsp.client and (vim.lsp.client.restart or vim.lsp.client._restart)) ~= 'function' then
+    fail 'this Neovim cannot restart a single LSP client: Neovim 0.12 or later'
 end
 
 local fixture_dir = fixtures_dir .. '/' .. fixture_name
@@ -196,14 +196,6 @@ local function answered(buf, method, command)
     sync(buf)
 end
 
--- Waits for the clice that replaces `before` on `buf`.
-local function restarted(buf, before, what)
-    wait(60000, function()
-        local clients = vim.lsp.get_clients { bufnr = buf, name = 'clice' }
-        return #clients == 1 and clients[1].id ~= before and clients[1].initialized
-    end, what)
-end
-
 local function outside()
     local name = vim.fn.tempname() .. '.cpp'
     vim.fn.writefile({ 'int outside();' }, name)
@@ -218,6 +210,16 @@ local alone = vim.api.nvim_get_current_buf()
 wait(60000, function()
     return client_of(alone) ~= nil
 end, 'clice attached to ' .. vim.api.nvim_buf_get_name(alone))
+local alone_id = client_of(alone).id
+local alone_detached = false
+local watch_alone = vim.api.nvim_create_autocmd('LspDetach', {
+    buffer = alone,
+    callback = function(args)
+        if args.data.client_id == alone_id then
+            alone_detached = true
+        end
+    end,
+})
 
 step('open ' .. scenario.file)
 vim.cmd.edit(vim.fn.fnameescape(fixture_dir .. '/' .. scenario.file))
@@ -396,6 +398,35 @@ if scenario.refactor then
     vim.cmd.buffer(buf)
 end
 
+-- Waits for the clice that replaces `before` on `buf`, and checks that the
+-- project's other buffers moved with it while the unrelated client on `alone`
+-- was neither detached nor restarted.
+local function restarted(before, what)
+    wait(60000, function()
+        local clients = vim.lsp.get_clients { bufnr = buf, name = 'clice' }
+        return #clients == 1 and clients[1].id ~= before and clients[1].initialized
+    end, what)
+    local after = client_of(buf).id
+    for _, other in ipairs { early, previewed, opened } do
+        local attached = client_of(other)
+        if not attached or attached.id ~= after then
+            fail(vim.api.nvim_buf_get_name(other) .. ' did not reattach after ' .. what)
+        end
+    end
+    if alone_detached then
+        fail('unrelated clice detached during ' .. what)
+    end
+    local kept = client_of(alone)
+    if not kept or kept.id ~= alone_id or kept:is_stopped() then
+        fail('unrelated clice was affected by ' .. what)
+    end
+    local all = vim.lsp.get_clients { name = 'clice', _uninitialized = true }
+    if #all ~= 2 then
+        fail(('expected 2 clice clients after %s, found %d'):format(what, #all))
+    end
+    sync(alone)
+end
+
 if scenario.configurations then
     local configurations = scenario.configurations
     local function active()
@@ -412,28 +443,32 @@ if scenario.configurations then
     end
     local before = client_of(buf).id
     vim.cmd.LspCliceSwitchConfiguration()
-    restarted(buf, before, 'restart under ' .. configurations.switch)
+    restarted(before, 'restart under ' .. configurations.switch)
     sync(buf)
     if active() ~= configurations.switch then
         fail('the restarted clice runs ' .. active() .. ', expected ' .. configurations.switch)
     end
 end
 
--- A saved clice.toml makes clice ask to be restarted, which the config does
--- through :lsp restart: another client attaches to the buffer.
+-- A saved clice.toml makes clice ask to be restarted: only that client
+-- restarts and reattaches its buffers.
 step 'save clice.toml'
 local before = client_of(buf).id
 local file = assert(io.open(fixture_dir .. '/clice.toml', 'a'))
 file:write '\n# edited\n'
 file:close()
-restarted(buf, before, 'restart after clice.toml changed')
+restarted(before, 'restart after clice.toml changed')
+
+vim.api.nvim_del_autocmd(watch_alone)
 
 step 'shutdown'
-for _, client in ipairs(vim.lsp.get_clients { name = 'clice' }) do
-    client:stop()
+for _, client in ipairs(vim.lsp.get_clients { name = 'clice', _uninitialized = true }) do
+    if not client:is_stopped() then
+        client:stop()
+    end
 end
 wait(60000, function()
-    return #vim.lsp.get_clients { name = 'clice' } == 0
+    return #vim.lsp.get_clients { name = 'clice', _uninitialized = true } == 0
 end, 'stop of clice')
 
 io.stdout:write('PASS: ' .. fixture_name .. '\n')

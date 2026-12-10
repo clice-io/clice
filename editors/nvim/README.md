@@ -18,7 +18,7 @@ vim.lsp.config('clice', { cmd = { '/path/to/clice', 'serve' } })
 
 Neovim runs a clice for each project root: the nearest directory above the file that holds a `clice.toml`, else a `compile_commands.json`, else a `.git` (before Neovim 0.11.3, the nearest that holds any of them). A file below none of them, such as an installed package's module that go to definition opens, joins a running clice, whose database may list it.
 
-Saving `clice.toml`, `.clice/clice.toml`, `.clice/clice.local.toml` or the user's `clice/clice.toml` restarts clice on Neovim 0.12, where `:lsp restart` exists; before, clice puts a diagnostic on the file saying the change applies from its next start.
+Saving `clice.toml`, `.clice/clice.toml`, `.clice/clice.local.toml` or the user's `clice/clice.toml` restarts that clice client on Neovim 0.12 or later; before, clice puts a diagnostic on the file saying the change applies from its next start.
 
 ## Commands
 
@@ -27,7 +27,7 @@ Saving `clice.toml`, `.clice/clice.toml`, `.clice/clice.local.toml` or the user'
 | `:LspCliceShowContext`         | Show the compilation context of the buffer — the source file a header compiles in, or the compile command of a source file listed with several — and where its command comes from. |
 | `:LspCliceSwitchContext`       | Pick another context, or go back to the automatic one.                                                                                                                             |
 | `:LspCliceResetContext`        | Go back to the automatic context.                                                                                                                                                  |
-| `:LspCliceSwitchConfiguration` | Select the build configuration (the `configuration` tags of the `clice.toml` rules) and restart clice under it (Neovim 0.12; before, from its next start).                         |
+| `:LspCliceSwitchConfiguration` | Select the build configuration (the `configuration` tags of the `clice.toml` rules) and restart clice under it (Neovim 0.12 or later; before, from its next start).                |
 | `:LspCliceRefactor {kind}`     | Apply the refactoring of a code action kind at the cursor, such as `refactor.rewrite.populateSwitch`, offering a choice when several apply.                                        |
 | `:LspCliceSwitchSourceHeader`  | Open the file the buffer pairs with — a header's source, a source's header, a module's interface or implementation — or pick one when several qualify.                             |
 

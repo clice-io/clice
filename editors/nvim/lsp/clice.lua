@@ -207,9 +207,9 @@ local function switch_source_header(client, bufnr)
   end)
 end
 
--- `:lsp restart` (Neovim 0.12) restarts the server when it asks to: what it
--- was started on changed, a configuration file or the build.
-local restarts = vim.fn.exists(':lsp') == 2
+-- `Client:_restart` (internal, what Neovim 0.12+'s `:lsp restart` calls)
+-- restarts only the client that asked, not every `clice` in the session.
+local restarts = type(vim.lsp.client and (vim.lsp.client.restart or vim.lsp.client._restart)) == 'function'
 
 ---@type vim.lsp.Config
 return {
@@ -242,9 +242,15 @@ return {
   end,
   capabilities = restarts and { experimental = { restartServer = true } } or nil,
   handlers = restarts and {
-    ['clice/restartServer'] = function()
+    ['clice/restartServer'] = function(_, _, ctx)
       vim.schedule(function()
-        vim.cmd('lsp restart clice')
+        local client = vim.lsp.get_client_by_id(ctx.client_id)
+        if client and not client:is_stopped() then
+          local restart = client.restart or client._restart
+          if restart then
+            restart(client, client.exit_timeout)
+          end
+        end
       end)
       return vim.NIL
     end,
