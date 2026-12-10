@@ -90,6 +90,66 @@ ZEST_CASE(EditorSharesContext) {
     ZASSERT(!project.choices.dirty);
 }
 
+ZEST_CASE(FailedSynthesisKeepsObservedInputs) {
+    // A failed synthesis keeps the exact host state it read rather than
+    // stamping another disk state onto the failure.
+    std::string host_text = "struct S {\n#include \"h.h\"\n};\n";
+    tmp.touch("host.cpp", host_text);
+    tmp.touch("h.h", "int member;\n");
+    write_cdb(tmp,
+              project.cdb,
+              build_cdb_json({
+                  {tmp.root, tmp.path("host.cpp"), {"-DHOSTED"}}
+    }));
+    auto host = fx.intern(tmp.path("host.cpp"));
+    auto header = fx.intern(tmp.path("h.h"));
+    project.dep_graph.set_includes(host, 0, {{header}});
+    project.dep_graph.build_reverse_map();
+    project.take_tree_in_process(project.tree_request(host, project.candidates(host).front()));
+
+    // Keep one event-loop turn open so the host's include tree stays current
+    // for the turn while the file changes on disk right before synthesis reads
+    // it, as happens during a concurrent save.
+    auto& disk = project.file_table.disk;
+    disk.on_turn = [] {
+    };
+    ZASSERT(project.resolve_command(header).host == host);
+
+    // Truncate the host so synthesis fails to match the include chain.
+    tmp.touch("host.cpp", "");
+    auto failed = project.resolve_command(header, {.self_contained = false});
+    ZASSERT(failed.synthesized == nullptr);
+    ZASSERT(failed.unmatched_host == host);
+    ZASSERT(ranges::contains(failed.inputs, host, &Input::file));
+    ZASSERT(inputs_hold(project.file_table, failed.inputs));
+
+    // Restoring the host invalidates both the resolution's inputs and the
+    // cached failed synthesis so the next resolution synthesizes cleanly.
+    disk.end_turn();
+    tmp.touch("host.cpp", host_text);
+    ZASSERT(!inputs_hold(project.file_table, failed.inputs));
+    auto recovered = project.resolve_command(header, {.self_contained = false});
+    ZASSERT(recovered.synthesized != nullptr);
+    ZASSERT(!recovered.unmatched_host.valid());
+
+    // A missing host is recorded as absent and recovers when the file returns.
+    disk.end_turn();
+    project.hosting.contexts.forget(header);
+    ZASSERT(project.resolve_command(header).host == host);
+    ZASSERT(fs::remove(tmp.path("host.cpp")));
+    auto missing = project.resolve_command(header, {.self_contained = false});
+    ZASSERT(missing.synthesized == nullptr);
+    ZASSERT(missing.unmatched_host == host);
+    ZASSERT(missing.inputs.size() == 1);
+    ZASSERT(missing.inputs.front().file == host);
+    ZASSERT(missing.inputs.front().absent);
+    disk.end_turn();
+    tmp.touch("host.cpp", host_text);
+    ZASSERT(!inputs_hold(project.file_table, missing.inputs));
+    auto back = project.resolve_command(header, {.self_contained = false});
+    ZASSERT(back.synthesized != nullptr);
+}
+
 ZEST_CASE(MovedCommandRecompiles) {
     // A database change recompiles an open document whose command moved —
     // one that borrowed a command and gained its own entry — and no other.

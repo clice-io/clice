@@ -1099,6 +1099,29 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     // never opens them.
     entry.inputs = intern_inputs(project.file_table, reply.deps, reply.started_at);
     entry.inputs->append(resolution.inputs.begin(), resolution.inputs.end());
+    if(still_current && !resolution.inputs.empty()) {
+        // A host chain file can move on disk while the first compile under
+        // that host is in flight, before `entry.inputs` lists it for the
+        // change cascade; mark the attempt stale so waiters retry with the
+        // updated host. Unreadable files stay non-stale so a permanent read
+        // error cannot spin.
+        auto moved = [&](const Input& dep) {
+            if(dep.absent || !dep.version.valid()) {
+                return project.file_table.disk.present(dep.file);
+            }
+            auto result = project.file_table.check_version(dep.version);
+            return result == vfs::DiskState::CheckResult::Stale ||
+                   result == vfs::DiskState::CheckResult::Missing;
+        };
+        bool host_moved = false;
+        for(auto& dep: resolution.inputs) {
+            host_moved = moved(dep) || host_moved;
+        }
+        if(host_moved) {
+            still_current = false;
+            served.server.apply_disk_changes();
+        }
+    }
     session->succeeded(Compile, ticket.generation);
     served.push_output(*session, true);
     project.background_index.schedule();
