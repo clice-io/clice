@@ -223,6 +223,15 @@ struct Cascade {
     /// The file's on-disk content is new: rescan its disk state, then split
     /// every affected file into open (recompile) and closed (reindex).
     void content_changed(Fid file) {
+        // Open headers newly reached by `file`'s rescan gained a host
+        // candidate (or regained one after a transient rewrite). Taken before
+        // the reader rescans below, which recursively scan a newly created
+        // `file` when they reach it.
+        llvm::DenseSet<Fid> before_closure;
+        if(!open.empty()) {
+            before_closure = project.dep_graph.include_closure(file);
+        }
+
         // Taken before the rescan below, which rewrites only the file's own
         // outgoing edges, never the includers this walks. A file the scan did
         // not know is new: its readers looked for it and failed, and their
@@ -232,13 +241,6 @@ struct Cascade {
             for(auto reader: dependents) {
                 rescan(reader);
             }
-        }
-
-        // Open headers newly reached by `file`'s rescan gained a host
-        // candidate (or regained one after a transient rewrite).
-        llvm::DenseSet<Fid> before_closure;
-        if(!open.empty()) {
-            before_closure = project.dep_graph.include_closure(file);
         }
 
         // Rescan disk state (include edges, module declaration); then cascade
