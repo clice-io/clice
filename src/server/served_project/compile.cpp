@@ -460,6 +460,13 @@ struct ServedProject::CompileAttempt {
     /// modules provide, a clang-tidy configuration that does not parse.
     void assemble(std::vector<feature::FileDiagnostic>& diagnostics);
 
+    /// Whether a host chain file in `resolution.inputs` moved on disk while
+    /// this compile was in flight (before `entry.inputs` listed it for the
+    /// change cascade). Cascades the disk change and invalidates this
+    /// document's node when so; unreadable or versionless inputs stay
+    /// non-stale so a persistent read error cannot spin.
+    bool invalidate_moved_resolution();
+
     /// Install the compile's products with no suspension before the result
     /// becomes visible (contract 6): a joiner must never see Success before
     /// the latest compile describes the buffer it compiled. One invalidated
@@ -655,6 +662,9 @@ async::task<Result> ServedProject::CompileAttempt::run() {
                                             alone->text,
                                             std::move(inputs));
             if(self_contained) {
+                if(invalidate_moved_resolution()) {
+                    co_return Result::Stale;
+                }
                 LOG_INFO("{} has no fewer errors in its host's context; compiling it on its own",
                          file_path);
                 continue;
@@ -691,16 +701,6 @@ async::task<std::optional<Result>>
         },
         [&] { return ticket.fresh(); });
     if(!ticket.fresh()) {
-        co_return Result::Stale;
-    }
-    if(!first && !self_contained && !resolution.self_contained && resolution.self_containment) {
-        // The self-containment decision this attempt just committed was already
-        // invalidated by a host change in flight; retry cleanly under the new
-        // host instead of compiling alone without a check.
-        served.server.apply_disk_changes();
-        if(attempt.current() && served.owns(*session)) {
-            served.inputs_changed(*session);
-        }
         co_return Result::Stale;
     }
     params.directory = resolution.directory;
@@ -997,6 +997,35 @@ void ServedProject::CompileAttempt::assemble(std::vector<feature::FileDiagnostic
     }
 }
 
+bool ServedProject::CompileAttempt::invalidate_moved_resolution() {
+    if(resolution.inputs.empty()) {
+        return false;
+    }
+    auto moved = [&](const Input& dep) {
+        if(dep.absent) {
+            return project.file_table.disk.present(dep.file);
+        }
+        if(!dep.version.valid()) {
+            return false;
+        }
+        auto result = project.file_table.check_version(dep.version);
+        return result == vfs::DiskState::CheckResult::Stale ||
+               result == vfs::DiskState::CheckResult::Missing;
+    };
+    bool host_moved = false;
+    for(auto& dep: resolution.inputs) {
+        host_moved = moved(dep) || host_moved;
+    }
+    if(!host_moved) {
+        return false;
+    }
+    served.server.apply_disk_changes();
+    if(attempt.current() && served.owns(*session)) {
+        served.inputs_changed(*session);
+    }
+    return true;
+}
+
 Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     using enum feature::RequestKind;
     bool still_current = attempt.current();
@@ -1109,34 +1138,8 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     // never opens them.
     entry.inputs = intern_inputs(project.file_table, reply.deps, reply.started_at);
     entry.inputs->append(resolution.inputs.begin(), resolution.inputs.end());
-    if(still_current && !resolution.inputs.empty()) {
-        // A host chain file can move on disk while the first compile under
-        // that host is in flight, before `entry.inputs` lists it for the
-        // change cascade; invalidate and mark the attempt stale so callers
-        // retry with the updated host. Unreadable or versionless inputs stay
-        // non-stale here so a persistent read error cannot spin.
-        auto moved = [&](const Input& dep) {
-            if(dep.absent) {
-                return project.file_table.disk.present(dep.file);
-            }
-            if(!dep.version.valid()) {
-                return false;
-            }
-            auto result = project.file_table.check_version(dep.version);
-            return result == vfs::DiskState::CheckResult::Stale ||
-                   result == vfs::DiskState::CheckResult::Missing;
-        };
-        bool host_moved = false;
-        for(auto& dep: resolution.inputs) {
-            host_moved = moved(dep) || host_moved;
-        }
-        if(host_moved) {
-            still_current = false;
-            served.server.apply_disk_changes();
-            if(attempt.current() && served.owns(*session)) {
-                served.inputs_changed(*session);
-            }
-        }
+    if(still_current && invalidate_moved_resolution()) {
+        still_current = false;
     }
     session->succeeded(Compile, ticket.generation);
     served.push_output(*session, true);
