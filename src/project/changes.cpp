@@ -234,11 +234,28 @@ struct Cascade {
             }
         }
 
+        // Open headers newly reached by `file`'s rescan gained a host
+        // candidate (or regained one after a transient rewrite).
+        llvm::DenseSet<Fid> before_closure;
+        if(!open.empty()) {
+            before_closure = project.dep_graph.include_closure(file);
+        }
+
         // Rescan disk state (include edges, module declaration); then cascade
         // through the module graph — importers' build products went stale, and
         // the cascade names every affected module unit.
         rescan(file);
         invalidate_module(file);
+
+        if(!open.empty()) {
+            auto after_closure = project.dep_graph.include_closure(file);
+            for(auto& document: open) {
+                if(document.file != file && after_closure.contains(document.file) &&
+                   !before_closure.contains(document.file)) {
+                    mark_stale(document.file);
+                }
+            }
+        }
 
         // The new content is an input of every unit that read it: open ones
         // recompile, closed ones reindex so cross-file references stop serving

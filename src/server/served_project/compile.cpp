@@ -693,6 +693,16 @@ async::task<std::optional<Result>>
     if(!ticket.fresh()) {
         co_return Result::Stale;
     }
+    if(!first && !self_contained && !resolution.self_contained && resolution.self_containment) {
+        // The self-containment decision this attempt just committed was already
+        // invalidated by a host change in flight; retry cleanly under the new
+        // host instead of compiling alone without a check.
+        served.server.apply_disk_changes();
+        if(attempt.current() && served.owns(*session)) {
+            served.inputs_changed(*session);
+        }
+        co_return Result::Stale;
+    }
     params.directory = resolution.directory;
     params.arguments = resolution.arguments;
     if(resolution.synthesized) {
@@ -1102,12 +1112,15 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     if(still_current && !resolution.inputs.empty()) {
         // A host chain file can move on disk while the first compile under
         // that host is in flight, before `entry.inputs` lists it for the
-        // change cascade; mark the attempt stale so waiters retry with the
-        // updated host. Unreadable files stay non-stale so a permanent read
-        // error cannot spin.
+        // change cascade; invalidate and mark the attempt stale so callers
+        // retry with the updated host. Unreadable or versionless inputs stay
+        // non-stale here so a persistent read error cannot spin.
         auto moved = [&](const Input& dep) {
-            if(dep.absent || !dep.version.valid()) {
+            if(dep.absent) {
                 return project.file_table.disk.present(dep.file);
+            }
+            if(!dep.version.valid()) {
+                return false;
             }
             auto result = project.file_table.check_version(dep.version);
             return result == vfs::DiskState::CheckResult::Stale ||
@@ -1120,6 +1133,9 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
         if(host_moved) {
             still_current = false;
             served.server.apply_disk_changes();
+            if(attempt.current() && served.owns(*session)) {
+                served.inputs_changed(*session);
+            }
         }
     }
     session->succeeded(Compile, ticket.generation);

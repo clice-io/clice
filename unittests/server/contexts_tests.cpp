@@ -108,26 +108,46 @@ ZEST_CASE(FailedSynthesisKeepsObservedInputs) {
     project.take_tree_in_process(project.tree_request(host, project.candidates(host).front()));
 
     // Keep one event-loop turn open so the host's include tree stays current
-    // for the turn while the file changes on disk right before synthesis reads
-    // it, as happens during a concurrent save.
+    // for the turn while the file changes on disk before `resolve_command`
+    // finishes, as happens during a concurrent save.
     auto& disk = project.file_table.disk;
     disk.on_turn = [] {
     };
-    ZASSERT(project.resolve_command(header).host == host);
+    auto base = project.resolve_command(header);
+    ZASSERT(base.host == host);
+    ZASSERT(base.entry);
+    ZASSERT(base.inputs.size() == 1);
+    auto old_version = base.inputs.front().version;
 
-    // Truncate the host so synthesis fails to match the include chain.
-    tmp.touch("host.cpp", "");
+    // Seed a failed synthesis cached at `old_version`, then rewrite the host
+    // on disk within the same turn: `resolve_command` must keep `old_version`
+    // from the failed synthesis instead of overwriting it with the newer disk
+    // bytes via `current_input`.
+    auto host_command = project.apply_rules(header, base.candidate);
+    project.hosting.contexts.commit(
+        header,
+        HeaderContext{
+            .host = base.entry->file,
+            .command = project.commands.command_hash(host_command.command),
+            .chain = base.entry->chain,
+            .lines = base.entry->lines,
+            .macro_braces = base.entry->macro_braces,
+    },
+        {{.file = host, .version = old_version}});
+    std::string updated_host = "struct S {\nint extra;\n#include \"h.h\"\n};\n";
+    tmp.touch("host.cpp", updated_host);
     auto failed = project.resolve_command(header, {.self_contained = false});
     ZASSERT(failed.synthesized == nullptr);
     ZASSERT(failed.unmatched_host == host);
-    ZASSERT(ranges::contains(failed.inputs, host, &Input::file));
-    ZASSERT(inputs_hold(project.file_table, failed.inputs));
+    ZASSERT(failed.inputs.size() == 1);
+    ZASSERT(failed.inputs.front().file == host);
+    ZASSERT(failed.inputs.front().version == old_version);
 
-    // Restoring the host invalidates both the resolution's inputs and the
-    // cached failed synthesis so the next resolution synthesizes cleanly.
+    // Ending the turn lets freshness see the updated host, invalidating both
+    // the resolution's inputs and the cached failed synthesis.
     disk.end_turn();
-    tmp.touch("host.cpp", host_text);
     ZASSERT(!inputs_hold(project.file_table, failed.inputs));
+    project.take_tree_in_process(project.tree_request(host, project.candidates(host).front()));
     auto recovered = project.resolve_command(header, {.self_contained = false});
     ZASSERT(recovered.synthesized != nullptr);
     ZASSERT(!recovered.unmatched_host.valid());
@@ -144,10 +164,30 @@ ZEST_CASE(FailedSynthesisKeepsObservedInputs) {
     ZASSERT(missing.inputs.front().file == host);
     ZASSERT(missing.inputs.front().absent);
     disk.end_turn();
-    tmp.touch("host.cpp", host_text);
+    tmp.touch("host.cpp", updated_host);
     ZASSERT(!inputs_hold(project.file_table, missing.inputs));
     auto back = project.resolve_command(header, {.self_contained = false});
     ZASSERT(back.synthesized != nullptr);
+
+    // A non-ENOENT read error (here a directory at the host path) records a
+    // versionless input instead of empty inputs so the failure never sticks.
+    disk.end_turn();
+    project.hosting.contexts.forget(header);
+    ZASSERT(project.resolve_command(header).host == host);
+    ZASSERT(fs::remove(tmp.path("host.cpp")));
+    ZASSERT(fs::create_directories(tmp.path("host.cpp")));
+    auto unreadable = project.resolve_command(header, {.self_contained = false});
+    ZASSERT(unreadable.synthesized == nullptr);
+    ZASSERT(unreadable.unmatched_host == host);
+    ZASSERT(unreadable.inputs.size() == 1);
+    ZASSERT(unreadable.inputs.front().file == host);
+    ZASSERT(!unreadable.inputs.front().absent);
+    ZASSERT(!unreadable.inputs.front().version.valid());
+    ZASSERT(fs::remove(tmp.path("host.cpp")));
+    disk.end_turn();
+    tmp.touch("host.cpp", updated_host);
+    auto readable = project.resolve_command(header, {.self_contained = false});
+    ZASSERT(readable.synthesized != nullptr);
 }
 
 ZEST_CASE(MovedCommandRecompiles) {
