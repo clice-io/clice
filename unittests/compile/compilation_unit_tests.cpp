@@ -1000,6 +1000,7 @@ ZEST_CASE(PreambleWithFocusSkipsAppendedSuffix) {
     TempDir tmp;
     tmp.touch("member.inc", "int member;\n");
     auto path = tmp.path("member.inc");
+    auto host = tmp.path("host.cpp");
     prepare();
     params.kind = CompilationKind::Preamble;
     params.output_file = tmp.path("member.pch");
@@ -1010,9 +1011,11 @@ ZEST_CASE(PreambleWithFocusSkipsAppendedSuffix) {
     std::vector<SynthesizedFile> synth = {
         {.path = tmp.path("__open.h"),
          .content = "struct S {\n",
+         .origin = {.source = host},
          .entry = SynthesizedFile::Entry::Forced  },
         {.path = tmp.path("__close.h"),
          .content = "#define AFTER_INCLUDE 1\n};\n",
+         .origin = {.source = host},
          .entry = SynthesizedFile::Entry::Appended},
     };
     params.input.add_synthesized(synth);
