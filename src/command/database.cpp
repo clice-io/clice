@@ -84,14 +84,11 @@ llvm::StringRef intern_entry_spelling(CommandTable& commands,
     if(llvm::StringRef(file) == llvm::StringRef(resolved)) {
         return {};
     }
-    if(auto folded = file.folded();
-       folded != file && CanonicalPath(folded.parent()) == CanonicalPath(file.parent())) {
-        if(llvm::StringRef(folded) == llvm::StringRef(resolved)) {
-            return {};
-        }
-        return commands.intern(folded);
+    auto normalized = file.folded_safe();
+    if(llvm::StringRef(normalized) == llvm::StringRef(resolved)) {
+        return {};
     }
-    return commands.intern(file);
+    return commands.intern(normalized);
 }
 
 }  // namespace

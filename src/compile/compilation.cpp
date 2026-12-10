@@ -89,7 +89,8 @@ std::unique_ptr<clang::CompilerInvocation>
         // literals of a buffer without a name for ones the compiler wrote.
         auto name = file == input.focus ? opened : file;
         auto& buffer = remapped_buffers.emplace_back();
-        if(file == input.focus && !input.suffix.empty()) {
+        if(params.kind != CompilationKind::Preamble && file == input.focus &&
+           !input.suffix.empty()) {
             std::string suffixed = text;
             append_include(suffixed, input.suffix);
             buffer = llvm::MemoryBuffer::getMemBufferCopy(suffixed, name);

@@ -164,13 +164,14 @@ struct Tiers {
             return project.chosen_candidate(candidates, choice->base).value_or(candidates.front());
         }
         if(request.preferred_spelling) {
+            auto preferred = request.preferred_spelling->folded_safe();
             auto it = ranges::find_if(candidates, [&](const Candidate& candidate) {
                 if(candidate.source != CommandSource::Database) {
                     return false;
                 }
                 auto spelled = candidate.spelling.empty() ? Spelling(path)
                                                           : Spelling::absolute(candidate.spelling);
-                return spelled == *request.preferred_spelling;
+                return spelled == preferred;
             });
             if(it != candidates.end()) {
                 return *it;

@@ -563,7 +563,7 @@ ZEST_CASE(MembersBorrowDeclaredUnits) {
         auto commands = project.candidates(member);
         ZASSERT(commands.size() == 1u);
         ZEXPECT(commands.front().source == CommandSource::Borrowed);
-        ZEXPECT(commands.front().rules_from == llvm::SmallVector<Fid, 2>{kept});
+        ZEXPECT(commands.front().rules_from == llvm::SmallVector<Candidate::Origin, 2>{{kept}});
         ZEXPECT(commands.front().base == project.entries(kept).front().command);
     }
 };

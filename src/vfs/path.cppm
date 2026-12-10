@@ -103,6 +103,10 @@ public:
     /// directory they climb out of were a symlink.
     Spelling folded() const;
 
+    /// Like folded(), but keeps `..` whenever folding would move the parent
+    /// directory across a symlink.
+    Spelling folded_safe() const;
+
     friend auto operator<=>(const Spelling&, const Spelling&) = default;
 
 private:

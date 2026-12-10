@@ -662,7 +662,7 @@ ZEST_CASE(RuleTurnsQueryOff) {
 
     auto borrowed = project.apply_rules(
         files.intern(own_file),
-        {.base = entry.command, .source = CommandSource::Borrowed, .rules_from = {entry.file}});
+        {.base = entry.command, .source = CommandSource::Borrowed, .rules_from = {{entry.file}}});
     ZEXPECT(!project.commands.get(borrowed.command).query_toolchain);
 };
 
@@ -731,7 +731,7 @@ ZEST_CASE(BorrowMergesRules) {
 
     auto ref = project.apply_rules(
         files.intern(Spelling::absolute(tmp.path("new/n.cpp"))),
-        {.base = unit.command, .source = CommandSource::Borrowed, .rules_from = {unit.file}});
+        {.base = unit.command, .source = CommandSource::Borrowed, .rules_from = {{unit.file}}});
     auto argv = project.commands.render_driver(ref, project.file_table.spelling(ref.file));
     auto at = [&](llvm::StringRef macro) {
         return ranges::find_if(
@@ -771,7 +771,7 @@ ZEST_CASE(MemberHostKeepsRules) {
     project.provisional.set_command(member,
                                     Candidate{.base = unit.command,
                                               .source = CommandSource::Borrowed,
-                                              .rules_from = {unit.file}});
+                                              .rules_from = {{unit.file}}});
 
     auto header = files.intern(Spelling::absolute(tmp.path("new/h.h")));
     auto ref = project.apply_rules(
@@ -807,7 +807,7 @@ ZEST_CASE(PCHTakesBorrowedRules) {
     auto borrower = files.intern(Spelling::absolute(tmp.path("new/n.cpp")));
     Candidate borrowed{.base = unit.command,
                        .source = CommandSource::Borrowed,
-                       .rules_from = {unit.file}};
+                       .rules_from = {{unit.file}}};
     SelectedCommand selection;
     selection.candidate = borrowed;
     selection.ref = project.apply_rules(borrower, borrowed);

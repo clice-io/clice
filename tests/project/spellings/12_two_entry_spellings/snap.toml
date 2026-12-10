@@ -235,6 +235,17 @@ document_links = [
     { at = '#include ⟦"../common.h"⟧', target = "common.h" },
 ]
 
+["database reload changing only spelling recompiles open document"."before reload common".hover]
+markdown = '''
+**variable** `common_which`
+
+```cpp
+constexpr int common_which = WHICH
+```
+**Value:** `1`
+'''
+range = "constexpr int ⟦common_which⟧ = WHICH;"
+
 ["database reload changing only spelling recompiles open document"."after reload".hover]
 markdown = '''
 **variable** `pick`
@@ -251,6 +262,166 @@ document_links = [
     { at = '#include ⟦"macros.h"⟧', target = "real/macros.h" },
     { at = '#include ⟦"../common.h"⟧', target = "common.h" },
 ]
+
+["database reload changing only spelling recompiles open document"."after reload common".hover]
+markdown = '''
+**variable** `common_which`
+
+```cpp
+constexpr int common_which = WHICH
+```
+**Value:** `2`
+'''
+range = "constexpr int ⟦common_which⟧ = WHICH;"
+
+["readonly auto compiles non-first entry and follows reload"."auto real hover".hover]
+markdown = '''
+**variable** `pick`
+
+```cpp
+constexpr int pick = WHICH
+```
+**Value:** `2`
+'''
+range = "constexpr int ⟦pick⟧ = WHICH;"
+
+["readonly auto compiles non-first entry and follows reload"."before move links"]
+document_links = [
+    { at = '#include ⟦"macros.h"⟧', target = "real/macros.h" },
+    { at = '#include ⟦"../common.h"⟧', target = "common.h" },
+]
+
+["readonly auto compiles non-first entry and follows reload"."after move hover".hover]
+markdown = '''
+**variable** `pick`
+
+```cpp
+constexpr int pick = WHICH
+```
+**Value:** `2`
+'''
+range = "constexpr int ⟦pick⟧ = WHICH;"
+
+["readonly auto compiles non-first entry and follows reload"."after move links"]
+document_links = [
+    { at = '#include ⟦"macros.h"⟧', target = "real/macros.h" },
+    { at = '#include ⟦"../common.h"⟧', target = "common.h" },
+]
+
+["clice inspect matches preferred spelling including relative dotdot"."$ clice inspect document-links real/a.cc"]
+stdout = '''
+{
+  "feature": "document-links",
+  "files": {
+    "a.cc": {
+      "result": [
+        {
+          "range": {
+            "begin": 9,
+            "end": 19
+          },
+          "target": "${WS}/real/macros.h"
+        },
+        {
+          "range": {
+            "begin": 29,
+            "end": 42
+          },
+          "target": "${WS}/common.h"
+        }
+      ],
+      "markers": null,
+      "error": null,
+      "diagnostics": null
+    }
+  }
+}
+'''
+exit = 0
+
+["clice inspect matches preferred spelling including relative dotdot"."$ clice inspect document-links ../real/a.cc"]
+stdout = '''
+{
+  "feature": "document-links",
+  "files": {
+    "a.cc": {
+      "result": [
+        {
+          "range": {
+            "begin": 9,
+            "end": 19
+          },
+          "target": "${WS}/real/macros.h"
+        },
+        {
+          "range": {
+            "begin": 29,
+            "end": 42
+          },
+          "target": "${WS}/common.h"
+        }
+      ],
+      "markers": null,
+      "error": null,
+      "diagnostics": null
+    }
+  }
+}
+'''
+exit = 0
+
+["clice inspect matches preferred spelling including relative dotdot"."$ clice inspect document-links link/a.cc"]
+stdout = '''
+{
+  "feature": "document-links",
+  "files": {
+    "a.cc": {
+      "result": [
+        {
+          "range": {
+            "begin": 9,
+            "end": 19
+          },
+          "target": "${WS}/link/macros.h"
+        },
+        {
+          "range": {
+            "begin": 29,
+            "end": 42
+          },
+          "target": "${WS}/common.h"
+        }
+      ],
+      "markers": null,
+      "error": null,
+      "diagnostics": null
+    }
+  }
+}
+'''
+exit = 0
+
+["path-scoped rules follow selected host spelling"."rule link hover".hover]
+markdown = '''
+**variable** `common_which`
+
+```cpp
+constexpr int common_which = WHICH + link_bonus
+```
+**Value:** `101 (0x65)`
+'''
+range = "constexpr int ⟦common_which⟧ = WHICH + link_bonus;"
+
+["path-scoped rules follow selected host spelling"."rule real hover".hover]
+markdown = '''
+**variable** `common_which`
+
+```cpp
+constexpr int common_which = WHICH + link_bonus
+```
+**Value:** `2`
+'''
+range = "constexpr int ⟦common_which⟧ = WHICH + link_bonus;"
 
 ["header only included by second spelling finds host automatically"."real macros context".current_context]
 automatic = true

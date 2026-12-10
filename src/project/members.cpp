@@ -213,18 +213,19 @@ Edits Project::rule_edits(Fid file, const Candidate& candidate) const {
     if(is_std_module(file)) {
         return {};
     }
+    auto path_of = [&](Fid id, CommandSource source, llvm::StringRef spelling) {
+        if(source == CommandSource::Database) {
+            auto identity = file_table.resolve(id);
+            return RulePath(identity,
+                            spelling.empty() ? Spelling(identity) : Spelling::absolute(spelling));
+        }
+        return rule_path(file_table, id);
+    };
     llvm::SmallVector<RulePath, 3> paths;
-    for(auto from: candidate.rules_from) {
-        paths.push_back(rule_path(file_table, from));
+    for(auto& from: candidate.rules_from) {
+        paths.push_back(path_of(from.file, from.source, from.spelling));
     }
-    if(candidate.source == CommandSource::Database) {
-        auto identity = file_table.resolve(file);
-        auto spelled = candidate.spelling.empty() ? Spelling(identity)
-                                                  : Spelling::absolute(candidate.spelling);
-        paths.emplace_back(identity, spelled);
-    } else {
-        paths.push_back(rule_path(file_table, file));
-    }
+    paths.push_back(path_of(file, candidate.source, candidate.spelling));
     return rules.edits(paths);
 }
 

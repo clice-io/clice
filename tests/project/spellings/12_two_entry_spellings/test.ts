@@ -103,16 +103,85 @@ test("database reload changing only spelling recompiles open document", async (t
     t.disk.database({ "link/a.cc": [] });
     const s = await t.start();
     s.open("real/a.cc");
+    s.open("common.h");
     expect(await s.errors("real/a.cc")).toEqual([]);
+    expect(await s.errors("common.h")).toEqual([]);
     await t.show("before reload", s.hover(t.at("real/a.cc", "constexpr int |pick")));
     await t.show("before reload links", s.documentLinks("real/a.cc"));
+    await t.show("before reload common", s.hover(t.at("common.h", "constexpr int |common_which")));
 
     t.disk.database({ "real/a.cc": [] });
     expect(await s.poll("cdb", { force: true })).toBe(1);
     expect(await s.errors("real/a.cc")).toEqual([]);
+    expect(await s.errors("common.h")).toEqual([]);
     await s.indexed();
     await t.show("after reload", s.hover(t.at("real/a.cc", "constexpr int |pick")));
     await t.show("after reload links", s.documentLinks("real/a.cc"));
+    await t.show("after reload common", s.hover(t.at("common.h", "constexpr int |common_which")));
+});
+
+test("readonly auto compiles non-first entry and follows reload", async (t) => {
+    t.disk.symlink("link/a.cc", "real/a.cc");
+    t.disk.database({ "link/a.cc": [], "real/a.cc": [] });
+    const s = await t.start({ config: { rules: [{ readonly: "auto" }] } });
+    await s.indexed();
+    // Opening without pulling diagnostics must still compile real/a.cc instead
+    // of serving entry 0's (link/a.cc's) disk shard.
+    s.open("real/a.cc", { pull: false });
+    await t.show("auto real hover", s.hover(t.at("real/a.cc", "constexpr int |pick")));
+
+    // Starting with real/a.cc first leaves it non-compiling under readonly=auto;
+    // reloading with link/a.cc first must promote it to compiling rather than
+    // serving link/a.cc's updated disk shard.
+    await s.stop();
+    t.disk.database({ "real/a.cc": [] });
+    const s2 = await t.start({ config: { rules: [{ readonly: "auto" }] } });
+    await s2.indexed();
+    s2.open("real/a.cc", { pull: false });
+    await t.show("before move links", s2.documentLinks("real/a.cc"));
+
+    t.disk.database({ "link/a.cc": [], "real/a.cc": [] });
+    expect(await s2.poll("cdb", { force: true })).toBe(1);
+    await s2.indexed();
+    await t.show("after move hover", s2.hover(t.at("real/a.cc", "constexpr int |pick")));
+    await t.show("after move links", s2.documentLinks("real/a.cc"));
+});
+
+test("clice inspect matches preferred spelling including relative dotdot", async (t) => {
+    t.disk.symlink("link/a.cc", "real/a.cc");
+    t.disk.database({ "link/a.cc": [], "real/a.cc": [] });
+    await t.cli("inspect document-links real/a.cc");
+    await t.cli("inspect document-links ../real/a.cc", { cwd: "link" });
+    await t.cli("inspect document-links link/a.cc");
+});
+
+test("path-scoped rules follow selected host spelling", async (t) => {
+    t.disk.symlink("link/a.cc", "real/a.cc");
+    t.disk.write(
+        "common.h",
+        "#ifdef ONLY_LINK\nconstexpr int link_bonus = 100;\n#else\nconstexpr int link_bonus = 0;\n#endif\nconstexpr int common_which = WHICH + link_bonus;\n",
+    );
+    t.disk.database({ "link/a.cc": [], "real/a.cc": [] });
+    const s = await t.start({
+        config: { rules: [{ patterns: ["link/**"], append: ["-DONLY_LINK=1"] }] },
+    });
+    s.open("common.h");
+    expect(await s.errors("common.h")).toEqual([]);
+    await t.show("rule link hover", s.hover(t.at("common.h", "constexpr int |common_which")));
+
+    const listed = await s.contexts("common.h");
+    const realHost = listed.contexts.find((c) => c.label.startsWith("real/a.cc"));
+    expect(realHost?.commandHash).toBeTruthy();
+    expect(
+        (
+            await s.switchContext("common.h", "real/a.cc", {
+                commandHash: realHost?.commandHash ?? "",
+                epoch: listed.epoch,
+            })
+        ).success,
+    ).toBe(true);
+    expect(await s.errors("common.h")).toEqual([]);
+    await t.show("rule real hover", s.hover(t.at("common.h", "constexpr int |common_which")));
 });
 
 test("header only included by second spelling finds host automatically", async (t) => {

@@ -704,7 +704,7 @@ bool ServedProject::uses_other_entry(Fid path_id) const {
     if(entries.size() < 2) {
         return false;
     }
-    auto preferred = Spelling::absolute(*shown);
+    auto preferred = Spelling::absolute(*shown).folded_safe();
     return entries.front().input_path(project.file_table) != preferred &&
            ranges::any_of(llvm::ArrayRef(entries).drop_front(), [&](const CompilationEntry& entry) {
                return entry.input_path(project.file_table) == preferred;

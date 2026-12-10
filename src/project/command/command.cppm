@@ -22,12 +22,20 @@ struct Candidate {
 
     CommandSource source;
 
+    struct Origin {
+        Fid file;
+        CommandSource source = CommandSource::Database;
+        llvm::StringRef spelling;
+
+        friend bool operator==(const Origin&, const Origin&) = default;
+    };
+
     /// The files whose rules edit the command besides the file compiling
     /// under it, the one it is the command of last: none for the file's own;
     /// the unit it comes from for a borrowed command — the first of a chain of
     /// borrowings, whose command it is; for a header's, its host, after the
     /// files the host's own command was from.
-    llvm::SmallVector<Fid, 2> rules_from;
+    llvm::SmallVector<Origin, 2> rules_from;
 
     /// The entry's input file spelling when it differs from the file's
     /// identity (interned in CommandTable); empty otherwise.
@@ -35,7 +43,7 @@ struct Candidate {
 
     /// The file the command is the command of; invalid for the file's own.
     Fid from() const {
-        return rules_from.empty() ? Fid{} : rules_from.back();
+        return rules_from.empty() ? Fid{} : rules_from.back().file;
     }
 
     /// This command of `owner` as another file compiles under it, `as` Host
@@ -49,7 +57,7 @@ struct Candidate {
             .rules_from = rules_from,
         };
         if(as == CommandSource::Host || rules_from.empty()) {
-            candidate.rules_from.push_back(owner);
+            candidate.rules_from.push_back({owner, source, spelling});
         }
         return candidate;
     }

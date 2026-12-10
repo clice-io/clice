@@ -414,6 +414,27 @@ ZEST_CASE(TwoEntrySpellingsIsolateContextAndPCH) {
     ZASSERT(item_real);
     ZEXPECT(item_real->same_context(listed[1]));
 
+    // Preferred spelling with a safe `..` segment matches the folded entry.
+    auto for_real_dotdot = project.resolve_command(
+        fid,
+        {.preferred_spelling = Spelling::absolute(tmp.path("link/../real/a.cc"))});
+    ZEXPECT(project.input_spelling(for_real_dotdot.ref) == real_spelled);
+    ZEXPECT(!has_arg(ranges::to<llvm::SmallVector<const char*>>(
+                         views::transform(for_real_dotdot.arguments,
+                                          [](const std::string& s) { return s.c_str(); })),
+                     "ONLY_LINK"));
+
+    // Passing a host candidate on to a header preserves the host entry's
+    // spelling for rule matching rather than falling back to FileTable's first
+    // spelling.
+    auto header = files.intern(Spelling::absolute(tmp.path("common.h")));
+    auto cands = project.candidates(fid);
+    ZASSERT(cands.size() == 2u);
+    auto hosted_link = project.apply_rules(header, cands[0].passed_on(fid, CommandSource::Host));
+    auto hosted_real = project.apply_rules(header, cands[1].passed_on(fid, CommandSource::Host));
+    ZEXPECT(has_arg(project.commands.render_full(hosted_link.command), "ONLY_LINK"));
+    ZEXPECT(!has_arg(project.commands.render_full(hosted_real.command), "ONLY_LINK"));
+
     // Explicit choice overrides preferred_spelling.
     ContextChoice choose_link{.base = *listed[0].command_hash};
     ZEXPECT(project.choice_holds(fid, choose_link));
@@ -436,6 +457,36 @@ ZEST_CASE(TwoEntrySpellingsIsolateContextAndPCH) {
     ZASSERT(pch_link.request);
     ZASSERT(pch_real.request);
     ZEXPECT(pch_link.request->pch_key != pch_real.request->pch_key);
+}
+
+ZEST_CASE(DeclaredPCHWriterKeepsOwnSpelling) {
+    TempDir tmp;
+    tmp.touch("real/pch.h", "int pch_decl;\n");
+    tmp.touch("src/a.cc", "int a = pch_decl;\n");
+    tmp.mkdir("link");
+    ZASSERT(!fs::create_symlink(tmp.path("real/pch.h"), tmp.path("link/pch.h")));
+    auto pch = tmp.path("pch.h.pch");
+
+    FileTable files;
+    Project project{files, CanonicalPath(Spelling::absolute(tmp.root))};
+    skip_toolchain_query(project);
+    auto writes = std::format("clang++ -Xclang -emit-pch -x c++-header -o {} {}",
+                              pch,
+                              tmp.path("link/pch.h"));
+    project.cdb.add_command(tmp.root, tmp.path("link/pch.h"), llvm::StringRef(writes));
+    auto reads =
+        std::format("clang++ -Xclang -include-pch -Xclang {} {}", pch, tmp.path("src/a.cc"));
+    project.cdb.add_command(tmp.root, tmp.path("src/a.cc"), llvm::StringRef(reads));
+
+    auto consumer = files.intern(Spelling::absolute(tmp.path("src/a.cc")));
+    auto selection = project.select_command(consumer);
+    auto writer = project.pch_writer(consumer, selection);
+    ZASSERT(writer);
+    ZEXPECT(project.input_spelling(*writer) == Spelling::absolute(tmp.path("link/pch.h")));
+    auto request = project.declared_pch_request(*writer);
+    ZASSERT(request.writer);
+    ZEXPECT(llvm::StringRef(request.params.arguments.back()) ==
+            Spelling::absolute(tmp.path("link/pch.h")).str());
 }
 
 };  // ZEST_SUITE(ResolveCommand)

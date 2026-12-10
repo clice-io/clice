@@ -64,6 +64,17 @@ Spelling Spelling::folded() const {
     return absolute(result);
 }
 
+Spelling Spelling::folded_safe() const {
+    if(text.empty()) {
+        return *this;
+    }
+    auto result = folded();
+    if(result != *this && CanonicalPath(result.parent()) == CanonicalPath(parent())) {
+        return result;
+    }
+    return *this;
+}
+
 CanonicalPath::CanonicalPath(const Spelling& spelled) {
     // FIXME: the OS fails `missing/../a.h` where the fold of the part that
     // does not exist names an existing a.h: an absent input spelled so looks

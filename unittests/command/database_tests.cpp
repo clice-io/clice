@@ -93,7 +93,14 @@ ZEST_CASE(EachEntryKeepsOwnSpelling) {
     ZEXPECT(h0 != h2);
     ZEXPECT(h1 == commands.command_hash_hex(entries[1].command));
 
-    // Reloading with only the spelling changed reports the file changed.
+    // Reloading a 1-entry database with only the spelling changed (same count
+    // and identical flags) reports the file changed.
+    tmp.touch("compile_commands.json",
+              build_cdb_json({
+                  {tmp.root, tmp.path("link/main.cpp"), {"-std=c++20"}},
+    }));
+    ZASSERT(database.reload_and_diff(source));
+
     tmp.touch("compile_commands.json",
               build_cdb_json({
                   {tmp.root, tmp.path("real/main.cpp"), {"-std=c++20"}},
@@ -102,6 +109,30 @@ ZEST_CASE(EachEntryKeepsOwnSpelling) {
     ZASSERT(diff);
     auto fid = file_table.intern(Spelling::absolute(tmp.path("real/main.cpp")));
     ZEXPECT(ranges::contains(diff->changed, fid));
+};
+
+ZEST_CASE(DotDotPastSymlinkKeptUnfolded) {
+    TempDir tmp;
+    tmp.touch("nested/a.cc", "int a;\n");
+    tmp.mkdir("nested/dir");
+    tmp.mkdir("plain");
+    ZASSERT(!fs::create_symlink(tmp.path("nested/dir"), tmp.path("sym_dir")));
+    tmp.touch("compile_commands.json",
+              build_cdb_json({
+                  {tmp.path("sym_dir"), "../a.cc",        {"-std=c++20"}},
+                  {tmp.path("plain"),   "../nested/a.cc", {"-std=c++20"}},
+    }));
+    FileTable file_table;
+    CommandTable commands;
+    CompilationDatabase database{file_table, commands};
+    ZASSERT(database.load(tmp.path("compile_commands.json")));
+
+    auto entries = database.candidate_entries(tmp.path("nested/a.cc"));
+    ZASSERT(entries.size() == 2u);
+    ZEXPECT(entries[0].input_path(file_table) == Spelling::absolute(tmp.path("sym_dir/../a.cc")));
+    ZEXPECT(!entries[0].spelling.empty());
+    ZEXPECT(entries[1].input_path(file_table) == Spelling::absolute(tmp.path("nested/a.cc")));
+    ZEXPECT(entries[1].spelling.empty());
 };
 #endif
 

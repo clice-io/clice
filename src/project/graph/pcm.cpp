@@ -284,10 +284,11 @@ std::optional<SourceID> database_of(Project& project, Fid file, const Candidate&
     // The command is an entry of the first file it passed through, not of the
     // last: a header compiles in a provisional member under the command the
     // member borrowed.
-    auto owner = command.rules_from.empty() ? file : command.rules_from.front();
+    auto owner = command.rules_from.empty() ? file : command.rules_from.front().file;
+    auto owner_spelling =
+        command.rules_from.empty() ? command.spelling : command.rules_from.front().spelling;
     for(auto& entry: project.entries(owner)) {
-        if(entry.command == command.base &&
-           (!command.rules_from.empty() || entry.spelling == command.spelling)) {
+        if(entry.command == command.base && entry.spelling == owner_spelling) {
             return entry.source;
         }
     }
