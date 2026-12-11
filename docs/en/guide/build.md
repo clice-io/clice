@@ -2,6 +2,22 @@
 
 clice builds with [Bazel](https://bazel.build) alone. Bazel downloads everything the build uses: the C++ toolchain and the prebuilt LLVM/Clang libraries of one [xclang](https://github.com/clice-io/xclang) release, clice-io's clang toolchain, and the other libraries clice links. The repository's pixi and npm set up the tools the tests and the docs need; building clice needs neither.
 
+## With Nix
+
+On `x86_64-linux` and `aarch64-linux`, with flakes enabled, build the current checkout:
+
+```shell
+nix build
+./result/bin/clice --version
+nix flake check
+```
+
+Nix provides Bazel and fetches its dependencies into a hash-verified cache before compiling in the offline sandbox. clice is built from the checkout's source with the pinned xclang compiler and prebuilt LLVM/Clang libraries. The result includes the Clang resource directory alongside the executable.
+
+Git checkouts include only tracked files: run `git add` for new files before building them with Nix. The base version comes from `bazel/workspace_status.mjs`; Git inputs append a commit identifier, even at tagged revisions, while source archives without Git metadata use the base version alone.
+
+The flake's package definition and dependency hashes live under `nix/`; [Nix packaging](https://github.com/clice-io/clice/blob/main/nix/README.md) describes updating them. `nix flake check` runs the existing unit and case suites. Pixi's development, testing and documentation tasks are defined in `pixi.toml`.
+
 ## Requirements
 
 - Bazel, run through [bazelisk](https://github.com/bazelbuild/bazelisk), which fetches the release `.bazelversion` names.

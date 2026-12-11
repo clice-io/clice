@@ -2,6 +2,22 @@
 
 clice 仅用 [Bazel](https://bazel.build) 即可构建。构建所需的一切均由 Bazel 自行下载：clice-io 的 clang 工具链 [xclang](https://github.com/clice-io/xclang) 同一发布版本中的 C++ 工具链与预编译 LLVM/Clang 库，以及 clice 链接的其余库。仓库中的 pixi 和 npm 用于配置测试和文档所需的工具，构建 clice 本身两者都不需要。
 
+## 使用 Nix
+
+在 `x86_64-linux` 和 `aarch64-linux` 上启用 flakes 后，可构建当前检出的源码：
+
+```shell
+nix build
+./result/bin/clice --version
+nix flake check
+```
+
+Nix 提供 Bazel，先将其依赖下载到经过哈希校验的缓存，再在离线沙箱中编译。clice 使用固定版本的 xclang 编译器和预编译 LLVM/Clang 库，从当前检出的源码构建。构建产物在可执行文件旁包含 Clang 资源目录。
+
+从 Git 检出目录构建时，Nix 只包含已跟踪的文件：新增文件需先运行 `git add`，再用 Nix 构建。基础版本号来自 `bazel/workspace_status.mjs`；Git 输入会追加提交标识，即使该提交带有标签；没有 Git 元数据的源码归档则只使用基础版本号。
+
+此 flake 的软件包定义和依赖哈希位于 `nix/`；更新步骤见 [Nix 打包](https://github.com/clice-io/clice/blob/main/nix/README.md)。`nix flake check` 会运行现有的单元测试与测试用例。Pixi 的开发、测试和文档任务定义在 `pixi.toml` 中。
+
 ## 环境要求
 
 - Bazel，通过 [bazelisk](https://github.com/bazelbuild/bazelisk) 运行，后者会拉取 `.bazelversion` 指定的版本。
