@@ -42,8 +42,12 @@ Move every pin in one change:
 - `MODULE.bazel`: `bazel_dep(name = "xclang", version = "<VERSION>")`
 - `pixi.toml`: every `xclang = "==<VERSION>"`, and the Windows test environments' `llvm-tools = "==<LLVM version>"`
 - `pixi.lock`: `pixi lock`
+- `nix/registries.nix`: the registry snapshot containing the new module version
+- `nix/dependencies.nix`: refresh the Bazel dependency hashes on both Linux architectures, following `nix/README.md`
 
 Every file of the toolchain and of libclang is an input of the actions that read it, so the new release rebuilds everything; nothing has to be cleaned. A release re-published under the same tag needs a new module version on the registry (its archive digests are recorded there).
+
+Changes to the registry or ThinLTO settings in `bazel/clice.bazelrc` also update the matching substitutions in `nix/package.nix`.
 
 ## Step 4: Regenerate `modules/`
 
@@ -155,6 +159,6 @@ The pull-request skill takes over; the title is `chore: upgrade LLVM to <X.Y.Z>`
 
 ## Notes
 
-- **Other libraries**: a version bump of kotatsu or any other library `modules/` wraps (its `bazel_dep` in `MODULE.bazel`) is Steps 2 and 4 alone, then the build; so is clice starting to use a header or macro `modules/` does not export yet. A new library is added to `LIBRARIES` in `modules/modules.bzl` and to the partition in `tools/modules/modules.ts`.
+- **Other libraries**: a version bump of kotatsu or any other library `modules/` wraps (its `bazel_dep` in `MODULE.bazel`) is Steps 2 and 4, the Nix registry and dependency pins of Step 3, then the build. clice starting to use a header or macro `modules/` does not export yet is Steps 2 and 4 alone, then the build. A new library is added to `LIBRARIES` in `modules/modules.bzl` and to the partition in `tools/modules/modules.ts`.
 - **Private headers**: clice includes no private clang headers, and xclang's libclang archives carry none; one clice starts to need goes into xclang's libclang package (`toolchain/` in xclang) first.
 - **Debug builds**: ASan builds (`bazel/clice.bazelrc`'s Debug) link the ASan libclang, which xclang builds for x86_64 Linux and arm64 macOS (its `@libclang` follows `--features=asan`); the other targets have no Debug build.

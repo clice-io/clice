@@ -313,6 +313,9 @@ function spawnRedirected(
         const child = spawn(command[0], command[1], {
             cwd,
             env,
+            // libuv's posix_spawn clears O_NONBLOCK on inherited descriptors;
+            // keeping this uid selects fork, which preserves fd 3.
+            uid: mode === "fifo unread" ? process.getuid?.() : undefined,
             timeout: 300_000,
             stdio: stdio as ("ignore" | "pipe" | number)[],
         });
@@ -486,8 +489,8 @@ export async function runCommand(
         // Not JSON.
     }
     const versioned = (text: string): string => text.replaceAll(buildVersion(), "${VERSION}");
-    const stdout = stdoutText(resourceless(versioned(result.stdout)), root);
-    const stderr = normalize(stderrText(resourceless(versioned(result.stderr))), root);
+    const stdout = stdoutText(versioned(resourceless(result.stdout)), root);
+    const stderr = normalize(stderrText(versioned(resourceless(result.stderr))), root);
     const files = written(before, contents(root));
     return {
         label: [

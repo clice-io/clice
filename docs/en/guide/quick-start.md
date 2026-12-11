@@ -16,6 +16,43 @@ Download the latest binary from the [Releases](https://github.com/clice-io/clice
 
 On Linux, the `linux-gnu` packages need glibc 2.17 or newer. The `linux-musl` ones are static programs, which run on any Linux: on Alpine and other musl systems, and on NixOS and Guix without patching.
 
+### Nix
+
+The flake builds clice from source on `x86_64-linux` and `aarch64-linux`. With Nix flakes enabled:
+
+```shell
+nix run github:clice-io/clice -- --version
+nix shell github:clice-io/clice
+```
+
+The first build downloads several gigabytes of dependencies and compiles clice and its unit-test executable.
+
+To include clice in another project's development environment:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs.clice.url = "github:clice-io/clice";
+
+  outputs = { nixpkgs, clice, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+    in {
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [
+          pkgs.clang
+          clice.packages.${system}.default
+        ];
+      };
+    };
+}
+```
+
+Use `aarch64-linux` for ARM64. Run `nix develop`, then start your editor in that shell and configure its LSP command as `clice serve`. The project's lock file pins the clice revision.
+
+clice's pinned nixpkgs can coexist with the project's own nixpkgs. Using `follows` or `overlays.default` to share a package set can require a new dependency-cache hash if its Bazel version or build helper differs. The package's `.override` accepts `bazel_9` and `bazelDependenciesHash`; see [Using another package set](https://github.com/clice-io/clice/blob/main/nix/README.md#using-another-package-set).
+
 ### Build from Source
 
 See [build from source](./build.md) for detailed instructions.

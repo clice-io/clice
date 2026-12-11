@@ -16,6 +16,43 @@ clice 实现了[语言服务器协议](https://microsoft.github.io/language-serv
 
 在 Linux 上，`linux-gnu` 包需要 glibc 2.17 或更新的版本。`linux-musl` 包是静态程序，在任何 Linux 上都能运行：Alpine 等 musl 系统上可以直接用，NixOS 和 Guix 上也不用修补。
 
+### Nix
+
+此 flake 支持在 `x86_64-linux` 和 `aarch64-linux` 上从源码构建 clice。启用 Nix flakes 后：
+
+```shell
+nix run github:clice-io/clice -- --version
+nix shell github:clice-io/clice
+```
+
+首次构建会下载数 GB 的依赖，并编译 clice 及其单元测试程序。
+
+将 clice 加入其他项目的开发环境：
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs.clice.url = "github:clice-io/clice";
+
+  outputs = { nixpkgs, clice, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+    in {
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [
+          pkgs.clang
+          clice.packages.${system}.default
+        ];
+      };
+    };
+}
+```
+
+ARM64 使用 `aarch64-linux`。运行 `nix develop`，在该 shell 中启动编辑器，并将 LSP 命令设为 `clice serve`。项目的锁文件会固定 clice 的修订版本。
+
+clice 固定的 nixpkgs 可与项目自身的 nixpkgs 共存。通过 `follows` 或 `overlays.default` 共用软件包集时，若 Bazel 版本或构建辅助函数不同，可能需要新的依赖缓存哈希。软件包的 `.override` 接受 `bazel_9` 和 `bazelDependenciesHash`；参见[使用其他软件包集](https://github.com/clice-io/clice/blob/main/nix/README.md#using-another-package-set)。
+
 ### 从源码构建
 
 详细步骤参见[从源码构建](./build.md)。
