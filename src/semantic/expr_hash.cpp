@@ -876,7 +876,12 @@ void ExprHasher::VisitCXXReflectExpr(const CXXReflectExpr* node) {
 }
 
 void ExprHasher::visit_reflection(const APValue& value) {
-    id.AddInteger(static_cast<int>(value.getReflectionOperandKind()));
+    auto kind = value.getReflectionOperandKind();
+    id.AddInteger(static_cast<int>(kind));
+    if(kind == decltype(kind)::Declaration) {
+        visit_decl(static_cast<const NamedDecl*>(value.getReflectionOpaqueOperand()));
+        return;
+    }
     auto* source = static_cast<const TypeSourceInfo*>(value.getReflectionOpaqueOperand());
     if(!source) {
         return;
@@ -999,6 +1004,10 @@ void ExprHasher::VisitCXXDependentScopeMemberExpr(const CXXDependentScopeMemberE
     if(!node->isImplicitAccess()) {
         VisitExpr(node);
         id.AddBoolean(node->isArrow());
+    }
+    if(auto* splice = node->getSpliceOperand()) {
+        Visit(splice);
+        return;
     }
     leaves.add_nested_name_specifier(node->getQualifier());
     leaves.add_name(node->getMember(), false);

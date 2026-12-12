@@ -2100,6 +2100,18 @@ void stmt_references(const clang::Stmt* S,
         return;
     }
 
+    if(auto* reflect = llvm::dyn_cast<clang::CXXReflectExpr>(S)) {
+        refer(out, reflect->getReflectedDecl(), RelationKind::Reference, reflect->getNameLoc());
+        return;
+    }
+    if(auto* object = llvm::dyn_cast<clang::PseudoObjectExpr>(S);
+       object && object->getSyntacticForm()->getType()->isMetaInfoType()) {
+        if(auto* ref = llvm::dyn_cast_if_present<clang::DeclRefExpr>(object->getResultExpr())) {
+            refer(out, ref->getDecl(), RelationKind::Reference, ref->getLocation());
+        }
+        return;
+    }
+
     /// __builtin_offsetof(S, field)
     ///                        ^~~~ reference
     if(auto* OOE = llvm::dyn_cast<clang::OffsetOfExpr>(S)) {
@@ -2258,7 +2270,7 @@ void stmt_references(const clang::Stmt* S,
     /// t.foo / this->foo where the base type is dependent
     ///   ^~~~ guess, resolved through the template resolver
     if(auto* DSME = llvm::dyn_cast<clang::CXXDependentScopeMemberExpr>(S)) {
-        if(resolver) {
+        if(resolver && !DSME->getSpliceOperand()) {
             if(call) {
                 refer_candidates(out,
                                  resolver->callees(call),

@@ -10,6 +10,52 @@ namespace {
 
 ZEST_SUITE(hover, Tester) {
 
+ZEST_CASE(reflected_member_selection) {
+    add_focus("main.cpp", R"cpp(
+#include <meta>
+struct Bits { unsigned i : 2, j : 6; };
+template<class T> void process();
+constexpr auto function = ^^§(function)process<int>;
+consteval auto select_field(int n) {
+    if (n == 0) return ^^Bits::i;
+    if (n == 1) return §(op)^^Bits::§(member)j;
+    return decltype(^^int){};
+}
+constexpr unsigned update() {
+    Bits b{};
+    b.§(splice)[:§(call)select_field(1):] = 42;
+    return b.j;
+}
+static_assert(update() == 42);
+template<std::meta::info Field> constexpr unsigned read(Bits b) {
+    return b.[:Field:];
+}
+static_assert(read<^^Bits::j>({0, 42}) == 42);
+using FieldType = §(type)[:std::meta::type_of(^^Bits::j):];
+static_assert(__is_same(FieldType, unsigned));
+)cpp");
+    ZASSERT(compile_driver("-std=c++26 -freflection"));
+    ZASSERT(!unit->context().getDiagnostics().hasErrorOccurred());
+    auto op = feature::hover_info(*unit, point("op"));
+    ZASSERT(op);
+    ZEXPECT(op->definition == "Bits::j");
+    auto member = feature::hover_info(*unit, point("member"));
+    ZASSERT(member);
+    ZEXPECT(member->name == "j");
+    auto splice = feature::hover_info(*unit, point("splice"));
+    ZASSERT(splice);
+    ZEXPECT(splice->name == "j");
+    auto call = feature::hover_info(*unit, point("call"));
+    ZASSERT(call);
+    ZEXPECT(call->name == "select_field");
+    auto function = feature::hover_info(*unit, point("function"));
+    ZASSERT(function);
+    ZEXPECT(function->name == "process");
+    auto type = feature::hover_info(*unit, point("type"));
+    ZASSERT(type);
+    ZEXPECT(type->definition == "unsigned int");
+}
+
 ZEST_CASE(reflection_and_expansion) {
     add_focus("main.cpp", R"cpp(
 #include <meta>

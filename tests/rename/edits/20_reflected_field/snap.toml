@@ -1,0 +1,22 @@
+[answers.selection]
+field = ["unsigned ⟦invoice_id⟧;"]
+operand = ["constexpr auto ⟦key⟧ = select_key(false);"]
+references = ["unsigned ⟦invoice_id⟧;", "return ^^Invoice::⟦invoice_id⟧;", "return invoice.⟦[⟧:key:];"]
+
+[answers.rename.rename]
+compiles = true
+
+[answers.rename.rename.edits]
+"main.cpp" = '''
+ struct Invoice {
+     unsigned customer_id;
+-    unsigned invoice_id;
++    unsigned order_id;
+ };
+
+ consteval std::meta::info select_key(bool customer) {
+     if (customer) return ^^Invoice::customer_id;
+-    return ^^Invoice::invoice_id;
++    return ^^Invoice::order_id;
+ }
+'''

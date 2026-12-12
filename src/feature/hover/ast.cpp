@@ -1356,8 +1356,14 @@ auto expr_hover(const SelectionTree::Node& node, const clang::Expr& expr, const 
     if(const auto* reflect = llvm::dyn_cast<clang::CXXReflectExpr>(&expr)) {
         HoverInfo info;
         info.name = "^^";
-        info.definition =
-            shown_type(context, reflect->getTypeSourceInfo()->getType(), request.display).text;
+        if(auto* decl = reflect->getReflectedDecl()) {
+            info.definition = decl->getQualifiedNameAsString();
+        } else if(auto kind = reflect->getKind(); kind == decltype(kind)::GlobalNamespace) {
+            info.definition = "::";
+        } else {
+            info.definition =
+                shown_type(context, reflect->getTypeSourceInfo()->getType(), request.display).text;
+        }
         info.type = shown_type(context, expr.getType(), request.display);
         return info;
     }
@@ -2024,6 +2030,21 @@ auto hover_info(CompilationUnit& unit,
                 }
             } else if(const auto* expr = node->get<clang::Expr>()) {
                 info = expr_hover(*node, *expr, request);
+            } else if(const auto* type = node->get<clang::TypeLoc>();
+                      type && context.getLangOpts().Reflection) {
+                auto spelled = focus.tokens().spelled();
+                for(const auto& token: tokens) {
+                    auto next = focus.tokens().spelled_at_or_after(token.range.end);
+                    if(focus.kind(token) == clang::tok::l_square && next < spelled.size() &&
+                       focus.kind(spelled[next]) == clang::tok::colon) {
+                        info.emplace();
+                        info->name = "[: :]";
+                        info->definition =
+                            shown_type(context, type->getType(), display_options).text;
+                        highlight_range = token.range;
+                        break;
+                    }
+                }
             } else if(const auto* loop = node->get<clang::CXXExpansionStmtPattern>()) {
                 if(const auto* expansion = loop->getDecl()->getInstantiations()) {
                     info.emplace();
