@@ -1,0 +1,214 @@
+["warnings only"."$ clice lint --jobs 2"]
+stdout = '''
+${WS}/main.cpp:2:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:6:12: warning: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 1
+
+["warnings only"."$ clice lint --jobs 2 --fail-on=warning"]
+stdout = '''
+${WS}/main.cpp:2:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:6:12: warning: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 1
+
+["warnings only"."$ clice lint --jobs 2 --fail-on=error"]
+stdout = '''
+${WS}/main.cpp:2:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:6:12: warning: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 0
+
+["warnings only"."$ clice lint --jobs 2 --fail-on error"]
+stdout = '''
+${WS}/main.cpp:2:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:6:12: warning: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 0
+
+["warnings only"."$ clice lint --jobs 2 --fail-on=error --json"]
+stdout = '''
+{
+  "exitCode": 0,
+  "interrupted": false,
+  "completed": true,
+  "checkedTus": 1,
+  "failedTus": 0,
+  "findings": [
+    {
+      "file": "${WS}/main.cpp",
+      "line": 2,
+      "column": 12,
+      "error": false,
+      "compilerError": false,
+      "message": "result of integer division used in a floating point context; possible loss of precision",
+      "check": "bugprone-integer-division",
+      "notes": []
+    },
+    {
+      "file": "${WS}/main.cpp",
+      "line": 6,
+      "column": 12,
+      "error": false,
+      "compilerError": false,
+      "message": "use nullptr",
+      "check": "modernize-use-nullptr",
+      "notes": []
+    }
+  ],
+  "unsaved": false,
+  "seconds": "#"
+}
+'''
+exit = 0
+
+["warnings as errors"."$ clice lint --jobs 2 --fail-on=error"]
+stdout = '''
+${WS}/main.cpp:2:12: error: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:6:12: warning: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 1
+
+["warnings as errors"."$ clice lint --jobs 2 --fail-on=error --json"]
+stdout = '''
+{
+  "exitCode": 1,
+  "interrupted": false,
+  "completed": true,
+  "checkedTus": 1,
+  "failedTus": 0,
+  "findings": [
+    {
+      "file": "${WS}/main.cpp",
+      "line": 2,
+      "column": 12,
+      "error": true,
+      "compilerError": false,
+      "message": "result of integer division used in a floating point context; possible loss of precision",
+      "check": "bugprone-integer-division",
+      "notes": []
+    },
+    {
+      "file": "${WS}/main.cpp",
+      "line": 6,
+      "column": 12,
+      "error": false,
+      "compilerError": false,
+      "message": "use nullptr",
+      "check": "modernize-use-nullptr",
+      "notes": []
+    }
+  ],
+  "unsaved": false,
+  "seconds": "#"
+}
+'''
+exit = 1
+
+["compiler error"."$ clice lint --jobs 2 --fail-on=error"]
+stdout = '''
+${WS}/main.cpp:2:12: error: use of undeclared identifier 'missing' [clang-diagnostic-error]
+Linted 1 translation unit in #s: 1 finding.
+'''
+exit = 1
+
+["werror compiler warning"."$ clice lint --jobs 2 --fail-on=error"]
+stdout = '''
+${WS}/main.cpp:2:9: error: unused variable 'unused' [clang-diagnostic-unused-variable]
+Linted 1 translation unit in #s: 1 finding.
+'''
+exit = 1
+
+["failed unit with warnings only"."$ clice lint --jobs 1 --fail-on=error"]
+stdout = '''
+${WS}/main.cpp:2:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:6:12: warning: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+1 translation unit failed to run (see the log); the report is partial.
+'''
+stderr = '''
+warning: [SL-0] clice worker crashed in: clice/worker/compileUnit poison.cpp
+error: The last lines SL-0 logged before it died:
+error: [anomaly:WorkerCrash] Worker SL-0 ${CRASH}
+warning: Lint gave up on poison.cpp: it crashed the worker: ${CRASH}
+'''
+exit = 2
+
+["failed unit with warnings only"."$ clice lint --jobs 1 --fail-on=error --json"]
+stdout = '''
+{
+  "exitCode": 2,
+  "interrupted": false,
+  "completed": true,
+  "checkedTus": 1,
+  "failedTus": 1,
+  "findings": [
+    {
+      "file": "${WS}/main.cpp",
+      "line": 2,
+      "column": 12,
+      "error": false,
+      "compilerError": false,
+      "message": "result of integer division used in a floating point context; possible loss of precision",
+      "check": "bugprone-integer-division",
+      "notes": []
+    },
+    {
+      "file": "${WS}/main.cpp",
+      "line": 6,
+      "column": 12,
+      "error": false,
+      "compilerError": false,
+      "message": "use nullptr",
+      "check": "modernize-use-nullptr",
+      "notes": []
+    }
+  ],
+  "unsaved": false,
+  "seconds": "#"
+}
+'''
+stderr = '''
+warning: [SL-0] clice worker crashed in: clice/worker/compileUnit poison.cpp
+error: The last lines SL-0 logged before it died:
+error: [anomaly:WorkerCrash] Worker SL-0 ${CRASH}
+warning: Lint gave up on poison.cpp: it crashed the worker: ${CRASH}
+'''
+exit = 2
+
+["failed unit dominates error findings"."$ clice lint --jobs 2 --fail-on=error"]
+stdout = '''
+${WS}/ghost.cpp: error: error reading '${WS}/ghost.cpp': No such file or directory [clang-diagnostic-error]
+${WS}/main.cpp:2:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:6:12: warning: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 3 findings.
+1 translation unit failed to run (see the log); the report is partial.
+'''
+stderr = '''
+warning: 1 file the compile commands name does not exist (ghost.cpp): the database is older than the tree, or the build writes it later
+warning: Lint failed for ghost.cpp: error reading 'ghost.cpp': No such file or directory
+'''
+exit = 2
+
+["invalid value"."$ clice lint --fail-on=bogus"]
+stderr = '''
+at argv[1]:
+  lint --fail-on=bogus
+       ^~~~~~~~~~~~~~~
+  invalid enum value: bogus (supported: warning, error)
+'''
+exit = 2
+
+["invalid value"."$ clice lint --fail-on info"]
+stderr = '''
+at argv[2]:
+  lint --fail-on info
+                 ^~~~
+  invalid enum value: info (supported: warning, error)
+'''
+exit = 2

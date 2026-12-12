@@ -13,10 +13,16 @@ namespace clice::driver {
 
 namespace {
 
+/// Which finding severity fails a lint run.
+enum class FailOn : std::uint8_t { Warning, Error };
+
 KANNOTATE_TYPE(struct Lint, description = "Lint C++ source files");
 struct Lint {
     KANNOTATE(&index, description = "Also build and persist the project index from the same parses")
     bool index = false;
+
+    KANNOTATE(&fail_on, description = "Lowest finding severity that exits with 1")
+    FailOn fail_on = FailOn::Warning;
 
     ProjectOptions where;
     JobsOption jobs;
@@ -41,9 +47,9 @@ void print_findings(llvm::ArrayRef<worker::TidyDiagnostic> diagnostics) {
 }
 
 struct Report {
-    /// 0 = clean, 1 = findings, 2 = some TUs failed to run or the
-    /// requested index could not be persisted (dominates),
-    /// 130 = interrupted.
+    /// 0 = no findings at or above the --fail-on severity, 1 = such
+    /// findings, 2 = some TUs failed to run or the requested index could
+    /// not be persisted (dominates), 130 = interrupted.
     int exit_code = 0;
 
     bool interrupted = false;
@@ -292,7 +298,8 @@ async::task<>
 /// stays off during the pass — the plan's own runs are the only consumer
 /// of the graph; with --index it then drains the reindexes the pass's
 /// merges owed before the final save.
-async::task<> lint_batch(BatchRun& run, BatchProject batch, bool with_index, Report& result) {
+async::task<>
+    lint_batch(BatchRun& run, BatchProject batch, bool with_index, FailOn fail_on, Report& result) {
     Timer timer;
     auto& project = run.project;
 
@@ -401,7 +408,10 @@ async::task<> lint_batch(BatchRun& run, BatchProject batch, bool with_index, Rep
     if(!project.save_error.empty()) {
         result.save_error = project.save_error;
     }
-    if(!result.findings.empty()) {
+    bool failed_findings = fail_on == FailOn::Warning
+                               ? !result.findings.empty()
+                               : ranges::any_of(result.findings, &worker::TidyDiagnostic::error);
+    if(failed_findings) {
         result.exit_code = 1;
     }
     if(result.failed_tus != 0 || result.unsaved) {
@@ -415,7 +425,11 @@ async::task<> lint_batch(BatchRun& run, BatchProject batch, bool with_index, Rep
              result.failed_tus);
 }
 
-int run_lint(const ProjectOptions& where, std::uint32_t jobs, bool with_index, bool json) {
+int run_lint(const ProjectOptions& where,
+             std::uint32_t jobs,
+             bool with_index,
+             FailOn fail_on,
+             bool json) {
     auto read = read_project(where);
     if(!read) {
         return print_error(read.error());
@@ -428,6 +442,7 @@ int run_lint(const ProjectOptions& where, std::uint32_t jobs, bool with_index, b
         lint_batch(run,
                    {.root = std::move(root), .loaded = std::move(loaded), .workers = jobs},
                    with_index,
+                   fail_on,
                    result));
     loop.run();
     if(json) {
@@ -462,7 +477,7 @@ int run_lint(const ProjectOptions& where, std::uint32_t jobs, bool with_index, b
 }
 
 int run(Lint& lint) {
-    return run_lint(lint.where, lint.jobs.jobs, lint.index, lint.report.json);
+    return run_lint(lint.where, lint.jobs.jobs, lint.index, lint.fail_on, lint.report.json);
 }
 
 [[maybe_unused]] const bool added = cli::add_command<Subcommands>(dispatch<Lint>);
