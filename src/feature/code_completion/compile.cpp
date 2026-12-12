@@ -80,6 +80,137 @@ const clang::TagDecl* heuristic_class(clang::ASTContext& ast,
     return heuristics.resolveTypeToTagDecl(type);
 }
 
+/// The array field of an aggregate with no bases and a single array field
+/// (such as `std::array`), whose braces a braced initializer may elide.
+const clang::ArrayType* single_array_field(clang::Sema& sema,
+                                           clang::SourceLocation loc,
+                                           clang::QualType type) {
+    if(type->isDependentType()) {
+        return nullptr;
+    }
+    auto* record = type->getAsRecordDecl();
+    if(!record || record->isUnion() || !sema.isCompleteType(loc, type)) {
+        return nullptr;
+    }
+    record = record->getDefinition();
+    if(!record || record->isInvalidDecl()) {
+        return nullptr;
+    }
+    if(auto* cxx = llvm::dyn_cast<clang::CXXRecordDecl>(record);
+       cxx && (!cxx->isAggregate() || cxx->getNumBases() != 0)) {
+        return nullptr;
+    }
+    auto fields = record->fields();
+    auto it = fields.begin();
+    if(it == fields.end() || std::next(it) != fields.end()) {
+        return nullptr;
+    }
+    return sema.getASTContext().getAsArrayType(it->getType());
+}
+
+/// The element type of a class's unambiguous public `std::initializer_list`
+/// constructor when every element written so far converts to it.
+clang::QualType initializer_list_element(clang::Sema& sema,
+                                         clang::SourceLocation loc,
+                                         clang::QualType type,
+                                         llvm::ArrayRef<clang::Expr*> written) {
+    if(type->isDependentType()) {
+        return {};
+    }
+    auto* record = type->getAsCXXRecordDecl();
+    if(!record || !sema.isCompleteType(loc, type)) {
+        return {};
+    }
+    record = record->getDefinition();
+    if(!record || record->isInvalidDecl() || record->isAggregate()) {
+        return {};
+    }
+    clang::QualType found;
+    auto& ast = sema.getASTContext();
+    for(auto* decl: sema.LookupConstructors(record)) {
+        auto* ctor = llvm::dyn_cast<clang::CXXConstructorDecl>(decl->getUnderlyingDecl());
+        if(!ctor || ctor->isDeleted() || decl->getAccess() != clang::AS_public ||
+           !sema.isInitListConstructor(ctor)) {
+            continue;
+        }
+        if(ctor->getTrailingRequiresClause()) {
+            clang::Sema::SFINAETrap trap(sema, /*AccessCheckingSFINAE=*/true);
+            clang::ConstraintSatisfaction satisfaction;
+            if(sema.CheckFunctionConstraints(ctor,
+                                             satisfaction,
+                                             loc,
+                                             /*ForOverloadResolution=*/true) ||
+               trap.hasErrorOccurred() || !satisfaction.IsSatisfied) {
+                continue;
+            }
+        }
+        clang::QualType element;
+        [[maybe_unused]] bool matched =
+            sema.isStdInitializerList(ctor->getParamDecl(0)->getType().getNonReferenceType(),
+                                      &element);
+        assert(matched);
+        if(found.isNull()) {
+            found = element;
+        } else if(!ast.hasSameUnqualifiedType(found, element)) {
+            return {};
+        }
+    }
+    if(found.isNull()) {
+        return {};
+    }
+    for(const clang::Expr* arg: written) {
+        if(arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
+            continue;
+        }
+        if(const auto* init = llvm::dyn_cast<clang::InitListExpr>(arg)) {
+            if(init->getNumInits() == 0) {
+                continue;
+            }
+            if(auto* target = found->getAsRecordDecl()) {
+                if(sema.isCompleteType(loc, found)) {
+                    target = target->getDefinition();
+                    for(auto* item: init->inits()) {
+                        if(auto* desig = llvm::dyn_cast<clang::DesignatedInitExpr>(item);
+                           desig && desig->getDesignator(0)->isFieldDesignator() &&
+                           ranges::none_of(
+                               target->lookup(desig->getDesignator(0)->getFieldName()),
+                               [](const clang::NamedDecl* member) {
+                                   return llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(
+                                       member);
+                               })) {
+                            return {};
+                        }
+                    }
+                }
+                continue;
+            }
+            if(found->isArrayType()) {
+                continue;
+            }
+            if(init->getNumInits() > 1 ||
+               llvm::isa<clang::DesignatedInitExpr, clang::InitListExpr>(init->getInit(0))) {
+                return {};
+            }
+            arg = init->getInit(0);
+            if(arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
+                continue;
+            }
+        }
+        if(found->isPointerType() &&
+           arg->isNullPointerConstant(ast, clang::Expr::NPC_ValueDependentIsNull)) {
+            continue;
+        }
+        clang::Sema::SFINAETrap trap(sema, /*AccessCheckingSFINAE=*/true);
+        auto* probe = new (ast) clang::OpaqueValueExpr(loc, arg->getType(), arg->getValueKind());
+        auto converted =
+            sema.PerformImplicitConversion(probe, found, clang::AssignmentAction::Initializing);
+        if(converted.isInvalid() || trap.hasErrorOccurred()) {
+            return {};
+        }
+    }
+    return found;
+}
+
 /// Each of Sema's completions comes to the hook first (CodeCompletionHook),
 /// which resolves what Sema's own heuristics would get wrong and has Sema
 /// complete that instead; Sema's replies come to the consumer.
@@ -315,13 +446,78 @@ public:
         return false;
     }
 
-    bool ProduceConstructorSignatureHelp(clang::Sema&,
-                                         clang::QualType,
-                                         clang::SourceLocation,
+    bool ProduceConstructorSignatureHelp(clang::Sema& sema,
+                                         clang::QualType type,
+                                         clang::SourceLocation loc,
                                          llvm::ArrayRef<clang::Expr*> written,
                                          clang::SourceLocation open,
-                                         bool,
-                                         clang::QualType&) final {
+                                         bool braced,
+                                         clang::QualType& expected) final {
+        if(braced && !type.isNull() && !in_ctor_help) {
+            auto& ast = sema.getASTContext();
+            auto inner = type.getNonReferenceType();
+            if(const auto* array = ast.getAsArrayType(inner)) {
+                expected = array->getElementType();
+                return true;
+            }
+            if(sema.getLangOpts().CPlusPlus && sema.isStdInitializerList(inner, &expected)) {
+                return true;
+            }
+            if(!written.empty() && !llvm::isa<clang::InitListExpr>(written.front())) {
+                if(const auto* array = single_array_field(sema, loc, inner)) {
+                    const auto* constant = llvm::dyn_cast<clang::ConstantArrayType>(array);
+                    if(!constant || constant->getSize().ugt(written.size())) {
+                        expected = array->getElementType();
+                        return true;
+                    }
+                }
+            }
+            if(sema.getLangOpts().CPlusPlus) {
+                if(auto element = initializer_list_element(sema, loc, inner, written);
+                   !element.isNull()) {
+                    auto before_args = arguments.size();
+                    clang::QualType sema_expected;
+                    {
+                        llvm::SaveAndRestore guard(in_ctor_help, true);
+                        sema_expected =
+                            sema.CodeCompletion().ProduceConstructorSignatureHelp(type,
+                                                                                  loc,
+                                                                                  written,
+                                                                                  open,
+                                                                                  braced);
+                    }
+                    calling.reset();
+                    if(arguments.size() > before_args) {
+                        auto& types = arguments.back().types;
+                        bool other_aggregate =
+                            ranges::any_of(types, [&](clang::QualType candidate) {
+                                if(candidate->isLValueReferenceType() &&
+                                   !candidate.getNonReferenceType().isConstQualified()) {
+                                    return false;
+                                }
+                                auto unwrapped =
+                                    candidate.getNonReferenceType().getUnqualifiedType();
+                                if(ast.hasSameUnqualifiedType(unwrapped, element)) {
+                                    return false;
+                                }
+                                auto* agg = class_of(sema, loc, unwrapped->getAsTagDecl());
+                                return agg && agg->isAggregate() && !agg->field_empty();
+                            });
+                        if(other_aggregate) {
+                            if(!element->isRecordType() && !sema_expected.isNull()) {
+                                expected = sema_expected;
+                                return true;
+                            }
+                            types.push_back(element);
+                            expected = {};
+                            return true;
+                        }
+                    }
+                    expected = element;
+                    return true;
+                }
+            }
+        }
         calling = Call{.open = open,
                        .before = written.empty() ? clang::SourceRange(open)
                                                  : written.back()->getSourceRange()};
@@ -335,8 +531,8 @@ public:
         unsigned current,
         llvm::ArrayRef<clang::CodeCompleteConsumer::OverloadCandidate> overloads,
         clang::SourceLocation open,
-        bool,
-        clang::QualType&) final {
+        bool braced,
+        clang::QualType& expected) final {
         auto call = std::exchange(calling, std::nullopt);
         if(!call || call->open != open) {
             return false;
@@ -353,6 +549,10 @@ public:
                !type.isNull() && (!aggregate || overload.getKind() == CK_Aggregate)) {
                 argument.types.push_back(type);
             }
+        }
+        if(braced && aggregate && argument.types.size() == 1) {
+            expected = argument.types.front();
+            return true;
         }
         return false;
     }
@@ -879,6 +1079,10 @@ private:
 
     /// What Sema asked of ExpectedArgumentType, in order.
     std::vector<Argument> arguments;
+
+    /// Prevents re-entering ProduceConstructorSignatureHelp when probing
+    /// non-initializer_list constructor candidates through Sema.
+    bool in_ctor_help = false;
 };
 
 }  // namespace

@@ -1,0 +1,223 @@
+[answers.dependent_array.completion]
+items = [
+    { label = "stride", kind = "Field", detail = "int" },
+]
+
+[answers.const_array.completion]
+items = [
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.after_second_field.completion]
+items = [
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.typedef_array.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.multidim_array.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.second_element.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.member_array.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.positional_member_array.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.array_ref.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.array_ref_param.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.missing_inner_brace.completion]
+items = []
+
+[answers.array_braced.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.array_elided_second.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.array_bad_elided.completion]
+items = []
+
+[answers.array_excess_braced.completion]
+items = []
+
+[answers.array_overflow.completion]
+items = []
+
+[answers.array_single_brace.completion]
+items = [
+    { label = "elems", kind = "Field", detail = "Entry[2]" },
+]
+
+[answers.direct_init_list.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.param_init_list.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_ctor_first.completion]
+items = [
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_ctor_second.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_ctor_null_ptr.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_ctor_char_array.completion]
+items = [
+    { label = "label", kind = "Field", detail = "char[8]" },
+    { label = "size", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_ctor_param.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_fallback_ctor.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_fallback_multi.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_fallback_braced.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_fallback_first.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_fallback_designated.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_fallback_convertible_first.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_fallback_nested.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_fallback_record.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_constrained_false.completion]
+items = [
+    { label = "alpha", kind = "Field", detail = "int" },
+    { label = "beta", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_both_aggregates.completion]
+items = [
+    { label = "long_name (Entry)", kind = "Field", detail = "const char *" },
+    { label = "short_name (Entry)", kind = "Field", detail = "char" },
+    { label = "flags (Entry)", kind = "Field", detail = "int" },
+    { label = "alpha (Other)", kind = "Field", detail = "int" },
+    { label = "beta (Other)", kind = "Field", detail = "int" },
+]
+
+[answers.only_init_list_ctor.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.ambiguous_init_list.completion]
+items = []
