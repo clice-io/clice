@@ -1,0 +1,13 @@
+[answers.array_element.completion]
+items = [
+    { label = "greenish", kind = "EnumMember", detail = "Color" },
+    { label = "green_level", kind = "Variable", detail = "int" },
+    { label = "green_ratio", kind = "Variable", detail = "double" },
+]
+
+[answers.init_list_element.completion]
+items = [
+    { label = "greenish", kind = "EnumMember", detail = "Color" },
+    { label = "green_level", kind = "Variable", detail = "int" },
+    { label = "green_ratio", kind = "Variable", detail = "double" },
+]

@@ -841,7 +841,8 @@ Reply::Reply(Completing& completing,
         std::uint32_t offset = 0;
         for(auto aggregate: aggregates) {
             auto* record = llvm::dyn_cast_or_null<clang::RecordDecl>(
-                clang::HeuristicResolver(ast).resolveTypeToTagDecl(aggregate));
+                clang::HeuristicResolver(ast).resolveTypeToTagDecl(
+                    aggregate.getNonReferenceType()));
             if(!record) {
                 continue;
             }

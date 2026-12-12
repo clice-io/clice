@@ -80,6 +80,99 @@ const clang::TagDecl* heuristic_class(clang::ASTContext& ast,
     return heuristics.resolveTypeToTagDecl(type);
 }
 
+/// The array field of an aggregate with no bases and a single array field
+/// (such as `std::array`), whose braces a braced initializer may elide.
+const clang::ArrayType* single_array_field(clang::Sema& sema,
+                                           clang::SourceLocation loc,
+                                           clang::QualType type) {
+    if(type->isDependentType()) {
+        return nullptr;
+    }
+    auto* record = type->getAsRecordDecl();
+    if(!record || record->isUnion() || !sema.isCompleteType(loc, type)) {
+        return nullptr;
+    }
+    record = record->getDefinition();
+    if(!record || record->isInvalidDecl()) {
+        return nullptr;
+    }
+    if(auto* cxx = llvm::dyn_cast<clang::CXXRecordDecl>(record);
+       cxx && (!cxx->isAggregate() || cxx->getNumBases() != 0)) {
+        return nullptr;
+    }
+    auto fields = record->fields();
+    auto it = fields.begin();
+    if(it == fields.end() || std::next(it) != fields.end()) {
+        return nullptr;
+    }
+    return sema.getASTContext().getAsArrayType(it->getType());
+}
+
+/// The element type of a class's unambiguous public `std::initializer_list`
+/// constructor when every element written so far converts to it.
+clang::QualType initializer_list_element(clang::Sema& sema,
+                                         clang::SourceLocation loc,
+                                         clang::QualType type,
+                                         llvm::ArrayRef<clang::Expr*> written) {
+    if(type->isDependentType()) {
+        return {};
+    }
+    auto* record = type->getAsCXXRecordDecl();
+    if(!record || !sema.isCompleteType(loc, type)) {
+        return {};
+    }
+    record = record->getDefinition();
+    if(!record || record->isInvalidDecl() || record->isAggregate()) {
+        return {};
+    }
+    clang::QualType found;
+    auto& ast = sema.getASTContext();
+    for(auto* decl: sema.LookupConstructors(record)) {
+        auto* ctor = llvm::dyn_cast<clang::CXXConstructorDecl>(decl->getUnderlyingDecl());
+        if(!ctor || ctor->isDeleted() || decl->getAccess() != clang::AS_public ||
+           !sema.isInitListConstructor(ctor)) {
+            continue;
+        }
+        clang::QualType element;
+        if(!sema.isStdInitializerList(ctor->getParamDecl(0)->getType().getNonReferenceType(),
+                                      &element)) {
+            continue;
+        }
+        if(found.isNull()) {
+            found = element;
+        } else if(!ast.hasSameUnqualifiedType(found, element)) {
+            return {};
+        }
+    }
+    if(found.isNull()) {
+        return {};
+    }
+    for(auto* arg: written) {
+        if(!arg || arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
+            continue;
+        }
+        if(const auto* init = llvm::dyn_cast<clang::InitListExpr>(arg)) {
+            if(init->getNumInits() == 0) {
+                continue;
+            }
+            if(!found->isRecordType() && !found->isArrayType() &&
+               (init->getNumInits() > 1 ||
+                llvm::isa_and_present<clang::DesignatedInitExpr>(init->getInit(0)))) {
+                return {};
+            }
+            continue;
+        }
+        clang::Sema::SFINAETrap trap(sema, /*AccessCheckingSFINAE=*/true);
+        auto* probe = new (ast) clang::OpaqueValueExpr(loc, arg->getType(), arg->getValueKind());
+        auto converted =
+            sema.PerformImplicitConversion(probe, found, clang::AssignmentAction::Initializing);
+        if(converted.isInvalid() || trap.hasErrorOccurred()) {
+            return {};
+        }
+    }
+    return found;
+}
+
 /// Each of Sema's completions comes to the hook first (CodeCompletionHook),
 /// which resolves what Sema's own heuristics would get wrong and has Sema
 /// complete that instead; Sema's replies come to the consumer.
@@ -315,13 +408,34 @@ public:
         return false;
     }
 
-    bool ProduceConstructorSignatureHelp(clang::Sema&,
-                                         clang::QualType,
-                                         clang::SourceLocation,
+    bool ProduceConstructorSignatureHelp(clang::Sema& sema,
+                                         clang::QualType type,
+                                         clang::SourceLocation loc,
                                          llvm::ArrayRef<clang::Expr*> written,
                                          clang::SourceLocation open,
-                                         bool,
-                                         clang::QualType&) final {
+                                         bool braced,
+                                         clang::QualType& expected) final {
+        if(braced && !type.isNull()) {
+            auto inner = type.getNonReferenceType();
+            if(const auto* array = sema.getASTContext().getAsArrayType(inner)) {
+                expected = array->getElementType();
+                return true;
+            }
+            if(sema.isStdInitializerList(inner, &expected)) {
+                return true;
+            }
+            if(const auto* array = single_array_field(sema, loc, inner)) {
+                if(!written.empty()) {
+                    expected = array->getElementType();
+                    return true;
+                }
+                elided_braces.push_back(open);
+            } else if(auto element = initializer_list_element(sema, loc, inner, written);
+                      !element.isNull()) {
+                expected = element;
+                return true;
+            }
+        }
         calling = Call{.open = open,
                        .before = written.empty() ? clang::SourceRange(open)
                                                  : written.back()->getSourceRange()};
@@ -335,8 +449,8 @@ public:
         unsigned current,
         llvm::ArrayRef<clang::CodeCompleteConsumer::OverloadCandidate> overloads,
         clang::SourceLocation open,
-        bool,
-        clang::QualType&) final {
+        bool braced,
+        clang::QualType& expected) final {
         auto call = std::exchange(calling, std::nullopt);
         if(!call || call->open != open) {
             return false;
@@ -353,6 +467,10 @@ public:
                !type.isNull() && (!aggregate || overload.getKind() == CK_Aggregate)) {
                 argument.types.push_back(type);
             }
+        }
+        if(braced && aggregate && argument.types.size() == 1) {
+            expected = argument.types.front();
+            return true;
         }
         return false;
     }
@@ -372,12 +490,18 @@ public:
             }
             return true;
         }
-        if(designation.getNumDesignators() == 0 && base->isDependentType()) {
+        if(designation.getNumDesignators() == 0) {
             auto& ast = sema.getASTContext();
-            if(auto* record = class_of(sema,
-                                       sema.getPreprocessor().getCodeCompletionLoc(),
-                                       types::TemplateResolver(ast).resolve_tag(base))) {
-                base = ast.getQualifiedType(ast.getCanonicalTagType(record), base.getQualifiers());
+            if(const auto* array = ast.getAsArrayType(base); array && opens_elided(brace)) {
+                base = array->getElementType();
+            }
+            if(base->isDependentType()) {
+                if(auto* record = class_of(sema,
+                                           sema.getPreprocessor().getCodeCompletionLoc(),
+                                           types::TemplateResolver(ast).resolve_tag(base))) {
+                    base =
+                        ast.getQualifiedType(ast.getCanonicalTagType(record), base.getQualifiers());
+                }
             }
         }
         through_sema([&] {
@@ -482,6 +606,27 @@ private:
         candidates_offered = false;
         complete();
         return candidates_offered;
+    }
+
+    /// Whether `brace` opens the first element of a braced initializer whose
+    /// single array field's braces may be elided.
+    bool opens_elided(clang::SourceLocation brace) {
+        auto focus = completing.unit.focus_file();
+        auto at = focus.written_offset(brace);
+        if(!at) {
+            return false;
+        }
+        for(auto open: views::reverse(elided_braces)) {
+            if(auto before = focus.produced_range(clang::SourceRange(open));
+               before && opens_argument(completing.text,
+                                        before->end,
+                                        *at,
+                                        /*comma=*/false,
+                                        completing.unit.lang_options())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// The types the overloads take at the argument the braced initializer
@@ -879,6 +1024,10 @@ private:
 
     /// What Sema asked of ExpectedArgumentType, in order.
     std::vector<Argument> arguments;
+
+    /// Opening `{` locations of single-array-field aggregates whose array
+    /// braces may be elided by an inner `{ .field }`.
+    llvm::SmallVector<clang::SourceLocation, 4> elided_braces;
 };
 
 }  // namespace
