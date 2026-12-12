@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -35,21 +36,27 @@ function installScripts(workspace: string): void {
     fs.writeFileSync(path.join(workspace, ".gitattributes"), "bazel/archive_info export-subst\n");
 }
 
+const ISOLATED_GIT_ENV: NodeJS.ProcessEnv = {
+    GIT_CONFIG_GLOBAL: os.devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
+};
+
 function git(cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv): string {
     return execFileSync("git", args, {
         cwd,
         encoding: "utf8",
-        env: { ...process.env, ...env },
+        env: { ...process.env, ...ISOLATED_GIT_ENV, ...env },
         stdio: ["ignore", "pipe", "pipe"],
     }).trim();
 }
 
 function runStatus(workspace: string): { version: string; commit: string } {
     const script = path.join(workspace, "bazel", SCRIPT_NAME);
+    const env = { ...process.env, ...ISOLATED_GIT_ENV };
     const stdout =
         process.platform === "win32"
-            ? execFileSync("cmd.exe", ["/c", script], { cwd: workspace, encoding: "utf8" })
-            : execFileSync(script, [], { cwd: workspace, encoding: "utf8" });
+            ? execFileSync("cmd.exe", ["/c", script], { cwd: workspace, encoding: "utf8", env })
+            : execFileSync(script, [], { cwd: workspace, encoding: "utf8", env });
     const fields = new Map<string, string>();
     for (const raw of stdout.split(/\r?\n/)) {
         if (raw === "") {
@@ -107,11 +114,10 @@ function unpackArchive(repoDir: string, ref: string): string {
 }
 
 describe("workspace_status", () => {
-    test("adding VERSION for the first time reports a UTC dev version, not a release", () => {
+    test("adding VERSION for the first time reports a dev version, not a release", () => {
         const { dir, head, short } = initRepo("1.2.0");
-        // 2026-06-12T01:00:00+08:00 is 2026-06-11 in UTC.
         expect(runStatus(dir)).toEqual({
-            version: `1.3.20260611+g${short}`,
+            version: `1.3.20260612+g${short}`,
             commit: head,
         });
     });
@@ -120,13 +126,13 @@ describe("workspace_status", () => {
         const { dir, head, short } = initRepo("1.2.0");
         fs.writeFileSync(path.join(dir, "untracked.txt"), "noise\n");
         expect(runStatus(dir)).toEqual({
-            version: `1.3.20260611+g${short}`,
+            version: `1.3.20260612+g${short}`,
             commit: head,
         });
 
         fs.writeFileSync(path.join(dir, "README.md"), "modified\n");
         expect(runStatus(dir)).toEqual({
-            version: `1.3.20260611+g${short}-dirty`,
+            version: `1.3.20260612+g${short}-dirty`,
             commit: head,
         });
     });
@@ -184,26 +190,27 @@ describe("workspace_status", () => {
         const tipHead = git(dir, ["rev-parse", "HEAD"]);
         const tipShort = git(dir, ["rev-parse", "--short", "HEAD"]);
 
+        const repoUrl = pathToFileURL(dir).href;
         const shallowMain = makeTempDir();
-        git(shallowMain, ["clone", "--depth", "1", `file://${dir}`, "."]);
+        git(shallowMain, ["clone", "--depth", "1", repoUrl, "."]);
         expect(runStatus(shallowMain)).toEqual({
             version: `1.5.20260614+g${tipShort}`,
             commit: tipHead,
         });
 
         const shallowTag = makeTempDir();
-        git(shallowTag, ["clone", "--depth", "1", "--branch", "v1.4.0", `file://${dir}`, "."]);
+        git(shallowTag, ["clone", "--depth", "1", "--branch", "v1.4.0", repoUrl, "."]);
         expect(runStatus(shallowTag)).toEqual({
             version: "1.4.0",
             commit: releaseHead,
         });
     });
 
-    test("git archive tarballs use export-subst metadata for tag and branch archives", () => {
+    test("git archive tarballs match checkout versions for tag and branch archives", () => {
         const { dir } = initRepo("1.2.0");
         const dateEnv = {
-            GIT_AUTHOR_DATE: "2026-06-15T10:00:00Z",
-            GIT_COMMITTER_DATE: "2026-06-15T10:00:00Z",
+            GIT_AUTHOR_DATE: "2026-06-15T01:00:00+08:00",
+            GIT_COMMITTER_DATE: "2026-06-15T01:00:00+08:00",
         };
         fs.writeFileSync(path.join(dir, "VERSION"), "1.4.0\n");
         git(dir, ["add", "VERSION"]);
@@ -224,9 +231,25 @@ describe("workspace_status", () => {
         });
 
         const mainArchive = unpackArchive(dir, "main");
+        expect(runStatus(mainArchive)).toEqual(runStatus(dir));
         expect(runStatus(mainArchive)).toEqual({
             version: `1.5.20260615+g${mainShort}`,
             commit: mainHead,
+        });
+    });
+
+    test("expanded archive_info with an empty date falls back to .0 instead of corrupting the version", () => {
+        const dir = makeTempDir();
+        installScripts(dir);
+        fs.writeFileSync(path.join(dir, "VERSION"), "1.4.0\n");
+        fs.writeFileSync(
+            path.join(dir, "bazel", "archive_info"),
+            "commit=0123456789abcdef0123456789abcdef01234567\nshort=0123456\ndate=\nrefs=HEAD -> main\n",
+        );
+
+        expect(runStatus(dir)).toEqual({
+            version: "1.5.0+g0123456",
+            commit: "0123456789abcdef0123456789abcdef01234567",
         });
     });
 

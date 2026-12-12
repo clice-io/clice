@@ -125,28 +125,41 @@ jobs:
         env:
           COMMIT: ${{ steps.pick.outputs.commit }}
         run: |
-          # Nightlies live on the odd minor above the newest release: after
-          # stable v0.2.0 ships they become v0.3.*, keeping the Marketplace
-          # pre-release channel ahead of stable.
-          LATEST=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1)
-          MAJOR=0
-          MINOR=1
-          if [ -n "$LATEST" ]; then
-            BASE=${LATEST#v}
-            MAJOR=${BASE%%.*}
-            REST=${BASE#*.}
-            MINOR=${REST%%.*}
-            if [ $((MINOR % 2)) -eq 0 ]; then MINOR=$((MINOR + 1)); fi
-          fi
-          TAG="v$MAJOR.$MINOR.$(date -u +%Y%m%d%H)"
-          # Manual dispatch skips only the same-hour duplicate below, so a
-          # failed nightly can be retried on the same commit.
-          EXISTING=$(git tag --points-at "$COMMIT" 'v*.*.*' | tr '\n' ' ')
-          if [ -n "$EXISTING" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            echo "Commit $COMMIT is already tagged (${EXISTING% }); skipping."
+          # Nightlies live on the odd minor above VERSION (matching what
+          # workspace_status stamps into the binaries). A release commit that
+          # modified VERSION, or one already carrying a stable even-minor tag,
+          # stamps an exact release version and must never be tagged as a
+          # nightly.
+          if git rev-parse --verify -q "$COMMIT~1" > /dev/null 2>&1 \
+            && ! git diff --diff-filter=M --quiet "$COMMIT~1" "$COMMIT" -- VERSION; then
+            echo "Commit $COMMIT is a release commit (modified VERSION); skipping nightly."
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          EXISTING=$(git tag --points-at "$COMMIT" 'v*.*.*')
+          for EXISTING_TAG in $EXISTING; do
+            EXISTING_REST=${EXISTING_TAG#v*.}
+            EXISTING_MINOR=${EXISTING_REST%%.*}
+            if [ $((EXISTING_MINOR % 2)) -eq 0 ]; then
+              echo "Commit $COMMIT carries stable tag $EXISTING_TAG; skipping nightly."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          # Manual dispatch skips only the same-hour duplicate below, so a
+          # failed nightly can be retried on the same commit.
+          if [ -n "$EXISTING" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            echo "Commit $COMMIT is already tagged ($(tr '\n' ' ' <<< "$EXISTING" | sed 's/ $//')); skipping."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASE=$(git show "$COMMIT:VERSION" | tr -d '\r\n ')
+          MAJOR=${BASE%%.*}
+          REST=${BASE#*.}
+          MINOR=${REST%%.*}
+          if [ $((MINOR % 2)) -eq 0 ]; then MINOR=$((MINOR + 1)); fi
+          TAG="v$MAJOR.$MINOR.$(date -u +%Y%m%d%H)"
           if git rev-parse "$TAG" > /dev/null 2>&1; then
             echo "$TAG already exists; skipping."
             echo "publish=false" >> "$GITHUB_OUTPUT"

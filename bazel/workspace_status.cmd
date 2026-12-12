@@ -32,10 +32,9 @@ if defined COMMIT (
     set "SHORT=!COMMIT!"
     for /f "delims=" %%A in ('git -C "%ROOT%" rev-parse --short HEAD 2^>nul') do set "SHORT=%%A"
 
-    set "TZ=UTC0"
-    set "DATE="
-    for /f "delims=" %%A in ('git -C "%ROOT%" show -s --date=short-local --format=%%cd HEAD 2^>nul') do set "DATE=%%A"
-    if defined DATE set "DATE=!DATE:-=!"
+    set "COMMIT_DATE="
+    for /f "delims=" %%A in ('git -C "%ROOT%" show -s "--format=%%cs" HEAD 2^>nul') do set "COMMIT_DATE=%%A"
+    if defined COMMIT_DATE set "COMMIT_DATE=!COMMIT_DATE:-=!"
 
     set "DIRTY="
     git -C "%ROOT%" diff --quiet HEAD -- 2>nul
@@ -48,15 +47,15 @@ if defined COMMIT (
     if "!IS_RELEASE!"=="0" (
         git -C "%ROOT%" rev-parse --verify -q HEAD~1 >nul 2>&1
         if not errorlevel 1 (
-            git -C "%ROOT%" diff --diff-filter=M --quiet HEAD~1 HEAD -- VERSION 2>nul
+            git -C "%ROOT%" diff "--diff-filter=M" --quiet HEAD~1 HEAD -- VERSION 2>nul
             if errorlevel 1 set "IS_RELEASE=1"
         )
     )
 
     if "!IS_RELEASE!"=="1" (
         set "VERSION=%BASE%!DIRTY!"
-    ) else if defined DATE (
-        set "VERSION=%MAJOR%.!DEV_MINOR!.!DATE!+g!SHORT!!DIRTY!"
+    ) else if defined COMMIT_DATE (
+        set "VERSION=%MAJOR%.!DEV_MINOR!.!COMMIT_DATE!+g!SHORT!!DIRTY!"
     ) else (
         set "VERSION=%MAJOR%.!DEV_MINOR!.0+g!SHORT!!DIRTY!"
     )
@@ -74,7 +73,7 @@ if defined COMMIT (
     if defined ARCHIVE_COMMIT (
         if not "!ARCHIVE_COMMIT:~0,8!"=="$Format:" (
             set "COMMIT=!ARCHIVE_COMMIT!"
-            set "ARCHIVE_DATE=!ARCHIVE_DATE:-=!"
+            if defined ARCHIVE_DATE set "ARCHIVE_DATE=!ARCHIVE_DATE:-=!"
             set "CHECK_REFS=, !ARCHIVE_REFS!,"
             if "!CHECK_REFS:, tag: v%BASE%,=!"=="!CHECK_REFS!" (
                 if defined ARCHIVE_DATE (

@@ -288,6 +288,12 @@ jobs:
           CLICE_COVERAGE_DIR: ${{ inputs.coverage && format('{0}/coverage', runner.temp) || '' }}
         run: pixi run -e test-run cases-test ${{ inputs.build_type }} ${{ matrix.shard }}/${{ strategy.job-total }}
 
+      # Cross-built Windows targets run workspace_status.sh on Linux; verify
+      # workspace_status.cmd natively on Windows once per run.
+      - name: Windows workspace_status script test
+        if: ${{ runner.os == 'Windows' && inputs.target == 'x86_64-w64-mingw32' && matrix.shard == 1 }}
+        run: pixi run -e test-run npx vitest run release/workspace_status.test.ts --root tools
+
       - name: Upload the coverage records
         if: inputs.coverage
         uses: actions/upload-artifact@v7

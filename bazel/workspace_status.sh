@@ -4,7 +4,7 @@
 #
 # Base version comes from the root VERSION file (even-minor X.Y.Z):
 #   - Release commit (HEAD modified VERSION or carries tag v<VERSION>): X.Y.Z
-#   - Development commit: X.<odd>.YYYYMMDD+g<short_sha> (UTC commit date,
+#   - Development commit: X.<odd>.YYYYMMDD+g<short_sha> (commit date,
 #     with -dirty on tracked local changes)
 #   - Source archive (no .git): reads export-subst metadata from
 #     bazel/archive_info when expanded by `git archive`, else falls back to
@@ -33,7 +33,7 @@ commit=
 if [ -e "$root/.git" ] && full=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null); then
     commit=$full
     short=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || printf '%s' "$full")
-    date=$(TZ=UTC0 git -C "$root" show -s --date=short-local --format=%cd HEAD 2>/dev/null | tr -d '-')
+    date=$(git -C "$root" show -s --format=%cs HEAD 2>/dev/null | tr -d '-')
 
     dirty=
     if ! git -C "$root" diff --quiet HEAD -- 2>/dev/null; then

@@ -57,4 +57,4 @@ common:windows --repo_env=XCLANG_THINLTO_CACHE=C:/xclang-thinlto
 # version.cpp, stamped from VERSION and git (or export-subst in archives).
 common:linux --workspace_status_command=bazel/workspace_status.sh
 common:macos --workspace_status_command=bazel/workspace_status.sh
-common:windows --workspace_status_command=bazel\workspace_status.cmd
+common:windows --workspace_status_command=bazel/workspace_status.cmd

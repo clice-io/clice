@@ -14,7 +14,7 @@ version (`X.Y.Z`, updated by a dedicated release commit right before a stable
 tag, with no follow-up revert needed). On that release commit (or a checkout /
 archive of tag `vX.Y.Z`), `bazel/workspace_status.{sh,cmd}` stamps the binary
 with `X.Y.Z` verbatim. On every other commit it advances the even minor to the
-odd development minor and stamps `X.<odd>.YYYYMMDD+g<sha>` (UTC commit date,
+odd development minor and stamps `X.<odd>.YYYYMMDD+g<sha>` (commit date,
 plus `-dirty` on tracked local changes). Nightlies compute `X.<odd>.YYYYMMDDHH`
 (UTC hour) on that odd minor automatically. The versions in `pixi.toml` and
 `editors/vscode/package.json` remain permanent placeholders (`1.0.0`); the vsix
