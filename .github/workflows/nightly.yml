@@ -139,12 +139,11 @@ jobs:
             if [ $((MINOR % 2)) -eq 0 ]; then MINOR=$((MINOR + 1)); fi
           fi
           TAG="v$MAJOR.$MINOR.$(date -u +%Y%m%d%H)"
-          LAST=$(git tag -l "v$MAJOR.$MINOR.*" --sort=-v:refname | head -1)
           # Manual dispatch skips only the same-hour duplicate below, so a
           # failed nightly can be retried on the same commit.
-          if [ -n "$LAST" ] && [ "$(git rev-parse "$LAST^{commit}")" = "$COMMIT" ] \
-            && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            echo "No new packaged commits since $LAST; skipping."
+          EXISTING=$(git tag --points-at "$COMMIT" 'v*.*.*' | tr '\n' ' ')
+          if [ -n "$EXISTING" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            echo "Commit $COMMIT is already tagged (${EXISTING% }); skipping."
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

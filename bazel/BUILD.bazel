@@ -97,8 +97,8 @@ TRIPLES = {
     ] + (["@xclang//platforms/libc:" + libc] if libc else []),
 ) for triple, (os, cpu, libc) in TRIPLES.items()]
 
-# Stamped from bazel/workspace_status.mjs: the one source whose compile a new
-# version reruns (src/support/version.cppm).
+# Stamped from VERSION and bazel/workspace_status.{sh,cmd}: the one source whose
+# compile a new version reruns (src/support/version.cppm).
 genrule(
     name = "version_cpp",
     outs = ["version.cpp"],

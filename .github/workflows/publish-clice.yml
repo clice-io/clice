@@ -70,6 +70,37 @@ jobs:
             exit 1
           fi
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the binary version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+          RUN_ID: ${{ steps.find.outputs.run_id }}
+          SHA: ${{ steps.find.outputs.sha }}
+        run: |
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            -n package-clice.x86_64-unknown-linux-gnu.tar.gz -D "$RUNNER_TEMP/verify"
+          tar xzf "$RUNNER_TEMP/verify/clice.tar.gz" -C "$RUNNER_TEMP/verify"
+          ACTUAL=$("$RUNNER_TEMP/verify/clice/bin/clice" --version)
+          echo "Binary reports: $ACTUAL"
+          VERSION="${TAG#v}"
+          MAJOR="${VERSION%%.*}"
+          REST="${VERSION#*.}"
+          MINOR="${REST%%.*}"
+          if [ $((MINOR % 2)) -eq 0 ]; then
+            EXPECTED="clice version $VERSION"
+            if [ "$ACTUAL" != "$EXPECTED" ]; then
+              echo "::error::stable release $TAG must report '$EXPECTED', got '$ACTUAL' — update VERSION in a release commit and wait for its green main run before tagging"
+              exit 1
+            fi
+          else
+            if [[ ! "$ACTUAL" =~ ^clice\ version\ ${MAJOR}\.${MINOR}\.[0-9]{8}\+g([0-9a-f]+)$ ]] \
+              || [[ "$SHA" != "${BASH_REMATCH[1]}"* ]]; then
+              echo "::error::nightly release $TAG ($SHA) reported unexpected version '$ACTUAL'"
+              exit 1
+            fi
+          fi
 
       # Stable tag pushes arrive without a release object (nightly creates
       # its own draft before dispatching); create it so `gh release upload`

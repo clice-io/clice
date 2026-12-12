@@ -78,6 +78,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          # Depth 2 lets workspace_status tell whether HEAD modified VERSION.
+          fetch-depth: 2
           persist-credentials: false
 
       - uses: ./.github/actions/setup-pixi

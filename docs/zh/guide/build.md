@@ -5,7 +5,7 @@ clice 仅用 [Bazel](https://bazel.build) 即可构建。构建所需的一切�
 ## 环境要求
 
 - Bazel，通过 [bazelisk](https://github.com/bazelbuild/bazelisk) 运行，后者会拉取 `.bazelversion` 指定的版本。
-- `PATH` 中需有 git 和 [Node.js](https://nodejs.org)：构建会调用 Node 脚本，把 `git describe` 得出的版本号写入 clice。
+- `PATH` 中的 git（可选）：构建会从 `VERSION` 读取基础版本号，并为开发构建写入 git 的提交日期和哈希（源码压缩包则取自 `git archive` 元数据）。
 - Windows 上还需要 Bash（[Git for Windows](https://gitforwindows.org) 自带）以及较短的 Bazel 输出根目录，因为 Bazel 默认的输出根目录层级过深，会超出 Windows 路径长度限制。将其写入 `%USERPROFILE%\.bazelrc`：
 
   ```
