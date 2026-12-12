@@ -809,6 +809,26 @@ using mark_recovery = decltype([] { ordinary(1, 2); });
     }
 };
 
+ZEST_CASE(Reflection) {
+    add_focus("main.cpp", R"cpp(
+struct Record {};
+using Alias = Record;
+template<int> using Item = Record;
+template<class T> constexpr auto type = ^^T;
+template<auto R> consteval auto identity() { return R; }
+static_assert(identity<^^Alias>() != type<Record>);
+static_assert(identity<^^Item<1+2>>() == ^^Item<3>);
+)cpp");
+    prepare("-std=c++26");
+    params.input.arguments.push_back("-freflection");
+    ZASSERT(try_compile());
+    ZASSERT(!has_errors(*unit));
+    Fidelity fidelity{unit->context()};
+    ProfileTree tree(fidelity);
+    ZASSERT(tree.TraverseDecl(unit->tu()));
+    expect_kinds(fidelity, {Stmt::CXXReflectExprClass});
+}
+
 ZEST_CASE(PartialPackSubstitution) {
     add_focus("main.cpp", R"cpp(
 void consume(...);

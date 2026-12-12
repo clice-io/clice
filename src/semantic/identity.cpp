@@ -729,6 +729,13 @@ std::uint64_t EntityTable::type_hash(clang::QualType type) {
     return result;
 }
 
+static std::uint64_t profile_hash(llvm::FoldingSetNodeID& id) {
+    llvm::BumpPtrAllocator scratch;
+    auto data = id.Intern(scratch);
+    return llvm::xxh3_64bits(llvm::StringRef(reinterpret_cast<const char*>(data.getData()),
+                                             data.getSize() * sizeof(unsigned)));
+}
+
 std::uint64_t EntityTable::expr_hash(const clang::Expr* expr) {
     assert(expr);
 
@@ -740,10 +747,7 @@ std::uint64_t EntityTable::expr_hash(const clang::Expr* expr) {
     Leaves leaves(*this, id);
     ExprHasher(id, leaves).Visit(expr);
 
-    llvm::BumpPtrAllocator scratch;
-    auto data = id.Intern(scratch);
-    auto result = llvm::xxh3_64bits(llvm::StringRef(reinterpret_cast<const char*>(data.getData()),
-                                                    data.getSize() * sizeof(unsigned)));
+    auto result = profile_hash(id);
     exprs[expr] = result;
     return result;
 }
@@ -1594,6 +1598,13 @@ void EntityTable::add_value(Hasher& hasher, const clang::APValue& value) {
             for(auto* record: value.getMemberPointerPath()) {
                 hasher.add(entity(record));
             }
+            break;
+        }
+        case APValue::Reflection: {
+            llvm::FoldingSetNodeID id;
+            Leaves leaves(*this, id);
+            ExprHasher(id, leaves).visit_reflection(value);
+            hasher.add(profile_hash(id));
             break;
         }
         case APValue::AddrLabelDiff: {

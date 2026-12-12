@@ -175,6 +175,20 @@ void §(2)func(T t) requires (sizeof(T) == 8) {};
     ZEXPECT(entity("1") != entity("2"));
 }
 
+ZEST_CASE(ReflectionConstraints) {
+    add_focus("main.cpp", R"cpp(
+consteval auto left() { return ^^int; }
+consteval auto right() { return ^^int; }
+template<class T> void §(1)f(T) requires (left() == ^^int);
+template<class T> void §(2)f(T) requires (right() == ^^int);
+)cpp");
+    prepare("-std=c++26");
+    params.input.arguments.push_back("-freflection");
+    ZASSERT(try_compile());
+    ZASSERT(!unit->context().getDiagnostics().hasErrorOccurred());
+    ZEXPECT(entity("1") != entity("2"));
+}
+
 ZEST_CASE(VariableTemplateConstraint) {
     add_focus("main.cpp", R"cpp(
 template <typename T>

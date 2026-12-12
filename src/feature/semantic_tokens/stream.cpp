@@ -47,6 +47,7 @@ bool is_operator(clang::tok::TokenKind kind) {
         case clang::tok::greaterequal:
         case clang::tok::greatergreaterequal:
         case clang::tok::caret:
+        case clang::tok::caretcaret:
         case clang::tok::caretequal:
         case clang::tok::pipe:
         case clang::tok::pipepipe:

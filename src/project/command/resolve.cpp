@@ -336,6 +336,7 @@ const clang::LangOptions& Project::dialect(Fid file, const ContextChoice* choice
     std::optional<bool> declspec;
     std::optional<bool> ms_ext;
     std::optional<bool> ms_compat;
+    bool reflection = false;
     for(auto& arg: command.args) {
         if((arg.opt_id == clang_options::OPT_std_EQ ||
             arg.opt_id == clang_options::OPT_cl_std_EQ) &&
@@ -345,6 +346,8 @@ const clang::LangOptions& Project::dialect(Fid file, const ContextChoice* choice
             target = arg.values[0];
         } else {
             switch(effective_option(arg)) {
+                case clang_options::OPT_freflection: reflection = true; break;
+                case clang_options::OPT_fno_reflection: reflection = false; break;
                 case clang_options::OPT_fdeclspec: declspec = true; break;
                 case clang_options::OPT_fno_declspec: declspec = false; break;
                 case clang_options::OPT_fms_extensions: ms_ext = true; break;
@@ -364,10 +367,11 @@ const clang::LangOptions& Project::dialect(Fid file, const ContextChoice* choice
     bool microsoft = has_ms_ext || has_ms_compat;
     bool cuda = type == TY_CUDA || type == TY_HIP;
     bool allow_declspec = declspec.value_or(microsoft || triple.isPS() || cuda);
-    return dialect_of("",
-                      language,
-                      standard,
-                      {.declspec = allow_declspec, .microsoft_ext = microsoft});
+    return dialect_of(
+        "",
+        language,
+        standard,
+        {.declspec = allow_declspec, .microsoft_ext = microsoft, .reflection = reflection});
 }
 
 std::uint64_t Project::command_identity(Fid unit) {

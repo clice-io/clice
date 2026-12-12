@@ -1353,6 +1353,14 @@ auto expr_hover(const SelectionTree::Node& node, const clang::Expr& expr, const 
                  clang::CompoundLiteralExpr>(expr)) {
         return literal_hover(node, expr, request);
     }
+    if(const auto* reflect = llvm::dyn_cast<clang::CXXReflectExpr>(&expr)) {
+        HoverInfo info;
+        info.name = "^^";
+        info.definition =
+            shown_type(context, reflect->getTypeSourceInfo()->getType(), request.display).text;
+        info.type = shown_type(context, expr.getType(), request.display);
+        return info;
+    }
     if(const auto* this_expr = llvm::dyn_cast<clang::CXXThisExpr>(&expr)) {
         return this_hover(*this_expr, context, request.display);
     }
@@ -2016,6 +2024,13 @@ auto hover_info(CompilationUnit& unit,
                 }
             } else if(const auto* expr = node->get<clang::Expr>()) {
                 info = expr_hover(*node, *expr, request);
+            } else if(const auto* loop = node->get<clang::CXXExpansionStmtPattern>()) {
+                if(const auto* expansion = loop->getDecl()->getInstantiations()) {
+                    info.emplace();
+                    info->name = "template for";
+                    info->value =
+                        counted(expansion->getInstantiations().size(), "iteration", "iterations");
+                }
             } else if(const auto* attr = node->get<clang::Attr>()) {
                 info = attr_hover(unit, *attr);
             }

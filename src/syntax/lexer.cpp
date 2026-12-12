@@ -51,6 +51,7 @@ const clang::LangOptions& raw_dialect(clang::Language language,
         options.LineComment = true;
         options.DeclSpecKeyword = dialect_options.declspec;
         options.MicrosoftExt = dialect_options.microsoft_ext;
+        options.Reflection = options.CPlusPlus && dialect_options.reflection;
     }
     return it->second;
 }

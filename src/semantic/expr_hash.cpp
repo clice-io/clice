@@ -222,6 +222,11 @@ void ExprHasher::VisitExpr(const Expr* node) {
 }
 
 void ExprHasher::VisitConstantExpr(const ConstantExpr* node) {
+    if(node->getResultAPValueKind() == APValue::Reflection) {
+        id.AddInteger(Stmt::CXXReflectExprClass);
+        visit_reflection(node->getAPValueResult());
+        return;
+    }
     Visit(node->getSubExpr());
 }
 
@@ -865,8 +870,41 @@ void ExprHasher::VisitLambdaExpr(const LambdaExpr* node) {
     visit_decl(node->getLambdaClass());
 }
 
-void ExprHasher::VisitCXXReflectExpr(const CXXReflectExpr*) {
-    // Upstream asserts "not implemented yet" and profiles nothing, so neither does this.
+void ExprHasher::VisitCXXReflectExpr(const CXXReflectExpr* node) {
+    VisitExpr(node);
+    visit_reflection(APValue(node->getKind(), node->getOpaqueValue()));
+}
+
+void ExprHasher::visit_reflection(const APValue& value) {
+    id.AddInteger(static_cast<int>(value.getReflectionOperandKind()));
+    auto* source = static_cast<const TypeSourceInfo*>(value.getReflectionOpaqueOperand());
+    if(!source) {
+        return;
+    }
+    auto type = source->getType();
+    if(!type.hasLocalQualifiers()) {
+        if(auto* alias = dyn_cast<TypedefType>(type.getTypePtr());
+           alias && alias->getKeyword() == ElaboratedTypeKeyword::None) {
+            id.AddBoolean(true);
+            visit_decl(alias->getDecl()->getCanonicalDecl());
+            return;
+        }
+        if(auto* spec = dyn_cast<TemplateSpecializationType>(type.getTypePtr());
+           spec && spec->getKeyword() == ElaboratedTypeKeyword::None) {
+            auto* decl = spec->getTemplateName().getAsTemplateDecl(true);
+            if(llvm::isa_and_present<TypeAliasTemplateDecl>(decl)) {
+                id.AddBoolean(true);
+                visit_decl(decl->getCanonicalDecl());
+                id.AddInteger(spec->template_arguments().size());
+                for(const auto& arg: spec->template_arguments()) {
+                    VisitTemplateArgument(arg);
+                }
+                return;
+            }
+        }
+    }
+    id.AddBoolean(false);
+    leaves.add_type(type);
 }
 
 void ExprHasher::VisitCXXDeleteExpr(const CXXDeleteExpr* node) {

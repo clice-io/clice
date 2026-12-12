@@ -427,6 +427,26 @@ Toolchain::Frontend Toolchain::frontend(const Job& job, const Command& command) 
     auto builtin_headers = path::join(resource_dir(), "include");
     std::vector<std::string> shadowed = job.shadowed;
     std::vector<LocalArg> staged;
+    bool reflection = ranges::contains(kept, clang_options::OPT_freflection, &cli::ParsedArg::id);
+    if(!reflection) {
+        for(const auto& arg: views::reverse(command.args)) {
+            if(arg.opt_id == clang_options::OPT_fno_reflection) {
+                break;
+            }
+            if(arg.opt_id == clang_options::OPT_freflection) {
+                staged.push_back({.opt_id = arg.opt_id});
+                reflection = true;
+                break;
+            }
+        }
+    }
+    llvm::StringRef cxx_headers;
+    if(reflection && !ranges::contains(command.args, clang_options::OPT_nostdinc, &Arg::opt_id) &&
+       !ranges::contains(command.args, clang_options::OPT_nobuiltininc, &Arg::opt_id)) {
+        cxx_headers = commands.intern(path::join(builtin_headers, "cxx"));
+        staged.push_back(
+            {.opt_id = clang_options::OPT_internal_isystem, .values = {cxx_headers.data()}});
+    }
     std::optional<std::size_t> first_forwarded;
     for(auto& arg: kept) {
         if(arg.index >= forwarded_from && !first_forwarded) {
@@ -452,6 +472,10 @@ Toolchain::Frontend Toolchain::frontend(const Job& job, const Command& command) 
             if(auto ours = ours_for(local->opt_id, value, job_resource_dir)) {
                 value = commands.intern(*ours).data();
             }
+        }
+        if(!cxx_headers.empty() && local->opt_id == clang_options::OPT_internal_isystem &&
+           local->values[0] == cxx_headers) {
+            continue;
         }
         staged.push_back(std::move(*local));
         // Another clang's builtin headers stay right after ours, which
