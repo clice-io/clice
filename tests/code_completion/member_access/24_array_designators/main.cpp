@@ -73,19 +73,9 @@ struct FallbackRecord {
     FallbackRecord(Entry, Entry);
 };
 
-struct NamedInt {
-    int name;
-    int only_int;
-};
-
-struct NamedStr {
-    const char* name;
-    int only_str;
-};
-
-struct FallbackFieldType {
-    FallbackFieldType(std::initializer_list<NamedInt>);
-    FallbackFieldType(NamedStr, NamedStr);
+struct CharBuf {
+    char label[8];
+    int size;
 };
 
 template <bool On>
@@ -149,6 +139,8 @@ void use() {
     take_il({{ .§(param_init_list) }});
     Vec<Entry> vec_first = {{ .long_name = "a", .§(init_list_ctor_first) }};
     Vec<Entry> vec_second = { { .long_name = "a" }, { .§(init_list_ctor_second) } };
+    Vec<Entry> vec_null_ptr = { { .long_name = 0 }, { .§(init_list_ctor_null_ptr) } };
+    Vec<CharBuf> vec_char_buf = { { .label = "ok" }, { .§(init_list_ctor_char_array) } };
     take_vec({{ .§(init_list_ctor_param) }});
     Vec<Entry> vec_count = { 2, { .§(init_list_fallback_ctor) } };
     FallbackMulti multi = { "hi", { .§(init_list_fallback_multi) } };
@@ -158,7 +150,6 @@ void use() {
     ConfigCtor cfg = { 2, { .§(init_list_fallback_convertible_first) } };
     ConfigNested cfg_nested = { 2, { .nested = { .§(init_list_fallback_nested) } } };
     FallbackRecord rec = { { .long_name = "a" }, { .§(init_list_fallback_record) } };
-    FallbackFieldType field_type = { { .name = "text" }, { .§(init_list_fallback_field_type) } };
     ConstrainedIL<false> constrained = {{ .§(init_list_constrained_false) }};
     BothAgg both = { { .§(init_list_both_aggregates) } };
     OnlyIL only_il = {{ .§(only_init_list_ctor) }};

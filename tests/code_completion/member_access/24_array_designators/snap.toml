@@ -121,6 +121,19 @@ items = [
     { label = "flags", kind = "Field", detail = "int" },
 ]
 
+[answers.init_list_ctor_null_ptr.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_ctor_char_array.completion]
+items = [
+    { label = "label", kind = "Field", detail = "char[8]" },
+    { label = "size", kind = "Field", detail = "int" },
+]
+
 [answers.init_list_ctor_param.completion]
 items = [
     { label = "long_name", kind = "Field", detail = "const char *" },
@@ -182,12 +195,6 @@ items = [
     { label = "long_name", kind = "Field", detail = "const char *" },
     { label = "short_name", kind = "Field", detail = "char" },
     { label = "flags", kind = "Field", detail = "int" },
-]
-
-[answers.init_list_fallback_field_type.completion]
-items = [
-    { label = "name", kind = "Field", detail = "const char *" },
-    { label = "only_str", kind = "Field", detail = "int" },
 ]
 
 [answers.init_list_constrained_false.completion]

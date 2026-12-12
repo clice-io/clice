@@ -158,17 +158,6 @@ clang::QualType initializer_list_element(clang::Sema& sema,
     if(found.isNull()) {
         return {};
     }
-    auto converts_to = [&](const clang::Expr* value, clang::QualType target) {
-        if(value->isTypeDependent() || value->containsErrors() || value->hasPlaceholderType()) {
-            return true;
-        }
-        clang::Sema::SFINAETrap trap(sema, /*AccessCheckingSFINAE=*/true);
-        auto* probe =
-            new (ast) clang::OpaqueValueExpr(loc, value->getType(), value->getValueKind());
-        auto converted =
-            sema.PerformImplicitConversion(probe, target, clang::AssignmentAction::Initializing);
-        return !converted.isInvalid() && !trap.hasErrorOccurred();
-    };
     for(const clang::Expr* arg: written) {
         if(arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
             continue;
@@ -181,31 +170,15 @@ clang::QualType initializer_list_element(clang::Sema& sema,
                 if(sema.isCompleteType(loc, found)) {
                     target = target->getDefinition();
                     for(auto* item: init->inits()) {
-                        auto* desig = llvm::dyn_cast<clang::DesignatedInitExpr>(item);
-                        if(!desig || !desig->getDesignator(0)->isFieldDesignator()) {
-                            continue;
-                        }
-                        const clang::FieldDecl* field = nullptr;
-                        for(const auto* member:
-                            target->lookup(desig->getDesignator(0)->getFieldName())) {
-                            if(auto* direct = llvm::dyn_cast<clang::FieldDecl>(member)) {
-                                field = direct;
-                                break;
-                            }
-                            if(auto* indirect = llvm::dyn_cast<clang::IndirectFieldDecl>(member)) {
-                                field = indirect->getAnonField();
-                                break;
-                            }
-                        }
-                        if(!field) {
+                        if(auto* desig = llvm::dyn_cast<clang::DesignatedInitExpr>(item);
+                           desig && desig->getDesignator(0)->isFieldDesignator() &&
+                           ranges::none_of(
+                               target->lookup(desig->getDesignator(0)->getFieldName()),
+                               [](const clang::NamedDecl* member) {
+                                   return llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(
+                                       member);
+                               })) {
                             return {};
-                        }
-                        if(desig->size() == 1) {
-                            if(const auto* value = desig->getInit();
-                               value && !llvm::isa<clang::InitListExpr>(value) &&
-                               !converts_to(value, field->getType())) {
-                                return {};
-                            }
                         }
                     }
                 }
@@ -219,8 +192,19 @@ clang::QualType initializer_list_element(clang::Sema& sema,
                 return {};
             }
             arg = init->getInit(0);
+            if(arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
+                continue;
+            }
         }
-        if(!converts_to(arg, found)) {
+        if(found->isPointerType() &&
+           arg->isNullPointerConstant(ast, clang::Expr::NPC_ValueDependentIsNull)) {
+            continue;
+        }
+        clang::Sema::SFINAETrap trap(sema, /*AccessCheckingSFINAE=*/true);
+        auto* probe = new (ast) clang::OpaqueValueExpr(loc, arg->getType(), arg->getValueKind());
+        auto converted =
+            sema.PerformImplicitConversion(probe, found, clang::AssignmentAction::Initializing);
+        if(converted.isInvalid() || trap.hasErrorOccurred()) {
             return {};
         }
     }
