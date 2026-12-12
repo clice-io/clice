@@ -36,8 +36,9 @@ function installScripts(workspace: string): void {
     fs.writeFileSync(path.join(workspace, ".gitattributes"), "bazel/archive_info export-subst\n");
 }
 
+// Git for Windows reads /dev/null as the null device, and fails on os.devNull.
 const ISOLATED_GIT_ENV: NodeJS.ProcessEnv = {
-    GIT_CONFIG_GLOBAL: os.devNull,
+    GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
 };
 
