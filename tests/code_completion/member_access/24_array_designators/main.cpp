@@ -49,9 +49,24 @@ struct FallbackDesignated {
     FallbackDesignated(Entry, Entry);
 };
 
+struct ConfigCtor {
+    ConfigCtor(std::initializer_list<int>);
+    ConfigCtor(int count, Entry entry);
+};
+
 struct Other {
     int alpha;
     int beta;
+};
+
+struct FallbackRecord {
+    FallbackRecord(std::initializer_list<Other>);
+    FallbackRecord(Entry, Entry);
+};
+
+struct BothAgg {
+    BothAgg(std::initializer_list<Entry>);
+    BothAgg(Other);
 };
 
 struct AmbiguousIL {
@@ -92,9 +107,11 @@ void use() {
     take_ref({{ .§(array_ref_param) }});
     Entry bad[] = { .§(missing_inner_brace) };
 
-    Array<Entry, 2> elided_first = {{ .long_name = "a", .§(array_elided_first) }};
-    Array<Entry, 2> elided_second = { { .long_name = "a" }, { .§(array_elided_second) } };
     Array<Entry, 2> braced = {{{ .§(array_braced) }}};
+    Array<Entry, 2> elided = { Entry{ .long_name = "a" }, { .§(array_elided_second) } };
+    Array<Entry, 2> bad_elided = {{ .§(array_bad_elided) }};
+    Array<Entry, 2> excess = { { { .long_name = "a" } }, { .§(array_excess_braced) } };
+    Array<Entry, 2> overflow = { Entry{}, Entry{}, { .§(array_overflow) } };
     Array<Entry, 2> single_brace = { .§(array_single_brace) };
 
     std::initializer_list<Entry> list = {{ .§(direct_init_list) }};
@@ -104,7 +121,12 @@ void use() {
     take_vec({{ .§(init_list_ctor_param) }});
     Vec<Entry> vec_count = { 2, { .§(init_list_fallback_ctor) } };
     FallbackMulti multi = { "hi", { .§(init_list_fallback_multi) } };
+    FallbackMulti multi_braced = { { "hi" }, { .§(init_list_fallback_braced) } };
+    FallbackDesignated desig_first = { { .§(init_list_fallback_first) } };
     FallbackDesignated desig = { { .long_name = "a" }, { .§(init_list_fallback_designated) } };
+    ConfigCtor cfg = { 2, { .§(init_list_fallback_convertible_first) } };
+    FallbackRecord rec = { { .long_name = "a" }, { .§(init_list_fallback_record) } };
+    BothAgg both = { { .§(init_list_both_aggregates) } };
     OnlyIL only_il = {{ .§(only_init_list_ctor) }};
     AmbiguousIL ambig = {{ .§(ambiguous_init_list) }};
 }

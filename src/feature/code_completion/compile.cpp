@@ -134,10 +134,10 @@ clang::QualType initializer_list_element(clang::Sema& sema,
             continue;
         }
         clang::QualType element;
-        if(!sema.isStdInitializerList(ctor->getParamDecl(0)->getType().getNonReferenceType(),
-                                      &element)) {
-            continue;
-        }
+        [[maybe_unused]] bool matched =
+            sema.isStdInitializerList(ctor->getParamDecl(0)->getType().getNonReferenceType(),
+                                      &element);
+        assert(matched);
         if(found.isNull()) {
             found = element;
         } else if(!ast.hasSameUnqualifiedType(found, element)) {
@@ -147,20 +147,43 @@ clang::QualType initializer_list_element(clang::Sema& sema,
     if(found.isNull()) {
         return {};
     }
-    for(auto* arg: written) {
-        if(!arg || arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
+    for(const clang::Expr* arg: written) {
+        if(arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
             continue;
         }
         if(const auto* init = llvm::dyn_cast<clang::InitListExpr>(arg)) {
             if(init->getNumInits() == 0) {
                 continue;
             }
-            if(!found->isRecordType() && !found->isArrayType() &&
-               (init->getNumInits() > 1 ||
-                llvm::isa_and_present<clang::DesignatedInitExpr>(init->getInit(0)))) {
+            if(auto* target = found->getAsRecordDecl()) {
+                if(sema.isCompleteType(loc, found)) {
+                    target = target->getDefinition();
+                    for(auto* item: init->inits()) {
+                        if(auto* desig = llvm::dyn_cast<clang::DesignatedInitExpr>(item);
+                           desig && desig->getDesignator(0)->isFieldDesignator() &&
+                           ranges::none_of(
+                               target->lookup(desig->getDesignator(0)->getFieldName()),
+                               [](const clang::NamedDecl* member) {
+                                   return llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(
+                                       member);
+                               })) {
+                            return {};
+                        }
+                    }
+                }
+                continue;
+            }
+            if(found->isArrayType()) {
+                continue;
+            }
+            if(init->getNumInits() > 1 ||
+               llvm::isa<clang::DesignatedInitExpr, clang::InitListExpr>(init->getInit(0))) {
                 return {};
             }
-            continue;
+            arg = init->getInit(0);
+            if(arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
+                continue;
+            }
         }
         clang::Sema::SFINAETrap trap(sema, /*AccessCheckingSFINAE=*/true);
         auto* probe = new (ast) clang::OpaqueValueExpr(loc, arg->getType(), arg->getValueKind());
@@ -415,25 +438,63 @@ public:
                                          clang::SourceLocation open,
                                          bool braced,
                                          clang::QualType& expected) final {
-        if(braced && !type.isNull()) {
+        if(braced && !type.isNull() && !in_ctor_help) {
+            auto& ast = sema.getASTContext();
             auto inner = type.getNonReferenceType();
-            if(const auto* array = sema.getASTContext().getAsArrayType(inner)) {
+            if(const auto* array = ast.getAsArrayType(inner)) {
                 expected = array->getElementType();
                 return true;
             }
-            if(sema.isStdInitializerList(inner, &expected)) {
+            if(sema.getLangOpts().CPlusPlus && sema.isStdInitializerList(inner, &expected)) {
                 return true;
             }
-            if(const auto* array = single_array_field(sema, loc, inner)) {
-                if(!written.empty()) {
-                    expected = array->getElementType();
+            if(!written.empty() && !llvm::isa<clang::InitListExpr>(written.front())) {
+                if(const auto* array = single_array_field(sema, loc, inner)) {
+                    const auto* constant = llvm::dyn_cast<clang::ConstantArrayType>(array);
+                    if(!constant || constant->getSize().ugt(written.size())) {
+                        expected = array->getElementType();
+                        return true;
+                    }
+                }
+            }
+            if(sema.getLangOpts().CPlusPlus) {
+                if(auto element = initializer_list_element(sema, loc, inner, written);
+                   !element.isNull()) {
+                    auto before_args = arguments.size();
+                    {
+                        llvm::SaveAndRestore guard(in_ctor_help, true);
+                        sema.CodeCompletion().ProduceConstructorSignatureHelp(type,
+                                                                              loc,
+                                                                              written,
+                                                                              open,
+                                                                              braced);
+                    }
+                    calling.reset();
+                    if(arguments.size() > before_args) {
+                        auto& types = arguments.back().types;
+                        bool other_aggregate =
+                            ranges::any_of(types, [&](clang::QualType candidate) {
+                                if(candidate->isLValueReferenceType() &&
+                                   !candidate.getNonReferenceType().isConstQualified()) {
+                                    return false;
+                                }
+                                auto unwrapped =
+                                    candidate.getNonReferenceType().getUnqualifiedType();
+                                if(ast.hasSameUnqualifiedType(unwrapped, element)) {
+                                    return false;
+                                }
+                                auto* agg = class_of(sema, loc, unwrapped->getAsTagDecl());
+                                return agg && agg->isAggregate() && !agg->field_empty();
+                            });
+                        if(other_aggregate) {
+                            types.push_back(element);
+                            expected = {};
+                            return true;
+                        }
+                    }
+                    expected = element;
                     return true;
                 }
-                elided_braces.push_back(open);
-            } else if(auto element = initializer_list_element(sema, loc, inner, written);
-                      !element.isNull()) {
-                expected = element;
-                return true;
             }
         }
         calling = Call{.open = open,
@@ -490,18 +551,12 @@ public:
             }
             return true;
         }
-        if(designation.getNumDesignators() == 0) {
+        if(designation.getNumDesignators() == 0 && base->isDependentType()) {
             auto& ast = sema.getASTContext();
-            if(const auto* array = ast.getAsArrayType(base); array && opens_elided(brace)) {
-                base = array->getElementType();
-            }
-            if(base->isDependentType()) {
-                if(auto* record = class_of(sema,
-                                           sema.getPreprocessor().getCodeCompletionLoc(),
-                                           types::TemplateResolver(ast).resolve_tag(base))) {
-                    base =
-                        ast.getQualifiedType(ast.getCanonicalTagType(record), base.getQualifiers());
-                }
+            if(auto* record = class_of(sema,
+                                       sema.getPreprocessor().getCodeCompletionLoc(),
+                                       types::TemplateResolver(ast).resolve_tag(base))) {
+                base = ast.getQualifiedType(ast.getCanonicalTagType(record), base.getQualifiers());
             }
         }
         through_sema([&] {
@@ -606,27 +661,6 @@ private:
         candidates_offered = false;
         complete();
         return candidates_offered;
-    }
-
-    /// Whether `brace` opens the first element of a braced initializer whose
-    /// single array field's braces may be elided.
-    bool opens_elided(clang::SourceLocation brace) {
-        auto focus = completing.unit.focus_file();
-        auto at = focus.written_offset(brace);
-        if(!at) {
-            return false;
-        }
-        for(auto open: views::reverse(elided_braces)) {
-            if(auto before = focus.produced_range(clang::SourceRange(open));
-               before && opens_argument(completing.text,
-                                        before->end,
-                                        *at,
-                                        /*comma=*/false,
-                                        completing.unit.lang_options())) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /// The types the overloads take at the argument the braced initializer
@@ -1025,9 +1059,9 @@ private:
     /// What Sema asked of ExpectedArgumentType, in order.
     std::vector<Argument> arguments;
 
-    /// Opening `{` locations of single-array-field aggregates whose array
-    /// braces may be elided by an inner `{ .field }`.
-    llvm::SmallVector<clang::SourceLocation, 4> elided_braces;
+    /// Prevents re-entering ProduceConstructorSignatureHelp when probing
+    /// non-initializer_list constructor candidates through Sema.
+    bool in_ctor_help = false;
 };
 
 }  // namespace
