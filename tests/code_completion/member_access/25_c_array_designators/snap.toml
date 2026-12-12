@@ -1,0 +1,68 @@
+[answers.const_array_prefix.completion]
+items = [
+    { label = "short_name", kind = "Field", detail = "char" },
+]
+
+[answers.c_any_order.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.typedef_array.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.multidim_array.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.second_element.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.member_array.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.compound_literal.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.array_designator.completion]
+items = [
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.array_designator_2d.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.positional_nested_struct.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.missing_inner_brace.completion]
+items = []
