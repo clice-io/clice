@@ -54,6 +54,15 @@ struct ConfigCtor {
     ConfigCtor(int count, Entry entry);
 };
 
+struct NestedEntry {
+    Entry nested;
+};
+
+struct ConfigNested {
+    ConfigNested(std::initializer_list<int>);
+    ConfigNested(int count, NestedEntry entry);
+};
+
 struct Other {
     int alpha;
     int beta;
@@ -62,6 +71,28 @@ struct Other {
 struct FallbackRecord {
     FallbackRecord(std::initializer_list<Other>);
     FallbackRecord(Entry, Entry);
+};
+
+struct NamedInt {
+    int name;
+    int only_int;
+};
+
+struct NamedStr {
+    const char* name;
+    int only_str;
+};
+
+struct FallbackFieldType {
+    FallbackFieldType(std::initializer_list<NamedInt>);
+    FallbackFieldType(NamedStr, NamedStr);
+};
+
+template <bool On>
+struct ConstrainedIL {
+    ConstrainedIL(std::initializer_list<Entry>)
+        requires On;
+    ConstrainedIL(Other);
 };
 
 struct BothAgg {
@@ -125,7 +156,10 @@ void use() {
     FallbackDesignated desig_first = { { .§(init_list_fallback_first) } };
     FallbackDesignated desig = { { .long_name = "a" }, { .§(init_list_fallback_designated) } };
     ConfigCtor cfg = { 2, { .§(init_list_fallback_convertible_first) } };
+    ConfigNested cfg_nested = { 2, { .nested = { .§(init_list_fallback_nested) } } };
     FallbackRecord rec = { { .long_name = "a" }, { .§(init_list_fallback_record) } };
+    FallbackFieldType field_type = { { .name = "text" }, { .§(init_list_fallback_field_type) } };
+    ConstrainedIL<false> constrained = {{ .§(init_list_constrained_false) }};
     BothAgg both = { { .§(init_list_both_aggregates) } };
     OnlyIL only_il = {{ .§(only_init_list_ctor) }};
     AmbiguousIL ambig = {{ .§(ambiguous_init_list) }};

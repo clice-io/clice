@@ -170,11 +170,30 @@ items = [
     { label = "flags", kind = "Field", detail = "int" },
 ]
 
+[answers.init_list_fallback_nested.completion]
+items = [
+    { label = "long_name", kind = "Field", detail = "const char *" },
+    { label = "short_name", kind = "Field", detail = "char" },
+    { label = "flags", kind = "Field", detail = "int" },
+]
+
 [answers.init_list_fallback_record.completion]
 items = [
     { label = "long_name", kind = "Field", detail = "const char *" },
     { label = "short_name", kind = "Field", detail = "char" },
     { label = "flags", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_fallback_field_type.completion]
+items = [
+    { label = "name", kind = "Field", detail = "const char *" },
+    { label = "only_str", kind = "Field", detail = "int" },
+]
+
+[answers.init_list_constrained_false.completion]
+items = [
+    { label = "alpha", kind = "Field", detail = "int" },
+    { label = "beta", kind = "Field", detail = "int" },
 ]
 
 [answers.init_list_both_aggregates.completion]

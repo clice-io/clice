@@ -133,6 +133,17 @@ clang::QualType initializer_list_element(clang::Sema& sema,
            !sema.isInitListConstructor(ctor)) {
             continue;
         }
+        if(ctor->getTrailingRequiresClause()) {
+            clang::Sema::SFINAETrap trap(sema, /*AccessCheckingSFINAE=*/true);
+            clang::ConstraintSatisfaction satisfaction;
+            if(sema.CheckFunctionConstraints(ctor,
+                                             satisfaction,
+                                             loc,
+                                             /*ForOverloadResolution=*/true) ||
+               trap.hasErrorOccurred() || !satisfaction.IsSatisfied) {
+                continue;
+            }
+        }
         clang::QualType element;
         [[maybe_unused]] bool matched =
             sema.isStdInitializerList(ctor->getParamDecl(0)->getType().getNonReferenceType(),
@@ -147,6 +158,17 @@ clang::QualType initializer_list_element(clang::Sema& sema,
     if(found.isNull()) {
         return {};
     }
+    auto converts_to = [&](const clang::Expr* value, clang::QualType target) {
+        if(value->isTypeDependent() || value->containsErrors() || value->hasPlaceholderType()) {
+            return true;
+        }
+        clang::Sema::SFINAETrap trap(sema, /*AccessCheckingSFINAE=*/true);
+        auto* probe =
+            new (ast) clang::OpaqueValueExpr(loc, value->getType(), value->getValueKind());
+        auto converted =
+            sema.PerformImplicitConversion(probe, target, clang::AssignmentAction::Initializing);
+        return !converted.isInvalid() && !trap.hasErrorOccurred();
+    };
     for(const clang::Expr* arg: written) {
         if(arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
             continue;
@@ -159,15 +181,31 @@ clang::QualType initializer_list_element(clang::Sema& sema,
                 if(sema.isCompleteType(loc, found)) {
                     target = target->getDefinition();
                     for(auto* item: init->inits()) {
-                        if(auto* desig = llvm::dyn_cast<clang::DesignatedInitExpr>(item);
-                           desig && desig->getDesignator(0)->isFieldDesignator() &&
-                           ranges::none_of(
-                               target->lookup(desig->getDesignator(0)->getFieldName()),
-                               [](const clang::NamedDecl* member) {
-                                   return llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(
-                                       member);
-                               })) {
+                        auto* desig = llvm::dyn_cast<clang::DesignatedInitExpr>(item);
+                        if(!desig || !desig->getDesignator(0)->isFieldDesignator()) {
+                            continue;
+                        }
+                        const clang::FieldDecl* field = nullptr;
+                        for(const auto* member:
+                            target->lookup(desig->getDesignator(0)->getFieldName())) {
+                            if(auto* direct = llvm::dyn_cast<clang::FieldDecl>(member)) {
+                                field = direct;
+                                break;
+                            }
+                            if(auto* indirect = llvm::dyn_cast<clang::IndirectFieldDecl>(member)) {
+                                field = indirect->getAnonField();
+                                break;
+                            }
+                        }
+                        if(!field) {
                             return {};
+                        }
+                        if(desig->size() == 1) {
+                            if(const auto* value = desig->getInit();
+                               value && !llvm::isa<clang::InitListExpr>(value) &&
+                               !converts_to(value, field->getType())) {
+                                return {};
+                            }
                         }
                     }
                 }
@@ -181,15 +219,8 @@ clang::QualType initializer_list_element(clang::Sema& sema,
                 return {};
             }
             arg = init->getInit(0);
-            if(arg->isTypeDependent() || arg->containsErrors() || arg->hasPlaceholderType()) {
-                continue;
-            }
         }
-        clang::Sema::SFINAETrap trap(sema, /*AccessCheckingSFINAE=*/true);
-        auto* probe = new (ast) clang::OpaqueValueExpr(loc, arg->getType(), arg->getValueKind());
-        auto converted =
-            sema.PerformImplicitConversion(probe, found, clang::AssignmentAction::Initializing);
-        if(converted.isInvalid() || trap.hasErrorOccurred()) {
+        if(!converts_to(arg, found)) {
             return {};
         }
     }
@@ -461,13 +492,15 @@ public:
                 if(auto element = initializer_list_element(sema, loc, inner, written);
                    !element.isNull()) {
                     auto before_args = arguments.size();
+                    clang::QualType sema_expected;
                     {
                         llvm::SaveAndRestore guard(in_ctor_help, true);
-                        sema.CodeCompletion().ProduceConstructorSignatureHelp(type,
-                                                                              loc,
-                                                                              written,
-                                                                              open,
-                                                                              braced);
+                        sema_expected =
+                            sema.CodeCompletion().ProduceConstructorSignatureHelp(type,
+                                                                                  loc,
+                                                                                  written,
+                                                                                  open,
+                                                                                  braced);
                     }
                     calling.reset();
                     if(arguments.size() > before_args) {
@@ -487,6 +520,10 @@ public:
                                 return agg && agg->isAggregate() && !agg->field_empty();
                             });
                         if(other_aggregate) {
+                            if(!element->isRecordType() && !sema_expected.isNull()) {
+                                expected = sema_expected;
+                                return true;
+                            }
                             types.push_back(element);
                             expected = {};
                             return true;
