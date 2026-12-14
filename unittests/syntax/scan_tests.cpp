@@ -195,13 +195,17 @@ ZEST_CASE(PreciseWithContent) {
     vfs->add("header.h", "import dep;");
 
     auto args = std::vector<const char*>{"clang++", "-std=c++20", main_path.c_str()};
-    ZEXPECT(scan_precise(cache, args, TestVFS::root(), {}, vfs).modules.size() == 1u);
+    auto from_disk = scan_precise(cache, args, TestVFS::root(), {}, vfs);
+    ZEXPECT(from_disk.modules.size() == 1u);
+    ZEXPECT(ranges::contains(from_disk.deps, main_path, &ReportedInput::path));
     ZEXPECT(scan_precise(cache, args, TestVFS::root(), llvm::StringRef(), vfs).modules.empty());
 
     args.back() = empty_path.c_str();
     auto remapped = scan_precise(cache, args, TestVFS::root(), R"(#include "header.h")", vfs);
     ZASSERT(remapped.modules.size() == 1u);
     ZEXPECT(remapped.modules[0] == "dep");
+    ZEXPECT(!ranges::contains(remapped.deps, empty_path, &ReportedInput::path));
+    ZEXPECT(ranges::contains(remapped.deps, TestVFS::path("header.h"), &ReportedInput::path));
 }
 
 ZEST_CASE(SharedDirectivesFollowChanges) {

@@ -687,12 +687,12 @@ async::task<Imports> Project::scan_imports(Fid path_id,
     }
     auto arguments_hash = llvm::xxh3_64bits(joined);
 
-    // A buffer's own text is no input of its scan: the directives stand
-    // for it.
+    // A buffer's own text is omitted from scan_precise's deps: the directives
+    // stand for it, while any synthesized snapshot of its disk text still checks.
     auto& scans = content ? buffer_scans : disk_scans;
     ImportScan scan;
     Inputs read;
-    if(auto* memo = scans.lookup(file_table, path_id, content ? path_id : Fid{});
+    if(auto* memo = scans.lookup(file_table, path_id);
        memo && memo->result.directives == directives && memo->result.bound == bound &&
        memo->result.arguments == arguments_hash) {
         scan = memo->result;

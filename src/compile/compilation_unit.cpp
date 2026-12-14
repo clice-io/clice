@@ -771,6 +771,11 @@ auto CompilationUnit::keywords() -> const clang::IdentifierTable& {
 
 std::vector<ReportedInput> CompilationUnit::deps() {
     llvm::StringMap<std::uint64_t> deps;
+    // The focus file may be remapped (an open buffer, a preamble truncated to
+    // its bound, or a header context's suffix appended), so a cyclic include
+    // or __has_include reaching it must never record those bytes as a disk
+    // dependency.
+    auto focus = file_path(focus_file().file());
 
     // Hash the buffer the compiler read for this fid — the consumed bytes.
     // The same path can appear under several fids (repeated includes); any
@@ -782,8 +787,11 @@ std::vector<ReportedInput> CompilationUnit::deps() {
     // under the first. Naming the inputs from the directives' spellings
     // would keep both.
     auto add_fid = [&](clang::FileID fid) {
+        if(synthesized(fid)) {
+            return;
+        }
         auto path = file_path(fid);
-        if(path.empty()) {
+        if(path.empty() || path == focus) {
             return;
         }
         auto it = deps.try_emplace(path, 0).first;
@@ -802,11 +810,11 @@ std::vector<ReportedInput> CompilationUnit::deps() {
     /// hashes as 0 and the snapshot capture falls back to
     /// a started_at-guarded disk hash.
     auto add_file = [&](clang::OptionalFileEntryRef file) {
-        if(!file) {
+        if(!file || origin(*file)) {
             return;
         }
         auto path = file_path(*file);
-        if(path.empty()) {
+        if(path.empty() || path == focus) {
             return;
         }
         auto it = deps.try_emplace(path, 0).first;
@@ -819,9 +827,7 @@ std::vector<ReportedInput> CompilationUnit::deps() {
 
     for(auto& [fid, directive]: directives()) {
         for(auto& include: directive.includes) {
-            /// A failed include leaves an invalid fid — nothing to depend
-            /// on; nor does a synthesized one, which no disk file carries.
-            if(!include.skipped && include.fid.isValid() && !synthesized(include.fid)) {
+            if(!include.skipped && include.fid.isValid()) {
                 add_fid(include.fid);
             }
         }
