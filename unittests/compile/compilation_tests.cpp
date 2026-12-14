@@ -977,7 +977,7 @@ struct A : B {};
     ZEXPECT(collect_errors(*unit).empty());
 }
 
-ZEST_CASE(DepsExcludeFocusAndSynthesized) {
+ZEST_CASE(DepsExcludeFocus) {
     auto suffix = TestVFS::path(".clice-suffix.h");
     auto host = TestVFS::path("host.cpp");
     add_file("b.h",
@@ -992,15 +992,17 @@ struct B {{}};
 )",
                          suffix));
 
-    add_focus("a.h", R"(
+    llvm::StringRef header = R"(
 #ifndef A_H
 #define A_H
 struct Forward;
 #include "b.h"
 struct A : B {};
 #endif
-)");
+)";
+    add_focus("a.h", header);
     prepare();
+    params.input.add_focus(TestVFS::path("a.h"), header);
     params.input.add_synthesized({
         {.path = suffix,
          .content = "#if __INCLUDE_LEVEL__ == 1\n#endif\n",
@@ -1015,6 +1017,24 @@ struct A : B {};
     ZEXPECT(!ranges::contains(deps, TestVFS::path("a.h"), &ReportedInput::path));
     ZEXPECT(!ranges::contains(deps, host, &ReportedInput::path));
     ZEXPECT(!ranges::contains(deps, suffix, &ReportedInput::path));
+}
+
+ZEST_CASE(SetupFailDepsEmpty) {
+    CompilationParams missing{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = {"clang++", "-fsyntax-only", "/nonexistent/missing.cpp"}},
+    };
+    auto failed = clice::compile(std::move(missing));
+    ZASSERT(failed->setup_fail());
+    ZEXPECT(failed->deps().empty());
+
+    CompilationParams invalid{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = {}},
+    };
+    auto empty = clice::compile(std::move(invalid));
+    ZASSERT(empty->setup_fail());
+    ZEXPECT(empty->deps().empty());
 }
 
 ZEST_CASE(PreambleDepsExcludeFocus) {

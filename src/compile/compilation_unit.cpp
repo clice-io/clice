@@ -770,6 +770,9 @@ auto CompilationUnit::keywords() -> const clang::IdentifierTable& {
 }
 
 std::vector<ReportedInput> CompilationUnit::deps() {
+    if(!completed()) {
+        return {};
+    }
     llvm::StringMap<std::uint64_t> deps;
     // The focus file may be remapped (an open buffer, a preamble truncated to
     // its bound, or a header context's suffix appended), so a cyclic include
