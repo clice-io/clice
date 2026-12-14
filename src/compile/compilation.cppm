@@ -693,9 +693,11 @@ public:
     /// The translation unit's declaration.
     clang::TranslationUnitDecl* tu();
 
-    /// The files this compilation read (include and __has_include targets),
-    /// each with the hash of the bytes the compiler actually consumed, and
-    /// the places its failed lookups looked (see absent), hash 0.
+    /// The external files this compilation read (include, `__has_include`,
+    /// `#embed` and `__has_embed` targets, excluding the focus file itself
+    /// and synthesized fragments), each with the hash of the bytes the
+    /// compiler actually consumed, and the places its failed lookups looked
+    /// (see absent), hash 0.
     std::vector<ReportedInput> deps();
 
     /// The places failed include and `__has_include` lookups looked that

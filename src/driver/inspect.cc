@@ -905,10 +905,10 @@ std::string build_pch(Project& project,
     // The writer's own source is no dep of its unit, but the PCH holds it.
     auto& files = project.file_table;
     auto self = files.intern(Spelling::absolute(file));
-    bool reads = writer.file == self || ranges::any_of(unit->deps(), [&](const ReportedInput& dep) {
+    bool built = unit->has_output() && writer.file != self &&
+                 ranges::none_of(unit->deps(), [&](const ReportedInput& dep) {
                      return files.intern(Spelling::absolute(dep.path)) == self;
                  });
-    bool built = unit->has_output() && !reads;
     // Destroying the unit writes the PCH to disk.
     unit.reset();
     if(!built) {

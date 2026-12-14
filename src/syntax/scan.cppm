@@ -103,7 +103,8 @@ struct ScanResult {
     /// under one command and disk.
     std::uint64_t directives_hash = 0;
 
-    /// What the preprocessor of a precise scan read: each file it entered,
+    /// What the preprocessor of a precise scan read from disk: each file it
+    /// entered (excluding the scanned file when overlaid via `content`),
     /// with the hash of the bytes read, and each place a lookup that found
     /// nothing looked (input_path, lookup_places).
     std::vector<ReportedInput> deps;
