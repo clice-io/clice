@@ -65,7 +65,7 @@ cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 ```
 # .bazelrc
-common --registry=https://bcr.bazel.build/
+common --registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/main/
 common --registry=https://bazel.clice.io/
 ```
 
