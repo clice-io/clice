@@ -4,7 +4,10 @@ common --enable_platform_specific_config
 # is asked first: resolving probes each registry in turn, and GitHub Pages,
 # which serves the clice registry, answers a hot missing path with a 503
 # that fails the build. No version the clice registry serves is in it.
-common --registry=https://bcr.bazel.build/
+# Use the Central Registry's GitHub source directly rather than bcr.bazel.build:
+# bcr.bazel.build serves an HTML redirect page on 404, which its CDN
+# intermittently returns with HTTP 200 so Bazel tries to parse it as Starlark.
+common --registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/main/
 common --registry=https://bazel.clice.io/
 # Downloads from them and from GitHub drop at times.
 common --experimental_repository_downloader_retries=10 --http_timeout_scaling=2

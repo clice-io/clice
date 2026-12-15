@@ -3,9 +3,11 @@ module clice;
 import :compile.diagnostic;
 import :index.database;
 import :index.format;
+import :project.command;
 import :project.graph.pcm;
 import :project.project;
 import :support.text;
+import :syntax.source_text;
 import :unittests.utils.indexer_fixture;
 import :unittests.utils.temp_dir;
 import :unittests.utils;
@@ -302,6 +304,43 @@ ZEST_CASE(SelfContainmentRescored) {
     older.project.load_precompiled_records(records);
     alone = older.project.file_table.intern(Spelling::absolute(path));
     ZEXPECT(!older.project.self_contained({alone, 1}, false).has_value());
+}
+
+ZEST_CASE(BufferScanChecksSnapshot) {
+    TempDir tmp;
+    tmp.touch("a.h", "import m;\n");
+    auto header = tmp.path("a.h");
+
+    IndexerFixture f;
+    auto& files = f.project.file_table;
+    auto id = files.intern(Spelling::absolute(header));
+    auto snapshot = current_input(files, id);
+    ZASSERT(snapshot.has_value());
+
+    Resolution resolution;
+    resolution.directory = tmp.root;
+    resolution.arguments = {"clang++", "-std=c++20", "-x", "c++", "-fsyntax-only", header};
+    resolution.inputs = {*snapshot};
+    SourceText buffer("import m;\nint edited;\n");
+
+    auto scan = [&] {
+        auto [imports] = async::run(f.project.scan_imports(id, resolution, &buffer));
+        return std::move(*imports);
+    };
+
+    scan();
+    ZEXPECT(f.project.import_scan_runs == 1u);
+
+    // Unchanged disk snapshot hits buffer_scans even though the buffer differs
+    // from the file on disk.
+    scan();
+    ZEXPECT(f.project.import_scan_runs == 1u);
+
+    // A disk change to the snapshotted header invalidates buffer_scans.
+    tmp.touch("a.h", "// updated on disk\nimport m;\n");
+    files.disk.end_turn();
+    scan();
+    ZEXPECT(f.project.import_scan_runs == 2u);
 }
 
 };  // ZEST_SUITE(PrecompiledRecords)

@@ -1,0 +1,25 @@
+["cyclic include reuses host compile"."header.h"]
+diagnostics = []
+
+["cyclic include reuses host compile".hover.hover]
+markdown = '''
+**function** `read_context`
+
+```cpp
+inline int read_context(HostContext ctx)
+```
+'''
+range = "inline int ⟦read_context⟧(HostContext ctx) {"
+
+["preamble __has_include of focus file reuses pch"."checked_header.h"]
+diagnostics = []
+
+["preamble __has_include of focus file reuses pch".hover.hover]
+markdown = '''
+**function** `checked_value`
+
+```cpp
+inline int checked_value(HostContext ctx)
+```
+'''
+range = "inline int ⟦checked_value⟧(HostContext ctx) {"
