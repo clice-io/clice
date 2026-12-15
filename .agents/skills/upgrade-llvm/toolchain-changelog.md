@@ -25,6 +25,19 @@ files.
 
 ## Bazel and CI
 
+- **Bazel fails during module resolution with
+  `syntax error at '<': expected expression` (exit 48).** `bcr.bazel.build`
+  serves an HTML redirect page for missing paths, and its CDN intermittently
+  returns that page with HTTP 200 when Bazel probes the Central Registry for
+  clice-only modules (`cpptrace@*.clice.*`, `xclang`, etc.), so Bazel parses
+  the HTML as `MODULE.bazel` Starlark. Putting `bazel.clice.io` first is not an
+  option either: GitHub Pages answers hot missing BCR paths with HTTP 503. Fix:
+  `bazel/clice.bazelrc` points at the Central Registry's GitHub source
+  (`https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/main/`)
+  before `https://bazel.clice.io/`, which returns plain HTTP 404 for missing
+  paths. Check: `npx bazel mod graph` after removing `MODULE.bazel.lock`
+  resolves every module with no `bcr.bazel.build` entry in the regenerated
+  lockfile.
 - **A build for a macOS target on Linux prints Apple's license terms and
   stops.** Off a macOS host the macOS targets build against Apple's SDK,
   which xclang's module fetches only once the root module accepts its
