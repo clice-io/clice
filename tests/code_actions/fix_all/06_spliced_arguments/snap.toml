@@ -1,0 +1,17 @@
+[[answers.each.code_actions]]
+kind = "quickfix"
+title = "a splice-expression used as a template argument must be parenthesized"
+compiles = true
+
+[answers.each.code_actions.edits]
+"main.cpp" = '''
+
+ template<auto... Dimensions>
+-using Table = Grid<[:Dimensions:]...>;
++using Table = Grid<([:Dimensions:])...>;
+
+ constexpr unsigned rows = 3;
+'''
+
+[answers.all]
+code_actions = []

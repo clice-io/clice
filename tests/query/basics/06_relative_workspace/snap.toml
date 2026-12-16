@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "Animal",
     "kind": "Struct",
-    "symbol": "#f606d498f8e65200",
+    "symbol": "#6d8e3f1d72ec4bdb",
     "documentation": null,
     "definition": {
       "file": "${WS}/a.h",

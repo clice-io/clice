@@ -650,7 +650,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#430eafb001a70d0a path:${WS}/main.cpp",
+    "symbol": "#b598bd50cb8708e7 path:${WS}/main.cpp",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -679,7 +679,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#f741cacb41dfe75a path:${WS}/main.cpp",
+    "symbol": "#96dec8e90d412130 path:${WS}/main.cpp",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -708,7 +708,7 @@ stdout = '''
   "result": {
     "name": "value",
     "kind": "Field",
-    "symbol": "#3c67b0fa582a3f31 path:${WS}/include/base.h",
+    "symbol": "#acd70f9bb1a3967f path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -736,7 +736,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#d39957e80aae5fee path:${WS}/include/base.h",
+    "symbol": "#f66a010f1c96c27c path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -770,7 +770,7 @@ stdout = '''
   "result": {
     "name": "scale",
     "kind": "Variable",
-    "symbol": "#8d311ccec728851f path:${WS}/include/base.h",
+    "symbol": "#8641cf40924f4776 path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -810,7 +810,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#76364fc456121fa3 path:${WS}/include/base.h",
+    "symbol": "#431f15ab5ed88820 path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -845,7 +845,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#243ef8bb4db9d6e2 path:${WS}/include/extra.h",
+    "symbol": "#569f35e0fe762731 path:${WS}/include/extra.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -880,7 +880,7 @@ stdout = '''
   "result": {
     "name": "ring_twice",
     "kind": "Function",
-    "symbol": "#c62064b466bfeabe path:${WS}/include/extra.h",
+    "symbol": "#78949cfcaf85712e path:${WS}/include/extra.h",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -921,7 +921,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#430eafb001a70d0a path:${WS}/main.cpp",
+    "symbol": "#b598bd50cb8708e7 path:${WS}/main.cpp",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -950,7 +950,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#f741cacb41dfe75a path:${WS}/main.cpp",
+    "symbol": "#96dec8e90d412130 path:${WS}/main.cpp",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -979,7 +979,7 @@ stdout = '''
   "result": {
     "name": "value",
     "kind": "Field",
-    "symbol": "#3c67b0fa582a3f31 path:${WS}/include/base.h",
+    "symbol": "#acd70f9bb1a3967f path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1007,7 +1007,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#d39957e80aae5fee path:${WS}/include/base.h",
+    "symbol": "#f66a010f1c96c27c path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1041,7 +1041,7 @@ stdout = '''
   "result": {
     "name": "scale",
     "kind": "Variable",
-    "symbol": "#8d311ccec728851f path:${WS}/include/base.h",
+    "symbol": "#8641cf40924f4776 path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1081,7 +1081,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#76364fc456121fa3 path:${WS}/include/base.h",
+    "symbol": "#431f15ab5ed88820 path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1116,7 +1116,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#243ef8bb4db9d6e2 path:${WS}/include/extra.h",
+    "symbol": "#569f35e0fe762731 path:${WS}/include/extra.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1151,7 +1151,7 @@ stdout = '''
   "result": {
     "name": "ring_twice",
     "kind": "Function",
-    "symbol": "#c62064b466bfeabe path:${WS}/include/extra.h",
+    "symbol": "#78949cfcaf85712e path:${WS}/include/extra.h",
     "references": [
       {
         "file": "${WS}/include/extra.h",

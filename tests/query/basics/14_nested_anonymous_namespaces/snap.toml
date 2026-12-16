@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "N",
     "kind": "Namespace",
-    "symbol": "#79fc724e6fb11eaf path:${WS}/a.h",
+    "symbol": "#72f4298b8bb60964 path:${WS}/a.h",
     "references": [
       {
         "file": "${WS}/a.cpp",
@@ -39,7 +39,7 @@ stdout = '''
   "result": {
     "name": "N",
     "kind": "Namespace",
-    "symbol": "#73eaf4575c8bfb53 path:${WS}/c.cpp",
+    "symbol": "#ab64ffcf7f13e8ef path:${WS}/c.cpp",
     "references": [
       {
         "file": "${WS}/c.cpp",

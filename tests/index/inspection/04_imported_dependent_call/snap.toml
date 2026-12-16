@@ -10,7 +10,7 @@ stdout = '''
 file ${WS}/util.h
   blob=# B  content size=111  content hash=#e95b3c83f713268a
   variants=1
-    #4a02952688d3182f  contributed by 1 unit
+    #fbeb9380448e054c  contributed by 1 unit
       ${WS}/main.cpp
   symbols=8  local symbols=4  occurrences=12  relations=16
     Callee=1
@@ -19,10 +19,10 @@ file ${WS}/util.h
     Definition=5
     Reference=6
     TypeDefinition=2
-    local #0ae726a731ba84b9  kind=Parameter  name=c
-    local #46e95a82684a11f3  kind=Parameter  name=p
-    local #56fe7e02a5788a46  kind=Type  name=P
-    local #bef5f800d164c3d8  kind=Type  name=C
+    local #1261d9747cefef50  kind=Parameter  name=p
+    local #16fc25684a1231ab  kind=Parameter  name=c
+    local #a7785fd3d6148d26  kind=Type  name=C
+    local #f8ba2b5e498e13b7  kind=Type  name=P
 '''
 exit = 0
 
@@ -31,7 +31,7 @@ stdout = '''
 file ${WS}/wrap.h
   blob=# B  content size=121  content hash=#dbe19b955d3425f7
   variants=1
-    #dd8bf5f70efb0cc5  contributed by 1 unit
+    #a9aaa1a5e0aab409  contributed by 1 unit
       ${WS}/main.cpp
   symbols=7  local symbols=4  occurrences=11  relations=15
     Callee=1
@@ -40,10 +40,10 @@ file ${WS}/wrap.h
     Definition=5
     Reference=5
     TypeDefinition=2
-    local #23102aef8a987d7b  kind=Parameter  name=p
-    local #51b73590f8091540  kind=Type  name=P
-    local #85fc27dbf3467dfe  kind=Parameter  name=c
-    local #ff8498369cc2b666  kind=Type  name=C
+    local #240f14c4b13cac7f  kind=Type  name=P
+    local #7db09dd2de1c9820  kind=Parameter  name=p
+    local #e1c4d26ceb8f2837  kind=Type  name=C
+    local #ff5970686514b4d7  kind=Parameter  name=c
 '''
 exit = 0
 
@@ -52,7 +52,7 @@ stdout = '''
 file ${WS}/relay.h
   blob=# B  content size=89  content hash=#2aeef4eb0422525e
   variants=1
-    #3f2bbe78fb083f9e  contributed by 1 unit
+    #9a4bb85d53e9e6a3  contributed by 1 unit
       ${WS}/main.cpp
   symbols=6  local symbols=2  occurrences=8  relations=11
     Callee=1
@@ -61,7 +61,7 @@ file ${WS}/relay.h
     Definition=3
     Reference=4
     TypeDefinition=1
-    local #73910e3de9c90bdc  kind=Type  name=C
-    local #b82583ca2d14593e  kind=Parameter  name=c
+    local #24ef44dcf08368d2  kind=Parameter  name=c
+    local #68fcd6c09db91c16  kind=Type  name=C
 '''
 exit = 0

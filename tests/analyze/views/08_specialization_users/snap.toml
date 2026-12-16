@@ -12,7 +12,7 @@ stdout = '''
   "to": "lib",
   "entities": [
     {
-      "id": "#f48be501dc217e10",
+      "id": "#4c0b2cbf19f70211",
       "entity": "Traits",
       "owner": "lib/traits.h",
       "users": [
@@ -22,7 +22,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#fa55a81a8e947720",
+      "id": "#1908861b84373bac",
       "entity": "Traits::size",
       "owner": "lib/traits.h",
       "users": [

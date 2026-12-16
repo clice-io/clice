@@ -79,6 +79,32 @@ unsigned
                            spec->getTemplateArgs().asArray());
 }
 
+std::optional<PseudoInstantiator::TemplateArguments>
+    PseudoInstantiator::bound_pack(PackParameter pack) {
+    auto* argument = bound_argument(pack.decl, pack.depth, pack.index);
+    if(!argument || argument->getKind() != clang::TemplateArgument::Pack ||
+       ranges::any_of(argument->pack_elements(), &clang::TemplateArgument::isPackExpansion)) {
+        return std::nullopt;
+    }
+    return argument->pack_elements();
+}
+
+clang::TemplateArgument PseudoInstantiator::fold_argument(const clang::Expr* expr,
+                                                          clang::QualType type) {
+    if(type->isMetaInfoType() || (context.getLangOpts().Reflection && type->isUndeducedAutoType() &&
+                                  (expr->isTypeDependent() || expr->getType()->isMetaInfoType()))) {
+        auto result = reflection(expr);
+        if(result.isReflection()) {
+            return clang::TemplateArgument(context, context.MetaInfoTy, result);
+        }
+    } else if(auto value = evaluate(expr)) {
+        if(auto converted = convert_integral(context, *value, type)) {
+            return clang::TemplateArgument(context, *converted, type);
+        }
+    }
+    return {};
+}
+
 bool PseudoInstantiator::fill_defaults(clang::TemplateDecl* TD,
                                        TemplateArguments arguments,
                                        llvm::SmallVectorImpl<clang::TemplateArgument>& out) {
@@ -94,25 +120,26 @@ bool PseudoInstantiator::fill_defaults(clang::TemplateDecl* TD,
                          ? llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(
                                list->getParam(static_cast<unsigned>(index)))
                          : nullptr;
-        std::optional<llvm::APSInt> value;
-        if(NTTP && !NTTP->isParameterPack()) {
-            if(argument.getKind() == clang::TemplateArgument::Integral) {
-                value = argument.getAsIntegral();
-            } else if(auto* expr = argument.getKind() == clang::TemplateArgument::Expression
-                                       ? argument.getAsExpr()
-                                       : nullptr;
-                      expr && !expr->isValueDependent()) {
-                value = expr->getIntegerConstantExpr(context);
-            } else if(expr && expr->getType()->isDependentType()) {
-                value = evaluate(expr);
-            }
-        }
-        if(auto converted =
-               value ? convert_integral(context, *value, NTTP->getType()) : std::nullopt) {
-            out.emplace_back(context, *converted, NTTP->getType());
+        if(!NTTP || NTTP->isParameterPack()) {
+            out.push_back(argument);
             continue;
         }
-        out.emplace_back(argument);
+        auto type = NTTP->getType();
+        if(argument.getKind() == clang::TemplateArgument::Integral) {
+            if(auto converted = convert_integral(context, argument.getAsIntegral(), type)) {
+                out.emplace_back(context, *converted, type);
+                continue;
+            }
+        } else if(argument.getKind() == clang::TemplateArgument::Expression) {
+            auto* expr = argument.getAsExpr();
+            if(!expr->isValueDependent() || expr->isTypeDependent() || type->isMetaInfoType()) {
+                if(auto folded = fold_argument(expr, type); !folded.isNull()) {
+                    out.push_back(folded);
+                    continue;
+                }
+            }
+        }
+        out.push_back(argument);
     }
 
     for(auto i = out.size(); i < list->size(); i += 1) {
@@ -157,19 +184,15 @@ bool PseudoInstantiator::fill_defaults(clang::TemplateDecl* TD,
             }
 
             auto frames = push_parameters(TD, out);
-            auto value = evaluate(expr);
+            auto value = fold_argument(expr, NTTPD->getType());
             stack.truncate(frames);
-            if(value) {
-                value = convert_integral(context, *value, NTTPD->getType());
-            }
             /// A value that does not fold stays the expression: the
             /// patterns it would choose between are then all possible
             /// (see lookup_through_any).
-            if(!value) {
+            if(value.isNull()) {
                 open_default(expr);
             }
-            out.emplace_back(value ? clang::TemplateArgument(context, *value, NTTPD->getType())
-                                   : argument);
+            out.emplace_back(value.isNull() ? argument : value);
             continue;
         }
 

@@ -12,7 +12,7 @@ stdout = '''
   "to": "core",
   "entities": [
     {
-      "id": "#369944dff0ce14dc path:core/str.h",
+      "id": "#d15a55a69340efc6 path:core/str.h",
       "entity": "helper",
       "owner": "core/str.h",
       "users": [
@@ -21,7 +21,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#a4a42208cf996f09",
+      "id": "#29d068cc11bb817d",
       "entity": "uses_helper",
       "owner": "core/str.h",
       "users": [
@@ -34,14 +34,14 @@ stdout = '''
 '''
 exit = 0
 
-[test."$ clice analyze modules edge core app --move-entity \"#369944dff0ce14dc path:core/str.h=app/helper.h\""]
+[test."$ clice analyze modules edge core app --move-entity \"#d15a55a69340efc6 path:core/str.h=app/helper.h\""]
 stdout = '''
 {
   "from": "core",
   "to": "app",
   "entities": [
     {
-      "id": "#369944dff0ce14dc path:core/str.h",
+      "id": "#d15a55a69340efc6 path:core/str.h",
       "entity": "helper",
       "owner": "app/helper.h",
       "users": [

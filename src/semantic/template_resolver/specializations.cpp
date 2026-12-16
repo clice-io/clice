@@ -219,6 +219,21 @@ bool PseudoInstantiator::rewrite_arguments(TemplateArguments arguments,
                             continue;
                         }
                     }
+                    if(PEE->getPattern()->getType()->isMetaInfoType()) {
+                        auto start = out.size();
+                        if(visit_expansion(PEE, [&](const clang::Expr* expr) {
+                               auto value = fold_argument(expr, context.MetaInfoTy);
+                               if(value.isNull()) {
+                                   return false;
+                               }
+                               out.push_back(value);
+                               return true;
+                           })) {
+                            changed = true;
+                            continue;
+                        }
+                        out.truncate(start);
+                    }
                 }
 
                 /// Substitute a bound non-type parameter at the argument
@@ -240,8 +255,8 @@ bool PseudoInstantiator::rewrite_arguments(TemplateArguments arguments,
                 /// folds to under the bindings; one that does not fold stays
                 /// as written, unresolved downstream.
                 if(expr->isValueDependent() && !expr->getType()->isDependentType()) {
-                    if(auto value = evaluate(expr)) {
-                        out.emplace_back(context, *value, expr->getType());
+                    if(auto value = fold_argument(expr, expr->getType()); !value.isNull()) {
+                        out.emplace_back(value);
                         changed = true;
                         continue;
                     }
@@ -304,9 +319,9 @@ bool PseudoInstantiator::rewrite_arguments(TemplateArguments arguments,
     return changed;
 }
 
-std::optional<llvm::SmallVector<clang::TemplateArgument, 4>>
-    PseudoInstantiator::expand_pack_pattern(clang::QualType pattern, Policy policy) {
-    auto packs = packs_in(clang::TemplateArgument(pattern));
+std::optional<PseudoInstantiator::PackBindings>
+    PseudoInstantiator::pack_bindings(const clang::TemplateArgument& pattern) {
+    auto packs = packs_in(pattern);
     /// Packs their own template leaves bound to themselves expand as
     /// written: rewritten whole, the pattern reads no binding of theirs.
     if(ranges::all_of(packs, [&](const PackParameter& pack) {
@@ -315,8 +330,7 @@ std::optional<llvm::SmallVector<clang::TemplateArgument, 4>>
         return std::nullopt;
     }
 
-    llvm::SmallVector<InstantiationStack::Slot, 2> slots;
-    unsigned length = 0;
+    PackBindings bindings;
     for(auto& pack: packs) {
         auto handle = stack.find_slot(pack.decl, pack.depth, pack.index);
         if(!handle) {
@@ -339,47 +353,71 @@ std::optional<llvm::SmallVector<clang::TemplateArgument, 4>>
             read_frame(handle->first);
         }
         if(bound.getKind() != clang::TemplateArgument::Pack ||
-           (!slots.empty() && bound.pack_size() != length)) {
+           (!bindings.packs.empty() && bound.pack_size() != bindings.length)) {
             return std::nullopt;
         }
-        length = bound.pack_size();
-        if(!ranges::contains(slots, *handle)) {
-            slots.push_back(*handle);
+        bindings.length = bound.pack_size();
+        if(!ranges::contains(bindings.packs, *handle, &PackBindings::Pack::slot)) {
+            bindings.packs.push_back({*handle, bound});
         }
     }
+    return bindings;
+}
 
-    auto saved = ranges::to<llvm::SmallVector<clang::TemplateArgument, 2>>(
-        views::transform(slots, [&](auto handle) { return stack.slot(handle); }));
-
-    bool ok = true;
-    llvm::SmallVector<clang::TemplateArgument, 4> expanded;
-    for(unsigned k = 0; k < length && ok; k += 1) {
-        /// An element that is itself an expansion (a pack bound to the
-        /// caller's `Ts...`) stands for elements of a length not known: the
-        /// pattern expands over its pattern in turn.
-        bool expansion = false;
-        for(auto [handle, pack]: views::zip(slots, saved)) {
-            auto element = pack.pack_begin()[k];
-            if(element.isPackExpansion()) {
-                element = element.getPackExpansionPattern();
-                expansion = true;
-            }
-            stack.slot(handle) = element;
+bool PseudoInstantiator::PackBindings::select(InstantiationStack& stack, unsigned index) const {
+    /// An element that is itself an expansion (a pack bound to the
+    /// caller's `Ts...`) stands for elements of a length not known: the
+    /// pattern expands over its pattern in turn.
+    bool expansion = false;
+    for(auto& [handle, pack]: packs) {
+        auto element = pack.pack_begin()[index];
+        if(element.isPackExpansion()) {
+            element = element.getPackExpansionPattern();
+            expansion = true;
         }
-        auto element = rewrite(pattern, policy);
-        ok = element != pattern && element->containsUnexpandedParameterPack() == expansion;
-        if(ok) {
-            expanded.emplace_back(expansion ? context.getPackExpansionType(element, std::nullopt)
-                                            : element);
-        }
+        stack.slot(handle) = element;
     }
+    return expansion;
+}
 
-    for(auto [handle, pack]: views::zip(slots, saved)) {
+void PseudoInstantiator::PackBindings::restore(InstantiationStack& stack) const {
+    for(auto& [handle, pack]: packs) {
         stack.slot(handle) = pack;
     }
+}
 
-    if(!ok) {
+bool PseudoInstantiator::visit_expansion(clang::PackExpansionExpr* expansion,
+                                         llvm::function_ref<bool(const clang::Expr*)> visit) {
+    auto* pattern = expansion->getPattern();
+    auto bindings = pack_bindings(clang::TemplateArgument(pattern, false));
+    if(!bindings) {
+        return false;
+    }
+    auto reset = llvm::make_scope_exit([&] { bindings->restore(stack); });
+    for(unsigned i = 0; i < bindings->length; i += 1) {
+        if(bindings->select(stack, i) || !visit(pattern)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::optional<llvm::SmallVector<clang::TemplateArgument, 4>>
+    PseudoInstantiator::expand_pack_pattern(clang::QualType pattern, Policy policy) {
+    auto bindings = pack_bindings(clang::TemplateArgument(pattern));
+    if(!bindings) {
         return std::nullopt;
+    }
+    auto restore = llvm::make_scope_exit([&] { bindings->restore(stack); });
+    llvm::SmallVector<clang::TemplateArgument, 4> expanded;
+    for(unsigned k = 0; k < bindings->length; k += 1) {
+        bool expansion = bindings->select(stack, k);
+        auto element = rewrite(pattern, policy);
+        if(element == pattern || element->containsUnexpandedParameterPack() != expansion) {
+            return std::nullopt;
+        }
+        expanded.emplace_back(expansion ? context.getPackExpansionType(element, std::nullopt)
+                                        : element);
     }
     return expanded;
 }

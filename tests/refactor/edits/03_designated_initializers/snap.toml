@@ -16,7 +16,7 @@ stdout = '''
         "locator": "Point::x",
         "name": "x",
         "kind": "Field",
-        "symbol": "#046df2c456f1b16b",
+        "symbol": "#634ee45151c2ddcb",
         "newName": "column",
         "edits": 6,
         "conflicts": [],

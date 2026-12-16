@@ -1,0 +1,23 @@
+[test."main.cppm"]
+diagnostics = [
+    {
+        at = "export inline constexpr auto ⟦columns⟧ = std::array{public_column, internal};",
+        severity = "error",
+        message = "reflection exposes TU-local entity 'cache' in a module interface or partition",
+        source = "clang",
+        code = "err_reflection_exposure",
+        related = [
+            { at = "static unsigned ⟦cache⟧;", message = "declared here" },
+        ],
+    },
+    {
+        at = "export inline constexpr auto ⟦leaked⟧ = std::meta::object_of(^^hidden);",
+        severity = "error",
+        message = "reflection exposes TU-local entity 'cache' in a module interface or partition",
+        source = "clang",
+        code = "err_reflection_exposure",
+        related = [
+            { at = "static unsigned ⟦cache⟧;", message = "declared here" },
+        ],
+    },
+]

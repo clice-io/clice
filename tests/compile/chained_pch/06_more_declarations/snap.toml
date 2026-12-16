@@ -673,7 +673,7 @@ stdout = '''
   "result": {
     "name": "Plain",
     "kind": "Struct",
-    "symbol": "#9cc0f3f0a7b3e482",
+    "symbol": "#12f0a63d745391e2",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -731,7 +731,7 @@ stdout = '''
   "result": {
     "name": "wrapped",
     "kind": "Variable",
-    "symbol": "#682decedfe409e82 path:${WS}/main.cpp",
+    "symbol": "#e5523a7de0f24a8c path:${WS}/main.cpp",
     "references": [
       {
         "file": "${WS}/main.cpp",
@@ -753,7 +753,7 @@ stdout = '''
   "result": {
     "name": "Item",
     "kind": "Struct",
-    "symbol": "#3da5cc5fc00c8e8d",
+    "symbol": "#b462048488f743ca",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -787,7 +787,7 @@ stdout = '''
   "result": {
     "name": "legacy",
     "kind": "Function",
-    "symbol": "#fb2d878f67a308d5",
+    "symbol": "#529eea5b33661534",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -821,7 +821,7 @@ stdout = '''
   "result": {
     "name": "peek",
     "kind": "Function",
-    "symbol": "#3f8eda5eccd481c6",
+    "symbol": "#3afd4632c70c1fb2",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -861,7 +861,7 @@ stdout = '''
   "result": {
     "name": "peek",
     "kind": "Function",
-    "symbol": "#3f8eda5eccd481c6",
+    "symbol": "#3afd4632c70c1fb2",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -901,7 +901,7 @@ stdout = '''
   "result": {
     "name": "get",
     "kind": "Method",
-    "symbol": "#d94973a22e4e32a8",
+    "symbol": "#397be486b0f0ff96",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -929,7 +929,7 @@ stdout = '''
   "result": {
     "name": "weight",
     "kind": "Field",
-    "symbol": "#fff633783e410b2d",
+    "symbol": "#6f1fcf7a8c0274eb",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -957,7 +957,7 @@ stdout = '''
   "result": {
     "name": "a",
     "kind": "Field",
-    "symbol": "#671674d435820967",
+    "symbol": "#d43344c3c22523fd",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -998,7 +998,7 @@ stdout = '''
   "result": {
     "name": "Plain",
     "kind": "Struct",
-    "symbol": "#9cc0f3f0a7b3e482",
+    "symbol": "#12f0a63d745391e2",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1056,7 +1056,7 @@ stdout = '''
   "result": {
     "name": "wrapped",
     "kind": "Variable",
-    "symbol": "#682decedfe409e82 path:${WS}/main.cpp",
+    "symbol": "#e5523a7de0f24a8c path:${WS}/main.cpp",
     "references": [
       {
         "file": "${WS}/main.cpp",
@@ -1078,7 +1078,7 @@ stdout = '''
   "result": {
     "name": "Item",
     "kind": "Struct",
-    "symbol": "#3da5cc5fc00c8e8d",
+    "symbol": "#b462048488f743ca",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1112,7 +1112,7 @@ stdout = '''
   "result": {
     "name": "legacy",
     "kind": "Function",
-    "symbol": "#fb2d878f67a308d5",
+    "symbol": "#529eea5b33661534",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1146,7 +1146,7 @@ stdout = '''
   "result": {
     "name": "peek",
     "kind": "Function",
-    "symbol": "#3f8eda5eccd481c6",
+    "symbol": "#3afd4632c70c1fb2",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1186,7 +1186,7 @@ stdout = '''
   "result": {
     "name": "peek",
     "kind": "Function",
-    "symbol": "#3f8eda5eccd481c6",
+    "symbol": "#3afd4632c70c1fb2",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1226,7 +1226,7 @@ stdout = '''
   "result": {
     "name": "get",
     "kind": "Method",
-    "symbol": "#d94973a22e4e32a8",
+    "symbol": "#397be486b0f0ff96",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1254,7 +1254,7 @@ stdout = '''
   "result": {
     "name": "weight",
     "kind": "Field",
-    "symbol": "#fff633783e410b2d",
+    "symbol": "#6f1fcf7a8c0274eb",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1282,7 +1282,7 @@ stdout = '''
   "result": {
     "name": "a",
     "kind": "Field",
-    "symbol": "#671674d435820967",
+    "symbol": "#d43344c3c22523fd",
     "references": [
       {
         "file": "${WS}/include/base.h",

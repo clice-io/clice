@@ -10,7 +10,7 @@ stdout = '''
 file ${WS}/widget.h
   blob=# B  content size=149  content hash=#64bd2e1b01660dc0
   variants=1
-    #cf347152233e6b9e  contributed by 2 units
+    #af3b4380fb79de85  contributed by 2 units
       ${WS}/a.cpp
       ${WS}/b.cpp
   symbols=8  local symbols=2  occurrences=10  relations=11
@@ -18,8 +18,8 @@ file ${WS}/widget.h
     Guess=1
     Reference=6
     TypeDefinition=1
-    local #4ef0942a893b4535  kind=Type  name=T
-    local #e704121cb7d26543  kind=Parameter  name=p
+    local #3003e97c7d34fb76  kind=Parameter  name=p
+    local #f1d94ea37bc15595  kind=Type  name=T
 '''
 exit = 0
 
@@ -28,7 +28,7 @@ stdout = '''
 file ${WS}/c.cpp
   blob=# B  content size=135  content hash=#370be9894799d957
   variants=1
-    #32cca73ce2890d1f  contributed by 1 unit
+    #65f7be2c42da6e42  contributed by 1 unit
       ${WS}/c.cpp
   symbols=10  local symbols=2  occurrences=12  relations=17
     Callee=2
@@ -37,7 +37,7 @@ file ${WS}/c.cpp
     Guess=3
     Reference=6
     TypeDefinition=1
-    local #dbfb41808e8d89c5  kind=Type  name=T
-    local #eed27dbdfa9ba2d3  kind=Parameter  name=p
+    local #431e9cc8aa79e2a7  kind=Parameter  name=p
+    local #73586ef6497d16d3  kind=Type  name=T
 '''
 exit = 0

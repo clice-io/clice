@@ -35,7 +35,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 5,
         "container": null,
-        "symbol": "#bfadf530e6f7ff2f"
+        "symbol": "#322ef8971841b493"
       }
     ]
   },
@@ -58,5 +58,5 @@ stdout = '''
   "stale": []
 }
 '''
-stderr = "error: The index database's Symbol record BFADF530E6F7FF2F fails its checks"
+stderr = "error: The index database's Symbol record 322EF8971841B493 fails its checks"
 exit = 2

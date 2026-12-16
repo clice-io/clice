@@ -16,7 +16,7 @@ stdout = '''
     "endLine": 6,
     "documentation": "Computes the area of a rectangle.\n\n**Parameters:**  \n- `width` — The horizontal extent.\n- `height` — The vertical extent.\n\n**Returns:** The product of both sides.",
     "text": "int area(int width, int height) {\n    return width * height;\n}",
-    "symbol": "#80edefe76566de37"
+    "symbol": "#a46036f37c57ddb9"
   },
   "stale": []
 }
@@ -29,7 +29,7 @@ stdout = '''
   "result": {
     "name": "surface",
     "kind": "Function",
-    "symbol": "#a4f5a4a6165a3706",
+    "symbol": "#43fca62ee2bfb2be",
     "documentation": "Computes the area of a rectangle.\n\n**Parameters:**  \n- `width` — The horizontal extent.\n- `height` — The vertical extent.\n\n**Returns:** The product of both sides.",
     "definition": {
       "file": "${WS}/geometry.cpp",
@@ -54,7 +54,7 @@ stdout = '''
     "endLine": 14,
     "documentation": "Draws the shape.",
     "text": "void Square::draw() {}",
-    "symbol": "#6435ba1176dabae2"
+    "symbol": "#e8f170dd4c7204a0"
   },
   "stale": []
 }
@@ -67,7 +67,7 @@ stdout = '''
   "result": {
     "name": "sides",
     "kind": "Field",
-    "symbol": "#3aef01e8e2534f90",
+    "symbol": "#583435bc3ec1813b",
     "documentation": "How many sides it has.",
     "definition": {
       "file": "${WS}/include/geometry.h",

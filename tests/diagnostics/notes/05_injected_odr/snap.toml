@@ -1,0 +1,14 @@
+[test."main.cpp"]
+diagnostics = [
+    {
+        at = "⟦import⟧ reader;",
+        severity = "error",
+        message = "In imported module: 'WireEntry' has different definitions in different modules; definition in module 'reader.<global>' is here",
+        source = "clang",
+        code = "err_module_odr_violation_different_definitions",
+        related = [
+            { at = "wire.hpp │ ⟦consteval⟧ {", message = "error occurred here" },
+            { at = "wire.hpp │ ⟦consteval⟧ {", message = "definition in module 'writer.<global>' is here" },
+        ],
+    },
+]

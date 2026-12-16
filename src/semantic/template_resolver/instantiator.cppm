@@ -121,6 +121,13 @@ const inline clang::FunctionDecl* as_function(const clang::NamedDecl* decl) {
     return decl->getAsFunction();
 }
 
+inline clang::VarTemplateDecl* variable_template(const clang::UnresolvedLookupExpr* lookup) {
+    if(!lookup || !lookup->hasExplicitTemplateArgs() || lookup->getNumDecls() != 1) {
+        return nullptr;
+    }
+    return llvm::dyn_cast<clang::VarTemplateDecl>((*lookup->decls_begin())->getUnderlyingDecl());
+}
+
 /// Drop the overloads that cannot accept `count` arguments.
 void drop_by_arity(llvm::SmallVectorImpl<const clang::NamedDecl*>& candidates,
                    unsigned count,
@@ -194,6 +201,15 @@ struct Callees {
     /// The call's arguments, resolved in the caller's terms; none when one
     /// does not resolve or expands a pack.
     std::optional<llvm::SmallVector<CallArgument, 4>> arguments;
+
+    const clang::FunctionDecl* single_function() const {
+        return complete && candidates.size() == 1 ? as_function(candidates.front()) : nullptr;
+    }
+
+    llvm::ArrayRef<CallArgument> argument_types() const {
+        return arguments ? llvm::ArrayRef<CallArgument>(*arguments)
+                         : llvm::ArrayRef<CallArgument>();
+    }
 };
 
 /// A declaration the query judged the visibility of, and the judgement
@@ -488,8 +504,10 @@ public:
 
     lookup_result lookup(clang::NestedNameSpecifier NNS, clang::DeclarationName name);
 
-    /// `name` as a member of `object`, written or resolved.
-    lookup_result lookup_member(clang::QualType object, clang::DeclarationName name);
+    clang::NamedDecl* reflected_decl(const clang::Expr* selector);
+
+    lookup_result lookup_member(clang::QualType object,
+                                const clang::CXXDependentScopeMemberExpr* access);
 
     /// The pattern real instantiation of `CTD<written>` would use: the most
     /// specialized viable partial specialization, else the primary template.
@@ -616,6 +634,26 @@ private:
     bool rewrite_arguments(TemplateArguments arguments,
                            llvm::SmallVectorImpl<clang::TemplateArgument>& out,
                            Policy policy);
+
+    struct PackBindings {
+        struct Pack {
+            InstantiationStack::Slot slot;
+            clang::TemplateArgument argument;
+        };
+
+        llvm::SmallVector<Pack, 2> packs;
+
+        unsigned length = 0;
+
+        bool select(InstantiationStack& stack, unsigned index) const;
+
+        void restore(InstantiationStack& stack) const;
+    };
+
+    std::optional<PackBindings> pack_bindings(const clang::TemplateArgument& pattern);
+
+    bool visit_expansion(clang::PackExpansionExpr* expansion,
+                         llvm::function_ref<bool(const clang::Expr*)> visit);
 
     /// Element-wise expansion of a structured pack pattern: if every pack
     /// parameter referenced in `pattern` is bound to a Pack of one common
@@ -925,6 +963,12 @@ private:
     /// turn.
     std::optional<llvm::APSInt> evaluate(const clang::Expr* expr);
 
+    clang::TemplateArgument fold_argument(const clang::Expr* expr, clang::QualType type);
+
+    std::optional<TemplateArguments> bound_pack(PackParameter pack);
+
+    std::optional<std::uint64_t> element_index(const clang::Expr* expr);
+
     /// The value of a name the folding cannot see through.
     std::optional<llvm::APSInt> value_of(const clang::Expr* expr);
 
@@ -934,9 +978,12 @@ private:
     std::optional<llvm::APSInt> value_of(clang::VarTemplateDecl* VTD,
                                          llvm::ArrayRef<clang::TemplateArgumentLoc> written);
 
-    /// The value of `VTD<arguments>`, the arguments resolved.
-    std::optional<llvm::APSInt> value_of(clang::VarTemplateDecl* VTD,
-                                         llvm::ArrayRef<clang::TemplateArgument> arguments);
+    llvm::SmallVector<clang::TemplateArgument, 4>
+        resolved_arguments(llvm::ArrayRef<clang::TemplateArgumentLoc> written);
+
+    bool visit_variable(clang::VarTemplateDecl* VTD,
+                        TemplateArguments arguments,
+                        llvm::function_ref<bool(const clang::VarDecl*)> accept);
 
     /// The value of the member `name` of `scope`, a class resolved; kept for
     /// the unit by the class's canonical form when it names only free
@@ -960,12 +1007,47 @@ private:
     /// the object it is accessed through. Null for forms that name nothing.
     clang::QualType type_of(const clang::Expr* expr, bool through_object = false);
 
+    clang::APValue reflection(const clang::Expr* expr);
+
+    clang::APValue reflection(const clang::TemplateArgument& argument);
+
+    clang::APValue reflection(const clang::VarDecl* variable);
+
+    clang::APValue reflection_operand(const clang::CXXReflectExpr* operand);
+
+    clang::QualType reflected_specialization(clang::NamedDecl* target,
+                                             llvm::ArrayRef<clang::TemplateArgumentLoc> written,
+                                             Policy policy);
+
+    bool visit_reflections(const clang::Expr* source,
+                           llvm::function_ref<bool(const clang::Expr*)> visit);
+
+    clang::APValue reflection_element(const clang::Expr* source, const clang::Expr* index);
+
+    clang::Expr* reflection_substitution(const clang::CallExpr* call);
+
+    std::optional<llvm::APSInt> reflection_comparison(const clang::BinaryOperator* comparison);
+
+    clang::APValue reflection_result(const clang::Expr* expr);
+
+    clang::Expr* reflection_call(const clang::CallExpr* call);
+
+    const clang::FunctionDecl* bind_reflection_template(const clang::FunctionDecl* fn,
+                                                        const clang::CallExpr* call,
+                                                        llvm::ArrayRef<CallArgument> passed);
+
+    const clang::Expr* reflection_return(const clang::Stmt* body);
+
+    clang::Expr* reflection_object(const clang::Expr* base);
+
+    clang::Expr* reflection_argument(const clang::Expr* arg, clang::QualType type);
+
     /// What `name` finds as a member of `object`, with its type substituted
     /// under the bindings of the lookup. A resolved object names one
     /// specialization whatever bound the parameters it was written in, so
     /// the answer is kept for the unit by it (kept_step): MSVC reaches its
     /// containers' state through the same `_Mypair._Myval2` everywhere.
-    Member member_of(clang::QualType object, clang::DeclarationName name);
+    Member member_of(clang::QualType object, const clang::CXXDependentScopeMemberExpr* access);
 
     /// The type an expression naming `value` has, under the current
     /// bindings: a variable's deduced, a pack's pattern.
@@ -1051,6 +1133,11 @@ private:
                                 llvm::ArrayRef<clang::TemplateArgumentLoc> template_arguments,
                                 llvm::ArrayRef<CallArgument> arguments);
 
+    llvm::SmallVector<clang::TemplateArgument, 4>
+        function_arguments(clang::FunctionTemplateDecl* FTD,
+                           llvm::ArrayRef<clang::TemplateArgumentLoc> template_arguments,
+                           llvm::ArrayRef<CallArgument> arguments);
+
     /// The declaration a name or member expression refers to; the frames
     /// of the lookup that found it stay on the stack (see lookup).
     const clang::Decl* referenced_decl(const clang::Expr* expr);
@@ -1069,6 +1156,8 @@ private:
                  llvm::ArrayRef<const clang::Expr*> arguments,
                  bool member_call);
 
+    std::optional<bool> constraints_satisfied(const clang::FunctionDecl* fn);
+
     /// Of `candidates` every argument of a call may initialize, the one
     /// taking each of the resolved `arguments` at the rank of an exact match
     /// — as is, decayed, or to a more qualified pointer —, alone when it is
@@ -1079,6 +1168,7 @@ private:
     /// candidate when the argument cannot initialize it.
     void prefer_exact(llvm::SmallVectorImpl<const clang::NamedDecl*>& candidates,
                       llvm::ArrayRef<CallArgument> arguments,
+                      llvm::ArrayRef<clang::TemplateArgumentLoc> written,
                       bool member_call);
 
     /// Whether `type`, the bindings substituted, names a member certainly
@@ -1328,6 +1418,14 @@ private:
     clang::ASTContext& context;
 
     InstantiationStack stack;
+
+    struct Invocation {
+        const clang::FunctionDecl* function;
+        llvm::ArrayRef<const clang::Expr*> arguments;
+        unsigned frame;
+    };
+
+    const Invocation* invocation = nullptr;
 
     UnitCache& cache;
 

@@ -128,7 +128,7 @@ stdout = '''
       "file": "${WS}/core/key.h",
       "line": 10,
       "container": "Traits<Key>",
-      "symbol": "#710041251f5113ef"
+      "symbol": "#ff45276bc5419ef3"
     },
     {
       "name": "value",
@@ -137,7 +137,7 @@ stdout = '''
       "file": "${WS}/core/traits.h",
       "line": 7,
       "container": "Traits<Str>",
-      "symbol": "#e1a3a3bb7037204f"
+      "symbol": "#b5f630ce2ec8458a"
     },
     {
       "name": "value",
@@ -146,7 +146,7 @@ stdout = '''
       "file": "${WS}/third/lib.h",
       "line": 5,
       "container": "Traits",
-      "symbol": "#5efb1d383c3da0e8"
+      "symbol": "#0f99b439a730f6d5"
     }
   ],
   "stale": []

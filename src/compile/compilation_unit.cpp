@@ -757,6 +757,10 @@ auto CompilationUnit::instantiations() -> llvm::ArrayRef<const clang::Decl*> {
     return collected_instantiations;
 }
 
+auto CompilationUnit::injected_records() -> llvm::ArrayRef<const clang::CXXRecordDecl*> {
+    return collected_injections;
+}
+
 chrono::milliseconds CompilationUnit::started_at() {
     return build_time;
 }

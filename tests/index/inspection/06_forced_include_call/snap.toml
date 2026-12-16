@@ -10,7 +10,7 @@ stdout = '''
 file ${WS}/util.h
   blob=# B  content size=82  content hash=#bd785b7e65624dac
   variants=1
-    #5e235afe586f5e7d  contributed by 1 unit
+    #2b88e0ff4844d9d0  contributed by 1 unit
       ${WS}/main.cpp
   symbols=5  local symbols=2  occurrences=7  relations=10
     Callee=1
@@ -19,7 +19,7 @@ file ${WS}/util.h
     Definition=3
     Reference=3
     TypeDefinition=1
-    local #341497ecc9cbdec6  kind=Parameter  name=c
-    local #5eb860a1c772174e  kind=Type  name=C
+    local #e6e29e472131d82f  kind=Parameter  name=c
+    local #f2a7b3848844775d  kind=Type  name=C
 '''
 exit = 0

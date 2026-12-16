@@ -52,7 +52,7 @@ stdout = '''
   "result": {
     "name": "Dog",
     "kind": "Struct",
-    "symbol": "#3998c7a49c4b0c7b",
+    "symbol": "#a04114ce84f9012b",
     "documentation": null,
     "definition": {
       "file": "${WS}/main.cpp",

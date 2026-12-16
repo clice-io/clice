@@ -1,0 +1,17 @@
+[test."main.cpp"]
+diagnostics = [
+    {
+        at = "⟦import⟧ reader;",
+        severity = "error",
+        message = "In imported module: 'WireFrame' has different definitions in different modules; first difference is definition in module 'reader.<global>' found 1st base class with type '[:layout:]<8>' (aka 'Buffer<8>')",
+        source = "clang",
+        code = "err_module_odr_violation_definition_data",
+        related = [
+            { at = "frame.hpp │ struct ⟦WireFrame⟧ : [:layout:]<FRAME_WIDTH> {};", message = "error occurred here" },
+            {
+                at = "frame.hpp │ struct ⟦WireFrame⟧ : [:layout:]<FRAME_WIDTH> {};",
+                message = "but in 'writer.<global>' found 1st base class with different type '[:layout:]<16>' (aka 'Buffer<16>')",
+            },
+        ],
+    },
+]

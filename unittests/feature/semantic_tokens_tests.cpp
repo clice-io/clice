@@ -86,7 +86,9 @@ ZEST_CASE(ReflectionTokensMatchAST) {
     add_focus("main.cpp", R"cpp(
 struct §(decl)Record {};
 template<class T> constexpr auto reflected = ^^T;
-static_assert(reflected<Record> == §⟦^^⟧§(ref)Record);
+static_assert(reflected<Record> == §(reflect)⟦^^⟧§(ref)Record);
+constexpr auto info = ^^Record;
+using Selected = §(open)⟦[:⟧::info§(close)⟦:]⟧;
 )cpp");
     prepare("-std=c++26");
     params.input.arguments.push_back("-freflection");
@@ -102,9 +104,11 @@ static_assert(reflected<Record> == §⟦^^⟧§(ref)Record);
         return occurrence.range.begin == point("ref") && occurrence.target == decl->symbol;
     }));
     auto tokens = feature::semantic_tokens(*unit, {});
-    ZEXPECT(ranges::any_of(tokens, [&](const feature::SemanticToken& token) {
-        return token.range == range() && token.kind == SemanticTokenKind::Operator;
-    }));
+    for(auto expected: {range("reflect"), range("open"), range("close")}) {
+        ZEXPECT(ranges::any_of(tokens, [&](const feature::SemanticToken& token) {
+            return token.range == expected && token.kind == SemanticTokenKind::Operator;
+        }));
+    }
 }
 
 ZEST_CASE(TokensMatchAST) {

@@ -427,25 +427,42 @@ Toolchain::Frontend Toolchain::frontend(const Job& job, const Command& command) 
     auto builtin_headers = path::join(resource_dir(), "include");
     std::vector<std::string> shadowed = job.shadowed;
     std::vector<LocalArg> staged;
-    bool reflection = ranges::contains(kept, clang_options::OPT_freflection, &cli::ParsedArg::id);
-    if(!reflection) {
+    auto enable = [&](unsigned on, unsigned off) {
+        if(ranges::contains(kept, on, &cli::ParsedArg::id)) {
+            return true;
+        }
         for(const auto& arg: views::reverse(command.args)) {
-            if(arg.opt_id == clang_options::OPT_fno_reflection) {
-                break;
+            if(arg.opt_id == off) {
+                return false;
             }
-            if(arg.opt_id == clang_options::OPT_freflection) {
-                staged.push_back({.opt_id = arg.opt_id});
-                reflection = true;
-                break;
+            if(arg.opt_id == on) {
+                staged.push_back({.opt_id = on, .cls = ArgClass::Semantic});
+                return true;
             }
         }
+        return false;
+    };
+    bool latest =
+        enable(clang_options::OPT_freflection_latest, clang_options::OPT_fno_reflection_latest);
+    bool reflection =
+        latest || enable(clang_options::OPT_freflection, clang_options::OPT_fno_reflection);
+    if(reflection && !latest) {
+        enable(clang_options::OPT_fparameter_reflection,
+               clang_options::OPT_fno_parameter_reflection);
+        enable(clang_options::OPT_fannotation_attributes,
+               clang_options::OPT_fno_annotation_attributes);
+        enable(clang_options::OPT_fattribute_reflection,
+               clang_options::OPT_fno_attribute_reflection);
+        enable(clang_options::OPT_fentity_proxy_reflection,
+               clang_options::OPT_fno_entity_proxy_reflection);
+        enable(clang_options::OPT_fexpansion_statements,
+               clang_options::OPT_fno_expansion_statements);
     }
     llvm::StringRef cxx_headers;
     if(reflection && !ranges::contains(command.args, clang_options::OPT_nostdinc, &Arg::opt_id) &&
        !ranges::contains(command.args, clang_options::OPT_nobuiltininc, &Arg::opt_id)) {
         cxx_headers = commands.intern(path::join(builtin_headers, "cxx"));
-        staged.push_back(
-            {.opt_id = clang_options::OPT_internal_isystem, .values = {cxx_headers.data()}});
+        staged.push_back({.opt_id = clang_options::OPT_isystem, .values = {cxx_headers.data()}});
     }
     std::optional<std::size_t> first_forwarded;
     for(auto& arg: kept) {
@@ -473,7 +490,9 @@ Toolchain::Frontend Toolchain::frontend(const Job& job, const Command& command) 
                 value = commands.intern(*ours).data();
             }
         }
-        if(!cxx_headers.empty() && local->opt_id == clang_options::OPT_internal_isystem &&
+        if(!cxx_headers.empty() &&
+           (local->opt_id == clang_options::OPT_isystem ||
+            local->opt_id == clang_options::OPT_internal_isystem) &&
            local->values[0] == cxx_headers) {
             continue;
         }

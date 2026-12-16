@@ -39,7 +39,7 @@ std::expected<RenameTarget, std::string> rename_target(const index::IndexQuery& 
                                                        const index::IndexQuery::Located& named);
 
 /// The rename an editor starts at a cursor: the target of the symbols
-/// there, and the token at the cursor spelling its name.
+/// there, and the token at the cursor spelling its name or opening a splice.
 struct CursorRename {
     RenameTarget target;
     index::Site token;
@@ -47,8 +47,7 @@ struct CursorRename {
 
 /// The rename at a cursor. Its symbols must agree on one target (a class
 /// and the constructor a construction calls do); the error says why they
-/// do not, or why the token there cannot be renamed — it spells no name
-/// of the target, or its file moved on since it was indexed.
+/// do not, or why the token there cannot start a rename.
 std::expected<CursorRename, std::string> rename_at(const index::IndexQuery& query,
                                                    const index::IndexQuery::Cursor& cursor);
 

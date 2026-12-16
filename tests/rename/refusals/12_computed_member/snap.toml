@@ -1,0 +1,22 @@
+[answers.literal.prepare_rename]
+at = '__builtin_meta_data_member_spec(^^unsigned, "⟦id⟧", -1, -1, false),'
+placeholder = "id"
+
+[answers.computed.prepare_rename]
+error = "the name of `balance` is computed by reflection and has no editable spelling"
+
+[answers.joined.prepare_rename]
+error = "the name of `fee` is computed by reflection and has no editable spelling"
+
+[answers.escaped.prepare_rename]
+error = "the name of `tax` is computed by reflection and has no editable spelling"
+
+[answers.storage.prepare_rename]
+error = "(structured binding storage) has no name to rename"
+
+[answers.binding.prepare_rename]
+at = "static_assert(&[:storage:].balance == &statement::⟦balance⟧);"
+placeholder = "balance"
+
+[answers.generated.prepare_rename]
+error = "the name of `ready` is computed by reflection and has no editable spelling"

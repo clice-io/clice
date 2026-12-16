@@ -17,7 +17,7 @@ stdout = '''
       "file": "${WS}/include/shapes/shape.h",
       "line": 9,
       "container": "shapes::Shape",
-      "symbol": "#f65062f3aa2f39e4"
+      "symbol": "#2b24ad70c33bbccf"
     },
     {
       "name": "measure",
@@ -26,7 +26,7 @@ stdout = '''
       "file": "${WS}/src/circle.cpp",
       "line": 5,
       "container": "shapes::Circle",
-      "symbol": "#a759f2e00cefff10"
+      "symbol": "#895b67eb523802a9"
     }
   ],
   "stale": []

@@ -76,14 +76,14 @@ stdout = '''
         "kind": "Function",
         "startLine": 3,
         "endLine": 5,
-        "symbol": "#ebc3fc40b8bed07a path:${WS}/头文件/工具.h"
+        "symbol": "#3e2e4daaa9a0676d path:${WS}/头文件/工具.h"
       },
       {
         "name": "helper",
         "kind": "Function",
         "startLine": 7,
         "endLine": 9,
-        "symbol": "#29c887fa32fe43be"
+        "symbol": "#ed63d802b96853af"
       }
     ]
   },
@@ -92,13 +92,13 @@ stdout = '''
 '''
 exit = 0
 
-[commands."$ clice query references \"#ebc3fc40b8bed07a path:${WS}/头文件/工具.h\""]
+[commands."$ clice query references \"#3e2e4daaa9a0676d path:${WS}/头文件/工具.h\""]
 stdout = '''
 {
   "result": {
     "name": "offset",
     "kind": "Function",
-    "symbol": "#ebc3fc40b8bed07a path:${WS}/头文件/工具.h",
+    "symbol": "#3e2e4daaa9a0676d path:${WS}/头文件/工具.h",
     "references": [
       {
         "file": "${WS}/头文件/工具.h",

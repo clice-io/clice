@@ -7,8 +7,8 @@ exit = 0
 
 [records."$ clice index symbol geo::area"]
 stdout = '''
-symbol #235b3ffe05b9a45c  kind=Function  name=area  args=  qualified=geo::area  flags=HasDefinition,Completable  form=Identifier
-  parent #343ba92e720a5600  kind=Namespace  name=geo
+symbol #0b75656351ae1ca0  kind=Function  name=area  args=  qualified=geo::area  flags=HasDefinition,Completable  form=Identifier
+  parent #300b3662081a09aa  kind=Namespace  name=geo
   scope=External  file=${WS}/geo.cpp  reference files=3
   ${WS}/geo.cpp: definitions=1 declarations=0 references=0
   ${WS}/geo.h: definitions=0 declarations=1 references=0
@@ -16,10 +16,10 @@ symbol #235b3ffe05b9a45c  kind=Function  name=area  args=  qualified=geo::area  
 '''
 exit = 0
 
-[records."$ clice index symbol \"#235b3ffe05b9a45c\""]
+[records."$ clice index symbol \"#0b75656351ae1ca0\""]
 stdout = '''
-symbol #235b3ffe05b9a45c  kind=Function  name=area  args=  qualified=geo::area  flags=HasDefinition,Completable  form=Identifier
-  parent #343ba92e720a5600  kind=Namespace  name=geo
+symbol #0b75656351ae1ca0  kind=Function  name=area  args=  qualified=geo::area  flags=HasDefinition,Completable  form=Identifier
+  parent #300b3662081a09aa  kind=Namespace  name=geo
   scope=External  file=${WS}/geo.cpp  reference files=3
   ${WS}/geo.cpp: definitions=1 declarations=0 references=0
   ${WS}/geo.h: definitions=0 declarations=1 references=0
@@ -29,8 +29,8 @@ exit = 0
 
 [records."$ clice index symbol area"]
 stdout = '''
-symbol #235b3ffe05b9a45c  kind=Function  name=area  args=  qualified=geo::area  flags=HasDefinition,Completable  form=Identifier
-  parent #343ba92e720a5600  kind=Namespace  name=geo
+symbol #0b75656351ae1ca0  kind=Function  name=area  args=  qualified=geo::area  flags=HasDefinition,Completable  form=Identifier
+  parent #300b3662081a09aa  kind=Namespace  name=geo
   scope=External  file=${WS}/geo.cpp  reference files=3
   ${WS}/geo.cpp: definitions=1 declarations=0 references=0
   ${WS}/geo.h: definitions=0 declarations=1 references=0
@@ -40,8 +40,8 @@ exit = 0
 
 [records."$ clice index symbol geo.h:4:5"]
 stdout = '''
-symbol #235b3ffe05b9a45c  kind=Function  name=area  args=  qualified=geo::area  flags=HasDefinition,Completable  form=Identifier
-  parent #343ba92e720a5600  kind=Namespace  name=geo
+symbol #0b75656351ae1ca0  kind=Function  name=area  args=  qualified=geo::area  flags=HasDefinition,Completable  form=Identifier
+  parent #300b3662081a09aa  kind=Namespace  name=geo
   scope=External  file=${WS}/geo.cpp  reference files=3
   ${WS}/geo.cpp: definitions=1 declarations=0 references=0
   ${WS}/geo.h: definitions=0 declarations=1 references=0
@@ -51,9 +51,9 @@ exit = 0
 
 [records."$ clice index symbol geo.cpp:4:14"]
 stdout = '''
-symbol #35502da87c59fbf0  kind=Parameter  name=width  args=  qualified=geo::area::width  flags=HasDefinition  form=Identifier
-  parent #235b3ffe05b9a45c  kind=Function  name=area
-  parent #343ba92e720a5600  kind=Namespace  name=geo
+symbol #be19eae3b1b6307c  kind=Parameter  name=width  args=  qualified=geo::area::width  flags=HasDefinition  form=Identifier
+  parent #0b75656351ae1ca0  kind=Function  name=area
+  parent #300b3662081a09aa  kind=Namespace  name=geo
   scope=local (no symbol record)
   ${WS}/geo.cpp: definitions=1 declarations=0 references=1
 '''
@@ -64,14 +64,14 @@ stdout = '''
 file ${WS}/geo.h
   blob=# B  content size=65  content hash=#9dd4e54be8a63a99
   variants=1
-    #ca9c6debf40c0412  contributed by 2 units
+    #bc5745a1b6340e26  contributed by 2 units
       ${WS}/geo.cpp
       ${WS}/main.cpp
   symbols=4  local symbols=2  occurrences=4  relations=4
     Declaration=1
     Definition=3
-    local #4b1cba1fa8fe7ebd  kind=Parameter  name=height
-    local #e75c189be72c1e01  kind=Parameter  name=width
+    local #2d7c92d78ed1d7c4  kind=Parameter  name=height
+    local #5a9baa22d1315111  kind=Parameter  name=width
 '''
 exit = 0
 
@@ -80,8 +80,8 @@ stdout = '''
 translation unit ${WS}/main.cpp
   built at #time  content hash=#f296566f561e8eb5
   contributions=2
-    #ca9c6debf40c0412  ${WS}/geo.h
-    #eb96816017fc9dcb  ${WS}/main.cpp
+    #bc5745a1b6340e26  ${WS}/geo.h
+    #d22391d9cc93cf4d  ${WS}/main.cpp
   include tree (1 node):
     ${WS}/geo.h  included at ${WS}/main.cpp:1
 '''

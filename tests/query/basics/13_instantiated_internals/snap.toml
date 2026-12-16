@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#430eafb001a70d0a path:${WS}/main.cpp",
+    "symbol": "#b598bd50cb8708e7 path:${WS}/main.cpp",
     "references": [
       {
         "file": "${WS}/box.h",
@@ -40,7 +40,7 @@ stdout = '''
   "result": {
     "name": "radius",
     "kind": "Field",
-    "symbol": "#b7e4d6c06615278c path:${WS}/main.cpp",
+    "symbol": "#348b9ac2b39deaf0 path:${WS}/main.cpp",
     "references": [
       {
         "file": "${WS}/box.h",
@@ -75,7 +75,7 @@ stdout = '''
       "file": "${WS}/main.cpp",
       "line": 5,
       "container": "Local",
-      "symbol": "#430eafb001a70d0a path:${WS}/main.cpp"
+      "symbol": "#b598bd50cb8708e7 path:${WS}/main.cpp"
     },
     {
       "name": "radius",
@@ -84,7 +84,7 @@ stdout = '''
       "file": "${WS}/main.cpp",
       "line": 15,
       "container": "scoped_twice::Scoped",
-      "symbol": "#b7e4d6c06615278c path:${WS}/main.cpp"
+      "symbol": "#348b9ac2b39deaf0 path:${WS}/main.cpp"
     }
   ],
   "stale": []

@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "Holder",
     "kind": "Struct",
-    "symbol": "#23edebfb714be1f1",
+    "symbol": "#3a97c07d16668478",
     "references": [
       {
         "file": "${WS}/main.cpp",
@@ -33,7 +33,7 @@ stdout = '''
   "result": {
     "name": "Holder<bool>",
     "kind": "Struct",
-    "symbol": "#b67e031abdbe98ac",
+    "symbol": "#4125bfd46cea1b7e",
     "references": [
       {
         "file": "${WS}/main.cpp",
@@ -61,7 +61,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 2,
         "container": null,
-        "symbol": "#23edebfb714be1f1"
+        "symbol": "#3a97c07d16668478"
       },
       {
         "name": "Holder<bool>",
@@ -70,7 +70,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 7,
         "container": null,
-        "symbol": "#b67e031abdbe98ac"
+        "symbol": "#4125bfd46cea1b7e"
       }
     ]
   },

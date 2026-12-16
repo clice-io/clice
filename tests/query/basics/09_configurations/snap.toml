@@ -17,7 +17,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 2,
         "container": null,
-        "symbol": "#e1dd23dc1f48db0f"
+        "symbol": "#b724e0edad66be74"
       }
     ]
   },
@@ -54,7 +54,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 4,
         "container": null,
-        "symbol": "#bb54b5924f948513"
+        "symbol": "#730572b8e012b924"
       }
     ]
   },

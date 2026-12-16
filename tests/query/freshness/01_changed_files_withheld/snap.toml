@@ -50,21 +50,21 @@ stdout = '''
         "kind": "Function",
         "startLine": 2,
         "endLine": 2,
-        "symbol": "#5a9f3eb9a242c3a6"
+        "symbol": "#ec94939c23d5e079"
       },
       {
         "name": "Animal",
         "kind": "Struct",
         "startLine": 3,
         "endLine": 3,
-        "symbol": "#f606d498f8e65200"
+        "symbol": "#6d8e3f1d72ec4bdb"
       },
       {
         "name": "~Animal",
         "kind": "Method",
         "startLine": 3,
         "endLine": 3,
-        "symbol": "#639c4e796c371fe0"
+        "symbol": "#4fc185047f7e74dd"
       }
     ]
   },

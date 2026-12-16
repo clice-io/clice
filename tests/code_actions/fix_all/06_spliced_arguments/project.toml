@@ -1,0 +1,2 @@
+compiles = false
+flags = ["-std=c++26", "-freflection", "-ffreestanding", "-nostdinc"]

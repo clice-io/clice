@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "value",
     "kind": "Function",
-    "symbol": "#798e3126da48e267",
+    "symbol": "#f999bc325574c107",
     "references": [
       {
         "file": "${WS}/main.cpp",

@@ -690,7 +690,7 @@ markdown = '''
 **method** `Widget` · struct `Widget`
 
 ```cpp
-Widget(int width, int height)
+Widget(int size)
 ```
 '''
 range = "return ⟦Widget⟧(sizes...);"

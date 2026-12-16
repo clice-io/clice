@@ -30,31 +30,38 @@ auto decls_of(clang::QualType type, TemplateResolver* resolver)
     /// Sugar spelling no name of its own gives way to the type it wraps.
     while(!type.isNull()) {
         const clang::Type* written = type.getTypePtr();
-        if(auto* subst = llvm::dyn_cast<clang::SubstTemplateTypeParmType>(written)) {
-            type = subst->getReplacementType();
-        } else if(auto* paren = llvm::dyn_cast<clang::ParenType>(written)) {
-            type = paren->getInnerType();
-        } else if(auto* attributed = llvm::dyn_cast<clang::AttributedType>(written)) {
-            type = attributed->getModifiedType();
-        } else if(auto* macro = llvm::dyn_cast<clang::MacroQualifiedType>(written)) {
-            type = macro->getUnderlyingType();
-        } else {
-            break;
+        switch(written->getTypeClass()) {
+            case clang::Type::SubstTemplateTypeParm:
+                type = llvm::cast<clang::SubstTemplateTypeParmType>(written)->getReplacementType();
+                continue;
+            case clang::Type::Paren:
+                type = llvm::cast<clang::ParenType>(written)->getInnerType();
+                continue;
+            case clang::Type::Attributed:
+                type = llvm::cast<clang::AttributedType>(written)->getModifiedType();
+                continue;
+            case clang::Type::MacroQualified:
+                type = llvm::cast<clang::MacroQualifiedType>(written)->getUnderlyingType();
+                continue;
+            case clang::Type::TypeOfExpr: {
+                auto* splice = llvm::cast<clang::TypeOfExprType>(written);
+                if(splice->getKind() != clang::TypeOfKind::Splice) {
+                    break;
+                }
+                type = splice->getSplicedType();
+                continue;
+            }
+            case clang::Type::Typedef:
+                return {llvm::cast<clang::TypedefType>(written)->getDecl()};
+            case clang::Type::Using:
+                return {llvm::cast<clang::UsingType>(written)->getDecl()->getTargetDecl()};
+            default: break;
         }
+        break;
     }
 
     if(type.isNull()) {
         return {};
-    }
-
-    /// A type alias is what the type names, whatever it stands for.
-    if(const auto* TT = llvm::dyn_cast<clang::TypedefType>(type.getTypePtr())) {
-        return {TT->getDecl()};
-    }
-
-    /// using ns::Widget; — the written name imports the type it names.
-    if(const auto* UT = llvm::dyn_cast<clang::UsingType>(type.getTypePtr())) {
-        return {UT->getDecl()->getTargetDecl()};
     }
 
     /// Dependent names carry no declaration structurally; resolve them
@@ -221,6 +228,40 @@ auto declared_type(const clang::TypeDecl* decl) -> clang::QualType {
         }
     }
     return context.getTypeDeclType(decl);
+}
+
+auto substitute_array(clang::ASTContext& context,
+                      const clang::DependentSizedArrayType* array,
+                      clang::QualType element,
+                      const clang::TemplateArgument& bound) -> clang::QualType {
+    auto original = clang::QualType(array, 0);
+    if(element->isReferenceType() || element->isVoidType() || element->isFunctionType()) {
+        return original;
+    }
+    auto* size = array->getSizeExpr();
+    std::optional<llvm::APSInt> count;
+    if(bound.getKind() == clang::TemplateArgument::Integral) {
+        count = bound.getAsIntegral();
+    } else if(bound.getKind() == clang::TemplateArgument::Expression) {
+        size = bound.getAsExpr();
+        if(!size->isValueDependent()) {
+            count = size->getIntegerConstantExpr(context);
+            if(!count) {
+                return original;
+            }
+        }
+    }
+    auto modifier = array->getSizeModifier();
+    auto qualifiers = array->getIndexTypeCVRQualifiers();
+    if(count) {
+        return count->isNegative()
+                   ? original
+                   : context.getConstantArrayType(element, *count, nullptr, modifier, qualifiers);
+    }
+    if(element == array->getElementType() && size == array->getSizeExpr()) {
+        return original;
+    }
+    return context.getDependentSizedArrayType(element, size, modifier, qualifiers);
 }
 
 namespace {

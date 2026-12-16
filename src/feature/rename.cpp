@@ -271,6 +271,11 @@ std::expected<RenameTarget, std::string> rename_target(const index::IndexQuery& 
             break;
         }
         case index::NameForm::Other: {
+            if(symbol.kind == SymbolKind::Field || symbol.kind == SymbolKind::EnumMember) {
+                return std::unexpected(std::format(
+                    "the name of `{}` is computed by reflection and has no editable spelling",
+                    symbol.name));
+            }
             auto deduced =
                 query.located_targets(symbol.hash, named.site.file, RelationKind::TypeDefinition);
             if(deduced.empty()) {
@@ -436,6 +441,10 @@ std::expected<CursorRename, std::string> rename_at(const index::IndexQuery& serv
     auto text = query.serving_text(site.file);
     if(!text) {
         return std::unexpected(std::format("{} changed since it was indexed", site.path));
+    }
+    if(llvm::StringRef(*text).slice(site.range.begin, site.range.end) ==
+       clang::tok::getPunctuatorSpelling(clang::tok::l_splice)) {
+        return CursorRename{.target = std::move(*found), .token = site};
     }
     auto name = written_name(found->symbol.symbol);
     auto offsets = spellings(*text, site.range.begin, site.range.end, name);

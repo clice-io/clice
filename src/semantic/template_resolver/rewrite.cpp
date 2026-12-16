@@ -2,6 +2,7 @@ module clice;
 
 import :semantic.template_resolver.deduction;
 import :semantic.template_resolver.instantiator;
+import :semantic.types;
 import :support.logging;
 
 namespace clice::types {
@@ -20,7 +21,10 @@ clang::QualType PseudoInstantiator::substitute(clang::QualType type) {
 static bool looks_up(const clang::Type* type) {
     switch(type->getTypeClass()) {
         case clang::Type::DependentName:
+        case clang::Type::PackIndexing:
         case clang::Type::Decltype: return true;
+        case clang::Type::TypeOfExpr:
+            return llvm::cast<clang::TypeOfExprType>(type)->getKind() == clang::TypeOfKind::Splice;
         case clang::Type::TemplateSpecialization:
             return llvm::cast<clang::TemplateSpecializationType>(type)
                        ->getTemplateName()
@@ -307,6 +311,47 @@ clang::QualType PseudoInstantiator::rewrite_type(clang::QualType type, Policy po
             break;
         }
 
+        case clang::Type::TypeOfExpr: {
+            auto* splice = llvm::cast<clang::TypeOfExprType>(T);
+            if(splice->getKind() != clang::TypeOfKind::Splice) {
+                break;
+            }
+            if(auto* args = splice->getSpliceArgs()) {
+                auto* target = reflected_decl(splice->getUnderlyingExpr());
+                result = reflected_specialization(target, args->arguments(), policy);
+                break;
+            }
+            auto value = reflection(splice->getUnderlyingExpr());
+            if(value.isReflection() && value.getReflectionOperandKind() ==
+                                           decltype(value.getReflectionOperandKind())::Type) {
+                auto* source =
+                    static_cast<const clang::TypeSourceInfo*>(value.getReflectionOpaqueOperand());
+                result = rewrite(source->getType(), policy);
+            }
+            break;
+        }
+
+        case clang::Type::PackIndexing: {
+            auto* pack = llvm::cast<clang::PackIndexingType>(T);
+            auto index = element_index(pack->getIndexExpr());
+            if(!index) {
+                break;
+            }
+            if(pack->isFullySubstituted()) {
+                auto types = pack->getExpansions();
+                if(*index < types.size()) {
+                    result = rewrite(types[*index], policy);
+                }
+            } else if(auto* param = pack->getPattern()->getAs<clang::TemplateTypeParmType>()) {
+                auto values = bound_pack({param->getDecl(), param->getDepth(), param->getIndex()});
+                if(values && *index < values->size() &&
+                   (*values)[*index].getKind() == clang::TemplateArgument::Type) {
+                    result = (*values)[*index].getAsType();
+                }
+            }
+            break;
+        }
+
         case clang::Type::PackExpansion: {
             auto PET = llvm::cast<clang::PackExpansionType>(T);
             auto pattern = rewrite(PET->getPattern(), policy);
@@ -326,11 +371,16 @@ clang::QualType PseudoInstantiator::rewrite_type(clang::QualType type, Policy po
         /// `decltype(e)` of an unparenthesized name, member access, call
         /// or subscript is the named declaration's type (the callee's
         /// return type, `operator[]`'s for a subscript).
-        /// Looking those up is resolution; substitution only sees
-        /// through a plain variable.
         case clang::Type::Decltype: {
             auto expr = llvm::cast<clang::DecltypeType>(T)->getUnderlyingExpr();
-            if(policy == Policy::Resolve && !llvm::isa<clang::ParenExpr>(expr)) {
+            auto* member = llvm::dyn_cast<clang::CXXDependentScopeMemberExpr>(expr);
+            auto* selector = member ? member->getSpliceOperand() : expression_splice(expr);
+            if(selector) {
+                if(auto* value =
+                       llvm::dyn_cast_if_present<clang::ValueDecl>(reflected_decl(selector))) {
+                    result = rewrite(value->getType(), policy);
+                }
+            } else if(policy == Policy::Resolve && !llvm::isa<clang::ParenExpr>(expr)) {
                 result = type_of(expr);
             } else if(auto DRE = llvm::dyn_cast<clang::DeclRefExpr>(expr)) {
                 if(auto decl = DRE->getDecl(); llvm::isa<clang::VarDecl>(decl)) {
@@ -341,48 +391,15 @@ clang::QualType PseudoInstantiator::rewrite_type(clang::QualType type, Policy po
         }
 
         case clang::Type::DependentSizedArray: {
-            auto DSAT = llvm::cast<clang::DependentSizedArrayType>(T);
-            auto element = rewrite(DSAT->getElementType(), policy);
-            /// Array elements must be object types (no references,
-            /// void, or function types); degrade otherwise.
-            if(element->isReferenceType() || element->isVoidType() || element->isFunctionType()) {
-                break;
-            }
-
-            /// `T[N]` with a known N collapses to a constant array; a
-            /// bound that is itself a dependent expression (`N = M` from
-            /// deduction) is threaded through instead of left stale.
-            if(auto NTTP = referenced_nttp(DSAT->getSizeExpr())) {
-                auto* argument = bound_argument(NTTP, NTTP->getDepth(), NTTP->getIndex());
-                if(argument && argument->getKind() == clang::TemplateArgument::Integral) {
-                    /// A negative bound is ill-formed; fabricating an
-                    /// array from its two's-complement bits would be a
-                    /// wrong answer. Degrade.
-                    if(argument->getAsIntegral().isNegative()) {
-                        break;
-                    }
-                    result = context.getConstantArrayType(element,
-                                                          argument->getAsIntegral(),
-                                                          nullptr,
-                                                          DSAT->getSizeModifier(),
-                                                          DSAT->getIndexTypeCVRQualifiers());
-                    break;
-                }
-                if(argument && argument->getKind() == clang::TemplateArgument::Expression) {
-                    result = context.getDependentSizedArrayType(element,
-                                                                argument->getAsExpr(),
-                                                                DSAT->getSizeModifier(),
-                                                                DSAT->getIndexTypeCVRQualifiers());
-                    break;
-                }
-            }
-
-            if(element != DSAT->getElementType()) {
-                result = context.getDependentSizedArrayType(element,
-                                                            DSAT->getSizeExpr(),
-                                                            DSAT->getSizeModifier(),
-                                                            DSAT->getIndexTypeCVRQualifiers());
-            }
+            auto* array = llvm::cast<clang::DependentSizedArrayType>(T);
+            auto element = rewrite(array->getElementType(), policy);
+            auto* param = referenced_nttp(array->getSizeExpr());
+            auto* bound =
+                param ? bound_argument(param, param->getDepth(), param->getIndex()) : nullptr;
+            result = substitute_array(context,
+                                      array,
+                                      element,
+                                      bound ? *bound : clang::TemplateArgument());
             break;
         }
 

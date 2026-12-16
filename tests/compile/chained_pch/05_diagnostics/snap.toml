@@ -367,7 +367,7 @@ stdout = '''
   "result": {
     "name": "stale",
     "kind": "Function",
-    "symbol": "#658fc2490e6a5130",
+    "symbol": "#34422dff32c3fd61",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -395,7 +395,7 @@ stdout = '''
   "result": {
     "name": "take",
     "kind": "Function",
-    "symbol": "#c874629f086376c5",
+    "symbol": "#2307762004de8088",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -423,7 +423,7 @@ stdout = '''
   "result": {
     "name": "secret",
     "kind": "Field",
-    "symbol": "#14b22595d97f5fb7",
+    "symbol": "#89976c1e67d686cb",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -451,7 +451,7 @@ stdout = '''
   "result": {
     "name": "needs_size",
     "kind": "Function",
-    "symbol": "#7ce88fdc152838e3",
+    "symbol": "#861b78777fb0136f",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -490,7 +490,7 @@ stdout = '''
   "result": {
     "name": "stale",
     "kind": "Function",
-    "symbol": "#658fc2490e6a5130",
+    "symbol": "#34422dff32c3fd61",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -518,7 +518,7 @@ stdout = '''
   "result": {
     "name": "take",
     "kind": "Function",
-    "symbol": "#c874629f086376c5",
+    "symbol": "#2307762004de8088",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -546,7 +546,7 @@ stdout = '''
   "result": {
     "name": "secret",
     "kind": "Field",
-    "symbol": "#14b22595d97f5fb7",
+    "symbol": "#89976c1e67d686cb",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -574,7 +574,7 @@ stdout = '''
   "result": {
     "name": "needs_size",
     "kind": "Function",
-    "symbol": "#7ce88fdc152838e3",
+    "symbol": "#861b78777fb0136f",
     "references": [
       {
         "file": "${WS}/include/base.h",

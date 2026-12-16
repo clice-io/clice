@@ -811,13 +811,57 @@ using mark_recovery = decltype([] { ordinary(1, 2); });
 
 ZEST_CASE(Reflection) {
     add_focus("main.cpp", R"cpp(
-struct Record {};
+struct Record {
+    int value;
+    template<class T> using Field = T;
+    template<class T> constexpr T operator()() const { return value; }
+};
+template<class T> constexpr auto member = ^^T::value;
+template<class T, class U> constexpr auto call = ^^T::template operator()<U>;
+static_assert(Record{42}.[:call<Record, int>:]() == 42);
+template<class T> constexpr auto field = ^^T::template Field;
+static_assert(member<Record> == ^^Record::value);
+template<class T> constexpr auto pointer = &[:member<T>:];
+static_assert(pointer<Record> == &[:^^Record::value:]);
+static_assert(field<Record> == ^^Record::Field);
 using Alias = Record;
 template<int> using Item = Record;
 template<class T> constexpr auto type = ^^T;
 template<auto R> consteval auto identity() { return R; }
+template<auto R> constexpr int apply(int x) { return template [:R:]<int>(x); }
+template<class T> constexpr T twice(T x) { return x + x; }
+template<class T> constexpr auto twice_of = ^^twice<T>;
+template<class T> constexpr auto int_field = ^^T::template Field<int>;
+static_assert(twice_of<int> == ^^twice<int>);
+static_assert(int_field<Record> == ^^Record::Field<int>);
+static_assert(apply<^^twice>(21) == 42);
+static_assert(template [:^^twice:](21) == 42);
+static_assert(template [:^^type:]<Record> == ^^Record);
 static_assert(identity<^^Alias>() != type<Record>);
 static_assert(identity<^^Item<1+2>>() == ^^Item<3>);
+struct Other {};
+struct First : Record, Other {};
+struct Second : Record {};
+constexpr auto base = __builtin_meta_base_at(^^First, 0);
+static_assert(identity<base>() == __builtin_meta_base_at(^^First, 0));
+static_assert(identity<base>() != identity<__builtin_meta_base_at(^^First, 1)>());
+static_assert(identity<base>() != identity<__builtin_meta_base_at(^^Second, 0)>());
+constexpr int left = 42, right = 42;
+static_assert(identity<__builtin_meta_constant_of(^^left)>() == __builtin_meta_constant_of(^^right));
+static_assert(identity<__builtin_meta_object_of(^^left)>() != __builtin_meta_object_of(^^right));
+constexpr int samples[] = {42, 42};
+constexpr auto first = __builtin_meta_reflect_object(^^const int, &samples[0]);
+constexpr auto second = __builtin_meta_reflect_object(^^const int, &samples[1]);
+static_assert(identity<first>() != identity<second>());
+static_assert(&[:identity<second>():] == &samples[1]);
+template<class T> consteval int sum(T row) {
+    auto [...fields] = row;
+    auto read = [](auto reflection, int value) {
+        return __builtin_meta_constant_of(^^value) == reflection ? value : -1;
+    };
+    return (read(__builtin_meta_constant_of(^^fields), [:^^fields:]) + ...);
+}
+static_assert(sum(Record{42}) == 42);
 )cpp");
     prepare("-std=c++26");
     params.input.arguments.push_back("-freflection");

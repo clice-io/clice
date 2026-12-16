@@ -722,7 +722,7 @@ stdout = '''
   "result": {
     "name": "get",
     "kind": "Method",
-    "symbol": "#d47c888b2f56a080",
+    "symbol": "#d8cc0d64614349b1",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -768,7 +768,7 @@ stdout = '''
   "result": {
     "name": "get",
     "kind": "Method",
-    "symbol": "#d47c888b2f56a080",
+    "symbol": "#d8cc0d64614349b1",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -814,7 +814,7 @@ stdout = '''
   "result": {
     "name": "twice",
     "kind": "Function",
-    "symbol": "#9cfea14dd1ad6ccb",
+    "symbol": "#f8b4d60d8408d694",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -860,7 +860,7 @@ stdout = '''
   "result": {
     "name": "describe<Widget>",
     "kind": "Function",
-    "symbol": "#05959646839da71c",
+    "symbol": "#2ccfddab31917b4b",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -888,7 +888,7 @@ stdout = '''
   "result": {
     "name": "value",
     "kind": "Variable",
-    "symbol": "#8f4356b8dbd5e7cc",
+    "symbol": "#31d3c98d6615f3ba",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -936,7 +936,7 @@ stdout = '''
   "result": {
     "name": "size",
     "kind": "Method",
-    "symbol": "#5c4a571257a64ff4",
+    "symbol": "#6e806d5b05735a82",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -970,7 +970,7 @@ stdout = '''
   "result": {
     "name": "weight<Widget>",
     "kind": "Variable",
-    "symbol": "#82cf39d0c0609b51",
+    "symbol": "#911b9f2edbd5be7e",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1004,7 +1004,7 @@ stdout = '''
   "result": {
     "name": "value",
     "kind": "Variable",
-    "symbol": "#6bfa15b334fdc868",
+    "symbol": "#581dc0968edcc0f3",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1052,7 +1052,7 @@ stdout = '''
   "result": {
     "name": "get",
     "kind": "Method",
-    "symbol": "#d47c888b2f56a080",
+    "symbol": "#d8cc0d64614349b1",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1098,7 +1098,7 @@ stdout = '''
   "result": {
     "name": "get",
     "kind": "Method",
-    "symbol": "#d47c888b2f56a080",
+    "symbol": "#d8cc0d64614349b1",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1144,7 +1144,7 @@ stdout = '''
   "result": {
     "name": "twice",
     "kind": "Function",
-    "symbol": "#9cfea14dd1ad6ccb",
+    "symbol": "#f8b4d60d8408d694",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1190,7 +1190,7 @@ stdout = '''
   "result": {
     "name": "describe<Widget>",
     "kind": "Function",
-    "symbol": "#05959646839da71c",
+    "symbol": "#2ccfddab31917b4b",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1218,7 +1218,7 @@ stdout = '''
   "result": {
     "name": "value",
     "kind": "Variable",
-    "symbol": "#8f4356b8dbd5e7cc",
+    "symbol": "#31d3c98d6615f3ba",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1266,7 +1266,7 @@ stdout = '''
   "result": {
     "name": "size",
     "kind": "Method",
-    "symbol": "#5c4a571257a64ff4",
+    "symbol": "#6e806d5b05735a82",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1300,7 +1300,7 @@ stdout = '''
   "result": {
     "name": "weight<Widget>",
     "kind": "Variable",
-    "symbol": "#82cf39d0c0609b51",
+    "symbol": "#911b9f2edbd5be7e",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1334,7 +1334,7 @@ stdout = '''
   "result": {
     "name": "value",
     "kind": "Variable",
-    "symbol": "#6bfa15b334fdc868",
+    "symbol": "#581dc0968edcc0f3",
     "references": [
       {
         "file": "${WS}/include/base.h",

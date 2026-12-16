@@ -1,0 +1,7 @@
+[answers.retail.signature_help]
+signatures = ["quote(⟦unsigned int units = 6⟧, unsigned int cost = 5) -> unsigned int"]
+active = 0
+
+[answers.global.signature_help]
+signatures = ["tax(⟦unsigned int amount = 42⟧) -> unsigned int"]
+active = 0

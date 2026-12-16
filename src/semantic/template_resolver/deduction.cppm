@@ -149,6 +149,8 @@ std::optional<llvm::APSInt> convert_integral(clang::ASTContext& context,
                                              const llvm::APSInt& value,
                                              clang::QualType type);
 
+using IntegerLookup = llvm::function_ref<std::optional<llvm::APSInt>(const clang::Expr*)>;
+
 /// The value of an integral constant expression that may still reference
 /// template parameters. `value_of` supplies the value of each name clang's
 /// constant evaluator cannot see through — a template parameter, a
@@ -156,10 +158,10 @@ std::optional<llvm::APSInt> convert_integral(clang::ASTContext& context,
 /// conditional operators and integral casts are folded here; any other
 /// value-dependent form is unknown. The value has the width of `expr`'s type
 /// when that type is known.
-std::optional<llvm::APSInt>
-    evaluate_integral(clang::ASTContext& context,
-                      const clang::Expr* expr,
-                      llvm::function_ref<std::optional<llvm::APSInt>(const clang::Expr*)> value_of);
+std::optional<llvm::APSInt> evaluate_integral(clang::ASTContext& context,
+                                              const clang::Expr* expr,
+                                              IntegerLookup value_of,
+                                              IntegerLookup constant = {});
 
 /// What a standard type-category trait `expr` spells — `std::is_object_v<T>`,
 /// `std::is_object<T>::value` or `__is_object(T)` — says of its operand, or

@@ -57,14 +57,14 @@ stdout = '''
         "kind": "Module",
         "startLine": 1,
         "endLine": 1,
-        "symbol": "#be91f074e1826b9f"
+        "symbol": "#55e184d537fb28de"
       },
       {
         "name": "fetch",
         "kind": "Function",
         "startLine": 2,
         "endLine": 2,
-        "symbol": "#032e26af1ee50475"
+        "symbol": "#41870d623a343bff"
       }
     ]
   },

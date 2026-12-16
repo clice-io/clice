@@ -150,9 +150,11 @@ std::string written_name(SourceText& source,
             switch(token->kind) {
                 case clang::tok::l_paren:
                 case clang::tok::l_square:
+                case clang::tok::l_splice:
                 case clang::tok::l_brace: brackets += 1; break;
                 case clang::tok::r_paren:
                 case clang::tok::r_square:
+                case clang::tok::r_splice:
                 case clang::tok::r_brace: brackets -= 1; break;
                 case clang::tok::less: angles += brackets == 0 ? 1 : 0; break;
                 case clang::tok::greater: angles -= brackets == 0 ? 1 : 0; break;

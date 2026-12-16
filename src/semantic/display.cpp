@@ -346,11 +346,7 @@ auto name_of(const clang::NamedDecl* decl, const Options& options) -> std::strin
 
     /// Handle 'using namespace'. They all have the same name - <using-directive>.
     if(auto* directive = llvm::dyn_cast<clang::UsingDirectiveDecl>(decl)) {
-        os << "using namespace ";
-        if(auto qualifier = directive->getQualifier()) {
-            qualifier.print(os, policy);
-        }
-        directive->getNominatedNamespaceAsWritten()->printName(os);
+        directive->print(os, policy);
         return name;
     }
 
@@ -369,6 +365,10 @@ auto name_of(const clang::NamedDecl* decl, const Options& options) -> std::strin
 
         if(llvm::isa<clang::EnumDecl>(decl)) {
             return "(anonymous enum)";
+        }
+
+        if(llvm::isa<clang::DecompositionDecl>(decl)) {
+            return "(structured binding storage)";
         }
 
         return "(anonymous)";
@@ -3757,6 +3757,15 @@ auto ReadableTypes::readable(clang::QualType type,
                                                       array->getSizeExpr(),
                                                       array->getSizeModifier(),
                                                       array->getIndexTypeCVRQualifiers()));
+    }
+    if(const auto* array = llvm::dyn_cast<clang::DependentSizedArrayType>(T);
+       array && substitution) {
+        clang::TemplateArgument bound;
+        if(auto* size = array->getSizeExpr()) {
+            bound = readable(clang::TemplateArgument(size, false), scope, source, sugar);
+        }
+        return qualified(
+            types::substitute_array(context, array, same(array->getElementType()), bound));
     }
     if(const auto* array = llvm::dyn_cast<clang::IncompleteArrayType>(T)) {
         return qualified(context.getIncompleteArrayType(same(array->getElementType()),

@@ -1,0 +1,2 @@
+compiles = true
+flags = ["-std=c++26", "-freflection"]

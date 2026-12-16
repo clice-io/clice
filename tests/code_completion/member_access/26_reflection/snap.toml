@@ -1,0 +1,923 @@
+[completion.global.completion]
+items = [
+    {
+        label = "Invoice",
+        kind = "Class",
+        insert = "Invoice",
+        replace = "constexpr auto row = ^^::⟦Invoice⟧;",
+        insert_range = "constexpr auto row = ^^::⟦Inv⟧oice;",
+    },
+    {
+        label = "invoices",
+        kind = "Variable",
+        detail = "const Invoice[]",
+        insert = "invoices",
+        replace = "constexpr auto row = ^^::⟦Invoice⟧;",
+        insert_range = "constexpr auto row = ^^::⟦Inv⟧oice;",
+    },
+]
+
+[completion.family.completion]
+items = [
+    {
+        label = "Balance<class T>",
+        kind = "Class",
+        insert = "Balance",
+        replace = "static_assert(^^::template ⟦Balance⟧ == balance);",
+        insert_range = "static_assert(^^::template ⟦Bal⟧ance == balance);",
+    },
+]
+
+[completion.injected_family.completion]
+items = [
+    {
+        label = "Balance",
+        kind = "Class",
+        insert = "Balance",
+        replace = "static_assert(^^Balance<int>::template ⟦Balance⟧ == balance);",
+        insert_range = "static_assert(^^Balance<int>::template ⟦Bal⟧ance == balance);",
+    },
+]
+
+[completion.member.completion]
+items = [
+    {
+        label = "customer_id",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "customer_id",
+        replace = "constexpr auto customer = ^^Invoice::⟦customer_id⟧;",
+        insert_range = "constexpr auto customer = ^^Invoice::⟦cust⟧omer_id;",
+    },
+]
+
+[completion.selector.completion]
+items = [
+    {
+        label = "policy",
+        kind = "Variable",
+        detail = "const std::meta::info",
+        insert = "policy",
+        replace = "constexpr auto capacity = [:⟦policy⟧:]::batch_size;",
+        insert_range = "constexpr auto capacity = [:⟦pol⟧icy:]::batch_size;",
+    },
+]
+
+[completion.qualified.completion]
+items = [
+    {
+        label = "batch_size",
+        kind = "Variable",
+        detail = "const unsigned int",
+        insert = "batch_size",
+        replace = "constexpr auto capacity = [:policy:]::⟦batch_size⟧;",
+        insert_range = "constexpr auto capacity = [:policy:]::⟦bat⟧ch_size;",
+    },
+]
+
+[completion.field.completion]
+items = [
+    {
+        label = "key",
+        kind = "Variable",
+        detail = "const std::meta::info",
+        insert = "key",
+        replace = "return invoice.[:⟦key⟧:];",
+        insert_range = "return invoice.[:⟦ke⟧y:];",
+    },
+]
+
+[completion.element.completion]
+items = [
+    {
+        label = "invoice_id",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "invoice_id",
+        replace = "static_assert([:records:][0].⟦invoice_id⟧ == 42);",
+        insert_range = "static_assert([:records:][0].⟦inv⟧oice_id == 42);",
+    },
+]
+
+[completion.column.completion]
+items = [
+    {
+        label = "subtotal",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "subtotal",
+        replace = "constexpr auto subtotal = ^^[:ledger:]::⟦subtotal⟧;",
+        insert_range = "constexpr auto subtotal = ^^[:ledger:]::⟦sub⟧total;",
+    },
+]
+
+[completion.tax.completion]
+items = [
+    {
+        label = "税额",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "税额",
+        replace = "return entry.[:subtotal:] + entry.⟦税额⟧;",
+        insert_range = "return entry.[:subtotal:] + entry.⟦税⟧额;",
+    },
+]
+
+[completion.sequence.completion]
+items = [
+    {
+        label = "sequence",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "sequence",
+        replace = "static_assert(&[:packet_storage:].⟦sequence⟧ == &Packet::sequence);",
+        insert_range = "static_assert(&[:packet_storage:].⟦seq⟧uence == &Packet::sequence);",
+    },
+]
+
+[completion.writable.completion]
+items = [
+    {
+        label = "customer_id",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "customer_id",
+        replace = "line.⟦customer_id⟧ = customer_id;",
+        insert_range = "line.⟦cust⟧omer_id = customer_id;",
+    },
+]
+
+[completion.normalized_count.completion]
+items = [
+    {
+        label = "count",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "count",
+        replace = "static_assert([:normalized:].⟦count⟧ == capacity);",
+        insert_range = "static_assert([:normalized:].⟦cou⟧nt == capacity);",
+    },
+]
+
+[completion.batch_lines.completion]
+items = [
+    {
+        label = "lines",
+        kind = "Field",
+        detail = "Invoice[8]",
+        insert = "lines",
+        replace = "static_assert(sizeof(batch.⟦lines⟧) == capacity * sizeof(Invoice));",
+        insert_range = "static_assert(sizeof(batch.⟦li⟧nes) == capacity * sizeof(Invoice));",
+    },
+]
+
+[completion.column_pack.completion]
+items = [
+    {
+        label = "Columns<class>",
+        kind = "TypeParameter",
+        insert = "Columns",
+        replace = "decltype(^^int) columns[] = {^^⟦Columns⟧...};",
+        insert_range = "decltype(^^int) columns[] = {^^⟦Colu⟧mns...};",
+    },
+    {
+        label = "columns",
+        kind = "Variable",
+        detail = "decltype(^^int)[]",
+        insert = "columns",
+        replace = "decltype(^^int) columns[] = {^^⟦Columns⟧...};",
+        insert_range = "decltype(^^int) columns[] = {^^⟦Colu⟧mns...};",
+    },
+    {
+        label = "first_column<template<...> class Columns>()",
+        kind = "Function",
+        detail = "auto",
+        insert = "first_column<${1:template<...> class Columns}>()",
+        snippet = true,
+        replace = "decltype(^^int) columns[] = {^^⟦Columns⟧...};",
+        insert_range = "decltype(^^int) columns[] = {^^⟦Colu⟧mns...};",
+    },
+]
+
+[completion.selected_row.completion]
+items = [
+    {
+        label = "invoice_id",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "invoice_id",
+        replace = "static_assert(selected.⟦invoice_id⟧ == 42);",
+        insert_range = "static_assert(selected.⟦invo⟧ice_id == 42);",
+    },
+]
+
+[completion.namespace_operand.completion]
+items = [
+    {
+        label = "SelectedPolicy",
+        kind = "Variable",
+        detail = "auto",
+        insert = "SelectedPolicy",
+        replace = "namespace Config = [:⟦SelectedPolicy⟧:];",
+        insert_range = "namespace Config = [:⟦Sele⟧ctedPolicy:];",
+    },
+    {
+        label = "select_row<unsigned int I>(Rows ...rows)",
+        kind = "Function",
+        detail = "auto",
+        insert = "select_row<${1:unsigned int I}>(${2:Rows rows...})",
+        snippet = true,
+        replace = "namespace Config = [:⟦SelectedPolicy⟧:];",
+        insert_range = "namespace Config = [:⟦Sele⟧ctedPolicy:];",
+    },
+    {
+        label = "selected",
+        kind = "Variable",
+        detail = "const Selected",
+        insert = "selected",
+        replace = "namespace Config = [:⟦SelectedPolicy⟧:];",
+        insert_range = "namespace Config = [:⟦Sele⟧ctedPolicy:];",
+    },
+]
+
+[completion.namespace_alias.completion]
+items = [
+    {
+        label = "Config",
+        kind = "Module",
+        insert = "Config",
+        replace = "namespace Active = ⟦Config⟧;",
+        insert_range = "namespace Active = ⟦Conf⟧ig;",
+    },
+]
+
+[completion.base_scope.completion]
+items = [
+    {
+        label = "ledger",
+        kind = "Variable",
+        detail = "const std::meta::info",
+        insert = "ledger",
+        replace = "static_assert(statement.[:⟦ledger⟧:]::subtotal == 40);",
+        insert_range = "static_assert(statement.[:⟦led⟧ger:]::subtotal == 40);",
+    },
+    {
+        label = "LedgerRow",
+        kind = "Class",
+        insert = "LedgerRow",
+        replace = "static_assert(statement.[:⟦ledger⟧:]::subtotal == 40);",
+        insert_range = "static_assert(statement.[:⟦led⟧ger:]::subtotal == 40);",
+    },
+]
+
+[completion.base_field.completion]
+items = [
+    {
+        label = "subtotal",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "subtotal",
+        replace = "static_assert(statement.[:ledger:]::⟦subtotal⟧ == 40);",
+        insert_range = "static_assert(statement.[:ledger:]::⟦sub⟧total == 40);",
+    },
+]
+
+[completion.base_template.completion]
+items = [
+    {
+        label = "balance",
+        kind = "Variable",
+        detail = "const std::meta::info",
+        insert = "balance",
+        replace = "static_assert((&statement)->template [:⟦balance⟧:]<long>::amount == 42);",
+        insert_range = "static_assert((&statement)->template [:⟦bal⟧ance:]<long>::amount == 42);",
+    },
+    {
+        label = "Balance<class T>",
+        kind = "Class",
+        insert = "Balance<${1:class T}>",
+        snippet = true,
+        replace = "static_assert((&statement)->template [:⟦balance⟧:]<long>::amount == 42);",
+        insert_range = "static_assert((&statement)->template [:⟦bal⟧ance:]<long>::amount == 42);",
+    },
+]
+
+[completion.base_amount.completion]
+items = [
+    {
+        label = "amount",
+        kind = "Field",
+        detail = "long",
+        insert = "amount",
+        replace = "static_assert((&statement)->template [:balance:]<long>::⟦amount⟧ == 42);",
+        insert_range = "static_assert((&statement)->template [:balance:]<long>::⟦amo⟧unt == 42);",
+    },
+]
+
+[completion.base_pack.completion]
+items = [
+    {
+        label = "Family",
+        kind = "Variable",
+        detail = "auto",
+        insert = "Family",
+        replace = "struct MultiBalance : [:⟦Family⟧:]<Currencies>... {",
+        insert_range = "struct MultiBalance : [:⟦Fam⟧ily:]<Currencies>... {",
+    },
+]
+
+[completion.init_pack.completion]
+items = [
+    {
+        label = "Currencies",
+        kind = "TypeParameter",
+        insert = "Currencies",
+        replace = "constexpr MultiBalance(Currencies... amounts) : [:Family:]<⟦Currencies⟧>{amounts}... {}",
+        insert_range = "constexpr MultiBalance(Currencies... amounts) : [:Family:]<⟦Curr⟧encies>{amounts}... {}",
+    },
+]
+
+[completion.inherited_family.completion]
+items = [
+    {
+        label = "Balance",
+        kind = "Class",
+        insert = "Balance",
+        replace = "static_assert(^^Portfolio::template ⟦Balance⟧ == balance);",
+        insert_range = "static_assert(^^Portfolio::template ⟦Bal⟧ance == balance);",
+    },
+    {
+        label = "MultiBalance",
+        kind = "Class",
+        insert = "MultiBalance",
+        replace = "static_assert(^^Portfolio::template ⟦Balance⟧ == balance);",
+        insert_range = "static_assert(^^Portfolio::template ⟦Bal⟧ance == balance);",
+    },
+]
+
+[completion.rebound.completion]
+items = [
+    {
+        label = "MultiBalance",
+        kind = "Class",
+        insert = "MultiBalance",
+        replace = "return ^^T::template ⟦Balance⟧<unsigned>;",
+        insert_range = "return ^^T::template ⟦⟧Balance<unsigned>;",
+    },
+    {
+        label = "Balance",
+        kind = "Class",
+        insert = "Balance",
+        replace = "return ^^T::template ⟦Balance⟧<unsigned>;",
+        insert_range = "return ^^T::template ⟦⟧Balance<unsigned>;",
+    },
+]
+
+[completion.currency.completion]
+items = [
+    {
+        label = "Currency",
+        kind = "TypeParameter",
+        insert = "Currency",
+        replace = "return ^^T::⟦Currency⟧ == (^^Balance<unsigned>::Currency) &&",
+        insert_range = "return ^^T::⟦Curr⟧ency == (^^Balance<unsigned>::Currency) &&",
+    },
+]
+
+[completion.format.completion]
+items = [
+    {
+        label = "Format",
+        kind = "Class",
+        insert = "Format",
+        replace = "^^T::⟦Format⟧ == ^^Balance<unsigned>::Format;",
+        insert_range = "^^T::⟦For⟧mat == ^^Balance<unsigned>::Format;",
+    },
+]
+
+[completion.packed_amount.completion]
+items = [
+    {
+        label = "amount",
+        kind = "Field",
+        detail = "long",
+        insert = "amount",
+        replace = "static_assert(portfolio.template [:balance:]<long>::⟦amount⟧ == 42);",
+        insert_range = "static_assert(portfolio.template [:balance:]<long>::⟦amo⟧unt == 42);",
+    },
+]
+
+[completion.extracted_amount.completion]
+items = [
+    {
+        label = "amount",
+        kind = "Field",
+        detail = "long",
+        insert = "amount",
+        replace = "__builtin_meta_extract(^^template [:balance:]<long>::⟦amount⟧, ^^AmountField));",
+        insert_range = "__builtin_meta_extract(^^template [:balance:]<long>::⟦amo⟧unt, ^^AmountField));",
+    },
+]
+
+[completion.deduction_template.completion]
+items = [
+    {
+        label = "balance",
+        kind = "Variable",
+        detail = "const std::meta::info",
+        insert = "balance",
+        replace = "typename [:⟦balance⟧:] result{amount};",
+        insert_range = "typename [:⟦bal⟧ance:] result{amount};",
+    },
+    {
+        label = "Balance<class T>",
+        kind = "Class",
+        insert = "Balance<${1:class T}>",
+        snippet = true,
+        replace = "typename [:⟦balance⟧:] result{amount};",
+        insert_range = "typename [:⟦bal⟧ance:] result{amount};",
+    },
+    {
+        label = "MultiBalance<auto Family, class Currencies>",
+        kind = "Class",
+        insert = "MultiBalance<${1:auto Family}, ${2:class Currencies}>",
+        snippet = true,
+        replace = "typename [:⟦balance⟧:] result{amount};",
+        insert_range = "typename [:⟦bal⟧ance:] result{amount};",
+    },
+    {
+        label = "describes_balance<class T>()",
+        kind = "Function",
+        detail = "bool",
+        insert = "describes_balance<${1:class T}>()",
+        snippet = true,
+        replace = "typename [:⟦balance⟧:] result{amount};",
+        insert_range = "typename [:⟦bal⟧ance:] result{amount};",
+    },
+]
+
+[completion.deduced_amount.completion]
+items = [
+    {
+        label = "amount",
+        kind = "Field",
+        detail = "long",
+        insert = "amount",
+        replace = "static_assert(deposit(42L).⟦amount⟧ == 42);",
+        insert_range = "static_assert(deposit(42L).⟦amo⟧unt == 42);",
+    },
+]
+
+[completion.bound_invoice.completion]
+items = [
+    {
+        label = "invoice_id",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "invoice_id",
+        replace = "return row.[:Field:].⟦invoice_id⟧;",
+        insert_range = "return row.[:Field:].⟦inv⟧oice_id;",
+    },
+]
+
+[completion.projected_id.completion]
+items = [
+    {
+        label = "invoice_id",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "invoice_id",
+        replace = "return invoice.⟦invoice_id⟧ + totals.subtotal;",
+        insert_range = "return invoice.⟦inv⟧oice_id + totals.subtotal;",
+    },
+]
+
+[completion.projected_total.completion]
+items = [
+    {
+        label = "subtotal",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "subtotal",
+        replace = "return invoice.invoice_id + totals.⟦subtotal⟧;",
+        insert_range = "return invoice.invoice_id + totals.⟦sub⟧total;",
+    },
+]
+
+[completion.last_field.completion]
+items = [
+    {
+        label = "subtotal",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "subtotal",
+        replace = "return totals.⟦subtotal⟧ + invoice.invoice_id;",
+        insert_range = "return totals.⟦sub⟧total + invoice.invoice_id;",
+    },
+]
+
+[completion.first_record.completion]
+items = [
+    {
+        label = "invoice_id",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "invoice_id",
+        replace = "return totals.subtotal + invoice.⟦invoice_id⟧;",
+        insert_range = "return totals.subtotal + invoice.⟦inv⟧oice_id;",
+    },
+]
+
+[completion.active_total.completion]
+items = [
+    {
+        label = "subtotal",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "subtotal",
+        replace = "return snapshot.⟦subtotal⟧;",
+        insert_range = "return snapshot.⟦sub⟧total;",
+    },
+]
+
+[specialization.revised]
+diagnostics = []
+definition = ["schema.hpp │ unsigned ⟦subtotal⟧;"]
+references = ["return snapshot.⟦subtotal⟧;", "schema.hpp │ unsigned ⟦subtotal⟧;"]
+
+[specialization.revised.completion]
+items = [
+    { label = "subtotal", kind = "Field", detail = "unsigned int" },
+]
+
+[specialization.revised.hover]
+markdown = '''
+**field** `subtotal` · struct `Statement`
+
+```cpp
+unsigned int subtotal
+```
+**Offset:** 16 bytes
+**Size:** 4 bytes (+4 bytes padding)
+**Alignment:** 4 bytes
+'''
+range = "return snapshot.⟦subtotal⟧;"
+
+[specialization.type]
+diagnostics = []
+definition = ["long ⟦subtotal⟧;"]
+references = ["long ⟦subtotal⟧;", "return snapshot.⟦subtotal⟧;"]
+
+[specialization.type.completion]
+items = [
+    { label = "subtotal", kind = "Field", detail = "long" },
+]
+
+[specialization.type.hover]
+markdown = '''
+**field** `subtotal` · struct `Adjustment`
+
+```cpp
+long subtotal
+```
+**Offset:** 0 bytes
+**Size:** 8 bytes
+**Alignment:** 8 bytes
+'''
+range = "return snapshot.⟦subtotal⟧;"
+
+[specialization.original]
+diagnostics = []
+definition = ['schema.hpp │ __builtin_meta_data_member_spec(^^unsigned, "⟦subtotal⟧", -1, -1, false),']
+references = [
+    "constexpr auto subtotal = ^^[:ledger:]::⟦subtotal⟧;",
+    "return entry.⟦[:⟧subtotal:] + entry.税额;",
+    "static_assert(statement.[:ledger:]::⟦subtotal⟧ == 40);",
+    "return invoice.invoice_id + totals.⟦subtotal⟧;",
+    "return totals.⟦subtotal⟧ + invoice.invoice_id;",
+    "return snapshot.⟦subtotal⟧;",
+    'schema.hpp │ __builtin_meta_data_member_spec(^^unsigned, "⟦subtotal⟧", -1, -1, false),',
+]
+
+[specialization.original.completion]
+items = [
+    { label = "subtotal", kind = "Field", detail = "unsigned int" },
+]
+
+[specialization.original.hover]
+markdown = '''
+**field** `subtotal` · struct `LedgerRow`
+
+```cpp
+unsigned int subtotal
+```
+**Offset:** 0 bytes
+**Size:** 4 bytes
+**Alignment:** 4 bytes
+'''
+range = "return snapshot.⟦subtotal⟧;"
+
+[specialization.missing]
+diagnostics = []
+definition = []
+hover = {}
+references = []
+
+[specialization.missing.completion]
+items = []
+
+[specialization.override]
+diagnostics = []
+definition = ["long ⟦subtotal⟧;"]
+references = ["long ⟦subtotal⟧;", "return snapshot.⟦subtotal⟧;"]
+
+[specialization.override.completion]
+items = [
+    { label = "subtotal", kind = "Field", detail = "long" },
+]
+
+[specialization.override.hover]
+markdown = '''
+**field** `subtotal` · struct `Adjustment`
+
+```cpp
+long subtotal
+```
+**Offset:** 0 bytes
+**Size:** 8 bytes
+**Alignment:** 8 bytes
+'''
+range = "return snapshot.⟦subtotal⟧;"
+
+[navigation.global]
+definition = ["schema.hpp │ struct ⟦Invoice⟧ {"]
+
+[navigation.family]
+definition = ["schema.hpp │ struct ⟦Balance⟧ {"]
+
+[navigation.injected_family]
+definition = ["schema.hpp │ struct ⟦Balance⟧ {"]
+
+[navigation.member]
+definition = ["schema.hpp │ unsigned ⟦customer_id⟧;"]
+
+[navigation.selector]
+definition = ["schema.hpp │ inline constexpr auto ⟦policy⟧ = ^^Billing;"]
+
+[navigation.qualified]
+definition = ["schema.hpp │ inline constexpr unsigned ⟦batch_size⟧ = 8;"]
+
+[navigation.field]
+definition = ["schema.hpp │ inline constexpr auto ⟦key⟧ = ^^Invoice::invoice_id;"]
+
+[navigation.element]
+definition = ["schema.hpp │ unsigned ⟦invoice_id⟧;"]
+
+[navigation.column]
+definition = ['schema.hpp │ __builtin_meta_data_member_spec(^^unsigned, "⟦subtotal⟧", -1, -1, false),']
+
+[navigation.tax]
+definition = ['schema.hpp │ __builtin_meta_data_member_spec(^^unsigned, "⟦税额⟧", -1, -1, false),']
+
+[navigation.sequence]
+definition = ["schema.hpp │ unsigned ⟦sequence⟧;"]
+
+[navigation.writable]
+definition = ["schema.hpp │ unsigned ⟦customer_id⟧;"]
+
+[navigation.normalized_count]
+definition = ["schema.hpp │ unsigned ⟦count⟧;"]
+
+[navigation.batch_lines]
+definition = ["Invoice ⟦lines⟧[Size.count];"]
+
+[navigation.column_pack]
+definition = [
+    "template<template<class> class... ⟦Columns⟧>",
+    "template<class T> using ⟦Key⟧ = T*;",
+    "template<class T> using ⟦Value⟧ = const T&;",
+]
+
+[navigation.selected_row]
+definition = ["schema.hpp │ unsigned ⟦invoice_id⟧;"]
+
+[navigation.namespace_operand]
+definition = ["template<auto ⟦SelectedPolicy⟧>"]
+
+[navigation.namespace_alias]
+definition = ["namespace ⟦Config⟧ = [:SelectedPolicy:];"]
+
+[navigation.base_scope]
+definition = ["schema.hpp │ inline constexpr auto ⟦ledger⟧ = ^^LedgerRow;"]
+
+[navigation.base_field]
+definition = ['schema.hpp │ __builtin_meta_data_member_spec(^^unsigned, "⟦subtotal⟧", -1, -1, false),']
+
+[navigation.base_template]
+definition = ["schema.hpp │ inline constexpr auto ⟦balance⟧ = ^^Balance;"]
+
+[navigation.base_amount]
+definition = ["schema.hpp │ T ⟦amount⟧;"]
+
+[navigation.base_pack]
+definition = ["template<auto ⟦Family⟧, class... Currencies>"]
+
+[navigation.init_pack]
+definition = ["template<auto Family, class... ⟦Currencies⟧>"]
+
+[navigation.inherited_family]
+definition = ["schema.hpp │ struct ⟦Balance⟧ {"]
+
+[navigation.rebound]
+definition = ["schema.hpp │ struct ⟦Balance⟧ {"]
+
+[navigation.currency]
+definition = ["schema.hpp │ using ⟦Currency⟧ = T;"]
+
+[navigation.format]
+definition = ["schema.hpp │ struct ⟦Format⟧ {};"]
+
+[navigation.packed_amount]
+definition = ["schema.hpp │ T ⟦amount⟧;"]
+
+[navigation.extracted_amount]
+definition = ["schema.hpp │ T ⟦amount⟧;"]
+
+[navigation.deduction_template]
+definition = ["schema.hpp │ inline constexpr auto ⟦balance⟧ = ^^Balance;"]
+
+[navigation.deduced_amount]
+definition = ["schema.hpp │ T ⟦amount⟧;"]
+
+[navigation.bound_invoice]
+definition = ["schema.hpp │ unsigned ⟦invoice_id⟧;"]
+
+[navigation.projected_id]
+definition = ["schema.hpp │ unsigned ⟦invoice_id⟧;"]
+
+[navigation.projected_total]
+definition = ['schema.hpp │ __builtin_meta_data_member_spec(^^unsigned, "⟦subtotal⟧", -1, -1, false),']
+
+[navigation.last_field]
+definition = ['schema.hpp │ __builtin_meta_data_member_spec(^^unsigned, "⟦subtotal⟧", -1, -1, false),']
+
+[navigation.first_record]
+definition = ["schema.hpp │ unsigned ⟦invoice_id⟧;"]
+
+[navigation.active_total]
+definition = ["schema.hpp │ unsigned ⟦subtotal⟧;"]
+
+[rename.family.rename]
+compiles = true
+
+[rename.family.rename.edits]
+"main.cpp" = '''
+ static_assert((&statement)->template [:balance:]<long>::amount == 42);
+
+-template<auto Family, class... Currencies>
+-struct MultiBalance : [:Family:]<Currencies>... {
+-    constexpr MultiBalance(Currencies... amounts) : [:Family:]<Currencies>{amounts}... {}
++template<auto Account, class... Currencies>
++struct MultiBalance : [:Account:]<Currencies>... {
++    constexpr MultiBalance(Currencies... amounts) : [:Account:]<Currencies>{amounts}... {}
+ };
+ constexpr MultiBalance<balance, int, long> portfolio{12, 42};
+'''
+
+[rename.inherited.rename]
+compiles = true
+
+[rename.inherited.rename.edits]
+"main.cpp" = '''
+
+ constexpr auto row = ^^::Invoice;
+-static_assert(^^::template Balance == balance);
+-static_assert(^^Balance<int>::template Balance == balance);
++static_assert(^^::template Funds == balance);
++static_assert(^^Funds<int>::template Funds == balance);
+ constexpr auto customer = ^^Invoice::customer_id;
+ constexpr auto capacity = [:policy:]::batch_size;
+…
+ constexpr MultiBalance<balance, int, long> portfolio{12, 42};
+ using Portfolio = MultiBalance<balance, int, long>;
+-static_assert(^^Portfolio::template Balance == balance);
++static_assert(^^Portfolio::template Funds == balance);
+ template<class T> consteval auto rebind() {
+-    return ^^T::template Balance<unsigned>;
++    return ^^T::template Funds<unsigned>;
+ }
+-static_assert(rebind<Portfolio>() == ^^Balance<unsigned>);
++static_assert(rebind<Portfolio>() == ^^Funds<unsigned>);
+ template<class T> consteval bool describes_balance() {
+-    return ^^T::Currency == (^^Balance<unsigned>::Currency) &&
+-           ^^T::Format == ^^Balance<unsigned>::Format;
++    return ^^T::Currency == (^^Funds<unsigned>::Currency) &&
++           ^^T::Format == ^^Funds<unsigned>::Format;
+ }
+-static_assert(describes_balance<Balance<unsigned>>());
++static_assert(describes_balance<Funds<unsigned>>());
+ static_assert(portfolio.template [:balance:]<long>::amount == 42);
+
+-using AmountField = long Balance<long>::*;
++using AmountField = long Funds<long>::*;
+ constexpr auto amount_field = *static_cast<const AmountField*>(
+     __builtin_meta_extract(^^template [:balance:]<long>::amount, ^^AmountField));
+'''
+"schema.hpp" = '''
+
+ template<class T>
+-struct Balance {
++struct Funds {
+     using Currency = T;
+     struct Format {};
+     T amount;
+ };
+-struct Statement : LedgerRow, Balance<long> {
++struct Statement : LedgerRow, Funds<long> {
+     unsigned subtotal;
+ };
+-inline constexpr auto balance = ^^Balance;
++inline constexpr auto balance = ^^Funds;
+'''
+
+[rename.currency.rename]
+compiles = true
+
+[rename.currency.rename.edits]
+"main.cpp" = '''
+ static_assert(rebind<Portfolio>() == ^^Balance<unsigned>);
+ template<class T> consteval bool describes_balance() {
+-    return ^^T::Currency == (^^Balance<unsigned>::Currency) &&
++    return ^^T::Unit == (^^Balance<unsigned>::Unit) &&
+            ^^T::Format == ^^Balance<unsigned>::Format;
+ }
+'''
+"schema.hpp" = '''
+ template<class T>
+ struct Balance {
+-    using Currency = T;
++    using Unit = T;
+     struct Format {};
+     T amount;
+'''
+
+[rename.format.rename]
+compiles = true
+
+[rename.format.rename.edits]
+"main.cpp" = '''
+ template<class T> consteval bool describes_balance() {
+     return ^^T::Currency == (^^Balance<unsigned>::Currency) &&
+-           ^^T::Format == ^^Balance<unsigned>::Format;
++           ^^T::Layout == ^^Balance<unsigned>::Layout;
+ }
+ static_assert(describes_balance<Balance<unsigned>>());
+'''
+"schema.hpp" = '''
+ struct Balance {
+     using Currency = T;
+-    struct Format {};
++    struct Layout {};
+     T amount;
+ };
+'''
+
+[rename.amount.rename]
+compiles = true
+
+[rename.amount.rename.edits]
+"main.cpp" = '''
+ constexpr Statement statement{{40, 2}, {42}, 7};
+ static_assert(statement.[:ledger:]::subtotal == 40);
+-static_assert((&statement)->template [:balance:]<long>::amount == 42);
++static_assert((&statement)->template [:balance:]<long>::units == 42);
+
+ template<auto Family, class... Currencies>
+…
+ }
+ static_assert(describes_balance<Balance<unsigned>>());
+-static_assert(portfolio.template [:balance:]<long>::amount == 42);
++static_assert(portfolio.template [:balance:]<long>::units == 42);
+
+ using AmountField = long Balance<long>::*;
+ constexpr auto amount_field = *static_cast<const AmountField*>(
+-    __builtin_meta_extract(^^template [:balance:]<long>::amount, ^^AmountField));
++    __builtin_meta_extract(^^template [:balance:]<long>::units, ^^AmountField));
+ static_assert(portfolio.*amount_field == 42);
+
+…
+     return result;
+ }
+-static_assert(deposit(42L).amount == 42);
++static_assert(deposit(42L).units == 42);
+
+ struct Entry {
+'''
+"schema.hpp" = '''
+     using Currency = T;
+     struct Format {};
+-    T amount;
++    T units;
+ };
+ struct Statement : LedgerRow, Balance<long> {
+'''

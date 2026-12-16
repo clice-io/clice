@@ -12,7 +12,7 @@ stdout = '''
   "to": "core",
   "entities": [
     {
-      "id": "#420db0ed7345959b",
+      "id": "#9d7f7fa7f644158c",
       "entity": "Str",
       "owner": "core/str.h",
       "users": [
@@ -21,7 +21,7 @@ stdout = '''
       "interface": true
     },
     {
-      "id": "#9a723d6c85472dea",
+      "id": "#07e52bcaa054b0eb",
       "entity": "length",
       "owner": "core/str.h",
       "users": [

@@ -527,6 +527,12 @@ public:
     }
 
     void HandleTagDeclDefinition(clang::TagDecl* decl) final {
+        if(decl->isImplicit() && unit.lang_options().Reflection) {
+            if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);
+               record && record->getPreviousDecl()) {
+                unit.collected_injections.push_back(record);
+            }
+        }
         collect_instantiation(decl);
         clang::MultiplexConsumer::HandleTagDeclDefinition(decl);
     }

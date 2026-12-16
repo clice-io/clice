@@ -1,0 +1,14 @@
+[
+  {
+    "directory": "${WS}",
+    "command": "clang++ -std=c++26 -freflection -x c++-header schema.hpp -o schema.pch",
+    "file": "${WS}/schema.hpp",
+    "output": "schema.pch"
+  },
+  {
+    "directory": "${WS}",
+    "command": "clang++ -std=c++26 -freflection -include-pch schema.pch -c main.cpp -o main.o",
+    "file": "${WS}/main.cpp",
+    "output": "main.o"
+  }
+]

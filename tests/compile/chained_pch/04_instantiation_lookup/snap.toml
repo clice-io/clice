@@ -572,7 +572,7 @@ stdout = '''
   "result": {
     "name": "make",
     "kind": "Function",
-    "symbol": "#34a85d8b7130e74b",
+    "symbol": "#289ec3444f130676",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -612,7 +612,7 @@ stdout = '''
   "result": {
     "name": "size",
     "kind": "Method",
-    "symbol": "#091d52dd9d6ea196",
+    "symbol": "#57b8a6fa9c69a329",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -640,7 +640,7 @@ stdout = '''
   "result": {
     "name": "apply",
     "kind": "Function",
-    "symbol": "#7a4781dfc1869947",
+    "symbol": "#2ac3c595bc017ac0",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -698,7 +698,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#d9cc1011e282ba69",
+    "symbol": "#369185953a645d46",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -733,7 +733,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#699146ed0e58dc87",
+    "symbol": "#63a0d53cdc0b3ceb",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -768,7 +768,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#4fac09989d15f721",
+    "symbol": "#91985d2f896b7763",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -810,7 +810,7 @@ stdout = '''
   "result": {
     "name": "make",
     "kind": "Function",
-    "symbol": "#34a85d8b7130e74b",
+    "symbol": "#289ec3444f130676",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -850,7 +850,7 @@ stdout = '''
   "result": {
     "name": "size",
     "kind": "Method",
-    "symbol": "#091d52dd9d6ea196",
+    "symbol": "#57b8a6fa9c69a329",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -878,7 +878,7 @@ stdout = '''
   "result": {
     "name": "apply",
     "kind": "Function",
-    "symbol": "#7a4781dfc1869947",
+    "symbol": "#2ac3c595bc017ac0",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -936,7 +936,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#d9cc1011e282ba69",
+    "symbol": "#369185953a645d46",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -971,7 +971,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#699146ed0e58dc87",
+    "symbol": "#63a0d53cdc0b3ceb",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1006,7 +1006,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#4fac09989d15f721",
+    "symbol": "#91985d2f896b7763",
     "references": [
       {
         "file": "${WS}/include/base.h",

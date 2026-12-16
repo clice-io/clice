@@ -17,7 +17,7 @@ stdout = '''
         "file": "${WS}/local.cpp",
         "line": 1,
         "container": null,
-        "symbol": "#eb5afa7496695c67 path:${WS}/local.cpp"
+        "symbol": "#f7c9da4439e28b72 path:${WS}/local.cpp"
       }
     ]
   },

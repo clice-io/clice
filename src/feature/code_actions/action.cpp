@@ -16,7 +16,9 @@ namespace clice::feature::action {
 const clang::Decl* entity_of(const clang::NamedDecl* decl) {
     decl = decl->getUnderlyingDecl();
     if(auto* alias = llvm::dyn_cast<clang::NamespaceAliasDecl>(decl)) {
-        decl = alias->getNamespace();
+        if(auto* target = alias->getNamespace()) {
+            decl = target;
+        }
     } else if(auto* described = llvm::dyn_cast<clang::ClassTemplateDecl>(decl)) {
         decl = described->getTemplatedDecl();
     } else if(auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl);

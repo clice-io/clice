@@ -1,0 +1,312 @@
+[answers.scope]
+definition = ["ledger.cppm │ namespace ⟦Settings⟧ {"]
+
+[answers.policy]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦policy⟧ = ^^Settings;"]
+
+[answers.rows]
+definition = ["ledger.cppm │ export inline constexpr unsigned ⟦rows⟧ = 8;"]
+
+[answers.counter]
+definition = ["ledger.cppm │ unsigned ⟦counter⟧;"]
+
+[answers.counter_key]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦counter_key⟧ = ^^Settings::counter;"]
+
+[answers.key]
+definition = ["ledger.cppm │ static constexpr auto ⟦key⟧ = ^^id;"]
+
+[answers.field]
+definition = ["ledger.cppm │ unsigned ⟦id⟧; @65"]
+
+[answers.entry_template]
+definition = ["ledger.cppm │ struct ⟦Entry⟧ {"]
+
+[answers.entry_type]
+definition = ["ledger.cppm │ struct ⟦Entry⟧ {"]
+
+[answers.amount]
+definition = ["ledger.cppm │ T ⟦amount⟧;"]
+
+[answers.wire]
+definition = ["ledger.cppm │ ⟦consteval⟧ { @20"]
+
+[answers.generated]
+definition = ['ledger.cppm │ __builtin_meta_data_member_spec(^^long, "⟦amount⟧", 16, -1, false), @23']
+
+[answers.selector]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦wire_amount⟧ = ^^WireEntry::amount;"]
+
+[answers.row]
+definition = ["ledger.cppm │ ⟦consteval⟧ { @43"]
+
+[answers.balance]
+definition = ['ledger.cppm │ __builtin_meta_data_member_spec(^^T, "⟦balance⟧", -1, -1, false),']
+
+[answers.balance_key]
+definition = ["ledger.cppm │ static constexpr auto ⟦balance⟧ = ^^Row::balance;"]
+
+[answers.row_type]
+definition = ["ledger.cppm │ ⟦consteval⟧ { @43"]
+
+[answers.row_ref]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦signed_row⟧ = ^^Table<int>::Row;"]
+
+[answers.row_member]
+definition = ['ledger.cppm │ __builtin_meta_data_member_spec(^^T, "⟦balance⟧", -1, -1, false),']
+
+[answers.row_field]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦signed_balance⟧ = Table<int>::balance;"]
+
+[answers.real_balance]
+definition = ['ledger.cppm │ __builtin_meta_data_member_spec(^^T, "⟦balance⟧", -1, -1, false),']
+
+[answers.payload]
+definition = [
+    "ledger.cppm │ export inline constexpr auto ⟦payload⟧ = __builtin_meta_nonstatic_data_member_at(^^Audit, 0);",
+]
+
+[answers.sequence]
+definition = ["ledger.cppm │ unsigned ⟦sequence⟧;"]
+
+[answers.serial]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦serial⟧ = ^^Audit::sequence;"]
+
+[answers.specialized]
+definition = ["ledger.cppm │ ⟦consteval⟧ { @77"]
+
+[answers.total_field]
+definition = ['ledger.cppm │ __builtin_meta_data_member_spec(^^long, "⟦amount⟧", 16, -1, false), @80']
+
+[answers.total_splice]
+definition = ['ledger.cppm │ __builtin_meta_data_member_spec(^^long, "⟦amount⟧", 16, -1, false), @80']
+
+[answers.ordinary]
+definition = ["ledger.cppm │ T ⟦amount⟧;"]
+
+[answers.factory]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦opening_template⟧ = ^^opening;"]
+
+[answers.call]
+definition = ["ledger.cppm │ constexpr T ⟦opening⟧() {"]
+
+[answers.function]
+definition = ["constexpr auto ⟦opening_balance⟧ = __builtin_meta_substitute(opening_template, nullptr, 0);"]
+
+[answers.reader]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦reader⟧ = ^^read<Invoice::key>;"]
+
+[answers.argument]
+definition = [
+    "ledger.cppm │ export inline constexpr auto ⟦reader_argument⟧ = __builtin_meta_template_argument_at(reader, 0);",
+]
+
+[answers.restored_call]
+definition = ["ledger.cppm │ constexpr unsigned ⟦read⟧(Invoice invoice) {"]
+
+[answers.states]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦states⟧ = ^^State;"]
+
+[answers.protocol]
+definition = ["ledger.cppm │ namespace ⟦protocol⟧ { @96"]
+
+[answers.aligned_total]
+definition = ["ledger.cppm │ alignas(64) unsigned Account::⟦total⟧;"]
+
+[answers.paid]
+definition = ["ledger.cppm │ enum State { queued = 1, ⟦settled⟧ = 2 };"]
+
+[answers.revision]
+definition = ["ledger.cppm │ export inline constexpr unsigned ⟦version⟧ = 1;"]
+
+[answers.balance_call]
+definition = ["ledger.cppm │ unsigned Account::⟦balance⟧() { return total; }"]
+
+[answers.assign]
+definition = ["ledger.cppm │ inline LedgerKey& LedgerKey::⟦operator=⟧(const LedgerKey&) = default;"]
+
+[answers.assignment]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦assign_key⟧ = ^^LedgerKey::operator=;"]
+
+[answers.selected]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦selected_key⟧ = key_reader<LedgerKey{42}>();"]
+
+[answers.lookup_template]
+definition = ["ledger.cppm │ constexpr unsigned ⟦key_number⟧() {"]
+
+[answers.lookup_call]
+definition = ["ledger.cppm │ constexpr unsigned ⟦key_number⟧() {"]
+
+[answers.virtual_call]
+definition = ["ledger.cppm │ virtual explicit ⟦operator bool⟧() const = 0;"]
+
+[answers.approval]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦approval⟧ = ^^Approval::operator bool;"]
+
+[answers.override_call]
+definition = ["ledger.cppm │ explicit(Strict) ⟦operator bool⟧() const noexcept final { return true; }"]
+
+[answers.strict]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦strict⟧ = ^^Decision<true>::operator bool;"]
+
+[answers.rates]
+definition = ["ledger.cppm │ alignas(64) inline constexpr unsigned ⟦rates⟧[] = {5, 12, 18};"]
+
+[answers.rate_table]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦rate_table⟧ = ^^rates;"]
+
+[answers.array_object]
+definition = ["ledger.cppm │ alignas(64) inline constexpr unsigned ⟦rates⟧[] = {5, 12, 18};"]
+
+[answers.rate_storage]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦rate_storage⟧ = __builtin_meta_object_of(rate_table);"]
+
+[answers.operand]
+definition = ["template<auto ⟦R⟧> constexpr auto configured_rows() {"]
+
+[answers.alias]
+definition = ["namespace ⟦Config⟧ = [:R:];"]
+
+[answers.copy]
+definition = ["namespace ⟦Current⟧ = Config;"]
+
+[answers.dependent_rows]
+definition = ["ledger.cppm │ export inline constexpr unsigned ⟦rows⟧ = 8;"]
+
+[answers.columns]
+definition = ["ledger.cppm │ inline constexpr auto ⟦columns⟧ = ^^Columns<debit, credit, read>;"]
+
+[answers.debit_field]
+definition = ["ledger.cppm │ int ⟦units⟧;"]
+
+[answers.credit_field]
+definition = ["ledger.cppm │ int ⟦units⟧;"]
+
+[answers.credit_arg]
+definition = ["constexpr auto ⟦credit⟧ = __builtin_meta_template_argument_at(posting::columns, 1);"]
+
+[answers.read_method]
+definition = ["ledger.cppm │ constexpr int ⟦read⟧() const { return units; }"]
+
+[answers.first_limit]
+definition = ["ledger.cppm │ inline constexpr auto ⟦first_limit⟧ = ^^Limit<&amounts[0].units + 1>;"]
+
+[answers.next_limit]
+definition = ["ledger.cppm │ inline constexpr auto ⟦next_limit⟧ = ^^Limit<&amounts[1].units + 1>;"]
+
+[answers.last_units]
+definition = ["ledger.cppm │ int ⟦units⟧;"]
+
+[answers.end_arg]
+definition = ["constexpr auto ⟦next_end⟧ = __builtin_meta_template_argument_at(posting::next_limit, 0);"]
+
+[answers.low_bits]
+definition = ['ledger.cppm │ __builtin_meta_data_member_spec(^^unsigned, "⟦_⟧", -1, 3, false),']
+
+[answers.high_bits]
+definition = ['ledger.cppm │ __builtin_meta_data_member_spec(^^unsigned, "⟦_⟧", -1, 5, false),']
+
+[answers.debit_side]
+definition = ["constexpr auto ⟦debit_side⟧ = ^^posting::Debit;"]
+
+[answers.debit_units]
+definition = ["ledger.cppm │ int ⟦units⟧;"]
+
+[answers.credit_side]
+definition = ["constexpr auto ⟦credit_side⟧ = ^^posting::Credit;"]
+
+[answers.credit_read]
+definition = ["ledger.cppm │ constexpr int ⟦read⟧() const { return units; }"]
+
+[answers.unit_reader]
+definition = ["ledger.cppm │ inline constexpr auto ⟦unit_reader⟧ = ^^as_units;"]
+
+[answers.read_units]
+definition = ["constexpr auto ⟦read_units⟧ = __builtin_meta_substitute(posting::unit_reader, &credit_side, 1);"]
+
+[answers.read_as_splice]
+definition = ["ledger.cppm │ constexpr auto ⟦as_units⟧(const T& value) noexcept { return value.units; }"]
+
+[answers.convert_method]
+definition = ["ledger.cppm │ constexpr T ⟦convert⟧() const { return T(units); }"]
+
+[answers.conversion]
+definition = ["ledger.cppm │ inline constexpr auto ⟦conversion⟧ = ^^Amount::convert;"]
+
+[answers.project_method]
+definition = ["ledger.cppm │ constexpr T ⟦project⟧(this const Amount& value) { return T(value.units); }"]
+
+[answers.projection]
+definition = ["ledger.cppm │ inline constexpr auto ⟦projection⟧ = ^^Amount::project;"]
+
+[answers.operation]
+definition = ["ledger.cppm │ inline constexpr auto ⟦operation⟧ = ^^Operation<&template [:projection:]<long>>;"]
+
+[answers.projector_arg]
+definition = ["constexpr auto ⟦projector⟧ = __builtin_meta_template_argument_at(posting::operation, 0);"]
+
+[answers.projector_call]
+definition = ["ledger.cppm │ constexpr T ⟦project⟧(this const Amount& value) { return T(value.units); }"]
+
+[answers.projector]
+definition = ["constexpr auto ⟦projector⟧ = __builtin_meta_template_argument_at(posting::operation, 0);"]
+
+[answers.adapter_type]
+definition = ["ledger.cppm │ struct ⟦Operation⟧ {"]
+
+[answers.adapter]
+definition = ["constexpr auto ⟦adapter⟧ = __builtin_meta_substitute("]
+
+[answers.invoke]
+definition = ["ledger.cppm │ static constexpr auto ⟦invoke⟧ = F;"]
+
+[answers.totals]
+definition = ["ledger.cppm │ export namespace ⟦totals⟧ {"]
+
+[answers.storage]
+definition = ["ledger.cppm │ constexpr auto ⟦[⟧units] = posting::Amount{42};"]
+
+[answers.storage_key]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦total_storage⟧ = __builtin_meta_member_at(^^totals, 0);"]
+
+[answers.stored_units]
+definition = ["ledger.cppm │ int ⟦units⟧;"]
+
+[answers.units]
+definition = ["ledger.cppm │ constexpr auto [⟦units⟧] = posting::Amount{42};"]
+
+[answers.opaque]
+definition = ["ledger.cppm │ struct ⟦Settlement⟧;"]
+
+[answers.pending_object]
+definition = ["ledger.cppm │ inline constexpr auto ⟦pending_object⟧ = __builtin_meta_object_of(^^pending);"]
+
+[answers.pending]
+definition = ["ledger.cppm │ extern Settlement ⟦pending⟧;", "ledger.cppm │ alignas(64) extern Settlement ⟦pending⟧;"]
+
+[answers.count_splice]
+definition = ["ledger.cppm │ ⟦count⟧"]
+
+[answers.count_selector]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦count_field⟧ = ^^Summary::count;"]
+
+[answers.count_decl]
+definition = ["ledger.cppm │ ⟦count⟧"]
+
+[answers.ready_key]
+definition = ["ledger.cppm │ export inline constexpr auto ⟦ready_key⟧ = ^^Schema<Summary>::Status::ready;"]
+
+[answers.state_scope]
+definition = ["ledger.cppm │ enum class ⟦Status⟧ {"]
+
+[answers.ready]
+definition = ["ledger.cppm │ ⟦ready⟧ = __builtin_meta_parent_of(^^decltype([] {})) == ^^Schema ? 1 : 0"]
+
+[answers.schema_scope]
+definition = ["ledger.cppm │ struct ⟦Schema⟧ {"]
+
+[answers.valid]
+definition = ["ledger.cppm │ static constexpr bool ⟦valid⟧ = requires {"]
+
+[answers.value_type]
+definition = ["ledger.cppm │ using ⟦value_type⟧ = Row;"]

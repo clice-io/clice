@@ -52,10 +52,25 @@ std::optional<llvm::APSInt> PseudoInstantiator::evaluate(const clang::Expr* expr
         return std::nullopt;
     }
     evaluating += 1;
-    auto value =
-        evaluate_integral(context, expr, [&](const clang::Expr* leaf) { return value_of(leaf); });
+    auto constant = [&](const clang::Expr* leaf) -> std::optional<llvm::APSInt> {
+        auto value = reflection_result(leaf);
+        return value.isInt() ? std::optional(value.getInt()) : std::nullopt;
+    };
+    auto value = evaluate_integral(
+        context,
+        expr,
+        [&](const clang::Expr* leaf) { return value_of(leaf); },
+        invocation ? IntegerLookup(constant) : IntegerLookup());
     evaluating -= 1;
     return value;
+}
+
+std::optional<std::uint64_t> PseudoInstantiator::element_index(const clang::Expr* expr) {
+    auto index = evaluate(expr);
+    if(!index || index->isNegative()) {
+        return std::nullopt;
+    }
+    return index->getLimitedValue();
 }
 
 std::optional<llvm::APSInt> PseudoInstantiator::value_of(const clang::Expr* expr) {
@@ -77,11 +92,44 @@ std::optional<llvm::APSInt> PseudoInstantiator::value_of(const clang::Expr* expr
             }
             return std::nullopt;
         }
+        if(auto* size = llvm::dyn_cast<clang::SizeOfPackExpr>(expr)) {
+            auto length = [&](auto* parameter) -> std::optional<llvm::APSInt> {
+                auto pack = bound_pack({parameter, parameter->getDepth(), parameter->getIndex()});
+                if(!pack) {
+                    return std::nullopt;
+                }
+                return llvm::APSInt(llvm::APInt(context.getIntWidth(size->getType()), pack->size()),
+                                    true);
+            };
+            auto* decl = size->getPack();
+            if(auto* type = llvm::dyn_cast<clang::TemplateTypeParmDecl>(decl)) {
+                return length(type);
+            }
+            if(auto* value = llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(decl)) {
+                return length(value);
+            }
+            if(auto* family = llvm::dyn_cast<clang::TemplateTemplateParmDecl>(decl)) {
+                return length(family);
+            }
+            return std::nullopt;
+        }
+        if(auto* comparison = llvm::dyn_cast<clang::BinaryOperator>(expr)) {
+            return reflection_comparison(comparison);
+        }
+        if(auto* call = llvm::dyn_cast<clang::CallExpr>(expr);
+           call && context.getLangOpts().Reflection) {
+            if(auto* bound = reflection_call(call); bound && bound->getType()->isIntegerType()) {
+                auto value = reflection_result(bound);
+                if(value.isInt()) {
+                    return value.getInt();
+                }
+            }
+            return std::nullopt;
+        }
 
-        if(auto* ULE = llvm::dyn_cast<clang::UnresolvedLookupExpr>(expr);
-           ULE && ULE->hasExplicitTemplateArgs() && ULE->getNumDecls() == 1) {
-            auto* VTD = llvm::dyn_cast<clang::VarTemplateDecl>(*ULE->decls_begin());
-            return VTD ? value_of(VTD, ULE->template_arguments()) : std::nullopt;
+        if(auto* lookup = llvm::dyn_cast<clang::UnresolvedLookupExpr>(expr);
+           auto* variable = variable_template(lookup)) {
+            return value_of(variable, lookup->template_arguments());
         }
 
         auto judged = own_conclusion();
@@ -177,12 +225,8 @@ std::optional<llvm::APSInt> PseudoInstantiator::initial_value(const clang::VarDe
     return value;
 }
 
-std::optional<llvm::APSInt>
-    PseudoInstantiator::value_of(clang::VarTemplateDecl* VTD,
-                                 llvm::ArrayRef<clang::TemplateArgumentLoc> written) {
-    if(auto* definition = VTD->getDefinition()) {
-        VTD = definition;
-    }
+llvm::SmallVector<clang::TemplateArgument, 4>
+    PseudoInstantiator::resolved_arguments(llvm::ArrayRef<clang::TemplateArgumentLoc> written) {
     llvm::SmallVector<clang::TemplateArgument, 4> spelled;
     for(auto& argument: written) {
         spelled.push_back(argument.getArgument());
@@ -198,6 +242,25 @@ std::optional<llvm::APSInt>
             argument = clang::TemplateArgument(resolve(argument.getAsType()));
         }
     }
+    return rewritten;
+}
+
+std::optional<llvm::APSInt>
+    PseudoInstantiator::value_of(clang::VarTemplateDecl* VTD,
+                                 llvm::ArrayRef<clang::TemplateArgumentLoc> written) {
+    auto rewritten = resolved_arguments(written);
+    auto compute = [&]() -> std::optional<llvm::APSInt> {
+        std::optional<llvm::APSInt> common;
+        bool agrees = visit_variable(VTD, rewritten, [&](const clang::VarDecl* var) {
+            auto value = initial_value(var);
+            if(!value || (common && !llvm::APSInt::isSameValue(*common, *value))) {
+                return false;
+            }
+            common = std::move(value);
+            return true;
+        });
+        return agrees ? common : std::nullopt;
+    };
     /// Types and templates, resolved, hold all the caller's bindings say of
     /// them; a value written as an expression reads them still.
     std::vector<const void*> key{VTD};
@@ -207,18 +270,21 @@ std::optional<llvm::APSInt>
         } else if(argument.getKind() == clang::TemplateArgument::Template) {
             key.push_back(argument.getAsTemplate().getAsVoidPointer());
         } else {
-            return value_of(VTD, rewritten);
+            return compute();
         }
     }
-    return kept_step(cache.variable_values, key, [&] { return value_of(VTD, rewritten); });
+    return kept_step(cache.variable_values, key, compute);
 }
 
-std::optional<llvm::APSInt>
-    PseudoInstantiator::value_of(clang::VarTemplateDecl* VTD,
-                                 llvm::ArrayRef<clang::TemplateArgument> rewritten) {
+bool PseudoInstantiator::visit_variable(clang::VarTemplateDecl* VTD,
+                                        TemplateArguments rewritten,
+                                        llvm::function_ref<bool(const clang::VarDecl*)> accept) {
+    if(auto* definition = VTD->getDefinition()) {
+        VTD = definition;
+    }
     llvm::SmallVector<clang::TemplateArgument, 4> arguments;
     if(!fill_defaults(VTD, rewritten, arguments)) {
-        return std::nullopt;
+        return false;
     }
     if(ranges::none_of(arguments, &clang::TemplateArgument::isDependent)) {
         auto canonical = canonical_arguments(context, VTD->getTemplateParameters(), arguments);
@@ -230,51 +296,34 @@ std::optional<llvm::APSInt>
         }
         drop_unseen(explicit_specialization);
         if(!explicit_specialization.empty()) {
-            return initial_value(explicit_specialization.front());
+            return accept(explicit_specialization.front());
         }
     }
 
     auto frames = stack.size();
-    auto value_in = [&](const clang::VarDecl* pattern,
-                        Deduction deduction) -> std::optional<llvm::APSInt> {
-        if(deduction == Deduction::Failed) {
-            return std::nullopt;
-        }
-        auto value = initial_value(pattern);
+    auto visit = [&](const clang::VarDecl* pattern, Deduction deduction) {
+        bool accepted = deduction != Deduction::Failed && accept(pattern);
         stack.truncate(frames);
-        return value;
+        return accepted;
     };
     auto* primary = VTD->getTemplatedDecl();
     auto choice = match_partial(VTD, arguments);
     if(choice.result == PartialResult::Selected) {
-        return value_in(choice.winner, deduce_template_arguments(choice.winner, arguments));
+        return visit(choice.winner, deduce_template_arguments(choice.winner, arguments));
     }
-    if(choice.result == PartialResult::None) {
-        return value_in(primary, deduce_template_arguments(VTD, arguments));
-    }
-
-    /// Where it is not certain which pattern applies, the value every one
-    /// that may apply folds to alike.
-    std::optional<llvm::APSInt> common;
-    auto agrees = [&](std::optional<llvm::APSInt> value) {
-        if(!value || (common && !llvm::APSInt::isSameValue(*common, *value))) {
-            return false;
+    if(choice.result != PartialResult::None) {
+        for(auto& match: viable_partials(VTD, arguments)) {
+            if(!visit(match.partial, deduce_template_arguments(match.partial, arguments))) {
+                return false;
+            }
         }
-        common = value;
-        return true;
-    };
-    for(auto& match: viable_partials(VTD, arguments)) {
-        if(!agrees(value_in(match.partial, deduce_template_arguments(match.partial, arguments)))) {
-            return std::nullopt;
+        for(auto* specialization: undecided_specializations(VTD, arguments)) {
+            if(!accept(specialization)) {
+                return false;
+            }
         }
     }
-    for(auto* specialization: undecided_specializations(VTD, arguments)) {
-        if(!agrees(initial_value(specialization))) {
-            return std::nullopt;
-        }
-    }
-    return agrees(value_in(primary, deduce_template_arguments(VTD, arguments))) ? common
-                                                                                : std::nullopt;
+    return visit(primary, deduce_template_arguments(VTD, arguments));
 }
 
 clang::QualType PseudoInstantiator::type_of(const clang::Expr* expr, bool through_object) {
@@ -290,6 +339,20 @@ clang::QualType PseudoInstantiator::type_of(const clang::Expr* expr, bool throug
             type = call_type(call);
         } else if(auto* subscript = llvm::dyn_cast<clang::ArraySubscriptExpr>(expr)) {
             type = subscript_type(subscript);
+        } else if(auto* lookup = llvm::dyn_cast<clang::UnresolvedLookupExpr>(expr);
+                  auto* variable = variable_template(lookup)) {
+            auto arguments = resolved_arguments(lookup->template_arguments());
+            bool agrees = visit_variable(variable, arguments, [&](const clang::VarDecl* var) {
+                auto current = value_type(var);
+                if(current.isNull() || (!type.isNull() && !context.hasSameType(type, current))) {
+                    return false;
+                }
+                type = current;
+                return true;
+            });
+            if(!agrees) {
+                type = {};
+            }
         } else {
             const clang::Decl* decl = nullptr;
             if(auto* DSME = llvm::dyn_cast<clang::CXXDependentScopeMemberExpr>(expr)) {
@@ -297,7 +360,7 @@ clang::QualType PseudoInstantiator::type_of(const clang::Expr* expr, bool throug
                 if(through_object && !object.isNull()) {
                     object_quals = resolve_object(object).getCVRQualifiers();
                 }
-                auto member = member_of(object, DSME->getMember());
+                auto member = member_of(object, DSME);
                 decl = member.decl;
                 type = member.type;
             } else {
@@ -325,22 +388,27 @@ clang::QualType PseudoInstantiator::type_of(const clang::Expr* expr, bool throug
     });
 }
 
-Member PseudoInstantiator::member_of(clang::QualType object, clang::DeclarationName name) {
+Member PseudoInstantiator::member_of(clang::QualType object,
+                                     const clang::CXXDependentScopeMemberExpr* access) {
     auto resolved = object.isNull() ? object : resolve_object(object);
     if(resolved.isNull()) {
         return {};
     }
+    auto find = [&] {
+        auto frames = stack.size();
+        Member member{.decl = preferred(lookup_member(resolved, access))};
+        if(auto* value = llvm::dyn_cast_or_null<clang::ValueDecl>(member.decl)) {
+            member.type = value_type(value);
+        }
+        stack.truncate(frames);
+        return member;
+    };
+    if(access->getSpliceOperand()) {
+        return find();
+    }
     return kept_step(cache.members,
-                     std::pair{resolved.getAsOpaquePtr(), name.getAsOpaquePtr()},
-                     [&] {
-                         auto frames = stack.size();
-                         Member member{.decl = preferred(lookup_member(resolved, name))};
-                         if(auto* value = llvm::dyn_cast_or_null<clang::ValueDecl>(member.decl)) {
-                             member.type = value_type(value);
-                         }
-                         stack.truncate(frames);
-                         return member;
-                     });
+                     std::pair{resolved.getAsOpaquePtr(), access->getMember().getAsOpaquePtr()},
+                     find);
 }
 
 clang::QualType PseudoInstantiator::value_type(const clang::ValueDecl* value) {
@@ -358,6 +426,17 @@ clang::QualType PseudoInstantiator::value_type(const clang::ValueDecl* value) {
 
 clang::QualType PseudoInstantiator::expr_type(const clang::Expr* expr) {
     auto type = expr->getType();
+    if(type->isDependentType() && context.getLangOpts().Reflection) {
+        if(auto* parameter = referenced_nttp(expr); parameter && undeduced(parameter->getType())) {
+            if(auto* bound =
+                   bound_argument(parameter, parameter->getDepth(), parameter->getIndex())) {
+                auto actual = bound->getNonTypeTemplateArgumentType();
+                if(!actual.isNull()) {
+                    return actual;
+                }
+            }
+        }
+    }
     return unevaluated(type) ? type_of(expr, /*through_object=*/true) : type;
 }
 
@@ -449,7 +528,7 @@ bool PseudoInstantiator::xvalue(const clang::Expr* expr) {
         }
         auto frames = stack.size();
         auto* field = llvm::dyn_cast_if_present<clang::FieldDecl>(
-            preferred(lookup_member(base.type, access->getMember())));
+            preferred(lookup_member(base.type, access)));
         /// A reference member names what it refers to, an lvalue: one of a
         /// type a parameter binds to a reference too.
         auto type = field ? substitute(field->getType()) : clang::QualType();
@@ -636,8 +715,7 @@ clang::QualType PseudoInstantiator::call_type(const clang::CallExpr* call) {
     }
     return common_return_type(callees.candidates,
                               decls::explicit_template_arguments(callee),
-                              callees.arguments ? llvm::ArrayRef<CallArgument>(*callees.arguments)
-                                                : llvm::ArrayRef<CallArgument>());
+                              callees.argument_types());
 }
 
 clang::QualType PseudoInstantiator::common_return_type(
@@ -683,10 +761,45 @@ clang::QualType
     }
 
     auto* params = FTD->getTemplateParameters();
+    auto bound = function_arguments(FTD, template_arguments, arguments);
+    /// Unbound, they would be resolved through the rest of the stack:
+    /// a `decltype` of a call on them names whatever that call returns
+    /// on anything.
+    if(bound.empty() && mentions_parameters(function->getReturnType(), params)) {
+        return clang::QualType();
+    }
+    stack.push(FTD, params, bound);
+    auto type = substitute(function->getReturnType());
+    if(context.getLangOpts().Reflection && function->isConsteval() && undeduced(type)) {
+        if(auto* definition = function->getDefinition(); definition && sees(definition)) {
+            auto* returned = reflection_return(definition->getBody());
+            if(returned && returned->getType()->isMetaInfoType()) {
+                type = bind_auto(type, returned->getType(), returned->isLValue());
+            }
+        }
+    }
+    return mentions_parameters(type, params) ? clang::QualType() : type;
+}
+
+llvm::SmallVector<clang::TemplateArgument, 4> PseudoInstantiator::function_arguments(
+    clang::FunctionTemplateDecl* FTD,
+    llvm::ArrayRef<clang::TemplateArgumentLoc> template_arguments,
+    llvm::ArrayRef<CallArgument> arguments) {
+    auto* params = FTD->getTemplateParameters();
     llvm::SmallVector<clang::TemplateArgument, 4> bound;
-    /// Explicit arguments reaching a pack parameter would need grouping;
-    /// leave them all to the unbound case below.
     auto pack = ranges::find_if(*params, &clang::NamedDecl::isTemplateParameterPack);
+    if(pack != params->end() && pack + 1 == params->end() &&
+       !FTD->getTemplatedDecl()->getNumParams()) {
+        auto prefix = static_cast<std::size_t>(pack - params->begin());
+        auto expanded = resolved_arguments(template_arguments);
+        if(expanded.size() >= prefix) {
+            auto tail = TemplateArguments(expanded).drop_front(prefix);
+            auto group = clang::TemplateArgument::CreatePackCopy(context, tail);
+            expanded.truncate(prefix);
+            expanded.push_back(group);
+            return expanded;
+        }
+    }
     if(template_arguments.size() <= static_cast<std::size_t>(pack - params->begin())) {
         for(auto& argument: template_arguments) {
             bound.push_back(argument.getArgument());
@@ -695,7 +808,7 @@ clang::QualType
         /// any default applies; none stands in for a deduction that fails.
         bool deduced = true;
         if(!arguments.empty() && bound.size() < params->size()) {
-            auto from_call = deduce_call(FTD, function, arguments);
+            auto from_call = deduce_call(FTD, FTD->getTemplatedDecl(), arguments);
             deduced = !from_call.empty();
             for(auto i = bound.size(); i < from_call.size(); i += 1) {
                 if(!from_call[i].isNull()) {
@@ -717,15 +830,7 @@ clang::QualType
             bound = std::move(completed);
         }
     }
-    /// Unbound, they would be resolved through the rest of the stack:
-    /// a `decltype` of a call on them names whatever that call returns
-    /// on anything.
-    if(bound.empty() && mentions_parameters(function->getReturnType(), params)) {
-        return clang::QualType();
-    }
-    stack.push(FTD, params, bound);
-    auto type = substitute(function->getReturnType());
-    return mentions_parameters(type, params) ? clang::QualType() : type;
+    return bound;
 }
 
 std::optional<llvm::SmallVector<CallArgument, 4>>
@@ -749,8 +854,11 @@ std::optional<llvm::SmallVector<CallArgument, 4>>
 }
 
 const clang::Decl* PseudoInstantiator::referenced_decl(const clang::Expr* expr) {
+    if(auto* splice = expression_splice(expr)) {
+        return reflected_decl(splice);
+    }
     if(auto* DSME = llvm::dyn_cast<clang::CXXDependentScopeMemberExpr>(expr)) {
-        return preferred(lookup_member(member_object(DSME), DSME->getMember()));
+        return preferred(lookup_member(member_object(DSME), DSME));
     }
     if(auto* DSDRE = llvm::dyn_cast<clang::DependentScopeDeclRefExpr>(expr)) {
         return preferred(lookup(DSDRE->getQualifier(), DSDRE->getDeclName()));

@@ -17,7 +17,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 1,
         "container": null,
-        "symbol": "#8e9b4baa686f6286"
+        "symbol": "#e7d15b13d067600c"
       }
     ]
   },

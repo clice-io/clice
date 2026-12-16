@@ -105,7 +105,7 @@ stdout = '''
   "result": {
     "name": "base_use",
     "kind": "Function",
-    "symbol": "#b774e11212029cc1",
+    "symbol": "#ac2ed6e5ce1008a6",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -144,7 +144,7 @@ stdout = '''
   "result": {
     "name": "base_use",
     "kind": "Function",
-    "symbol": "#b774e11212029cc1",
+    "symbol": "#ac2ed6e5ce1008a6",
     "references": [
       {
         "file": "${WS}/include/base.h",

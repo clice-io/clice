@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "go",
     "kind": "Method",
-    "symbol": "#7f76085768341f2e",
+    "symbol": "#6af356e096508cad",
     "references": [],
     "total": 0
   },
@@ -33,7 +33,7 @@ stdout = '''
   "result": {
     "name": "go",
     "kind": "Method",
-    "symbol": "#7f76085768341f2e",
+    "symbol": "#6af356e096508cad",
     "references": [
       {
         "file": "${WS}/system/algo",

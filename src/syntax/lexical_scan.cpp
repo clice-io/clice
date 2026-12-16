@@ -92,6 +92,7 @@ TokenKind closer(TokenKind opener) {
     switch(opener) {
         case clang::tok::l_paren: return clang::tok::r_paren;
         case clang::tok::l_square: return clang::tok::r_square;
+        case clang::tok::l_splice: return clang::tok::r_splice;
         case clang::tok::l_brace: return clang::tok::r_brace;
         default: return clang::tok::unknown;
     }
@@ -527,7 +528,10 @@ std::optional<LocalSourceRange> BracketPairs::visit(const Token& token, bool ski
         opens.push_back({kind, token.range});
         return std::nullopt;
     }
-    if(!ranges::contains(std::array{clang::tok::r_paren, clang::tok::r_square, clang::tok::r_brace},
+    if(!ranges::contains(std::array{clang::tok::r_paren,
+                                    clang::tok::r_square,
+                                    clang::tok::r_splice,
+                                    clang::tok::r_brace},
                          token.kind)) {
         return std::nullopt;
     }

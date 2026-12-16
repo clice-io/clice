@@ -16,7 +16,7 @@ stdout = '''
         "locator": "geo",
         "name": "geo",
         "kind": "Namespace",
-        "symbol": "#343ba92e720a5600",
+        "symbol": "#300b3662081a09aa",
         "newName": "shapes",
         "edits": 2,
         "conflicts": [],

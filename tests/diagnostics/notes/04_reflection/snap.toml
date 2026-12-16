@@ -1,0 +1,918 @@
+[test."main.cpp"]
+diagnostics = [
+    {
+        at = "return ⟦select_id⟧<unsigned>(row.id);",
+        severity = "error",
+        message = "call to immediate function 'defaults::select_id<unsigned int>' is not a constant expression",
+        source = "clang",
+        code = "err_invalid_consteval_call",
+        related = [
+            {
+                at = "return ⟦select⟧<T>(id);",
+                message = "'select_id<unsigned int>' is an immediate function because it uses consteval-only type 'std::meta::info'",
+            },
+            {
+                at = "constexpr unsigned select(unsigned id, bool enabled = (⟦^^⟧T == ^^unsigned)) {",
+                message = "default argument declared here",
+            },
+            {
+                at = "return select_id<unsigned>(⟦row⟧.id);",
+                message = "function parameter 'row' with unknown value cannot be used in a constant expression",
+            },
+            { at = "unsigned filter(Invoice ⟦row⟧) {", message = "declared here" },
+        ],
+    },
+    {
+        at = "return select<unsigned>(row.id, Options{⟦}⟧.enabled);",
+        severity = "error",
+        message = "expression of consteval-only type 'std::meta::info' outside an immediate function context",
+        source = "clang",
+        code = "err_consteval_only_expression",
+        related = [
+            {
+                at = "bool enabled = (⟦^^⟧Invoice::id == ^^Invoice::id);",
+                message = "default member initializer declared here",
+            },
+        ],
+    },
+    {
+        at = "unsigned implicit = ⟦select⟧<unsigned>(load_id());",
+        severity = "error",
+        message = "expression of consteval-only type 'std::meta::info' outside an immediate function context",
+        source = "clang",
+        code = "err_consteval_only_expression",
+        related = [
+            {
+                at = "constexpr unsigned select(unsigned id, bool enabled = (⟦^^⟧T == ^^unsigned)) {",
+                message = "default argument declared here",
+            },
+        ],
+    },
+    {
+        at = "inline static thread_local unsigned id = (⟦^^⟧T == ^^Invoice) ? load_id() : 0;",
+        severity = "error",
+        message = "expression of consteval-only type 'std::meta::info' outside an immediate function context",
+        source = "clang",
+        code = "err_consteval_only_expression",
+        related = [
+            {
+                at = "unsigned current() { return Cache<Invoice>::⟦id⟧; }",
+                message = "in instantiation of static data member 'defaults::Cache<Invoice>::id' requested here",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦column_type(^^Invoice) == ^^unsigned⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "return std::meta::type_of(⟦field⟧);",
+                message = "'std::meta::type_of' requires a reflection that has a type",
+            },
+            { at = "return ⟦std::meta::type_of(field)⟧;", message = "in call to 'std::meta::type_of(field)'" },
+            {
+                at = "static_assert(⟦column_type(^^Invoice)⟧ == ^^unsigned);",
+                message = "in call to 'column_type(^^Invoice)'",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦std::meta::is_same_type(^^unsigned, ^^Invoice::id)⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(std::meta::is_same_type(^^unsigned, ⟦^^Invoice::id⟧));",
+                message = "'std::meta::is_same_type' requires a reflection of a type or type alias",
+            },
+            {
+                at = "static_assert(⟦std::meta::is_same_type(^^unsigned, ^^Invoice::id)⟧);",
+                message = "in call to 'std::meta::is_same_type(^^unsigned int, ^^Invoice::id)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦invalid_id⟧ = std::meta::substitute(^^Identifier, {^^Invoice});",
+        severity = "error",
+        message = "constexpr variable 'invalid_id' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto invalid_id = std::meta::substitute(^^Identifier, ⟦{^^Invoice}⟧);",
+                message = "'std::meta::substitute' cannot form a valid template-id with the supplied arguments",
+            },
+            {
+                at = "constexpr auto invalid_id = ⟦std::meta::substitute(^^Identifier, {^^Invoice})⟧;",
+                message = "in call to 'std::meta::substitute(^^Identifier, {^^Invoice})'",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦std::meta::can_substitute(^^Ledger, {^^Invoice, ^^Invoice::id})⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(std::meta::can_substitute(^^Ledger, {^^Invoice, ⟦^^Invoice::id⟧}));",
+                message = "'std::meta::can_substitute' requires reflections usable as template arguments",
+            },
+            {
+                at = "static_assert(⟦std::meta::can_substitute(^^Ledger, {^^Invoice, ^^Invoice::id})⟧);",
+                message = "in call to 'std::meta::can_substitute(^^Ledger, {^^Invoice, ^^Invoice::id})'",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦std::meta::is_invocable_type(^^Reader, {^^Invoice, count})⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(std::meta::is_invocable_type(^^Reader, {^^Invoice, ⟦count⟧}));",
+                message = "'std::meta::is_invocable_type' requires a reflection of a type or type alias",
+            },
+            {
+                at = "static_assert(⟦std::meta::is_invocable_type(^^Reader, {^^Invoice, count})⟧);",
+                message = "in call to 'std::meta::is_invocable_type(^^Reader, {^^Invoice, count})'",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦std::meta::is_invocable_r_type(^^unsigned, ^^Invoice::id, {^^Invoice, ^^unsigned})⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(std::meta::is_invocable_r_type(^^unsigned, ⟦^^Invoice::id⟧, {^^Invoice, ^^unsigned}));",
+                message = "'std::meta::is_invocable_r_type' requires a reflection of a type or type alias",
+            },
+            {
+                at = "static_assert(⟦std::meta::is_invocable_r_type(^^unsigned, ^^Invoice::id, {^^Invoice, ^^unsigned})⟧);",
+                message = "in call to 'std::meta::is_invocable_r_type(^^unsigned int, ^^Invoice::id, {^^Invoice, ^^unsigned int})'",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦std::meta::is_convertible_type(^^Invoice, ^^Invoice::id)⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(std::meta::is_convertible_type(^^Invoice, ⟦^^Invoice::id⟧));",
+                message = "'std::meta::is_convertible_type' requires a reflection of a type or type alias",
+            },
+            {
+                at = "static_assert(⟦std::meta::is_convertible_type(^^Invoice, ^^Invoice::id)⟧);",
+                message = "in call to 'std::meta::is_convertible_type(^^Invoice, ^^Invoice::id)'",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦std::meta::common_type({^^unsigned, ^^Invoice::id}) == ^^unsigned⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(std::meta::common_type({^^unsigned, ⟦^^Invoice::id⟧}) == ^^unsigned);",
+                message = "'std::meta::common_type' requires a reflection of a type or type alias",
+            },
+            {
+                at = "static_assert(⟦std::meta::common_type({^^unsigned, ^^Invoice::id})⟧ == ^^unsigned);",
+                message = "in call to 'std::meta::common_type({^^unsigned int, ^^Invoice::id})'",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦std::meta::invoke_result(^^Reader, {^^Invoice}) == ^^unsigned⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(⟦std::meta::invoke_result(^^Reader, {^^Invoice})⟧ == ^^unsigned);",
+                message = "'std::meta::invoke_result' cannot form a result with the supplied types",
+            },
+            {
+                at = "static_assert(⟦std::meta::invoke_result(^^Reader, {^^Invoice})⟧ == ^^unsigned);",
+                message = "in call to 'std::meta::invoke_result(^^Reader, {^^Invoice})'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦bad_charge_index⟧ = std::meta::tuple_element(2, ^^Charges);",
+        severity = "error",
+        message = "constexpr variable 'bad_charge_index' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto bad_charge_index = std::meta::tuple_element(⟦2⟧, ^^Charges);",
+                message = "'std::meta::tuple_element' cannot select element 2 of type 'Charges' (aka 'std::tuple<Invoice, unsigned int>')",
+            },
+            {
+                at = "constexpr auto bad_charge_index = ⟦std::meta::tuple_element(2, ^^Charges)⟧;",
+                message = "in call to 'std::meta::tuple_element(2, ^^Charges)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦bad_payment_index⟧ = std::meta::variant_alternative(3, ^^Payment);",
+        severity = "error",
+        message = "constexpr variable 'bad_payment_index' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto bad_payment_index = std::meta::variant_alternative(⟦3⟧, ^^Payment);",
+                message = "'std::meta::variant_alternative' cannot select element 3 of type 'Payment' (aka 'std::variant<Invoice, unsigned int>')",
+            },
+            {
+                at = "constexpr auto bad_payment_index = ⟦std::meta::variant_alternative(3, ^^Payment)⟧;",
+                message = "in call to 'std::meta::variant_alternative(3, ^^Payment)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦invalid_charge⟧ = std::meta::tuple_element(0, ^^Invoice::id);",
+        severity = "error",
+        message = "constexpr variable 'invalid_charge' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto invalid_charge = std::meta::tuple_element(0, ⟦^^Invoice::id⟧);",
+                message = "'std::meta::tuple_element' requires a reflection of a type or type alias",
+            },
+            {
+                at = "constexpr auto invalid_charge = ⟦std::meta::tuple_element(0, ^^Invoice::id)⟧;",
+                message = "in call to 'std::meta::tuple_element(0, ^^Invoice::id)'",
+            },
+        ],
+    },
+    {
+        at = "return std::meta::⟦reflect_constant⟧(draft);",
+        severity = "error",
+        message = "In template: static assertion failed: std::meta::reflect_constant requires a structural type",
+        source = "clang",
+        code = "err_static_assert_failed",
+        related = [
+            {
+                at = '${RESOURCE}/include/cxx/meta │ static_assert(⟦false⟧, "std::meta::reflect_constant requires a structural type");',
+                message = "error occurred here",
+            },
+            {
+                at = "return std::meta::⟦reflect_constant⟧(draft);",
+                message = "in instantiation of function template specialization 'std::meta::reflect_constant<Draft>' requested here",
+            },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (4 lines) @84",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = "std::meta::define_aggregate(^^Wire, {id, ⟦^^Invoice::id⟧});",
+                message = "'std::meta::define_aggregate' requires a sequence of data member descriptions",
+            },
+            {
+                at = "⟦std::meta::define_aggregate(^^Wire, {id, ^^Invoice::id})⟧;",
+                message = "in call to 'std::meta::define_aggregate(^^Wire, {id, ^^Invoice::id})'",
+            },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (4 lines) @89",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = "std::meta::define_aggregate(^^Wire, {id, ⟦id⟧});",
+                message = "'std::meta::define_aggregate' cannot declare two members with the same name 'id'",
+            },
+            {
+                at = "⟦std::meta::define_aggregate(^^Wire, {id, id})⟧;",
+                message = "in call to 'std::meta::define_aggregate(^^Wire, {id, id})'",
+            },
+            { at = "std::meta::define_aggregate(^^Wire, {⟦id⟧, id});", message = "previous definition is here" },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (5 lines)",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = 'auto gross = std::meta::data_member_spec(^^long, {.name = u8"⟦amount⟧"});',
+                message = "'std::meta::define_aggregate' cannot declare two members with the same name 'amount'",
+            },
+            {
+                at = "⟦std::meta::define_aggregate(^^Wire, {net, gross})⟧;",
+                message = "in call to 'define_aggregate<std::initializer_list<std::meta::info>>(^^Wire, {net, gross})'",
+            },
+            {
+                at = 'auto net = std::meta::data_member_spec(^^unsigned, {.name = "⟦amount⟧"});',
+                message = "previous definition is here",
+            },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (3 lines) @100",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = 'std::meta::data_member_spec(^^unsigned, {.name = "flags", .alignment = ⟦8⟧, .bit_width = 3});',
+                message = "'std::meta::data_member_spec' cannot specify an alignment for a bit-field",
+            },
+            {
+                at = '⟦std::meta::data_member_spec(^^unsigned, {.name = "flags", .alignment = 8, .bit_width = 3})⟧;',
+                message = "in call to 'std::meta::data_member_spec(^^unsigned int, {.name = \"flags\", .alignment = 8, .bit_width = 3})'",
+            },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (3 lines) @103",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = 'std::meta::data_member_spec(^^unsigned, {.name = "code", .bit_width = ⟦-1⟧});',
+                message = "'std::meta::data_member_spec' requires a non-negative bit-field width",
+            },
+            {
+                at = '⟦std::meta::data_member_spec(^^unsigned, {.name = "code", .bit_width = -1})⟧;',
+                message = "in call to 'std::meta::data_member_spec(^^unsigned int, {.name = \"code\", .bit_width = -1})'",
+            },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (3 lines) @106",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = 'std::meta::data_member_spec(^^unsigned, {.name = ⟦"class"⟧});',
+                message = "'std::meta::data_member_spec' requires a valid identifier that is not a keyword",
+            },
+            {
+                at = '⟦std::meta::data_member_spec(^^unsigned, {.name = "class"})⟧;',
+                message = "in call to 'std::meta::data_member_spec(^^unsigned int, {.name = \"class\"})'",
+            },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (3 lines) @110",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = 'std::meta::data_member_spec(^^unsigned, {.name = ⟦""⟧, .bit_width = 0});',
+                message = "'std::meta::data_member_spec' requires a valid identifier that is not a keyword",
+            },
+            {
+                at = '⟦std::meta::data_member_spec(^^unsigned, {.name = "", .bit_width = 0})⟧;',
+                message = "in call to 'std::meta::data_member_spec(^^unsigned int, {.name = \"\", .bit_width = 0})'",
+            },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (3 lines) @113",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = 'std::meta::data_member_spec(^^unsigned, {.name = ⟦std::string_view("id\0suffix", 9)⟧});',
+                message = "'std::meta::data_member_spec' requires a valid identifier that is not a keyword",
+            },
+            {
+                at = '⟦std::meta::data_member_spec(^^unsigned, {.name = std::string_view("id\0suffix", 9)})⟧;',
+                message = "in call to 'std::meta::data_member_spec(^^unsigned int, {.name = std::string_view(\"id\\000suffix\", 9)})'",
+            },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (6 lines) @118",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [],
+    },
+    {
+        at = "static_assert(⟦read_id(Invoice{42}) == 42⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "return std::meta::extract<Invoice&>(⟦^^invoice⟧).id;",
+                message = "'std::meta::extract' cannot bind a reference to 'Invoice' from an object of type 'const Invoice'",
+            },
+            {
+                at = "return ⟦std::meta::extract<Invoice&>(^^invoice)⟧.id;",
+                message = "in call to 'std::meta::extract<Invoice &>(^^invoice)'",
+            },
+            { at = "static_assert(⟦read_id(Invoice{42})⟧ == 42);", message = "in call to 'read_id(Invoice{42})'" },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦status_field⟧ = std::meta::extract<unsigned Receipt::*>(^^Receipt::status);",
+        severity = "error",
+        message = "constexpr variable 'status_field' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto status_field = std::meta::extract<unsigned Receipt::*>(⟦^^Receipt::status⟧);",
+                message = "'std::meta::extract' cannot form a pointer to bit-field 'status'",
+            },
+            {
+                at = "constexpr auto status_field = ⟦std::meta::extract<unsigned Receipt::*>(^^Receipt::status)⟧;",
+                message = "in call to 'std::meta::extract<unsigned int Receipt::*>(^^Receipt::status)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦inherited_id⟧ = std::meta::extract<unsigned Receipt::*>(^^Invoice::id);",
+        severity = "error",
+        message = "constexpr variable 'inherited_id' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto inherited_id = std::meta::extract<unsigned Receipt::*>(⟦^^Invoice::id⟧);",
+                message = "'std::meta::extract' requires a pointer to a direct member of 'Invoice', but 'unsigned int Receipt::*' was requested",
+            },
+            {
+                at = "constexpr auto inherited_id = ⟦std::meta::extract<unsigned Receipt::*>(^^Invoice::id)⟧;",
+                message = "in call to 'std::meta::extract<unsigned int Receipt::*>(^^Invoice::id)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦invalid_read⟧ = std::meta::extract<unsigned>(expired_id);",
+        severity = "error",
+        message = "constexpr variable 'invalid_read' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto invalid_read = std::meta::extract<unsigned>(⟦expired_id⟧);",
+                message = "'std::meta::extract' cannot use 'local_id' outside its lifetime",
+            },
+            {
+                at = "constexpr auto invalid_read = ⟦std::meta::extract<unsigned>(expired_id)⟧;",
+                message = "in call to 'std::meta::extract<unsigned int>(expired_id)'",
+            },
+            { at = "constexpr unsigned ⟦local_id⟧ = 42;", message = "declared here" },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦invalid_value⟧ = std::meta::constant_of(expired_id);",
+        severity = "error",
+        message = "constexpr variable 'invalid_value' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto invalid_value = std::meta::constant_of(⟦expired_id⟧);",
+                message = "'std::meta::constant_of' cannot use 'local_id' outside its lifetime",
+            },
+            {
+                at = "constexpr auto invalid_value = ⟦std::meta::constant_of(expired_id)⟧;",
+                message = "in call to 'std::meta::constant_of(expired_id)'",
+            },
+            { at = "constexpr unsigned ⟦local_id⟧ = 42;", message = "declared here" },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦invalid_object⟧ = std::meta::object_of(saved_reference(original));",
+        severity = "error",
+        message = "constexpr variable 'invalid_object' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto invalid_object = std::meta::object_of(⟦saved_reference(original)⟧);",
+                message = "'std::meta::object_of' cannot use 'row' outside its lifetime",
+            },
+            {
+                at = "constexpr auto invalid_object = ⟦std::meta::object_of(saved_reference(original))⟧;",
+                message = "in call to 'std::meta::object_of(saved_reference(original))'",
+            },
+            {
+                at = "consteval auto saved_reference(const Invoice& ⟦row⟧) { return ^^row; }",
+                message = "declared here",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦callback⟧ = std::meta::constant_of(^^invoice_code);",
+        severity = "error",
+        message = "constexpr variable 'callback' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto callback = std::meta::constant_of(⟦^^invoice_code⟧);",
+                message = "pointer to a consteval declaration is not a constant expression",
+            },
+            {
+                at = "constexpr auto callback = ⟦std::meta::constant_of(^^invoice_code)⟧;",
+                message = "in call to 'std::meta::constant_of(^^invoice_code)'",
+            },
+            { at = "consteval unsigned ⟦invoice_code⟧(unsigned id) { return id + 1; }", message = "declared here" },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (4 lines) @156",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = 'auto currency = std::meta::data_member_spec(^^Currency, {.name = "⟦currency⟧"});',
+                message = "'std::meta::define_aggregate' cannot declare member 'currency' with incomplete type 'Currency'",
+            },
+            {
+                at = "⟦std::meta::define_aggregate(^^Wire, {currency})⟧; @+2",
+                message = "in call to 'define_aggregate<std::initializer_list<std::meta::info>>(^^Wire, {currency})'",
+            },
+        ],
+    },
+    {
+        at = "⟦consteval { … }⟧ (3 lines) @168",
+        severity = "error",
+        message = "consteval block is not a constant expression",
+        source = "clang",
+        code = "err_consteval_block_not_constant",
+        related = [
+            {
+                at = "std::meta::define_aggregate(⟦^^Wire⟧, {});",
+                message = "'std::meta::define_aggregate' requires an incomplete, unqualified class type, but 'Wire' is already a complete type",
+            },
+            {
+                at = "⟦std::meta::define_aggregate(^^Wire, {})⟧;",
+                message = "in call to 'std::meta::define_aggregate(^^Wire, {})'",
+            },
+        ],
+    },
+    {
+        at = "(void)^^⟦rows...[I]⟧;",
+        severity = "error",
+        message = "cannot reflect a pack indexing expression",
+        source = "clang",
+        code = "err_invalid_reflection_target",
+        related = [],
+    },
+    {
+        at = "(void)^^⟦__func__⟧;",
+        severity = "error",
+        message = "cannot reflect '__func__'",
+        source = "clang",
+        code = "err_invalid_reflection_target",
+        related = [],
+    },
+    {
+        at = "constexpr auto ambiguous = ^^⟦settle⟧;",
+        severity = "error",
+        message = "cannot reflect 'settle'",
+        source = "clang",
+        code = "err_invalid_reflection_target",
+        related = [
+            { at = "void ⟦settle⟧(unsigned);", message = "candidate function" },
+            { at = "void ⟦settle⟧(Invoice);", message = "candidate function" },
+        ],
+    },
+    {
+        at = "constexpr auto missing = ^^⟦missing_handler⟧;",
+        severity = "error",
+        message = "use of undeclared identifier 'missing_handler'",
+        source = "clang",
+        code = "err_undeclared_var_use",
+        related = [],
+    },
+    {
+        at = "constexpr auto post_number = ^^⟦post<unsigned>⟧;",
+        severity = "error",
+        message = "cannot reflect 'post'",
+        source = "clang",
+        code = "err_invalid_reflection_target",
+        related = [
+            {
+                at = "void ⟦post⟧(T);",
+                message = "candidate template ignored: constraints not satisfied [with T = unsigned int]",
+            },
+            {
+                at = "template<class T> requires requires(T value) { value⟦.⟧id; }",
+                message = "because 'value.id' would be invalid: member reference base type 'unsigned int' is not a structure or union",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦inspection.via(^^InvoiceView).designating_class() == ^^Invoice⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(inspection.via(⟦^^InvoiceView⟧).designating_class() == ^^Invoice);",
+                message = "'std::meta::access_context::via' requires the null reflection or a reflection of a complete class type",
+            },
+            {
+                at = "static_assert(⟦inspection.via(^^InvoiceView)⟧.designating_class() == ^^Invoice);",
+                message = "in call to 'inspection.via(^^InvoiceView)'",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦!std::meta::has_inaccessible_nonstatic_data_members(^^decltype(reader), inspection)⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(!std::meta::has_inaccessible_nonstatic_data_members(⟦^^decltype(reader)⟧, inspection));",
+                message = "'std::meta::has_inaccessible_nonstatic_data_members' requires a complete class type and does not accept a closure type directly",
+            },
+            {
+                at = "static_assert(!⟦std::meta::has_inaccessible_nonstatic_data_members(^^decltype(reader), inspection)⟧);",
+                message = "in call to 'std::meta::has_inaccessible_nonstatic_data_members(^^decltype(reader), inspection)'",
+            },
+        ],
+    },
+    {
+        at = "static_assert(⟦!std::meta::has_inaccessible_bases(^^Pending, inspection)⟧);",
+        severity = "error",
+        message = "static assertion expression is not an integral constant expression",
+        source = "clang",
+        code = "err_static_assert_expression_is_not_constant",
+        related = [
+            {
+                at = "static_assert(!std::meta::has_inaccessible_bases(⟦^^Pending⟧, inspection));",
+                message = "'std::meta::has_inaccessible_bases' requires a complete class type",
+            },
+            {
+                at = "static_assert(!⟦std::meta::has_inaccessible_bases(^^Pending, inspection)⟧);",
+                message = "in call to 'std::meta::has_inaccessible_bases(^^Pending, inspection)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦pending_signature⟧ = std::meta::type_of(publisher);",
+        severity = "error",
+        message = "constexpr variable 'pending_signature' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto pending_signature = std::meta::type_of(⟦publisher⟧);",
+                message = "'std::meta::type_of' cannot query function 'publish' before its return type has been deduced",
+            },
+            {
+                at = "constexpr auto pending_signature = ⟦std::meta::type_of(publisher)⟧;",
+                message = "in call to 'std::meta::type_of(publisher)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦invalid_storage_name⟧ = std::meta::identifier_of(storage);",
+        severity = "error",
+        message = "constexpr variable 'invalid_storage_name' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto invalid_storage_name = std::meta::identifier_of(⟦storage⟧);",
+                message = "'std::meta::identifier_of' requires a reflection with an identifier",
+            },
+            {
+                at = "constexpr auto invalid_storage_name = ⟦std::meta::identifier_of(storage)⟧;",
+                message = "in call to 'std::meta::identifier_of(storage)'",
+            },
+        ],
+    },
+    {
+        at = "⟦typename [:Layout:]⟧ result{42};",
+        severity = "error",
+        message = "typename specifier refers to class template; argument deduction not allowed here",
+        source = "clang",
+        code = "err_deduced_tst",
+        related = [
+            {
+                at = "auto invalid_record = ⟦make_record⟧<^^Record>();",
+                message = "in instantiation of function template specialization 'make_record<^^Record>' requested here",
+            },
+            { at = "struct ⟦Record⟧ {", message = "template is declared here" },
+        ],
+    },
+    {
+        at = "(void)typeid((⟦[:⟧target:]));",
+        severity = "error",
+        message = "cannot splice local entity 'row' across a lambda scope",
+        source = "clang",
+        code = "err_splice_local_context",
+        related = [
+            { at = "[] ⟦{⟧", message = "while substituting into a lambda expression here" },
+            {
+                at = "template void ⟦identify_invoice⟧<true>(Invoice);",
+                message = "in instantiation of function template specialization 'identify_invoice<true>' requested here",
+            },
+        ],
+    },
+    {
+        at = "return [:price:]() + ⟦[:price:]⟧(3) - [:^^discount:]();",
+        severity = "error",
+        message = "call to 'quote' is ambiguous",
+        source = "clang",
+        code = "err_ovl_ambiguous_call",
+        related = [
+            {
+                at = 'extern "C" unsigned quote(unsigned quantity, unsigned rate = ⟦7⟧);',
+                message = "default argument declared here",
+            },
+            {
+                at = 'extern "C" unsigned quote(unsigned units, unsigned cost = ⟦5⟧);',
+                message = "default argument declared here",
+            },
+        ],
+    },
+    {
+        at = "return [:price:]() + [:price:](3) - ⟦[:^^discount:]⟧();",
+        severity = "error",
+        message = "too few arguments to 'discount' because a splice cannot use a default argument declared at block scope",
+        source = "clang",
+        code = "err_splice_block_default_argument",
+        related = [
+            { at = "unsigned discount(unsigned amount = ⟦1⟧);", message = "default argument declared here" },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦invalid_stages⟧ =",
+        severity = "error",
+        message = "constexpr variable 'invalid_stages' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "std::meta::substitute(^^Stages, ⟦std::meta::template_arguments_of(callbacks)⟧);",
+                message = "'std::meta::substitute' cannot form a valid template-id with the supplied arguments",
+            },
+            {
+                at = "⟦std::meta::substitute(^^Stages, std::meta::template_arguments_of(callbacks))⟧;",
+                message = "in call to 'std::meta::substitute(^^Stages, std::meta::template_arguments_of(callbacks))'",
+            },
+        ],
+    },
+    {
+        at = "(void)(target == ^^Reader && ⟦^^⟧callbacks == target);",
+        severity = "error",
+        message = "expected ')'",
+        source = "clang",
+        code = "err_expected",
+        related = [
+            { at = "(void)⟦(⟧target == ^^Reader && ^^callbacks == target);", message = "to match this '('" },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦flag_bytes⟧ = std::meta::size_of(^^Header::flags);",
+        severity = "error",
+        message = "constexpr variable 'flag_bytes' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto flag_bytes = std::meta::size_of(⟦^^Header::flags⟧);",
+                message = "'std::meta::size_of' does not accept a bit-field, whose width can be queried with 'std::meta::bit_size_of'",
+            },
+            {
+                at = "constexpr auto flag_bytes = ⟦std::meta::size_of(^^Header::flags)⟧;",
+                message = "in call to 'std::meta::size_of(^^Header::flags)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦flag_alignment⟧ = std::meta::alignment_of(^^Header::flags);",
+        severity = "error",
+        message = "constexpr variable 'flag_alignment' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto flag_alignment = std::meta::alignment_of(⟦^^Header::flags⟧);",
+                message = "'std::meta::alignment_of' does not accept a bit-field, whose width can be queried with 'std::meta::bit_size_of'",
+            },
+            {
+                at = "constexpr auto flag_alignment = ⟦std::meta::alignment_of(^^Header::flags)⟧;",
+                message = "in call to 'std::meta::alignment_of(^^Header::flags)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦alias_bits⟧ = std::meta::bit_size_of(^^alias);",
+        severity = "error",
+        message = "constexpr variable 'alias_bits' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto alias_bits = std::meta::bit_size_of(⟦^^alias⟧);",
+                message = "'std::meta::bit_size_of' does not accept a variable of reference type",
+            },
+            {
+                at = "constexpr auto alias_bits = ⟦std::meta::bit_size_of(^^alias)⟧;",
+                message = "in call to 'std::meta::bit_size_of(^^layout::alias)'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦value_alignment⟧ = std::meta::alignment_of(std::meta::reflect_constant(42));",
+        severity = "error",
+        message = "constexpr variable 'value_alignment' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto value_alignment = std::meta::alignment_of(⟦std::meta::reflect_constant(42)⟧);",
+                message = "'std::meta::alignment_of' does not accept a reflection of a value",
+            },
+            {
+                at = "constexpr auto value_alignment = ⟦std::meta::alignment_of(std::meta::reflect_constant(42))⟧;",
+                message = "in call to 'std::meta::alignment_of(std::meta::reflect_constant(42))'",
+            },
+        ],
+    },
+    {
+        at = "constexpr auto ⟦displacement⟧ = std::meta::offset_of(base);",
+        severity = "error",
+        message = "constexpr variable 'displacement' must be initialized by a constant expression",
+        source = "clang",
+        code = "err_constexpr_var_requires_const_init",
+        related = [
+            {
+                at = "constexpr auto displacement = std::meta::offset_of(⟦base⟧);",
+                message = "'std::meta::offset_of' cannot determine the offset of a virtual base of an abstract class",
+            },
+            {
+                at = "constexpr auto displacement = ⟦std::meta::offset_of(base)⟧;",
+                message = "in call to 'std::meta::offset_of(base)'",
+            },
+        ],
+    },
+]
+
+[test.discarded]
+definition = []
+
+[test.published]
+definition = ['auto currency = std::meta::data_member_spec(^^Currency&, {.name = "⟦currency⟧"});']
+
+[test.publisher]
+definition = ["auto ⟦publish⟧(Report) { return 42; }"]
+
+[test.status]
+definition = ["unsigned ⟦status⟧ : 2;"]
+
+[test.inherited_id]
+definition = ["struct Invoice { unsigned ⟦id⟧; };"]
+
+[test.target]
+definition = ["constexpr auto ⟦target⟧ = Local ? ^^row : ^^original;"]

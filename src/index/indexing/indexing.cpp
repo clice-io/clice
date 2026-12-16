@@ -90,6 +90,23 @@ bool names_member_qualified(const SemanticNode& node) {
     return false;
 }
 
+bool names_qualified_reflected_type(const Semantics& semantics, std::uint32_t index) {
+    const auto& entry = semantics.node(index);
+    const auto* type = entry.node.get<clang::TypeLoc>();
+    if(!type || entry.parent == Semantics::invalid ||
+       !semantics.node(entry.parent).node.get<clang::CXXReflectExpr>()) {
+        return false;
+    }
+    if(auto tag = type->getAs<clang::TagTypeLoc>()) {
+        return bool(tag.getQualifierLoc());
+    }
+    if(auto alias = type->getAs<clang::TypedefTypeLoc>()) {
+        return bool(alias.getQualifierLoc());
+    }
+    auto specialization = type->getAs<clang::TemplateSpecializationTypeLoc>();
+    return specialization && specialization.getQualifierLoc();
+}
+
 }  // namespace
 
 Builder::Builder(CompilationUnit& unit, const TUIndexOptions& options) :
@@ -405,7 +422,8 @@ void Builder::project_node(const Semantics& semantics, std::uint32_t i) {
     if(!place_resolver && stmt && llvm::isa<clang::OverloadExpr>(stmt)) {
         return;
     }
-    if(instantiation_entries && !stmt && !semantics.node(i).node.get<clang::CXXCtorInitializer>()) {
+    if(instantiation_entries && !stmt && !semantics.node(i).node.get<clang::CXXCtorInitializer>() &&
+       !names_qualified_reflected_type(semantics, i)) {
         project_placeholder(semantics, i);
         if(const auto* value = semantics.node(i).node.get<clang::ValueDecl>()) {
             add_deduced_type(value);
@@ -536,6 +554,36 @@ std::vector<std::byte> Builder::build() {
                  .visit = [&](const Semantics& path,
                               std::uint32_t index) { collect_body_names(path, index); },
                  .written = expanding});
+        }
+    }
+    for(const auto* record: unit.injected_records()) {
+        place_resolver = nullptr;
+        auto fid = unit.seen_at(record->getLocation()).file;
+        if(focus_only && unit.imported(fid)) {
+            module_files.insert(fid);
+        }
+        add_self_relation(record, RelationKind::Definition, record->getLocation());
+        for(const auto* field: record->fields()) {
+            auto* name = field->getIdentifier();
+            if(!name) {
+                continue;
+            }
+            if(field->getLocation() == record->getLocation()) {
+                add_self_relation(field, RelationKind::Definition, field->getLocation());
+            } else {
+                // Re-lexing inside a literal can read the name and closing quote as u8".
+                auto [file, offset] = unit.seen_at(field->getLocation());
+                if(auto* index = file_index(file)) {
+                    auto hash = ensure_symbol(field);
+                    Relation definition{.kind = RelationKind::Definition,
+                                        .range = {offset, offset + name->getLength()},
+                                        .target = 0};
+                    definition.set_extent(definition.range);
+                    index->occurrences.emplace_back(definition.range, hash);
+                    index->relations[hash].push_back(definition);
+                }
+            }
+            add_type_definitions(field);
         }
     }
     project_macros();

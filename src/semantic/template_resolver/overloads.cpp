@@ -110,6 +110,8 @@ void drop_unviable(llvm::SmallVectorImpl<const clang::NamedDecl*>& candidates,
 /// The namespaces and classes argument-dependent lookup associates with
 /// the types of a call's arguments ([basic.lookup.argdep]).
 struct Associated {
+    clang::ASTContext& context;
+
     llvm::SmallSetVector<const clang::DeclContext*, 4> namespaces;
 
     llvm::SmallPtrSet<const clang::CXXRecordDecl*, 4> classes;
@@ -188,7 +190,18 @@ struct Associated {
     void add(clang::QualType type) {
         type = type.getCanonicalType().getNonReferenceType();
         const auto* T = type.getTypePtr();
-        if(const auto* pointer = T->getAs<clang::PointerType>()) {
+        if(T->isMetaInfoType()) {
+            auto nested = [&](const clang::DeclContext* scope, llvm::StringRef name) {
+                return scope->lookup(&context.Idents.get(name)).find_first<clang::NamespaceDecl>();
+            };
+            auto* standard = nested(context.getTranslationUnitDecl(), "std");
+            if(auto* meta = standard ? nested(standard, "meta") : nullptr) {
+                if(auto* operators = meta->lookup(&context.Idents.get("operators"))
+                                         .find_first<clang::EnumDecl>()) {
+                    enclosing(operators);
+                }
+            }
+        } else if(const auto* pointer = T->getAs<clang::PointerType>()) {
             add(pointer->getPointeeType());
         } else if(const auto* array = llvm::dyn_cast<clang::ArrayType>(T)) {
             add(array->getElementType());
@@ -234,7 +247,7 @@ bool instantiation_adds(llvm::ArrayRef<const clang::CXXRecordDecl*> patterns,
 std::optional<llvm::SmallVector<const clang::NamedDecl*, 4>>
     PseudoInstantiator::argument_dependent_lookup(clang::DeclarationName name,
                                                   llvm::ArrayRef<CallArgument> arguments) {
-    Associated associated;
+    Associated associated{.context = context};
     for(auto& argument: arguments) {
         if(argument.type.isNull() || argument.type->isDependentType()) {
             return std::nullopt;
@@ -319,11 +332,40 @@ bool PseudoInstantiator::accepts(const clang::FunctionDecl* FD,
     return true;
 }
 
+std::optional<bool> PseudoInstantiator::constraints_satisfied(const clang::FunctionDecl* fn) {
+    llvm::SmallVector<clang::AssociatedConstraint, 2> constraints;
+    if(auto* templ = fn->getDescribedFunctionTemplate()) {
+        templ->getAssociatedConstraints(constraints);
+    } else {
+        fn->getAssociatedConstraints(constraints);
+    }
+    for(auto& constraint: constraints) {
+        auto satisfied = evaluate(constraint.ConstraintExpr);
+        if(!satisfied) {
+            return std::nullopt;
+        }
+        if(satisfied->isZero()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void PseudoInstantiator::prefer_exact(llvm::SmallVectorImpl<const clang::NamedDecl*>& candidates,
                                       llvm::ArrayRef<CallArgument> arguments,
+                                      llvm::ArrayRef<clang::TemplateArgumentLoc> written,
                                       bool member_call) {
     if(candidates.size() < 2) {
         return;
+    }
+    if(!written.empty()) {
+        auto immediate = [](auto* decl) {
+            auto* fn = as_function(decl);
+            return fn && fn->isConsteval();
+        };
+        if(!context.getLangOpts().Reflection || !ranges::all_of(candidates, immediate)) {
+            return;
+        }
     }
     /// How an argument converts to its parameter at the rank of an exact
     /// match ([over.ics.rank]).
@@ -398,9 +440,8 @@ void PseudoInstantiator::prefer_exact(llvm::SmallVectorImpl<const clang::NamedDe
         FD = FD->getCanonicalDecl();
         auto frames = stack.size();
         auto read = llvm::make_scope_exit([&] { stack.truncate(frames); });
-        llvm::SmallVector<clang::AssociatedConstraint, 2> constraints;
         if(auto* FTD = FD->getDescribedFunctionTemplate()) {
-            if(leaves_undeduced(context, FTD)) {
+            if(written.empty() && leaves_undeduced(context, FTD)) {
                 unviable.insert(decl);
                 return std::nullopt;
             }
@@ -410,7 +451,12 @@ void PseudoInstantiator::prefer_exact(llvm::SmallVectorImpl<const clang::NamedDe
                 waits = true;
                 return std::nullopt;
             }
-            auto deduced = deduce_call(FTD, FD, arguments);
+            auto deduced = written.empty() ? deduce_call(FTD, FD, arguments)
+                                           : function_arguments(FTD, written, arguments);
+            if(!written.empty() && deduced.size() != FTD->getTemplateParameters()->size()) {
+                waits = true;
+                return std::nullopt;
+            }
             if(deduced.empty()) {
                 return std::nullopt;
             }
@@ -468,22 +514,17 @@ void PseudoInstantiator::prefer_exact(llvm::SmallVectorImpl<const clang::NamedDe
                     return std::nullopt;
                 }
             }
-            FTD->getAssociatedConstraints(constraints);
-        } else {
-            FD->getAssociatedConstraints(constraints);
         }
         /// Its constraints decide whether it is a candidate at all: one
         /// that fails drops it, one not decided leaves the set as it is.
-        for(auto& constraint: constraints) {
-            auto satisfied = evaluate(constraint.ConstraintExpr);
-            if(!satisfied) {
-                waits = true;
-                return std::nullopt;
-            }
-            if(satisfied->isZero()) {
-                unviable.insert(decl);
-                return std::nullopt;
-            }
+        auto satisfied = constraints_satisfied(FD);
+        if(!satisfied) {
+            waits = true;
+            return std::nullopt;
+        }
+        if(!*satisfied) {
+            unviable.insert(decl);
+            return std::nullopt;
         }
         Ranks ranks;
         auto parameters = FD->parameters().drop_front(passed(FD, 0, member_call));
@@ -678,12 +719,14 @@ Callees PseudoInstantiator::call_candidates(const clang::CallExpr* expr) {
                                   return (pack || arity_viable(FD, arguments.size(), member)) &&
                                          accepts(FD, arguments, member);
                               });
-        /// Deduction here leaves explicit template arguments out.
-        auto* callee = expr->getCallee()->IgnoreParenImpCasts();
-        if(callees.arguments && decls::explicit_template_arguments(callee).empty()) {
+        if(callees.arguments) {
+            auto* callee = expr->getCallee()->IgnoreParenImpCasts();
             bool member =
                 llvm::isa<clang::UnresolvedMemberExpr, clang::CXXDependentScopeMemberExpr>(callee);
-            prefer_exact(callees.candidates, *callees.arguments, member);
+            prefer_exact(callees.candidates,
+                         *callees.arguments,
+                         decls::explicit_template_arguments(callee),
+                         member);
         }
         return callees;
     });
@@ -718,6 +761,11 @@ Callees PseudoInstantiator::callee_candidates(
     bool rvalue_object = false;
     if(auto OE = llvm::dyn_cast<clang::OverloadExpr>(callee)) {
         candidates.append(OE->decls_begin(), OE->decls_end());
+        if(auto* splice = OE->getSpliceOperand(); splice && candidates.empty()) {
+            if(auto* target = reflected_decl(splice)) {
+                candidates.push_back(target);
+            }
+        }
         if(auto UME = llvm::dyn_cast<clang::UnresolvedMemberExpr>(OE)) {
             object = member_object(UME->getBaseType(), UME->isArrow());
             rvalue_object = !UME->isArrow() && !UME->isImplicitAccess() && rvalue(UME->getBase());
@@ -748,12 +796,16 @@ Callees PseudoInstantiator::callee_candidates(
                 callees.complete = false;
             }
         }
+    } else if(auto* splice = expression_splice(callee)) {
+        if(auto* target = reflected_decl(splice)) {
+            candidates.push_back(target);
+        }
     } else if(auto DSME = llvm::dyn_cast<clang::CXXDependentScopeMemberExpr>(callee)) {
         auto base = DSME->isImplicitAccess() ? Operand{.type = DSME->getBaseType(), .rvalue = false}
                                              : operand(DSME->getBase());
         object = member_object(base.type, DSME->isArrow());
         rvalue_object = !DSME->isArrow() && base.rvalue;
-        auto members = lookup_member(object, DSME->getMember());
+        auto members = lookup_member(object, DSME);
         candidates.append(members.begin(), members.end());
     } else if(auto DSDRE = llvm::dyn_cast<clang::DependentScopeDeclRefExpr>(callee)) {
         auto members = lookup(DSDRE->getQualifier(), DSDRE->getDeclName());

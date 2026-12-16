@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "foo",
     "kind": "Method",
-    "symbol": "#bdb628c7598163cc",
+    "symbol": "#9422ac159c154343",
     "references": [
       {
         "file": "${WS}/main.cpp",
@@ -34,7 +34,7 @@ stdout = '''
   "result": {
     "name": "bar",
     "kind": "Method",
-    "symbol": "#b8a25c4745585a87",
+    "symbol": "#735fe40efd50e225",
     "references": [
       {
         "file": "${WS}/main.cpp",

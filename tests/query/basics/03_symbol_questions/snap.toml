@@ -17,7 +17,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 2,
         "container": null,
-        "symbol": "#5a9f3eb9a242c3a6"
+        "symbol": "#ec94939c23d5e079"
       }
     ]
   },
@@ -26,13 +26,13 @@ stdout = '''
 '''
 exit = 0
 
-[test."$ clice query definition \"#5a9f3eb9a242c3a6\""]
+[test."$ clice query definition \"#ec94939c23d5e079\""]
 stdout = '''
 {
   "result": {
     "name": "add",
     "kind": "Function",
-    "symbol": "#5a9f3eb9a242c3a6",
+    "symbol": "#ec94939c23d5e079",
     "documentation": null,
     "definition": {
       "file": "${WS}/main.cpp",
@@ -52,7 +52,7 @@ stdout = '''
   "result": {
     "name": "compute",
     "kind": "Function",
-    "symbol": "#dedd7a0cf92bcd53",
+    "symbol": "#22b790d55005b5c7",
     "documentation": null,
     "definition": {
       "file": "${WS}/main.cpp",
@@ -77,7 +77,7 @@ stdout = '''
     "endLine": 4,
     "documentation": null,
     "text": "int compute() { return add(1, 2); }",
-    "symbol": "#dedd7a0cf92bcd53"
+    "symbol": "#22b790d55005b5c7"
   },
   "stale": []
 }
@@ -90,7 +90,7 @@ stdout = '''
   "result": {
     "name": "add",
     "kind": "Function",
-    "symbol": "#5a9f3eb9a242c3a6",
+    "symbol": "#ec94939c23d5e079",
     "references": [
       {
         "file": "${WS}/a.h",
@@ -128,7 +128,7 @@ stdout = '''
       "kind": "Function",
       "file": "${WS}/main.cpp",
       "line": 2,
-      "symbol": "#5a9f3eb9a242c3a6"
+      "symbol": "#ec94939c23d5e079"
     },
     "callers": [
       {
@@ -137,7 +137,7 @@ stdout = '''
         "kind": "Function",
         "file": "${WS}/main.cpp",
         "line": 4,
-        "symbol": "#dedd7a0cf92bcd53"
+        "symbol": "#22b790d55005b5c7"
       }
     ],
     "callees": []
@@ -157,7 +157,7 @@ stdout = '''
       "kind": "Struct",
       "file": "${WS}/main.cpp",
       "line": 3,
-      "symbol": "#3998c7a49c4b0c7b"
+      "symbol": "#a04114ce84f9012b"
     },
     "supertypes": [
       {
@@ -166,7 +166,7 @@ stdout = '''
         "kind": "Struct",
         "file": "${WS}/a.h",
         "line": 3,
-        "symbol": "#f606d498f8e65200"
+        "symbol": "#6d8e3f1d72ec4bdb"
       }
     ],
     "subtypes": []
@@ -186,7 +186,7 @@ stdout = '''
       "kind": "Struct",
       "file": "${WS}/a.h",
       "line": 3,
-      "symbol": "#f606d498f8e65200"
+      "symbol": "#6d8e3f1d72ec4bdb"
     },
     "implementations": [
       {
@@ -195,7 +195,7 @@ stdout = '''
         "kind": "Struct",
         "file": "${WS}/main.cpp",
         "line": 3,
-        "symbol": "#3998c7a49c4b0c7b"
+        "symbol": "#a04114ce84f9012b"
       }
     ]
   },
@@ -214,7 +214,7 @@ stdout = '''
       "kind": "Function",
       "file": "${WS}/main.cpp",
       "line": 2,
-      "symbol": "#5a9f3eb9a242c3a6"
+      "symbol": "#ec94939c23d5e079"
     },
     "implementations": [
       {
@@ -223,7 +223,7 @@ stdout = '''
         "kind": "Function",
         "file": "${WS}/main.cpp",
         "line": 2,
-        "symbol": "#5a9f3eb9a242c3a6"
+        "symbol": "#ec94939c23d5e079"
       }
     ]
   },
@@ -242,28 +242,28 @@ stdout = '''
         "kind": "Function",
         "startLine": 2,
         "endLine": 2,
-        "symbol": "#5a9f3eb9a242c3a6"
+        "symbol": "#ec94939c23d5e079"
       },
       {
         "name": "Dog",
         "kind": "Struct",
         "startLine": 3,
         "endLine": 3,
-        "symbol": "#3998c7a49c4b0c7b"
+        "symbol": "#a04114ce84f9012b"
       },
       {
         "name": "compute",
         "kind": "Function",
         "startLine": 4,
         "endLine": 4,
-        "symbol": "#dedd7a0cf92bcd53"
+        "symbol": "#22b790d55005b5c7"
       },
       {
         "name": "main",
         "kind": "Function",
         "startLine": 5,
         "endLine": 5,
-        "symbol": "#cdc4c7fbee52833b"
+        "symbol": "#8f3996c3b2e018e6"
       }
     ]
   },
@@ -284,7 +284,7 @@ stdout = '''
         "file": "${WS}/a.h",
         "line": 3,
         "container": null,
-        "symbol": "#f606d498f8e65200"
+        "symbol": "#6d8e3f1d72ec4bdb"
       },
       {
         "name": "add",
@@ -293,7 +293,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 2,
         "container": null,
-        "symbol": "#5a9f3eb9a242c3a6"
+        "symbol": "#ec94939c23d5e079"
       },
       {
         "name": "Dog",
@@ -302,7 +302,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 3,
         "container": null,
-        "symbol": "#3998c7a49c4b0c7b"
+        "symbol": "#a04114ce84f9012b"
       },
       {
         "name": "compute",
@@ -311,7 +311,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 4,
         "container": null,
-        "symbol": "#dedd7a0cf92bcd53"
+        "symbol": "#22b790d55005b5c7"
       },
       {
         "name": "main",
@@ -320,7 +320,7 @@ stdout = '''
         "file": "${WS}/main.cpp",
         "line": 5,
         "container": null,
-        "symbol": "#cdc4c7fbee52833b"
+        "symbol": "#8f3996c3b2e018e6"
       }
     ]
   },

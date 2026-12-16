@@ -12,7 +12,7 @@ stdout = '''
   "to": "core",
   "entities": [
     {
-      "id": "#22d4ba389e4e54ff",
+      "id": "#c4034bbd1b9e30b2",
       "entity": "Color",
       "owner": "core/color.h",
       "users": [
@@ -21,7 +21,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#7ba1deb5895e7db5",
+      "id": "#fc5bf65f5e478a29",
       "entity": "Color::green",
       "owner": "core/color.h",
       "users": [
@@ -30,7 +30,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#32e2e12e0f62dc9c",
+      "id": "#b5998932a1eee0f4",
       "entity": "Color::red",
       "owner": "core/color.h",
       "users": [
@@ -39,7 +39,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#4f3d459b421102b8",
+      "id": "#cc34006c83b35b52",
       "entity": "ExtNames::gamma",
       "owner": "core/names.h",
       "users": [

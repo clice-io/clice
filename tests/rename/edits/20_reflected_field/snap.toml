@@ -1,7 +1,233 @@
 [answers.selection]
 field = ["unsigned ⟦invoice_id⟧;"]
 operand = ["constexpr auto ⟦key⟧ = select_key(false);"]
-references = ["unsigned ⟦invoice_id⟧;", "return ^^Invoice::⟦invoice_id⟧;", "return invoice.⟦[⟧:key:];"]
+call = ["constexpr Key ⟦read⟧(Invoice invoice = {7, 42}) {"]
+readOperand = ["constexpr auto ⟦read_key⟧ = ^^read;"]
+entity = ["consteval auto pointer_to(auto& ⟦entity⟧) {"]
+records = ["constexpr Invoice ⟦history⟧[] = {{7, 41}, {7, 42}};"]
+load = ["constexpr Key ⟦read⟧(Invoice invoice = {7, 42}) {"]
+memberPointer = ["unsigned ⟦invoice_id⟧;"]
+pointer = ["unsigned ⟦invoice_id⟧;"]
+pointerOperand = ["constexpr auto ⟦key⟧ = select_key(false);"]
+pointerOwner = ["struct ⟦Invoice⟧ {"]
+pointerTable = ["constexpr auto ⟦table⟧ = ^^Invoice;"]
+enumMember = ["enum : unsigned { ⟦extent⟧ = Capacity };"]
+latestField = ["unsigned ⟦invoice_id⟧;"]
+latest = ["constexpr auto ⟦latest⟧ = std::meta::reflect_object(history[1].[:key:]);"]
+selected = ["unsigned ⟦invoice_id⟧;"]
+indices = ["constexpr auto ⟦indices⟧ = ^^ColumnIndex;"]
+enumSplice = ["enum class ⟦ColumnIndex⟧ { customer, invoice };"]
+deduced = ["struct ⟦InvoiceColumn⟧ {"]
+record = ["struct ⟦Invoice⟧ {"]
+base = ["struct ⟦Invoice⟧ {"]
+inherited = ["struct ⟦Invoice⟧ {"]
+baseSelector = ["constexpr auto ⟦table⟧ = ^^Invoice;"]
+initialized = ["struct ⟦Invoice⟧ {"]
+derived = [
+    { name = "AuditedInvoice", kind = "Struct", at = "struct ⟦AuditedInvoice⟧ : [:table:], private Audit {" },
+]
+constraint = ["concept ⟦ColumnValue⟧ = __is_integral(T);"]
+column = ["struct ⟦InvoiceColumn⟧ {"]
+rows = ["consteval bool define_columns(unsigned ⟦rows⟧) {"]
+layout = ["constexpr auto ⟦layout⟧ = ^^InvoiceColumn;"]
+layoutSplice = ["struct ⟦InvoiceColumn⟧ {"]
+keyType = ["using ⟦Key⟧ = [:std::meta::type_of(key):];"]
+extent = ["constexpr unsigned ⟦capacity⟧ = batch_size();"]
+aliasTarget = ["namespace ⟦BatchPolicy⟧ {"]
+aliasSelector = ["constexpr auto ⟦policy⟧ = ^^BatchPolicy;"]
+usingTarget = ["namespace ⟦BatchPolicy⟧ {"]
+usingSelector = ["constexpr auto ⟦active⟧ = ^^ActivePolicy;"]
+scopeSelector = ["template<std::meta::info ⟦Policy⟧>"]
+policyRows = ["constexpr unsigned ⟦rows⟧ = 8;"]
+rootSelector = ["constexpr auto ⟦root_scope⟧ = ^^::;"]
+qualifiedScope = ["namespace ⟦ActivePolicy⟧ = [:policy:];"]
+qualifiedSelector = ["constexpr auto ⟦active⟧ = ^^ActivePolicy;"]
+reflectedScope = ["namespace ⟦ActivePolicy⟧ = [:policy:];"]
+reflectedPolicy = ["constexpr auto ⟦active⟧ = ^^ActivePolicy;"]
+reflectedName = ["constexpr unsigned ⟦rows⟧ = 8;"]
+width = ["constexpr auto ⟦width⟧ = ^^column_bytes;"]
+bytesSplice = ["constexpr unsigned ⟦column_bytes⟧ = sizeof(T) * capacity;"]
+keyWidth = ["constexpr unsigned ⟦column_bytes⟧ = sizeof(T) * capacity;"]
+writer = ["constexpr auto ⟦writer⟧ = ^^store;"]
+writerSplice = ["void ⟦store⟧(InvoiceColumn<T, capacity>& column, T value) {"]
+store = ["void ⟦store⟧(InvoiceColumn<T, capacity>& column, T value) {"]
+storedKey = ["using ⟦StoredKey⟧ = typename [:layout:]<Key, capacity>::value_type;"]
+valueArgument = ["template<class Column, class ⟦Value⟧>"]
+indexArgument = ["template<class T, class ⟦Index⟧>"]
+columnScope = ["struct ⟦InvoiceColumn⟧ {"]
+storage = ["using ⟦storage_type⟧ = T[Capacity];"]
+generatedRecord = ["⟦consteval⟧ {"]
+declarations = ["struct ⟦InvoiceColumns⟧;", "⟦consteval⟧ {"]
+generatedField = ["⟦consteval⟧ {"]
+generatedType = ["struct ⟦InvoiceColumn⟧ {"]
+generatedSplice = ["⟦consteval⟧ {"]
+subscript = ["constexpr T& ⟦operator[]⟧(Index index) { return values[index]; }"]
+capacity = ["constexpr unsigned ⟦capacity⟧ = batch_size();"]
+table = ["constexpr auto ⟦table⟧ = ^^Invoice;"]
+references = [
+    "unsigned ⟦invoice_id⟧;",
+    "return ^^Invoice::⟦invoice_id⟧;",
+    "constexpr auto key_pointer = &⟦[:⟧key:];",
+    "return invoice.⟦[:⟧key:];",
+    "constexpr auto latest = std::meta::reflect_object(history[1].⟦[:⟧key:]);",
+    "static_assert(&⟦[:⟧latest:] == &history[1].[:key:]);",
+    "static_assert(&[:latest:] == &history[1].⟦[:⟧key:]);",
+    "return invoice.⟦[:⟧selected:];",
+    "Invoice row{7, ⟦[:⟧latest:]};",
+    "template [:writer:]<StoredKey>(columns.[:column_from_schema:], row.*⟦[:⟧member_pointer:]);",
+]
+
+[answers.dependent.hover]
+markdown = '''
+**^^**
+
+```cpp
+Column::value_type
+```
+**Type:** `std::meta::info`
+'''
+range = "return std::meta::dealias(⟦^^⟧Column::value_type);"
+
+[answers.specialization.hover]
+markdown = '''
+**^^**
+
+```cpp
+store<StoredKey>
+```
+**Type:** `std::meta::info`
+'''
+range = "constexpr auto key_writer = ⟦^^⟧store<StoredKey>;"
+
+[answers.reflectedRows.hover]
+markdown = '''
+**^^**
+
+```cpp
+[:active:]::rows
+```
+**Type:** `std::meta::info`
+'''
+range = "constexpr auto reflected_rows = ⟦^^⟧[:active:]::rows;"
+
+[answers.writerValue.hover]
+markdown = '''
+**variable** `key_writer`
+
+```cpp
+constexpr auto key_writer = ^^store<StoredKey>
+```
+**Type:** `const std::meta::info`
+**Value:** `^^store<unsigned int>`
+**Passed:** by value to `__r`
+'''
+range = 'static_assert(std::meta::u8display_string_of(⟦key_writer⟧).starts_with(u8"store<"));'
+
+[answers.widthValue.hover]
+markdown = '''
+**variable** `key_width`
+
+```cpp
+constexpr auto key_width = std::meta::substitute(width, {^^StoredKey})
+```
+**Type:** `const std::meta::info`
+**Value:** `^^column_bytes<unsigned int>`
+**Passed:** by value to `__r`
+'''
+range = 'static_assert(std::meta::display_string_of(⟦key_width⟧) == "column_bytes<unsigned int>");'
+
+[answers.subscript.hover]
+markdown = '''
+**^^**
+
+```cpp
+InvoiceColumn<T, capacity>::template operator[]<Index>
+```
+**Type:** `std::meta::info`
+'''
+range = "return ⟦^^⟧InvoiceColumn<T, capacity>::template operator[]<Index>;"
+
+[answers.call.signature_help]
+signatures = ["read(⟦Invoice invoice = {7, 42}⟧) -> Key"]
+active = 0
+
+[[answers.policy.code_actions]]
+kind = "refactor.rewrite.usingDeclarations"
+title = "Replace 'using namespace [:active:]' with using-declarations"
+compiles = true
+
+[answers.policy.code_actions.edits]
+"main.cpp" = '''
+ static_assert([:reflected_rows:] == BatchPolicy::rows);
+ constexpr unsigned batch_size() {
+-    using namespace [:active:];
++    using [:active:]::rows;
+     return rows;
+ }
+'''
+
+[[answers.policy.code_actions]]
+kind = "refactor.rewrite.removeUsingNamespace"
+title = "Remove 'using namespace [:active:]' and qualify the names it brings"
+compiles = true
+
+[answers.policy.code_actions.edits]
+"main.cpp" = '''
+ static_assert([:reflected_rows:] == BatchPolicy::rows);
+ constexpr unsigned batch_size() {
+-    using namespace [:active:];
+-    return rows;
++    return [:active:]::rows;
+ }
+ constexpr unsigned capacity = batch_size();
+'''
+
+[answers.selector.rename]
+compiles = true
+
+[answers.selector.rename.edits]
+"main.cpp" = '''
+ constexpr auto policy = ^^BatchPolicy;
+ namespace ActivePolicy = [:policy:];
+-constexpr auto active = ^^ActivePolicy;
+-constexpr auto reflected_rows = ^^[:active:]::rows;
++constexpr auto selected_policy = ^^ActivePolicy;
++constexpr auto reflected_rows = ^^[:selected_policy:]::rows;
+ static_assert([:reflected_rows:] == BatchPolicy::rows);
+ constexpr unsigned batch_size() {
+-    using namespace [:active:];
++    using namespace [:selected_policy:];
+     return rows;
+ }
+…
+     return Config::rows;
+ }
+-static_assert(configured_rows<active>() == capacity);
++static_assert(configured_rows<selected_policy>() == capacity);
+ constexpr auto root_scope = ^^::;
+-static_assert([:root_scope:]::BatchPolicy::rows == [:active:]::rows);
++static_assert([:root_scope:]::BatchPolicy::rows == [:selected_policy:]::rows);
+ template<class T> InvoiceColumn(T) -> InvoiceColumn<T, capacity>;
+ constexpr auto batch = std::meta::reflect_object(capacity);
+'''
+
+[answers.alias.rename]
+compiles = true
+
+[answers.alias.rename.edits]
+"main.cpp" = '''
+ template<std::meta::info Policy>
+ constexpr unsigned configured_rows() {
+-    namespace Config = [:Policy:];
+-    namespace Current = Config;
++    namespace Source = [:Policy:];
++    namespace Current = Source;
+     static_assert(Current::rows == [:Policy:]::rows);
+-    return Config::rows;
++    return Source::rows;
+ }
+ static_assert(configured_rows<active>() == capacity);
+'''
 
 [answers.rename.rename]
 compiles = true
