@@ -56,7 +56,10 @@ answers(
     { paths: { server: "clice inspect does not rename" }, indexing: true },
     async (a) => {
         await a.show("family", a.rename(a.marker("base_pack"), "Account", { compile: true }));
-        await a.show("inherited", a.rename(a.marker("inherited_family"), "Funds", { compile: true }));
+        await a.show(
+            "inherited",
+            a.rename(a.marker("inherited_family"), "Funds", { compile: true }),
+        );
         await a.show("currency", a.rename(a.marker("currency"), "Unit", { compile: true }));
         await a.show("format", a.rename(a.marker("format"), "Layout", { compile: true }));
         await a.show("amount", a.rename(a.marker("extracted_amount"), "units", { compile: true }));

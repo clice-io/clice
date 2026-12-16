@@ -51,8 +51,7 @@ auto decls_of(clang::QualType type, TemplateResolver* resolver)
                 type = splice->getSplicedType();
                 continue;
             }
-            case clang::Type::Typedef:
-                return {llvm::cast<clang::TypedefType>(written)->getDecl()};
+            case clang::Type::Typedef: return {llvm::cast<clang::TypedefType>(written)->getDecl()};
             case clang::Type::Using:
                 return {llvm::cast<clang::UsingType>(written)->getDecl()->getTargetDecl()};
             default: break;

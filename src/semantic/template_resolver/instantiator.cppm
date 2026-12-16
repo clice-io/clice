@@ -1032,9 +1032,11 @@ private:
 
     clang::Expr* reflection_call(const clang::CallExpr* call);
 
-    const clang::FunctionDecl* bind_reflection_template(const clang::FunctionDecl* fn,
-                                                        const clang::CallExpr* call,
-                                                        llvm::ArrayRef<CallArgument> passed);
+    const clang::FunctionDecl*
+        bind_reflection_template(const clang::FunctionDecl* fn,
+                                 const clang::CallExpr* call,
+                                 llvm::ArrayRef<CallArgument> passed,
+                                 llvm::SmallVectorImpl<clang::TemplateArgument>& arguments);
 
     const clang::Expr* reflection_return(const clang::Stmt* body);
 

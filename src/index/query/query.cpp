@@ -420,7 +420,8 @@ bool IndexQuery::visit_overlay_relations(const TUIndex& state,
                 auto file = files.intern(Spelling::absolute(state.path(local_id)));
                 open_file = buffer_of(file);
                 if(open_file) {
-                    if(!importer || !shard.matches_content(open_file->text.size(), open_file->hash)) {
+                    if(!importer ||
+                       !shard.matches_content(open_file->text.size(), open_file->hash)) {
                         return false;
                     }
                 } else if(gate && gate->stale(file, shard.content_hash())) {

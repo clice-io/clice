@@ -107,6 +107,8 @@ ZEST_SUITE(TemplateResolver, Tester) {
 ZEST_CASE(ReflectedMembers) {
     add_focus("main.cpp", R"cpp(
         struct Row { int count; long price; };
+        struct Extended : Row { short count; };
+        struct Other { short count; };
         using Info = decltype(^^int);
         consteval Info field_type(Info field) { return __builtin_meta_type_of(field); }
         template<class T, unsigned I, class Tag> struct Select {
@@ -138,6 +140,8 @@ ZEST_CASE(ReflectedMembers) {
         };
         template<class Tag> struct Report {
             using quantity = typename Column<^^Row, ^^Row::count, Tag>::result;
+            using inherited = typename Column<^^Extended, ^^Row::count, Tag>::result;
+            using unrelated = typename Column<^^Other, ^^Row::count, Tag>::result;
             using cost = typename Column<^^Row, ^^Row::price, Tag>::result;
             using source = typename Column<^^Row, ^^Row::price, Tag>::record;
             using pointer = typename Storage<^^Pointer, Tag>::handle;
@@ -158,6 +162,8 @@ ZEST_CASE(ReflectedMembers) {
     ZASSERT(!context.getDiagnostics().hasErrorOccurred());
     auto resolved = resolved_aliases(*unit);
     ZEXPECT(resolved("quantity") == context.IntTy);
+    ZEXPECT(resolved("inherited") == context.IntTy);
+    ZEXPECT(resolved("unrelated")->isDependentType());
     ZEXPECT(resolved("cost") == context.LongTy);
     ZASSERT(resolved("source")->getAsCXXRecordDecl());
     ZEXPECT(resolved("source")->getAsCXXRecordDecl()->getName() == "Row");
@@ -331,9 +337,17 @@ ZEST_CASE(ReflectedFunctions) {
             return __builtin_meta_nonstatic_data_member_at(row, index + Offset);
         }
         template<class T, bool Price = false> consteval Info choose() {
-            if constexpr (Price)
-                return column<T, 1>(0);
+            if constexpr (__builtin_meta_is_type(^^T)) {
+                if constexpr (Price)
+                    return column<T, 1>(0);
+            }
             return column<T>(0);
+        }
+        template<unsigned N> consteval Info select(Info type) {
+            if constexpr (N == 0)
+                return type;
+            else
+                return select<N - 1>(N == 1 ? ^^short : ^^long);
         }
         template<class T> consteval Info field_type(unsigned index) {
             const auto quantity = ^^T::quantity;
@@ -376,6 +390,7 @@ ZEST_CASE(ReflectedFunctions) {
             using first = typename [:__builtin_meta_type_of(choose<T>()):];
             using last = typename [:__builtin_meta_type_of(choose<T, true>()):];
             using fixed = typename [:normalize<T>(^^Row::price):];
+            using recursive = typename [:select<I>(^^long):];
         };
         template<class Tag, unsigned I> struct Query {
             using quantity = typename Schema<Row, 0, Tag>::field;
@@ -389,6 +404,7 @@ ZEST_CASE(ReflectedFunctions) {
             using front = typename Schema<Row, 0, Tag>::first;
             using back = typename Schema<Row, 0, Tag>::last;
             using overridden = typename Schema<int, 0, Tag>::fixed;
+            using forwarded = typename Schema<Row, 1, Tag>::recursive;
             using described = typename Description<^^const short&, Tag>::result;
             using from_field = typename Description<^^Row::price, Tag>::result;
             using rejected = typename Description<^^Row::price, Tag>::checked;
@@ -413,6 +429,7 @@ ZEST_CASE(ReflectedFunctions) {
     ZEXPECT(resolved("front") == context.ShortTy);
     ZEXPECT(resolved("back") == context.LongTy);
     ZEXPECT(resolved("overridden") == context.IntTy);
+    ZEXPECT(resolved("forwarded") == context.ShortTy);
     ZEXPECT(resolved("described") == context.ShortTy);
     ZEXPECT(resolved("from_field") == context.LongTy);
     ZEXPECT(resolved("rejected")->isDependentType());

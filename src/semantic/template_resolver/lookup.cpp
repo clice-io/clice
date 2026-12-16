@@ -432,7 +432,22 @@ PseudoInstantiator::lookup_result
                                       const clang::CXXDependentScopeMemberExpr* access) {
     if(auto* splice = access->getSpliceOperand()) {
         auto* decl = reflected_decl(splice);
-        if(!decl || !decl->getDeclContext()->isRecord()) {
+        if(!decl || object.isNull()) {
+            return {};
+        }
+        auto* owner =
+            llvm::dyn_cast<clang::CXXRecordDecl>(decl->getDeclContext()->getRedeclContext());
+        object = resolve_object(object);
+        auto* record = object.isNull() ? nullptr : object->getAsCXXRecordDecl();
+        if(!record || !record->hasDefinition()) {
+            return {};
+        }
+        while(owner && owner->isAnonymousStructOrUnion() &&
+              owner->getCanonicalDecl() != record->getCanonicalDecl()) {
+            owner = llvm::dyn_cast<clang::CXXRecordDecl>(owner->getDeclContext());
+        }
+        if(!owner || (record->getCanonicalDecl() != owner->getCanonicalDecl() &&
+                      !record->isDerivedFrom(owner))) {
             return {};
         }
         return lookup_result(decl);

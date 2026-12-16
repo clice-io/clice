@@ -81,7 +81,10 @@ answers({ paths: { server: "clice inspect does not rename" }, indexing: true }, 
             compile: true,
         }),
     );
-    await a.show("selector", a.rename(a.marker("qualified_selector"), "selected_policy", { compile: true }));
+    await a.show(
+        "selector",
+        a.rename(a.marker("qualified_selector"), "selected_policy", { compile: true }),
+    );
     await a.show("alias", a.rename(a.marker("config_alias"), "Source", { compile: true }));
     await a.show("rename", a.rename(a.marker("field"), "order_id", { compile: true }));
 });

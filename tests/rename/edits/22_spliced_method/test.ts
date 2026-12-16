@@ -10,7 +10,10 @@ test(async (t) => {
         await t.show(name, s.definition(t.marker(name)));
     }
     await t.show("prepare", s.prepareRename(t.marker("method")));
-    for (const [name, replacement] of [["call", "as_units"], ["selector", "conversion"]] as const) {
+    for (const [name, replacement] of [
+        ["call", "as_units"],
+        ["selector", "conversion"],
+    ] as const) {
         const open = await s.rename(t.marker(name), replacement);
         assert(open && "edits" in open);
         if (name === "call") {

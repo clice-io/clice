@@ -373,9 +373,13 @@ clang::QualType PseudoInstantiator::rewrite_type(clang::QualType type, Policy po
         /// return type, `operator[]`'s for a subscript).
         case clang::Type::Decltype: {
             auto expr = llvm::cast<clang::DecltypeType>(T)->getUnderlyingExpr();
-            auto* member = llvm::dyn_cast<clang::CXXDependentScopeMemberExpr>(expr);
-            auto* selector = member ? member->getSpliceOperand() : expression_splice(expr);
-            if(selector) {
+            if(auto* member = llvm::dyn_cast<clang::CXXDependentScopeMemberExpr>(expr);
+               member && member->getSpliceOperand()) {
+                auto selected = member_of(member_object(member), member);
+                if(!selected.type.isNull()) {
+                    result = rewrite(selected.type, policy);
+                }
+            } else if(auto* selector = expression_splice(expr)) {
                 if(auto* value =
                        llvm::dyn_cast_if_present<clang::ValueDecl>(reflected_decl(selector))) {
                     result = rewrite(value->getType(), policy);

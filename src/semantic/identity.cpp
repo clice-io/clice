@@ -904,7 +904,8 @@ void EntityTable::add_self(Hasher& hasher, const clang::NamedDecl* decl) {
     } else if(isa<FieldDecl, MSPropertyDecl>(decl)) {
         hasher.add(Tag::Field);
         if(decl->getKind() == Decl::Field &&
-           (!decl->getIdentifier() || decl->isPlaceholderVar(decl->getASTContext().getLangOpts()))) {
+           (!decl->getIdentifier() ||
+            decl->isPlaceholderVar(decl->getASTContext().getLangOpts()))) {
             auto* field = cast<FieldDecl>(decl);
             hasher.add(Tag::FieldIndex);
             hasher.add(static_cast<std::uint64_t>(field->getFieldIndex()));

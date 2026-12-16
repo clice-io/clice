@@ -565,17 +565,17 @@ clang::Expr* PseudoInstantiator::reflection_object(const clang::Expr* base) {
     return new (context) clang::MaterializeTemporaryExpr(bound->getType(), bound, base->isLValue());
 }
 
-const clang::FunctionDecl*
-    PseudoInstantiator::bind_reflection_template(const clang::FunctionDecl* fn,
-                                                 const clang::CallExpr* call,
-                                                 llvm::ArrayRef<CallArgument> passed) {
+const clang::FunctionDecl* PseudoInstantiator::bind_reflection_template(
+    const clang::FunctionDecl* fn,
+    const clang::CallExpr* call,
+    llvm::ArrayRef<CallArgument> passed,
+    llvm::SmallVectorImpl<clang::TemplateArgument>& arguments) {
     auto* templ = fn->getDescribedFunctionTemplate();
     if(!templ || !fn->isConsteval()) {
         return nullptr;
     }
     auto written = decls::explicit_template_arguments(call->getCallee()->IgnoreParenImpCasts());
     auto bound = function_arguments(templ, written, passed);
-    llvm::SmallVector<clang::TemplateArgument, 4> arguments;
     rewrite_arguments(bound, arguments, Policy::Resolve);
     auto* params = templ->getTemplateParameters();
     if(arguments.size() != params->size() ||
@@ -601,42 +601,46 @@ const clang::FunctionDecl*
 }
 
 const clang::Expr* PseudoInstantiator::reflection_return(const clang::Stmt* body) {
-    if(auto* returned = llvm::dyn_cast<clang::ReturnStmt>(body)) {
-        return returned->getRetValue();
-    }
-    if(auto* block = llvm::dyn_cast<clang::CompoundStmt>(body)) {
-        for(auto* stmt: block->body()) {
-            while(auto* branch = llvm::dyn_cast_if_present<clang::IfStmt>(stmt)) {
-                if(branch->isConsteval()) {
-                    stmt = branch->isNegatedConsteval() ? branch->getElse() : branch->getThen();
-                    continue;
+    const clang::Expr* result = nullptr;
+    auto falls_through = [&](this auto& visit, const clang::Stmt* stmt) -> bool {
+        if(auto* returned = llvm::dyn_cast<clang::ReturnStmt>(stmt)) {
+            result = returned->getRetValue();
+            return false;
+        }
+        if(auto* block = llvm::dyn_cast<clang::CompoundStmt>(stmt)) {
+            for(auto* child: block->body()) {
+                if(!visit(child)) {
+                    return false;
                 }
+            }
+            return true;
+        }
+        if(auto* branch = llvm::dyn_cast<clang::IfStmt>(stmt)) {
+            bool take_then = !branch->isNegatedConsteval();
+            if(!branch->isConsteval()) {
                 if(branch->getInit() || branch->getConditionVariable() ||
                    (!branch->isConstexpr() && !invocation)) {
-                    return nullptr;
+                    return false;
                 }
                 auto condition = evaluate(branch->getCond());
                 if(!condition) {
-                    return nullptr;
+                    return false;
                 }
-                stmt = condition->isZero() ? branch->getElse() : branch->getThen();
+                take_then = !condition->isZero();
             }
-            if(!stmt) {
-                continue;
-            }
-            if(auto* declarations = llvm::dyn_cast<clang::DeclStmt>(stmt)) {
-                for(auto* decl: declarations->decls()) {
-                    auto* var = llvm::dyn_cast<clang::VarDecl>(decl);
-                    if(!llvm::isa<clang::TypedefNameDecl>(decl) && !constant_variable(var)) {
-                        return nullptr;
-                    }
-                }
-                continue;
-            }
-            return reflection_return(stmt);
+            auto* selected = take_then ? branch->getThen() : branch->getElse();
+            return !selected || visit(selected);
         }
-    }
-    return nullptr;
+        if(auto* declarations = llvm::dyn_cast<clang::DeclStmt>(stmt)) {
+            return ranges::all_of(declarations->decls(), [](const clang::Decl* decl) {
+                return llvm::isa<clang::TypedefNameDecl>(decl) ||
+                       constant_variable(llvm::dyn_cast<clang::VarDecl>(decl));
+            });
+        }
+        return llvm::isa<clang::NullStmt>(stmt);
+    };
+    falls_through(body);
+    return result;
 }
 
 clang::Expr* PseudoInstantiator::reflection_call(const clang::CallExpr* call) {
@@ -652,8 +656,10 @@ clang::Expr* PseudoInstantiator::reflection_call(const clang::CallExpr* call) {
     if(call->getNumArgs() == 2 && meta_function(fn, "substitute")) {
         return reflection_substitution(call);
     }
+    auto* templ = fn->getDescribedFunctionTemplate();
+    llvm::SmallVector<clang::TemplateArgument, 4> bindings;
     if(fn->isDependentContext()) {
-        fn = bind_reflection_template(fn, call, callees.argument_types());
+        fn = bind_reflection_template(fn, call, callees.argument_types(), bindings);
         if(!fn) {
             return nullptr;
         }
@@ -690,7 +696,8 @@ clang::Expr* PseudoInstantiator::reflection_call(const clang::CallExpr* call) {
     }
     for(auto [index, param]: views::enumerate(fn->parameters())) {
         const clang::Expr* source = nullptr;
-        if(index + offset < call->getNumArgs()) {
+        bool written = index + offset < call->getNumArgs();
+        if(written) {
             source = call->getArg(index + offset);
         } else if(param->hasDefaultArg() && !param->hasUnparsedDefaultArg() &&
                   !param->hasUninstantiatedDefaultArg()) {
@@ -698,9 +705,16 @@ clang::Expr* PseudoInstantiator::reflection_call(const clang::CallExpr* call) {
         } else {
             return nullptr;
         }
-        auto* arg = reflection_argument(source, substitute(param->getType()));
+        auto type = substitute(param->getType());
+        if(written && templ) {
+            stack.truncate(frames);
+        }
+        auto* arg = reflection_argument(source, type);
         if(!arg) {
             return nullptr;
+        }
+        if(written && templ) {
+            push_parameters(templ, bindings);
         }
         args.push_back(arg);
     }

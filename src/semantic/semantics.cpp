@@ -1356,7 +1356,10 @@ void decl_references(const clang::Decl* D, References& out, types::TemplateResol
         if(auto* target = NAD->getAliasedNamespace()) {
             refer(out, target, RelationKind::Reference, NAD->getTargetNameLoc());
         } else if(auto* splice = NAD->getSpliceOperand(); splice && resolver) {
-            refer(out, resolver->reflected_decl(splice), RelationKind::Guess, splice->getBeginLoc());
+            refer(out,
+                  resolver->reflected_decl(splice),
+                  RelationKind::Guess,
+                  splice->getBeginLoc());
         }
         return;
     }
@@ -2198,7 +2201,10 @@ void stmt_references(const clang::Stmt* S,
         if(auto* target = splice_target(object->getResultExpr())) {
             refer(out, target, RelationKind::Reference, object->getBeginLoc());
         } else if(resolver && object->isTypeDependent()) {
-            refer(out, resolver->reflected_decl(splice), RelationKind::Guess, splice->getBeginLoc());
+            refer(out,
+                  resolver->reflected_decl(splice),
+                  RelationKind::Guess,
+                  splice->getBeginLoc());
         }
         return;
     }

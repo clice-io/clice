@@ -575,9 +575,11 @@ std::vector<std::byte> Builder::build() {
                 auto [file, offset] = unit.seen_at(field->getLocation());
                 if(auto* index = file_index(file)) {
                     auto hash = ensure_symbol(field);
-                    Relation definition{.kind = RelationKind::Definition,
-                                        .range = {offset, offset + name->getLength()},
-                                        .target = 0};
+                    Relation definition{
+                        .kind = RelationKind::Definition,
+                        .range = {offset, offset + name->getLength()},
+                        .target = 0
+                    };
                     definition.set_extent(definition.range);
                     index->occurrences.emplace_back(definition.range, hash);
                     index->relations[hash].push_back(definition);

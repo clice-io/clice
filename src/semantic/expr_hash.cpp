@@ -893,8 +893,7 @@ void ExprHasher::visit_reflection(const APValue& value) {
     const auto* operand = value.getReflectionOpaqueOperand();
     switch(kind) {
         case decltype(kind)::Null:
-        case decltype(kind)::GlobalNamespace:
-            return;
+        case decltype(kind)::GlobalNamespace: return;
         case decltype(kind)::Declaration:
             visit_decl(static_cast<const NamedDecl*>(operand));
             return;
@@ -916,9 +915,7 @@ void ExprHasher::visit_reflection(const APValue& value) {
                     leaves.add_structural_value(parameter->getType(), parameter->getValue());
                     return;
                 }
-                default:
-                    visit_decl(object);
-                    return;
+                default: visit_decl(object); return;
             }
         }
         case decltype(kind)::Base: {
@@ -949,8 +946,7 @@ void ExprHasher::visit_reflection(const APValue& value) {
             }
             return;
         }
-        case decltype(kind)::Type:
-            break;
+        case decltype(kind)::Type: break;
     }
     auto* source = static_cast<const TypeSourceInfo*>(operand);
     auto type = source->getType();

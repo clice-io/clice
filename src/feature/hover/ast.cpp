@@ -1363,7 +1363,8 @@ auto expr_hover(const SelectionTree::Node& node, const clang::Expr& expr, const 
             auto scope = reflect->getQualifierLoc();
             if(scope || reflect->getTemplateArgsAsWritten()) {
                 auto begin = scope ? scope.getBeginLoc() : reflect->getNameLoc();
-                info.definition = expression_text(request.unit, {begin, reflect->getEndLoc()}).str();
+                info.definition =
+                    expression_text(request.unit, {begin, reflect->getEndLoc()}).str();
             }
             if(info.definition.empty()) {
                 llvm::raw_string_ostream os(info.definition);
