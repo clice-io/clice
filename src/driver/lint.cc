@@ -22,7 +22,7 @@ struct Lint {
     bool index = false;
 
     KANNOTATE(&fail_on, description = "Lowest finding severity that exits with 1")
-    FailOn fail_on = FailOn::Warning;
+    FailOn fail_on = FailOn::Error;
 
     ProjectOptions where;
     JobsOption jobs;

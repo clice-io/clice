@@ -5,4 +5,4 @@ ${WS}/strict/main.cpp:2:12: warning: result of integer division used in a floati
 ${WS}/strict/main.cpp:6:12: warning: use nullptr [modernize-use-nullptr]
 Linted 3 translation units in #s: 3 findings.
 '''
-exit = 1
+exit = 0

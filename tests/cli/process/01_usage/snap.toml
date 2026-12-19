@@ -133,7 +133,7 @@ usage: clice lint [OPTIONS]
 Options:
   -h|--help                       Print this help and exit.
   --index                         Also build and persist the project index from the same parses
-  --fail-on <warning|error>       Lowest finding severity that exits with 1 [default: warning]
+  --fail-on <warning|error>       Lowest finding severity that exits with 1 [default: error]
   --workspace <value>             Project root directory (default: the nearest directory at or above the current one holding a clice.toml or a compile_commands.json)
   --configuration <value>         Build configuration, one of the tags declared on rules (default: the selected one, else default_configuration)
   -j|--jobs <value>               How many units or files to work on at once; 0 for [workers] background, or for index and format the CPU count [default: 0]

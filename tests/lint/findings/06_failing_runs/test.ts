@@ -1,6 +1,6 @@
 import { test } from "@clice/tools/testing";
 
-// A finding fails the run; the same project without one passes.
+// An error finding fails the run; the same project without one passes.
 
 test(async (t) => {
     await t.cli("lint --jobs 2");
