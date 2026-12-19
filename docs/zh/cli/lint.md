@@ -4,11 +4,11 @@
 
 clice 将 clang-tidy 集成为内置 Lint 引擎。`clice lint` 借助常驻 worker 池，对项目的翻译单元运行 `.clang-tidy` 中的检查项，并输出一份合并后的报告。
 
-**用法**：`clice lint [--workspace <dir>] [--configuration <tag>] [--jobs <n>] [--index] [--json]`
+**用法**：`clice lint [--workspace <dir>] [--configuration <tag>] [--jobs <n>] [--index] [--warnings-as-errors <glob>] [--json]`
 
-对编译数据库中属于下文检查范围的每个翻译单元运行 clang-tidy，输出合并后的检查结果，并在出现错误诊断时以非零状态退出。警告照常报告并以 `0` 退出，与 `clang-tidy` 一致；若希望警告导致运行失败，可在 `.clang-tidy` 中配置 `WarningsAsErrors`。`--index` 还会利用同一批解析结果构建并持久化项目索引，后续再运行 `clice index` 时便无事可做。`--json` 则改为以单个 JSON 对象输出报告：包含各项计数，以及每条检查结果的位置、检查项名称和附注（note）。
+对编译数据库中属于下文检查范围的每个翻译单元运行 clang-tidy，输出合并后的检查结果，并在出现错误诊断时以非零状态退出。警告照常报告并以 `0` 退出，与 `clang-tidy` 一致；若希望匹配的警告导致运行失败，可在 `.clang-tidy` 中配置 `WarningsAsErrors`，或传入 `--warnings-as-errors <glob>`（追加到 `.clang-tidy` 的 `WarningsAsErrors` 之后，使用与 `Checks` 相同的 glob 语法，例如 `--warnings-as-errors='*'`）。`--index` 还会利用同一批解析结果构建并持久化项目索引，后续再运行 `clice index` 时便无事可做。`--json` 则改为以单个 JSON 对象输出报告：包含各项计数，以及每条检查结果的位置、检查项名称和附注（note）。
 
-退出码：`0` 表示未发现错误诊断（仅有警告时仍以 `0` 退出），`1` 表示发现一条或多条错误诊断（编译器错误、`-Werror` 或 `WarningsAsErrors` 中的检查项），`2` 表示本次运行未能按要求完成：参数无法解析、没有可检查的内容（没有项目、没有编译数据库或没有翻译单元）、某个翻译单元运行失败，或索引未能持久化。运行被中断时退出码为 `130`。
+退出码：`0` 表示未发现错误诊断（仅有警告时仍以 `0` 退出），`1` 表示发现一条或多条错误诊断（编译器错误、`-Werror` 或匹配 `WarningsAsErrors` / `--warnings-as-errors` 的检查项），`2` 表示本次运行未能按要求完成：参数无法解析、没有可检查的内容（没有项目、没有编译数据库或没有翻译单元）、某个翻译单元运行失败，或索引未能持久化。运行被中断时退出码为 `130`。
 
 ## 检查范围
 

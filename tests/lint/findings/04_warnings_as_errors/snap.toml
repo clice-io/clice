@@ -1,7 +1,75 @@
-[test."$ clice lint --jobs 2"]
+["from config"."$ clice lint --jobs 2"]
 stdout = '''
 ${WS}/main.cpp:4:12: error: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
 ${WS}/main.cpp:8:12: warning: use nullptr [modernize-use-nullptr]
 Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 1
+
+["appended from cli"."$ clice lint --jobs 2 \"--warnings-as-errors=modernize-*\""]
+stdout = '''
+${WS}/main.cpp:4:12: error: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:8:12: error: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 1
+
+["overridden from cli"."$ clice lint --jobs 2 \"--warnings-as-errors=-bugprone-*\""]
+stdout = '''
+${WS}/main.cpp:4:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:8:12: warning: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 0
+
+["all warnings from cli"."$ clice lint --jobs 2"]
+stdout = '''
+${WS}/main.cpp:4:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:8:12: warning: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 0
+
+["all warnings from cli"."$ clice lint --jobs 2 --warnings-as-errors \"*\""]
+stdout = '''
+${WS}/main.cpp:4:12: error: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
+${WS}/main.cpp:8:12: error: use nullptr [modernize-use-nullptr]
+Linted 1 translation unit in #s: 2 findings.
+'''
+exit = 1
+
+["all warnings from cli"."$ clice lint --jobs 2 \"--warnings-as-errors=*\" --json"]
+stdout = '''
+{
+  "exitCode": 1,
+  "interrupted": false,
+  "completed": true,
+  "checkedTus": 1,
+  "failedTus": 0,
+  "findings": [
+    {
+      "file": "${WS}/main.cpp",
+      "line": 4,
+      "column": 12,
+      "error": true,
+      "compilerError": false,
+      "message": "result of integer division used in a floating point context; possible loss of precision",
+      "check": "bugprone-integer-division",
+      "notes": []
+    },
+    {
+      "file": "${WS}/main.cpp",
+      "line": 8,
+      "column": 12,
+      "error": true,
+      "compilerError": false,
+      "message": "use nullptr",
+      "check": "modernize-use-nullptr",
+      "notes": []
+    }
+  ],
+  "unsaved": false,
+  "seconds": "#"
+}
 '''
 exit = 1
