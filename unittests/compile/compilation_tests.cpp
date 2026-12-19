@@ -977,6 +977,90 @@ struct A : B {};
     ZEXPECT(collect_errors(*unit).empty());
 }
 
+ZEST_CASE(DepsExcludeFocus) {
+    auto suffix = TestVFS::path(".clice-suffix.h");
+    auto host = TestVFS::path("host.cpp");
+    add_file("b.h",
+             std::format(R"(
+#ifndef B_H
+#define B_H
+#include "a.h"
+#if __has_include("a.h") && __has_include("{}")
+struct B {{}};
+#endif
+#endif
+)",
+                         suffix));
+
+    llvm::StringRef header = R"(
+#ifndef A_H
+#define A_H
+struct Forward;
+#include "b.h"
+struct A : B {};
+#endif
+)";
+    add_focus("a.h", header);
+    prepare();
+    params.input.add_focus(TestVFS::path("a.h"), header);
+    params.input.add_synthesized({
+        {.path = suffix,
+         .content = "#if __INCLUDE_LEVEL__ == 1\n#endif\n",
+         .origin = {.source = host},
+         .entry = SynthesizedFile::Entry::Appended},
+    });
+    ZASSERT(try_compile());
+    ZEXPECT(collect_errors(*unit).empty());
+
+    auto deps = unit->deps();
+    ZEXPECT(ranges::contains(deps, TestVFS::path("b.h"), &ReportedInput::path));
+    ZEXPECT(!ranges::contains(deps, TestVFS::path("a.h"), &ReportedInput::path));
+    ZEXPECT(!ranges::contains(deps, host, &ReportedInput::path));
+    ZEXPECT(!ranges::contains(deps, suffix, &ReportedInput::path));
+}
+
+ZEST_CASE(SetupFailDepsEmpty) {
+    CompilationParams missing{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = {"clang++", "-fsyntax-only", "/nonexistent/missing.cpp"}},
+    };
+    auto failed = clice::compile(std::move(missing));
+    ZASSERT(failed->setup_fail());
+    ZEXPECT(failed->deps().empty());
+
+    CompilationParams invalid{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = {}},
+    };
+    auto empty = clice::compile(std::move(invalid));
+    ZASSERT(empty->setup_fail());
+    ZEXPECT(empty->deps().empty());
+}
+
+ZEST_CASE(PreambleDepsExcludeFocus) {
+    add_file("b.h", R"(
+#ifndef B_H
+#define B_H
+#if __has_include("a.h")
+struct B {};
+#endif
+#endif
+)");
+
+    auto preamble = build_preamble(R"(
+#ifndef A_H
+#define A_H
+#include "b.h"
+struct A : B {};
+#endif
+)",
+                                   "a.h");
+    ZASSERT(preamble->has_output());
+    auto deps = preamble->deps();
+    ZEXPECT(ranges::contains(deps, TestVFS::path("b.h"), &ReportedInput::path));
+    ZEXPECT(!ranges::contains(deps, TestVFS::path("a.h"), &ReportedInput::path));
+}
+
 ZEST_CASE(RefusedPCHFallsBack) {
     add_file("shapes.h", R"(
 #pragma once

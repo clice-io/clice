@@ -38,7 +38,7 @@ editor = ["editor", "node"]
 # ============================================================================== #
 [feature.build.dependencies]
 # Bazel is npm's bazelisk (package.json), which runs the release of
-# .bazelversion; bazel/workspace_status.mjs runs on it too.
+# .bazelversion.
 nodejs = ">=24"
 # The LLVM tools the package checks run (tools/release/system_libraries.ts), of
 # the xclang release MODULE.bazel builds with.

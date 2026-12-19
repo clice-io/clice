@@ -297,10 +297,14 @@ public:
 
     /// Fill ScanResult::deps once the scan ended: the files entered, by the
     /// bytes read, and the places looked at that still hold nothing. A file
-    /// `getter` read for its directives is known already.
-    void finish(const DirectivesGetter& getter) {
+    /// `getter` read for its directives is known already. When `omit_main` is
+    /// set (the scanned file was overlaid from memory), it is left out.
+    void finish(const DirectivesGetter& getter, bool omit_main) {
         auto& files = sources.getFileManager();
         llvm::StringSet<> seen;
+        if(omit_main && getter.scanned) {
+            seen.insert(input_path(files, *getter.scanned));
+        }
         for(auto fid: entered) {
             auto entry = sources.getFileEntryRefForID(fid);
             if(!entry) {
@@ -484,7 +488,7 @@ ScanResult scan_precise(DirectiveCache& cache,
                                if(auto error = action.Execute()) {
                                    llvm::consumeError(std::move(error));
                                }
-                               recording.finish(getter);
+                               recording.finish(getter, content.has_value());
                            });
     return result;
 }

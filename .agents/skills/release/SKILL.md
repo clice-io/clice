@@ -9,12 +9,16 @@ description: Read before any release work — instant builds, nightlies, stable 
 
 One version number everywhere: git tag `vX.Y.Z` == extension version == release
 page. Odd minor = pre-release channel, even minor = stable (the VS Code
-Marketplace convention). Nightlies compute `X.<odd>.YYYYMMDDHH` (UTC hour) on the
-odd minor above the newest release — `1.1.*` after stable `v1.0.0`, `1.3.*`
-after `v1.2.0` — so nobody edits version numbers by hand. The versions in
-`bazel/workspace_status.mjs`, `pixi.toml`, and `editors/vscode/package.json`
-are permanent placeholders (`1.0.0`); the real version is injected from the
-tag at build time (binary via git describe, vsix via CI). A local `vsce publish` with the placeholder is rejected by the
+Marketplace convention). The root `VERSION` file holds the latest stable
+version (`X.Y.Z`, updated by a dedicated release commit right before a stable
+tag, with no follow-up revert needed). On that release commit (or a checkout /
+archive of tag `vX.Y.Z`), `bazel/workspace_status.{sh,cmd}` stamps the binary
+with `X.Y.Z` verbatim. On every other commit it advances the even minor to the
+odd development minor and stamps `X.<odd>.YYYYMMDD+g<sha>` (commit date,
+plus `-dirty` on tracked local changes). Nightlies compute `X.<odd>.YYYYMMDDHH`
+(UTC hour) on that odd minor automatically. The versions in `pixi.toml` and
+`editors/vscode/package.json` remain permanent placeholders (`1.0.0`); the vsix
+version is injected from the tag by CI. A local `vsce publish` with the placeholder is rejected by the
 Marketplace once `v1.0.0` is out — intentional accident protection. Open VSX has no such
 guard: a local `pixi run publish-ovsx` publishes the placeholder version for
 real, so leave Open VSX to CI.
@@ -73,9 +77,9 @@ re-uploads with `--clobber` and skips already-published versions, so a
 transient registry failure is recovered by rerunning just that job —
 never by a new tag.
 
-The binary embeds its build identity (`git describe`: nearest tag + commit
-hash), not the release tag — the tag is applied after the build. Match crash
-logs to releases by the commit hash; the release notes state the hash.
+The binary embeds its build identity (`X.<odd>.YYYYMMDD+g<sha>` for nightlies,
+`X.Y.Z` for stable release commits) plus the full commit hash in logs and crash
+reports. Match crash logs to releases by the commit hash; the release notes state the hash.
 
 ## Tier 3 — Stable release (manual, even minor)
 
@@ -89,12 +93,17 @@ Every step that tags or publishes needs the maintainer's explicit approval first
    `gh workflow run ecosystem.yml --ref main -f run=<its CI run> -f clangd=true`
    (the ecosystem run reads the CI run's `build-*` artifacts, which live three days:
    for an older nightly, rerun its main workflow first).
-3. Write the release notes into a draft release of the tag on the GitHub
+3. Bump `VERSION` to `X.Y.Z` in a dedicated release commit on `main` and wait
+   for its `main` workflow run to finish green (its packaged binaries now report
+   `clice version X.Y.Z`, which `publish-clice.yml` enforces before uploading;
+   subsequent commits on `main` automatically resume `X.<odd>.YYYYMMDD+g<sha>`
+   without needing a revert commit).
+4. Write the release notes into a draft release of the tag on the GitHub
    release page (the download table format from the nightly notes is a
    good template): the promote path publishes the release as soon as every
    archive is attached, so notes written after the tag come too late. Then
-   tag its commit:
-   `git tag v1.0.0 <commit> && git push origin v1.0.0`.
+   tag that release commit:
+   `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`.
    The tag push runs the release path of `main.yml`, which promotes the
    already-tested packages from that commit's green CI run and publishes the
    extensions (Marketplace and Open VSX, without the pre-release flag). The promote path
@@ -104,7 +113,7 @@ Every step that tags or publishes needs the maintainer's explicit approval first
    expire 30 days after the CI run, so the tagged commit's run must be
    less than a month old — for an older commit, rerun its main workflow
    first to regenerate the packages.
-4. Verify: assets present (8 packages + 8 symbol archives + 8 vsix),
+5. Verify: assets present (8 packages + 8 symbol archives + 8 vsix),
    Marketplace and Open VSX show the new stable version.
 
 ## Plumbing changes

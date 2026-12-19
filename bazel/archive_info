@@ -1,0 +1,4 @@
+commit=$Format:%H$
+short=$Format:%h$
+date=$Format:%cs$
+refs=$Format:%D$
