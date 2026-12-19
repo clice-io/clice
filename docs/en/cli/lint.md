@@ -6,24 +6,23 @@ clice integrates clang-tidy as a built-in linting engine. `clice lint` runs
 the checks of your `.clang-tidy` over the project's translation units with a
 resident worker pool and prints one merged report.
 
-**Usage**: `clice lint [--workspace <dir>] [--configuration <tag>] [--jobs <n>] [--index] [--fail-on warning|error] [--json]`
+**Usage**: `clice lint [--workspace <dir>] [--configuration <tag>] [--jobs <n>] [--index] [--json]`
 
 Runs clang-tidy over every translation unit of the compilation database that
 the lint set below admits, prints the merged findings, and exits non-zero when
-findings reach the `--fail-on` severity. `--index` additionally builds and
-persists the project index from the same parses, so a follow-up `clice index`
-run has nothing left to do. `--fail-on` sets the lowest finding severity that
-exits with `1`: `error` (default) still reports warnings and fails only on
-error diagnostics (such as compiler errors, `-Werror`, or checks in
-`WarningsAsErrors`), matching `clang-tidy`; `warning` fails on any finding.
-`--json` prints the report as one JSON object instead: the counts and every
-finding with its place, check and notes.
+error diagnostics are found. Warnings are reported as usual and exit `0`,
+matching `clang-tidy`; to make warnings fail the run, configure
+`WarningsAsErrors` in `.clang-tidy`. `--index` additionally builds and persists
+the project index from the same parses, so a follow-up `clice index` run has
+nothing left to do. `--json` prints the report as one JSON object instead: the
+counts and every finding with its place, check and notes.
 
-Exit codes: `0` when no finding meets the `--fail-on` severity (errors by
-default), `1` when one does, `2` when the run could not complete as asked: the
-arguments do not parse, there is nothing to lint (no project, no compilation
-database or no unit), a translation unit failed to run or the index could not
-be persisted. An interrupted run exits with `130`.
+Exit codes: `0` when no error diagnostics are found (warnings alone still exit
+`0`), `1` when one or more error diagnostics are found (compiler errors,
+`-Werror`, or checks in `WarningsAsErrors`), `2` when the run could not
+complete as asked: the arguments do not parse, there is nothing to lint (no
+project, no compilation database or no unit), a translation unit failed to run
+or the index could not be persisted. An interrupted run exits with `130`.
 
 ## What is checked
 
