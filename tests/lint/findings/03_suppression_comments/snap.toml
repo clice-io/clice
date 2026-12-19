@@ -4,4 +4,4 @@ ${WS}/main.cpp:8:23: warning: use nullptr [modernize-use-nullptr]
 ${WS}/registry.h:8:30: warning: use nullptr [modernize-use-nullptr]
 Linted 1 translation unit in #s: 2 findings.
 '''
-exit = 1
+exit = 0

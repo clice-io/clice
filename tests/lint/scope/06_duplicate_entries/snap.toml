@@ -4,12 +4,12 @@ ${WS}/main.cpp:6:12: warning: result of integer division used in a floating poin
 ${WS}/main.cpp:10:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division] (entry 2 of ${WS}/main.cpp)
 Linted 2 translation units in #s: 2 findings.
 '''
-exit = 1
+exit = 0
 
 [test."$ clice lint --json --jobs 2"]
 stdout = '''
 {
-  "exitCode": 1,
+  "exitCode": 0,
   "interrupted": false,
   "completed": true,
   "checkedTus": 2,
@@ -44,4 +44,4 @@ stdout = '''
   "seconds": "#"
 }
 '''
-exit = 1
+exit = 0

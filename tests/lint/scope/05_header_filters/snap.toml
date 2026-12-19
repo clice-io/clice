@@ -4,7 +4,7 @@ ${WS}/detail/private.h:4:12: warning: result of integer division used in a float
 ${WS}/include/public.h:4:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
 Linted 1 translation unit in #s: 2 findings.
 '''
-exit = 1
+exit = 0
 
 [configured."$ clice lint --jobs 2"]
 stdout = '''
@@ -12,4 +12,4 @@ ${WS}/include/public.h:4:12: warning: result of integer division used in a float
 ${WS}/system/platform.h:4:12: warning: result of integer division used in a floating point context; possible loss of precision [bugprone-integer-division]
 Linted 1 translation unit in #s: 2 findings.
 '''
-exit = 1
+exit = 0
