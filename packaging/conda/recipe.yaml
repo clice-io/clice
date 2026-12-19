@@ -36,10 +36,13 @@ requirements:
 
 tests:
   - script:
-      - clice --version
       - if: win
-        then: copy compile_commands.json.in compile_commands.json
-        else: cp compile_commands.json.in compile_commands.json
+        then:
+          - clice --version | findstr /x /c:"clice version ${{ env.get("CLICE_VERSION") }}"
+          - copy compile_commands.json.in compile_commands.json
+        else:
+          - test "$(clice --version)" = "clice version ${{ env.get("CLICE_VERSION") }}"
+          - cp compile_commands.json.in compile_commands.json
       - clice lint --workspace . --jobs 1
     files:
       recipe:

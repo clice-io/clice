@@ -61,6 +61,7 @@ jobs:
               - 'editors/zed/**'
               - '.github/workflows/main.yml'
             build:
+              - 'VERSION'
               - 'BUILD.bazel'
               - 'MODULE.bazel'
               - 'REPO.bazel'
