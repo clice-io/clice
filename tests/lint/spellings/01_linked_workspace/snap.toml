@@ -4,4 +4,4 @@ ${WS}/ws/main.cpp:4:10: warning: argument name 'disabled' in comment does not ma
 ${WS}/ws/common.h:3:16: note: 'enabled' declared here
 Linted 1 translation unit in #s: 1 finding.
 '''
-exit = 1
+exit = 0

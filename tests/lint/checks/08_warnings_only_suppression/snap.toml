@@ -3,4 +3,4 @@ stdout = '''
 ${WS}/main.cpp:4:9: warning: unused variable 'reported' [clang-diagnostic-unused-variable]
 Linted 1 translation unit in #s: 1 finding.
 '''
-exit = 1
+exit = 0

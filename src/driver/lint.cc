@@ -18,6 +18,12 @@ struct Lint {
     KANNOTATE(&index, description = "Also build and persist the project index from the same parses")
     bool index = false;
 
+    KANNOTATE(
+        &warnings_as_errors,
+        description =
+            "Upgrade matching warnings to errors, appended to WarningsAsErrors in .clang-tidy")
+    std::string warnings_as_errors;
+
     ProjectOptions where;
     JobsOption jobs;
     JsonReportOption report;
@@ -41,9 +47,9 @@ void print_findings(llvm::ArrayRef<worker::TidyDiagnostic> diagnostics) {
 }
 
 struct Report {
-    /// 0 = clean, 1 = findings, 2 = some TUs failed to run or the
-    /// requested index could not be persisted (dominates),
-    /// 130 = interrupted.
+    /// 0 = no error findings, 1 = error findings, 2 = some TUs failed to run
+    /// or the requested index could not be persisted (dominates), 130 =
+    /// interrupted.
     int exit_code = 0;
 
     bool interrupted = false;
@@ -220,7 +226,11 @@ async::task<bool> lint_compile(BatchRun& run,
     std::unreachable();
 }
 
-async::task<> lint_one(BatchRun& run, bool with_index, LintJob job, LintPass& pass) {
+async::task<> lint_one(BatchRun& run,
+                       bool with_index,
+                       llvm::StringRef warnings_as_errors,
+                       LintJob job,
+                       LintPass& pass) {
     auto& project = run.project;
     auto path_id = job.file;
     auto file = rule_path(project.file_table, path_id);
@@ -238,6 +248,13 @@ async::task<> lint_one(BatchRun& run, bool with_index, LintJob job, LintPass& pa
             }
             failed = true;
         } else {
+            if(!warnings_as_errors.empty()) {
+                auto& list = resolution.params.warnings_as_errors;
+                if(!list.empty()) {
+                    list += ',';
+                }
+                list += warnings_as_errors;
+            }
             request.tidy = std::move(resolution.params);
         }
     }
@@ -258,8 +275,11 @@ async::task<> lint_one(BatchRun& run, bool with_index, LintJob job, LintPass& pa
     pass.task_done.set();
 }
 
-async::task<>
-    run_lint_pass(BatchRun& run, bool with_index, llvm::ArrayRef<LintJob> jobs, LintPass& pass) {
+async::task<> run_lint_pass(BatchRun& run,
+                            bool with_index,
+                            llvm::StringRef warnings_as_errors,
+                            llvm::ArrayRef<LintJob> jobs,
+                            LintPass& pass) {
     async::task_group<> workers;
 
     // The dispatch loop runs as a child of `workers`, like the background
@@ -267,6 +287,7 @@ async::task<>
     // in-flight task unwinds before the group is destroyed.
     auto feeder = [](BatchRun& run,
                      bool with_index,
+                     llvm::StringRef warnings_as_errors,
                      llvm::ArrayRef<LintJob> jobs,
                      LintPass& pass,
                      async::task_group<>& workers) -> async::task<> {
@@ -279,10 +300,10 @@ async::task<>
                 co_await pass.task_done.wait();
             }
             pass.inflight += 1;
-            workers.spawn(lint_one(run, with_index, job, pass));
+            workers.spawn(lint_one(run, with_index, warnings_as_errors, job, pass));
         }
     };
-    workers.spawn(feeder(run, with_index, jobs, pass, workers));
+    workers.spawn(feeder(run, with_index, warnings_as_errors, jobs, pass, workers));
     co_await workers.join();
 }
 
@@ -292,7 +313,11 @@ async::task<>
 /// stays off during the pass — the plan's own runs are the only consumer
 /// of the graph; with --index it then drains the reindexes the pass's
 /// merges owed before the final save.
-async::task<> lint_batch(BatchRun& run, BatchProject batch, bool with_index, Report& result) {
+async::task<> lint_batch(BatchRun& run,
+                         BatchProject batch,
+                         bool with_index,
+                         llvm::StringRef warnings_as_errors,
+                         Report& result) {
     Timer timer;
     auto& project = run.project;
 
@@ -354,7 +379,8 @@ async::task<> lint_batch(BatchRun& run, BatchProject batch, bool with_index, Rep
 
     Lifetime lifetime(run);
     LintPass pass;
-    co_await async::with_token(run_lint_pass(run, with_index, jobs, pass), lifetime.stop.token());
+    co_await async::with_token(run_lint_pass(run, with_index, warnings_as_errors, jobs, pass),
+                               lifetime.stop.token());
     // What arrived is the report, whole or cut short by an interruption.
     for(auto& finding: pass.findings) {
         show_path(project.file_table, finding.file);
@@ -401,7 +427,7 @@ async::task<> lint_batch(BatchRun& run, BatchProject batch, bool with_index, Rep
     if(!project.save_error.empty()) {
         result.save_error = project.save_error;
     }
-    if(!result.findings.empty()) {
+    if(ranges::any_of(result.findings, &worker::TidyDiagnostic::error)) {
         result.exit_code = 1;
     }
     if(result.failed_tus != 0 || result.unsaved) {
@@ -415,7 +441,11 @@ async::task<> lint_batch(BatchRun& run, BatchProject batch, bool with_index, Rep
              result.failed_tus);
 }
 
-int run_lint(const ProjectOptions& where, std::uint32_t jobs, bool with_index, bool json) {
+int run_lint(const ProjectOptions& where,
+             std::uint32_t jobs,
+             bool with_index,
+             llvm::StringRef warnings_as_errors,
+             bool json) {
     auto read = read_project(where);
     if(!read) {
         return print_error(read.error());
@@ -428,6 +458,7 @@ int run_lint(const ProjectOptions& where, std::uint32_t jobs, bool with_index, b
         lint_batch(run,
                    {.root = std::move(root), .loaded = std::move(loaded), .workers = jobs},
                    with_index,
+                   warnings_as_errors,
                    result));
     loop.run();
     if(json) {
@@ -462,7 +493,11 @@ int run_lint(const ProjectOptions& where, std::uint32_t jobs, bool with_index, b
 }
 
 int run(Lint& lint) {
-    return run_lint(lint.where, lint.jobs.jobs, lint.index, lint.report.json);
+    return run_lint(lint.where,
+                    lint.jobs.jobs,
+                    lint.index,
+                    lint.warnings_as_errors,
+                    lint.report.json);
 }
 
 [[maybe_unused]] const bool added = cli::add_command<Subcommands>(dispatch<Lint>);

@@ -10,4 +10,4 @@ ${WS}/b.cpp:3:6: note: the definition seen here
 ${WS}/common.h:5:6: note: differing parameters are named here: ('original'), in definition: ('beta')
 Linted 2 translation units in #s: 3 findings.
 '''
-exit = 1
+exit = 0

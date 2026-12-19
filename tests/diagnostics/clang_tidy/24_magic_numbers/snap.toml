@@ -4,7 +4,7 @@ ${WS}/main.cpp:3:27: warning: 12345 is a magic number; consider replacing it wit
 ${WS}/main.cpp:6:20: warning: 4321 is a magic number; consider replacing it with a named constant [cppcoreguidelines-avoid-magic-numbers]
 Linted 1 translation unit in #s: 2 findings.
 '''
-exit = 1
+exit = 0
 
 [test."main.cpp"]
 diagnostics = [
