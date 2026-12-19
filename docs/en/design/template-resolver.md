@@ -44,7 +44,7 @@ A step that fails â€” a lookup that finds nothing, a cycle, a budget exhausted â
 Pseudo-instantiation reads the written template and says what a dependent name could mean. The unit's actual instantiations say what it does mean for each argument list. clice treats a template like an interface and its instantiations like implementations, as a virtual function and its overrides:
 
 - **Semantic tokens** read instantiated code too: an instantiation reuses the template's locations, so its resolution lands on the token written in the template. Instantiations agreeing on a name's kind keep it, and the modifiers they share; disagreeing ones make it a `conflict`.
-- **Hover and inlay hints** inside a function template the unit instantiates exactly once show that instantiation's arguments, and an `auto` variable in a class template instantiated once deduces as there; with several, the parameters stay as written.
+- **Hover and inlay hints** inside a function or class template the unit instantiates exactly once show that instantiation's arguments; with several, the parameters stay as written.
 - **Navigation** reads every instantiation: the index keeps what each instantiation resolves in the template's text, so definition, references, call hierarchy and implementation on a dependent name list each resolution, in open and closed files alike.
 - **Completion** parses only up to the cursor, before the code that calls the template, so a member access or a qualified name the template leaves open compiles the buffer once more and offers the names every instantiation has.
 

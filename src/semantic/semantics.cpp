@@ -561,7 +561,14 @@ private:
             }
             visiting_root = decl;
             options.enter(decl);
-            TraverseDecl(const_cast<clang::Decl*>(decl));
+            if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(decl)) {
+                decls::member_types(
+                    *record,
+                    [&](const clang::Decl&, clang::TypeLoc type) { TraverseTypeLoc(type); },
+                    options.member_included);
+            } else {
+                TraverseDecl(const_cast<clang::Decl*>(decl));
+            }
             options.leave(decl);
         }
         instantiation_depth -= 1;

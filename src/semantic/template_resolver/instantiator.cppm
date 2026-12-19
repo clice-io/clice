@@ -249,6 +249,8 @@ struct StepRecording {
 
     unsigned lowest_read = std::numeric_limits<unsigned>::max();
 
+    bool read_instantiation = false;
+
     /// The renamings below `base` it read, with the frame holding each.
     llvm::SmallVector<std::pair<Renaming, unsigned>, 0> renamings;
 
@@ -261,7 +263,7 @@ struct StepRecording {
     /// Whether the step read only what it bound itself: what it found then
     /// holds for any caller that leaves its free parameters free.
     bool read_no_binding() const {
-        return lowest_read >= base;
+        return lowest_read >= base && !read_instantiation;
     }
 
     void judge(llvm::ArrayRef<VisibilityCheck> checked) {
@@ -392,6 +394,12 @@ struct UnitCache {
     /// (PseudoInstantiator::explicit_specializations).
     llvm::DenseMap<const clang::Decl*, llvm::SmallVector<clang::NamedDecl*, 0>>
         explicit_specializations;
+
+    /// The instantiation a class template's parameters answer as, by its
+    /// pattern; null where it has none or several
+    /// (PseudoInstantiator::only_instantiation_argument).
+    llvm::DenseMap<const clang::Decl*, const clang::ClassTemplateSpecializationDecl*>
+        class_instantiations;
 };
 
 /// Where a query's folding of a dependent member's value was cut short by
@@ -682,12 +690,12 @@ private:
         }
     }
 
-    /// The argument a function template's parameter took in the template's
-    /// only instantiation: a generic lambda's `auto` parameter stands for
-    /// the type the lambda is called with. Several instantiations give no
-    /// one answer. A class template's parameters stay as they are: the
-    /// resolver reads its patterns with them unbound, save where a query
-    /// binds them first (TemplateResolver::deduce).
+    /// The argument a function or a class template's parameter took in the
+    /// template's only instantiation: a generic lambda's `auto` parameter
+    /// stands for the type the lambda is called with, a class template's
+    /// parameter in its members for the argument it is instantiated with,
+    /// unless that instantiation specializes a member function itself.
+    /// Several instantiations give no one answer.
     const clang::TemplateArgument* only_instantiation_argument(const clang::NamedDecl* param,
                                                                unsigned index) const;
 
@@ -1148,6 +1156,7 @@ private:
                     outer->renamed(renaming, frame);
                 }
                 outer->lowest_read = std::min(outer->lowest_read, step.lowest_read);
+                outer->read_instantiation |= step.read_instantiation;
             }
         });
     }
