@@ -16,3 +16,9 @@ tests/project/discovery/13_utf16_response_file/flags.rsp -text
 docs/**/*.md text eol=lf
 # The translation records, rewritten only by `record`.
 docs/meta/translations/** linguist-generated=true
+
+# Build version stamping scripts and git archive metadata.
+VERSION text eol=lf
+bazel/workspace_status.sh text eol=lf
+bazel/workspace_status.cmd text eol=crlf
+bazel/archive_info text eol=lf export-subst

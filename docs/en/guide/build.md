@@ -5,7 +5,7 @@ clice builds with [Bazel](https://bazel.build) alone. Bazel downloads everything
 ## Requirements
 
 - Bazel, run through [bazelisk](https://github.com/bazelbuild/bazelisk), which fetches the release `.bazelversion` names.
-- git and [Node.js](https://nodejs.org) on `PATH`: the build stamps clice with the version `git describe` gives, through a Node script.
+- git on `PATH` (optional): the build reads the base version from `VERSION` and stamps development builds with the commit date and hash from git (or from `git archive` metadata in source tarballs).
 - On Windows, Bash (which [Git for Windows](https://gitforwindows.org) includes) and a short Bazel output root, as Bazel's default one is too deep for Windows paths. Put it in `%USERPROFILE%\.bazelrc`:
 
   ```
