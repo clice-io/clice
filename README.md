@@ -61,6 +61,8 @@ The same engine answers from the command line:
 
 Download the latest binary from the [releases page](https://github.com/clice-io/clice/releases), or [build from source](https://docs.clice.io/clice/guide/build).
 
+On Linux, the [Nix flake](https://docs.clice.io/clice/guide/quick-start#nix) builds from source: `nix shell github:clice-io/clice` provides `clice serve` on x64 and ARM64.
+
 **Platforms:** Linux (x64, ARM64), macOS (x64, ARM64), Windows (x64, ARM64)
 
 **Release channels:**

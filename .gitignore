@@ -81,3 +81,5 @@ __pycache__/
 .claude/
 /user.bazelrc
 MODULE.bazel.lock
+/result
+/result-*
