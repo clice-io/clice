@@ -1,0 +1,49 @@
+["declared later".tied]
+diagnostics = [
+    {
+        at = "int scaled() { return ⟦limit⟧ * 2; }",
+        severity = "error",
+        message = "use of undeclared identifier 'limit'",
+        source = "clang",
+        code = "err_undeclared_var_use",
+    },
+]
+
+["declared later".declared]
+diagnostics = []
+
+["declared after typing".tied]
+diagnostics = [
+    {
+        at = "int scaled() { return ⟦limit⟧ * 2; }",
+        severity = "error",
+        message = "use of undeclared identifier 'limit'",
+        source = "clang",
+        code = "err_undeclared_var_use",
+    },
+]
+
+["declared after typing".typed]
+diagnostics = [
+    {
+        at = "int scaled() { return ⟦limit⟧ * 2; }",
+        severity = "error",
+        message = "use of undeclared identifier 'limit'",
+        source = "clang",
+        code = "err_undeclared_var_use",
+    },
+]
+
+["declared after typing".declared]
+diagnostics = []
+
+["tie keeps context".tied]
+diagnostics = [
+    {
+        at = "int scaled() { return ⟦limit⟧ * 2; }",
+        severity = "error",
+        message = "use of undeclared identifier 'limit'",
+        source = "clang",
+        code = "err_undeclared_var_use",
+    },
+]

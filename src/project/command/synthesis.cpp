@@ -76,8 +76,11 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
         auto observed = vfs::read_observed(path);
         if(!observed) {
             LOG_WARN("{}, for the context of {}", observed.error(), files.resolve(header));
-            if(auto missing = current_input(files, chain[i])) {
-                inputs.push_back(*missing);
+            if(observed.error().code == std::errc::no_such_file_or_directory) {
+                files.disk.saw_missing(chain[i]);
+                inputs.push_back({.file = chain[i], .absent = true});
+            } else {
+                inputs.push_back({.file = chain[i]});
             }
             return commit();
         }

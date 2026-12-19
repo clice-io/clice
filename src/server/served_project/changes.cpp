@@ -38,6 +38,15 @@ void ServedProject::commands_changed(CDBDiff delta) {
     follow(project.update_members(std::move(delta), open_files()));
 }
 
+bool ServedProject::command_moved(Fid path_id, const ServedDocument& document) {
+    if(!document.latest || document.latest->command == invalid_command) {
+        return false;
+    }
+    auto selected = project.select_command(path_id, command_request(path_id));
+    return document.latest->command != selected.ref.command ||
+           document.latest->host != selected.host;
+}
+
 void ServedProject::follow(const Affected& affected) {
     bool refresh = false;
     auto mark_stale = [&](Fid path_id) {
@@ -50,19 +59,19 @@ void ServedProject::follow(const Affected& affected) {
     for(auto path_id: affected.reindexed) {
         book_skipped_diagnostics(path_id, false);
     }
-    // An open document whose command moved recompiles: one whose entry
-    // appeared, changed or left, a header whose host's command did or that
-    // another host now ranks before it, a file borrowing a member's. One
-    // whose first compile is still in flight may have resolved before.
+    // An open document whose command or host moved recompiles: one whose
+    // entry appeared, changed or left, a header whose host's command did,
+    // that gained a host or that another host now ranks before it, or a
+    // file borrowing a member's. On a database change, one whose first
+    // compile is still in flight may have resolved before.
     auto& commands = affected.commands;
-    if(!commands.empty()) {
-        for(auto& [path_id, document]: documents) {
-            auto selected = project.select_command(path_id, command_request(path_id));
-            auto& latest = document.latest;
-            if(!latest || latest->command != selected.ref.command ||
-               latest->host != selected.host) {
-                mark_stale(path_id);
-            }
+    for(auto& [path_id, document]: documents) {
+        if(ranges::contains(affected.stale, path_id)) {
+            continue;
+        }
+        bool uncompiled = !document.latest || document.latest->command == invalid_command;
+        if(uncompiled ? !commands.empty() : command_moved(path_id, document)) {
+            mark_stale(path_id);
         }
     }
 

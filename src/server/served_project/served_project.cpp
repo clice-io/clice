@@ -48,9 +48,20 @@ ServedProject::ServedProject(MasterServer& server, CanonicalPath root) :
         // The AST's answers take the file's other contexts from these
         // shards, and documents without a current file index serve them
         // (freshness clause 4): the client asks again for what it pulled.
+        // Indexing can also reveal a host the lexical scan missed (a macro
+        // include, an `#ifdef` enabled by another header).
         bool completed = false;
+        bool stale = false;
         llvm::SmallVector<Fid> reading;
         for(auto id: path_ids) {
+            if(auto* document = find_document(id);
+               document &&
+               !(document->latest && document->latest->generation && !current(id) &&
+                 !compile_stopped(*this->server.find_session(id))) &&
+               command_moved(id, *document)) {
+                inputs_changed(*this->server.find_session(id));
+                stale = stale || document->compiles;
+            }
             completed |= merge_again(id);
             if(find_document(id) && !index_current(id)) {
                 reading.push_back(id);
@@ -60,7 +71,10 @@ ServedProject::ServedProject(MasterServer& server, CanonicalPath root) :
         if(!client) {
             return;
         }
-        if(completed) {
+        if(stale) {
+            client->refresh_diagnostics();
+            client->refresh();
+        } else if(completed) {
             client->refresh();
         } else {
             client->index_changed(reading);

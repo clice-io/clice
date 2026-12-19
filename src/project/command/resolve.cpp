@@ -131,9 +131,10 @@ struct Tiers {
                 auto command = project.apply_rules(file, candidate).command;
                 auto key = SelfContainmentKey{file, project.commands.command_hash(command)};
                 selection.self_containment = key;
-                selection.self_contained = request.self_contained
-                                               ? request.self_contained
-                                               : project.self_contained(key, request.open);
+                selection.self_contained =
+                    request.self_contained
+                        ? request.self_contained
+                        : project.self_contained(key, request.open, &selection.inputs);
                 selection.in_context = selection.self_contained == false;
             }
         }
@@ -269,16 +270,17 @@ Resolution Project::resolve_command(Fid path_id, const CommandRequest& request) 
         if(resolution.in_context) {
             auto command = apply_rules(path_id, resolution.candidate);
             auto context = synthesize(path_id, *entry, command);
+            merge_inputs(resolution.inputs, {&context.inputs});
             if(context.result.synthesized) {
                 resolution.synthesized = std::move(context.result.synthesized);
-                resolution.inputs = std::move(context.inputs);
             } else {
                 resolution.unmatched_host = entry->file;
             }
         }
         if(!resolution.synthesized) {
             for(auto chained: entry->chain) {
-                if(chained == path_id) {
+                if(chained == path_id ||
+                   ranges::contains(resolution.inputs, chained, &Input::file)) {
                     continue;
                 }
                 if(auto input = current_input(file_table, chained)) {

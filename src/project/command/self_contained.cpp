@@ -8,7 +8,9 @@ import :vfs.disk_state;
 
 namespace clice {
 
-std::optional<bool> Project::self_contained(const SelfContainmentKey& key, bool open) {
+std::optional<bool> Project::self_contained(const SelfContainmentKey& key,
+                                            bool open,
+                                            Inputs* read) {
     auto& files = file_table;
     // An X-macro list and the like compile only inside their includer.
     if(is_context_header_path(files.resolve(key.first))) {
@@ -31,6 +33,9 @@ std::optional<bool> Project::self_contained(const SelfContainmentKey& key, bool 
         }
     } else if(files.check_version(entry->result.text) != vfs::DiskState::CheckResult::Fresh) {
         return std::nullopt;
+    }
+    if(read) {
+        read->append(entry->inputs.begin(), entry->inputs.end());
     }
     return entry->result.self_contained;
 }

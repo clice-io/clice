@@ -194,6 +194,10 @@ struct DocumentCompile {
     /// host — recompiles it.
     CommandID command = invalid_command;
 
+    /// The compile ran in its host's context, synthesized: a
+    /// self-containment comparison that ties keeps the document there.
+    bool in_context = false;
+
     /// The key of the PCH the parse loaded.
     const std::optional<std::string>& loaded_pch() const {
         return pch_failed ? base_pch_key : pch_key;
@@ -498,11 +502,13 @@ public:
     void retry_after_save(Session& session);
 
     /// What the document's compile read, one snapshot at a time: its own
-    /// inputs, its header context's chain, its PCH's and those of the modules
-    /// it imports — of a module that failed to build, what the failure
-    /// rests on (Project::module_inputs). Both the staleness check and the
-    /// change handling's readers go through it: what a request finds
-    /// changed and what a disk change reaches are the same files.
+    /// inputs with what its command rests on (SelectedCommand::inputs: the
+    /// self-containment check's reads, its header context's chain), its
+    /// PCH's and those of the modules it imports — of a module that failed
+    /// to build, what the failure rests on (Project::module_inputs). Both
+    /// the staleness check and the change handling's readers go through it:
+    /// what a request finds changed and what a disk change reaches are the
+    /// same files.
     void each_input(Fid path_id, llvm::function_ref<void(const Inputs&)> visit) const;
 
     /// The compile, or the preamble it consumes, crashed a worker and may
@@ -980,13 +986,17 @@ private:
     /// recompiles, and the documents' owners follow.
     void commands_changed(CDBDiff delta);
 
+    /// Whether the document's latest compile ran under a command or host
+    /// other than the one Project::select_command picks for it now.
+    bool command_moved(Fid path_id, const ServedDocument& document);
+
     /// What a change of the project's inputs did to the open documents: the
-    /// stale ones compile again, the reindexed ones book their skipped-body
-    /// diagnostics, and when commands changed, so do the ones whose command
-    /// moved. Then the context choices are checked again, the background
-    /// index runs what the change queued, a client holding answers of
-    /// documents that went stale is asked to pull again, and when commands
-    /// changed, the documents' owners and the watched settings follow.
+    /// stale ones and any whose command or host moved compile again, and
+    /// the reindexed ones book their skipped-body diagnostics. Then the
+    /// context choices are checked again, the background index runs what
+    /// the change queued, a client holding answers of documents that went
+    /// stale is asked to pull again, and when commands changed, the
+    /// documents' owners and the watched settings follow.
     void follow(const Affected& affected);
 
 private:

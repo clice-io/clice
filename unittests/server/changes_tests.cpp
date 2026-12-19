@@ -143,6 +143,38 @@ ZEST_CASE(ChangedHostDropsContext) {
     ZASSERT(queued(project, ReindexReason::ContentChanged) == llvm::SmallVector<Fid>{host});
 }
 
+ZEST_CASE(DiskChangeInvalidatesMovedHostOnly) {
+    TempDir tmp;
+    tmp.touch("host.cpp", "int main() { return 0; }\n");
+    tmp.touch("a.h", "int a;\n");
+    tmp.touch("crashed.cpp", "int crashed;\n");
+    write_cdb(tmp,
+              project.cdb,
+              build_cdb_json({
+                  {tmp.root, tmp.path("host.cpp"),    {}},
+                  {tmp.root, tmp.path("crashed.cpp"), {}},
+    }));
+    scan_all(project.cdb, project.toolchain, project.dep_graph);
+    project.dep_graph.build_reverse_map();
+    auto host = fixture.intern(tmp.path("host.cpp"));
+    auto header = fixture.open(tmp.path("a.h"), "int a;\n")->path_id;
+    auto crashed = fixture.open(tmp.path("crashed.cpp"), "int crashed;\n")->path_id;
+
+    // A document whose SetupFail left generation unset still records its
+    // command/host; a crash before any compile leaves command invalid.
+    auto header_sel = project.select_command(header, {.open = true});
+    ZASSERT(!header_sel.host.valid());
+    fixture.entry(header).latest = std::make_shared<DocumentCompile>(
+        DocumentCompile{.host = header_sel.host, .command = header_sel.ref.command});
+    fixture.entry(crashed).latest = std::make_shared<DocumentCompile>();
+
+    tmp.touch("host.cpp", "#include \"a.h\"\nint main() { return 0; }\n");
+    served.disk_changed({host});
+
+    ZASSERT(invalidated(header));
+    ZASSERT(!invalidated(crashed));
+}
+
 };  // ZEST_SUITE(DocumentChanges)
 
 ZEST_SUITE(ChoiceRecheck, Harness) {

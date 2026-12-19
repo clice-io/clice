@@ -1,0 +1,3 @@
+# The parts compile only inside unity.cpp, as a unity build lists them.
+[units]
+"unity.cpp" = []
