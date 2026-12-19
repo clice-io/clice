@@ -355,6 +355,7 @@ std::shared_ptr<TUIndex> IndexQuery::preamble_index(Fid file) const {
 }
 
 bool IndexQuery::visit_overlay_relations(const TUIndex& state,
+                                         bool importer,
                                          SymbolHash hash,
                                          RelationKind kind,
                                          RelationVisitor visitor) const {
@@ -411,12 +412,19 @@ bool IndexQuery::visit_overlay_relations(const TUIndex& state,
         }
         auto& shard = state.section_shard(i);
         std::optional<IndexSource> source;
+        const OpenBuffer* open_file = nullptr;
         shard.relations_of(hash, kind, [&](const Relation& relation) {
             // Most sections naming the symbol hold no relation of `kind`:
             // the file is resolved once one turns up.
             if(!source) {
                 auto file = files.intern(Spelling::absolute(state.path(local_id)));
-                if(buffer_of(file) || (gate && gate->stale(file, shard.content_hash()))) {
+                open_file = buffer_of(file);
+                if(open_file) {
+                    if(!importer ||
+                       !shard.matches_content(open_file->text.size(), open_file->hash)) {
+                        return false;
+                    }
+                } else if(gate && gate->stale(file, shard.content_hash())) {
                     return false;
                 }
                 source = IndexSource{.kind = IndexSource::Kind::Overlay,
@@ -424,6 +432,16 @@ bool IndexQuery::visit_overlay_relations(const TUIndex& state,
                                      .path = files.display(file),
                                      .shard = &shard,
                                      .positions = shard.positions()};
+            }
+            if(open_file) {
+                if(relation.kind != RelationKind::Definition &&
+                   relation.kind != RelationKind::TypeDefinition) {
+                    return true;
+                }
+                auto* own = buffer_shard(*open_file);
+                if(own && own->has_relation(hash, relation.kind)) {
+                    return true;
+                }
             }
             stopped = !visitor(*source, relation);
             return !stopped;
@@ -545,13 +563,13 @@ void IndexQuery::for_each_relation(SymbolHash hash,
         if(!mask.overlay) {
             return true;
         }
-        auto visit = [&](const TUIndex& state) {
-            stopped = !visit_overlay_relations(state, hash, kind, visitor);
+        auto visit = [&](const TUIndex& state, bool importer) {
+            stopped = !visit_overlay_relations(state, importer, hash, kind, visitor);
             return !stopped;
         };
-        for_each_overlay(visit);
+        for_each_overlay([&](const TUIndex& state) { return visit(state, false); });
         if(!stopped) {
-            for_each_session_index(visit);
+            for_each_session_index([&](const TUIndex& state) { return visit(state, true); });
         }
         return !stopped;
     };

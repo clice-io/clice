@@ -12,7 +12,7 @@ stdout = '''
   "to": "core",
   "entities": [
     {
-      "id": "#3474a306af379d52",
+      "id": "#f3f5e5dfb3007abb",
       "entity": "ops::clamp",
       "owner": "core/clamp.h",
       "users": [
@@ -21,7 +21,7 @@ stdout = '''
       "interface": true
     },
     {
-      "id": "#cd1632e4c920aed1",
+      "id": "#2ade6932c4e339c3",
       "entity": "ops::convert",
       "owner": "core/convert.h",
       "users": [
@@ -30,7 +30,7 @@ stdout = '''
       "interface": true
     },
     {
-      "id": "#85837b8cfcf9f6e8",
+      "id": "#6d9d8b405773aae2",
       "entity": "ops::scale",
       "owner": "core/scale.h",
       "users": [

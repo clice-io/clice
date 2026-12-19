@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "Shape",
     "kind": "Class",
-    "symbol": "#5f2edf58fab32f38",
+    "symbol": "#784abcf27210f986",
     "documentation": "A shape on the canvas.",
     "definition": {
       "file": "${WS}/main.m",
@@ -31,7 +31,7 @@ stdout = '''
   "result": {
     "name": "setX:",
     "kind": "Method",
-    "symbol": "#912b95402fccce5e",
+    "symbol": "#34ef5d150369996e",
     "documentation": null,
     "definition": {
       "file": "${WS}/main.m",
@@ -51,7 +51,7 @@ stdout = '''
   "result": {
     "name": "setX:y:",
     "kind": "Method",
-    "symbol": "#07295075d25473c9",
+    "symbol": "#901aa9f229c44f57",
     "references": [
       {
         "file": "${WS}/main.m",
@@ -79,7 +79,7 @@ stdout = '''
   "result": {
     "name": "draw",
     "kind": "Method",
-    "symbol": "#4291859e31134c0b",
+    "symbol": "#379d59268c33b069",
     "references": [
       {
         "file": "${WS}/main.m",

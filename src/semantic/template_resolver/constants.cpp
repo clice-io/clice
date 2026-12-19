@@ -12,7 +12,8 @@ llvm::APSInt truth(bool value) {
 
 struct Folder {
     clang::ASTContext& context;
-    llvm::function_ref<std::optional<llvm::APSInt>(const clang::Expr*)> value_of;
+    IntegerLookup value_of;
+    IntegerLookup constant;
 
     /// A node whose type is still dependent (`Config<T>::k + 1`) keeps the
     /// width its operands gave it.
@@ -33,10 +34,18 @@ struct Folder {
 
     std::optional<llvm::APSInt> fold(const clang::Expr* expr) {
         if(!expr->isValueDependent()) {
-            return expr->getIntegerConstantExpr(context);
+            if(!constant) {
+                return expr->getIntegerConstantExpr(context);
+            }
+            if(auto value = constant(expr)) {
+                return value;
+            }
         }
 
         expr = expr->IgnoreParens();
+        if(auto* full = llvm::dyn_cast<clang::FullExpr>(expr)) {
+            return fold(full->getSubExpr());
+        }
         /// An argument an alias forwards (`conditional_t<B, ...>`) stands
         /// in its aliased type as what was written for it.
         if(auto* forwarded = llvm::dyn_cast<clang::SubstNonTypeTemplateParmExpr>(expr)) {
@@ -51,6 +60,12 @@ struct Folder {
             return fold_unary(unary->getOpcode(), unary->getSubExpr(), unary->getType());
         }
         if(auto* binary = llvm::dyn_cast<clang::BinaryOperator>(expr)) {
+            if(context.getLangOpts().Reflection && binary->isEqualityOp() &&
+               (binary->isTypeDependent() || binary->getLHS()->getType()->isMetaInfoType())) {
+                if(auto value = value_of(binary)) {
+                    return value;
+                }
+            }
             return fold_binary(binary->getOpcode(),
                                binary->getLHS(),
                                binary->getRHS(),
@@ -424,11 +439,11 @@ std::optional<llvm::APSInt> convert_integral(clang::ASTContext& context,
     return result;
 }
 
-std::optional<llvm::APSInt> evaluate_integral(
-    clang::ASTContext& context,
-    const clang::Expr* expr,
-    llvm::function_ref<std::optional<llvm::APSInt>(const clang::Expr*)> value_of) {
-    return Folder{.context = context, .value_of = value_of}.fold(expr);
+std::optional<llvm::APSInt> evaluate_integral(clang::ASTContext& context,
+                                              const clang::Expr* expr,
+                                              IntegerLookup value_of,
+                                              IntegerLookup constant) {
+    return Folder{.context = context, .value_of = value_of, .constant = constant}.fold(expr);
 }
 
 }  // namespace clice::types

@@ -1239,17 +1239,12 @@ void add_pass(const SelectionTree::Node& node, HoverInfo& info, const display::O
     }
 }
 
-/// The text of the literal, cut short past 40 characters.
-auto literal_text(CompilationUnit& unit, const clang::Expr& literal) -> std::string {
-    constexpr std::size_t limit = 40;
-    auto range = unit.written_range(literal.getSourceRange());
+auto expression_text(CompilationUnit& unit, clang::SourceRange source) -> llvm::StringRef {
+    auto range = unit.written_range(source);
     if(!range) {
-        return "literal";
+        return {};
     }
-    auto text = unit.file_content(range->file)
-                    .substr(range->range.begin, range->range.end - range->range.begin);
-    auto kept = take_characters(text, limit);
-    return kept.size() == text.size() ? text.str() : kept.str() + "...";
+    return unit.file_content(range->file).substr(range->range.begin, range->range.length());
 }
 
 /// The card of a literal: its type and value, a string's length and size.
@@ -1260,7 +1255,12 @@ auto literal_hover(const SelectionTree::Node& node,
                    const Request& request) -> std::optional<HoverInfo> {
     auto& context = request.unit.context();
     HoverInfo info;
-    info.name = literal_text(request.unit, literal);
+    auto text = expression_text(request.unit, literal.getSourceRange());
+    if(text.empty()) {
+        text = "literal";
+    }
+    auto kept = take_characters(text, 40);
+    info.name = kept.size() == text.size() ? text.str() : kept.str() + "...";
     /// The type alone: an alias is never what a literal is written with. An
     /// unevaluated string, as a `static_assert`'s message, has none.
     if(!literal.getType().isNull()) {
@@ -1352,6 +1352,32 @@ auto expr_hover(const SelectionTree::Node& node, const clang::Expr& expr, const 
                  clang::CXXNullPtrLiteralExpr,
                  clang::CompoundLiteralExpr>(expr)) {
         return literal_hover(node, expr, request);
+    }
+    if(const auto* reflect = llvm::dyn_cast<clang::CXXReflectExpr>(&expr)) {
+        HoverInfo info;
+        info.name = "^^";
+        if(auto* name = reflect->getDependentOperand()) {
+            auto text = expression_text(request.unit, name->getSourceRange());
+            info.definition = text.empty() ? display::summarize(name) : text.str();
+        } else if(auto* decl = reflect->getReflectedDecl()) {
+            auto scope = reflect->getQualifierLoc();
+            if(scope || reflect->getTemplateArgsAsWritten()) {
+                auto begin = scope ? scope.getBeginLoc() : reflect->getNameLoc();
+                info.definition =
+                    expression_text(request.unit, {begin, reflect->getEndLoc()}).str();
+            }
+            if(info.definition.empty()) {
+                llvm::raw_string_ostream os(info.definition);
+                decl->getNameForDiagnostic(os, context.getPrintingPolicy(), true);
+            }
+        } else if(auto kind = reflect->getKind(); kind == decltype(kind)::GlobalNamespace) {
+            info.definition = "::";
+        } else {
+            info.definition =
+                shown_type(context, reflect->getTypeSourceInfo()->getType(), request.display).text;
+        }
+        info.type = shown_type(context, expr.getType(), request.display);
+        return info;
     }
     if(const auto* this_expr = llvm::dyn_cast<clang::CXXThisExpr>(&expr)) {
         return this_hover(*this_expr, context, request.display);
@@ -1530,7 +1556,8 @@ auto expansion_preview(CompilationUnit& unit, clang::SourceLocation name) -> std
             statement_ended = kind == clang::tok::semi || kind == clang::tok::l_brace;
             switch(kind) {
                 case clang::tok::l_paren: closers.push_back(')'); break;
-                case clang::tok::l_square: closers.push_back(']'); break;
+                case clang::tok::l_square:
+                case clang::tok::l_splice: closers.push_back(']'); break;
                 case clang::tok::l_brace:
                     block_in_expression =
                         block_in_expression || closers.find_first_of(")]") != std::string::npos;
@@ -1538,6 +1565,7 @@ auto expansion_preview(CompilationUnit& unit, clang::SourceLocation name) -> std
                     break;
                 case clang::tok::r_paren:
                 case clang::tok::r_square:
+                case clang::tok::r_splice:
                 case clang::tok::r_brace:
                     if(!closers.empty()) {
                         closers.pop_back();
@@ -1869,7 +1897,8 @@ auto pick_decl(llvm::ArrayRef<const clang::NamedDecl*> candidates, const Selecti
 /// declaration or the expression it is written in.
 auto deduced_class(const SelectionTree::Node& node) -> const clang::CXXRecordDecl* {
     const auto* loc = node.get<clang::TypeLoc>();
-    if(!loc || !loc->getAs<clang::DeducedTemplateSpecializationTypeLoc>()) {
+    if(!loc || !llvm::isa_and_present<clang::DeducedTemplateSpecializationType>(
+                   loc->getTypePtr()->getContainedDeducedType())) {
         return nullptr;
     }
     for(const auto* outer = node.parent; outer; outer = outer->parent) {
@@ -2016,6 +2045,25 @@ auto hover_info(CompilationUnit& unit,
                 }
             } else if(const auto* expr = node->get<clang::Expr>()) {
                 info = expr_hover(*node, *expr, request);
+            } else if(const auto* type = node->get<clang::TypeLoc>();
+                      type && context.getLangOpts().Reflection) {
+                if(auto splice = type->getAs<clang::TypeOfExprTypeLoc>();
+                   splice && splice.getTypePtr()->getKind() == clang::TypeOfKind::Splice) {
+                    info.emplace();
+                    info->name = "[: :]";
+                    auto selected = splice.getTypePtr()->desugar();
+                    if(selected->isDependentType()) {
+                        selected = unit.get<types::TemplateResolver>().resolve(splice.getType());
+                    }
+                    info->definition = shown_type(context, selected, display_options).text;
+                }
+            } else if(const auto* loop = node->get<clang::CXXExpansionStmtPattern>()) {
+                if(const auto* expansion = loop->getDecl()->getInstantiations()) {
+                    info.emplace();
+                    info->name = "template for";
+                    info->value =
+                        counted(expansion->getInstantiations().size(), "iteration", "iterations");
+                }
             } else if(const auto* attr = node->get<clang::Attr>()) {
                 info = attr_hover(unit, *attr);
             }

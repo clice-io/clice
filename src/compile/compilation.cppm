@@ -668,6 +668,8 @@ public:
     /// preamble left pending, not the classes it instantiated.
     auto instantiations() -> llvm::ArrayRef<const clang::Decl*>;
 
+    auto injected_records() -> llvm::ArrayRef<const clang::CXXRecordDecl*>;
+
     /// When the compile started, by the system clock: a file changed after
     /// it may differ from what the compile read.
     chrono::milliseconds started_at();
@@ -915,6 +917,8 @@ private:
     std::vector<clang::Decl*> collected_decls;
 
     std::vector<const clang::Decl*> collected_instantiations;
+
+    std::vector<const clang::CXXRecordDecl*> collected_injections;
 
     std::unique_ptr<tidy::ClangTidyChecker> checker;
 };

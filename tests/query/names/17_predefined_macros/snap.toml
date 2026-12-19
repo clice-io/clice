@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "FOO",
     "kind": "Macro",
-    "symbol": "#cc0d9d5596a8c893",
+    "symbol": "#40fab219269b55d4",
     "references": [
       {
         "file": "${WS}/main.cpp",
@@ -33,7 +33,7 @@ stdout = '''
   "result": {
     "name": "FOO",
     "kind": "Macro",
-    "symbol": "#cc0d9d5596a8c893",
+    "symbol": "#40fab219269b55d4",
     "documentation": null,
     "definition": {
       "file": "<command line>",
@@ -59,7 +59,7 @@ stdout = '''
         "file": "<command line>",
         "line": 1,
         "container": null,
-        "symbol": "#cc0d9d5596a8c893"
+        "symbol": "#40fab219269b55d4"
       }
     ]
   },
@@ -74,7 +74,7 @@ stdout = '''
   "result": {
     "name": "__cplusplus",
     "kind": "Macro",
-    "symbol": "#3098cccb04c0721b",
+    "symbol": "#8a61704c58fe97bf",
     "documentation": null,
     "definition": {
       "file": "<built-in>",

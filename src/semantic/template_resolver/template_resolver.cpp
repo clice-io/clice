@@ -223,7 +223,12 @@ clang::QualType TemplateResolver::arrow_pointee(clang::QualType type) {
 TemplateResolver::lookup_result
     TemplateResolver::lookup(const clang::CXXDependentScopeMemberExpr* expr) {
     PseudoInstantiator instantiator(context, *cache, options, visibility.get(), auditing());
-    return instantiator.lookup_member(instantiator.member_object(expr), expr->getMember());
+    return instantiator.lookup_member(instantiator.member_object(expr), expr);
+}
+
+const clang::NamedDecl* TemplateResolver::reflected_decl(const clang::Expr* selector) {
+    PseudoInstantiator instantiator(context, *cache, options, visibility.get(), auditing());
+    return instantiator.reflected_decl(selector);
 }
 
 TemplateResolver::lookup_result

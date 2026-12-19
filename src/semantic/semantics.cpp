@@ -280,6 +280,9 @@ public:
 
         // Base::TraverseDecl will suppress children, but not this node itself.
         if(X && X->isImplicit()) {
+            if(auto* block = llvm::dyn_cast<clang::StaticAssertDecl>(X)) {
+                return TraverseStmt(block->getAssertExpr());
+            }
             // Most implicit nodes have only implicit children and can be skipped.
             // However there are exceptions (`void foo(Concept auto x)`), and
             // the base implementation knows how to find them.
@@ -1350,7 +1353,14 @@ void decl_references(const clang::Decl* D, References& out, types::TemplateResol
     ///            ^~~~ definition
     if(auto* NAD = llvm::dyn_cast<clang::NamespaceAliasDecl>(D)) {
         refer(out, NAD, RelationKind::Definition, NAD->getLocation());
-        refer(out, NAD->getNamespace(), RelationKind::Reference, NAD->getTargetNameLoc());
+        if(auto* target = NAD->getAliasedNamespace()) {
+            refer(out, target, RelationKind::Reference, NAD->getTargetNameLoc());
+        } else if(auto* splice = NAD->getSpliceOperand(); splice && resolver) {
+            refer(out,
+                  resolver->reflected_decl(splice),
+                  RelationKind::Guess,
+                  splice->getBeginLoc());
+        }
         return;
     }
 
@@ -1578,7 +1588,9 @@ void decl_references(const clang::Decl* D, References& out, types::TemplateResol
 
         /// An unnamed parameter is located at the next token; a structured
         /// binding's holder at its `[`, the bindings spell the names.
-        if(VD->getDeclName() && !llvm::isa<clang::DecompositionDecl>(VD)) {
+        if(VD->getDeclName() ||
+           (llvm::isa<clang::DecompositionDecl>(VD) && VD->getDeclContext()->isFileContext() &&
+            VD->getASTContext().getLangOpts().Reflection)) {
             RelationKind kind = VD->isThisDeclarationADefinition() ? RelationKind::Definition
                                                                    : RelationKind::Declaration;
             refer(out, VD, kind, VD->getLocation());
@@ -1606,7 +1618,38 @@ void decl_references(const clang::Decl* D, References& out, types::TemplateResol
     }
 }
 
+const clang::NamedDecl* template_target(const clang::TemplateDecl* decl) {
+    if(auto* pattern = decl->getTemplatedDecl()) {
+        return pattern;
+    }
+    return decl;
+}
+
 void type_loc_references(clang::TypeLoc TL, References& out, types::TemplateResolver* resolver) {
+    if(auto splice = TL.getAs<clang::TypeOfExprTypeLoc>();
+       splice && splice.getTypePtr()->getKind() == clang::TypeOfKind::Splice) {
+        auto type = splice.getTypePtr()->getSplicedType();
+        if(type.isNull()) {
+            if(resolver) {
+                auto resolved = resolver->resolve(TL.getType());
+                refer(out,
+                      types::decl_of(resolved, resolver),
+                      RelationKind::Guess,
+                      splice.getLParenLoc());
+            }
+            return;
+        }
+        const clang::NamedDecl* target = nullptr;
+        if(auto* deduced = llvm::dyn_cast<clang::DeducedTemplateSpecializationType>(type)) {
+            if(auto* templ = deduced->getTemplateName().getAsTemplateDecl()) {
+                target = template_target(templ);
+            }
+        } else {
+            target = types::decl_of(type, resolver);
+        }
+        refer(out, target, RelationKind::Reference, splice.getLParenLoc());
+        return;
+    }
     /// Shape *shape;  NSArray<id<Drawable>> *shapes;
     /// ^~~~ reference          ^~~~ reference to each protocol
     /// a reference to the compatibility alias the name may write instead
@@ -1696,9 +1739,7 @@ void type_loc_references(clang::TypeLoc TL, References& out, types::TemplateReso
     /// reference the class template's pattern.
     if(auto DTSTL = TL.getAs<clang::DeducedTemplateSpecializationTypeLoc>()) {
         if(auto* TD = DTSTL.getTypePtr()->getTemplateName().getAsTemplateDecl()) {
-            auto* target = TD->getTemplatedDecl() ? TD->getTemplatedDecl()
-                                                  : static_cast<clang::NamedDecl*>(TD);
-            refer(out, target, RelationKind::Reference, DTSTL.getTemplateNameLoc());
+            refer(out, template_target(TD), RelationKind::Reference, DTSTL.getTemplateNameLoc());
         }
         return;
     }
@@ -1709,9 +1750,7 @@ void type_loc_references(clang::TypeLoc TL, References& out, types::TemplateReso
             /// The arguments are dependent but the template itself is known;
             /// reference its pattern.
             if(auto* TD = TST->getTemplateName().getAsTemplateDecl()) {
-                auto* target = TD->getTemplatedDecl() ? TD->getTemplatedDecl()
-                                                      : static_cast<clang::NamedDecl*>(TD);
-                refer(out, target, RelationKind::Reference, TSTL.getTemplateNameLoc());
+                refer(out, template_target(TD), RelationKind::Reference, TSTL.getTemplateNameLoc());
                 return;
             }
 
@@ -1957,6 +1996,55 @@ References named_calls(const SemanticNode& node) {
     return out;
 }
 
+auto splice_target(const clang::Expr* result) -> const clang::NamedDecl* {
+    if(!result) {
+        return nullptr;
+    }
+    switch(result->getStmtClass()) {
+        case clang::Stmt::ImplicitCastExprClass:
+            return splice_target(llvm::cast<clang::ImplicitCastExpr>(result)->getSubExpr());
+        case clang::Stmt::ParenExprClass:
+            return splice_target(llvm::cast<clang::ParenExpr>(result)->getSubExpr());
+        case clang::Stmt::UnaryOperatorClass: {
+            auto* op = llvm::cast<clang::UnaryOperator>(result);
+            return op->getOpcode() == clang::UO_AddrOf ? splice_target(op->getSubExpr()) : nullptr;
+        }
+        case clang::Stmt::DeclRefExprClass:
+            return llvm::cast<clang::DeclRefExpr>(result)->getDecl();
+        case clang::Stmt::ConstantExprClass: break;
+        default: return nullptr;
+    }
+    auto value = llvm::cast<clang::ConstantExpr>(result)->getAPValueResult();
+    if(value.isMemberPointer()) {
+        return value.getMemberPointerDecl();
+    }
+    if(!value.isLValue()) {
+        return nullptr;
+    }
+    auto* base = value.getLValueBase().dyn_cast<const clang::ValueDecl*>();
+    if(!base || !value.hasLValuePath()) {
+        return nullptr;
+    }
+    const clang::NamedDecl* target = base;
+    auto type = base->getType();
+    for(auto entry: value.getLValuePath()) {
+        if(auto* array = type->getAsArrayTypeUnsafe()) {
+            type = array->getElementType();
+        } else if(type->isRecordType()) {
+            target = llvm::cast<clang::NamedDecl>(entry.getAsBaseOrMember().getPointer());
+            if(auto* field = llvm::dyn_cast<clang::FieldDecl>(target)) {
+                type = field->getType();
+            } else {
+                type = base->getASTContext().getCanonicalTagType(
+                    llvm::cast<clang::CXXRecordDecl>(target));
+            }
+        } else {
+            return nullptr;
+        }
+    }
+    return target;
+}
+
 void stmt_references(const clang::Stmt* S,
                      References& out,
                      types::TemplateResolver* resolver,
@@ -2100,6 +2188,27 @@ void stmt_references(const clang::Stmt* S,
         return;
     }
 
+    if(auto* reflect = llvm::dyn_cast<clang::CXXReflectExpr>(S)) {
+        const auto* target = reflect->getReflectedDecl();
+        if(auto* templ = llvm::dyn_cast_if_present<clang::TemplateDecl>(target)) {
+            target = template_target(templ);
+        }
+        refer(out, target, RelationKind::Reference, reflect->getNameLoc());
+        return;
+    }
+    if(auto* splice = types::expression_splice(S)) {
+        auto* object = llvm::cast<clang::PseudoObjectExpr>(S);
+        if(auto* target = splice_target(object->getResultExpr())) {
+            refer(out, target, RelationKind::Reference, object->getBeginLoc());
+        } else if(resolver && object->isTypeDependent()) {
+            refer(out,
+                  resolver->reflected_decl(splice),
+                  RelationKind::Guess,
+                  splice->getBeginLoc());
+        }
+        return;
+    }
+
     /// __builtin_offsetof(S, field)
     ///                        ^~~~ reference
     if(auto* OOE = llvm::dyn_cast<clang::OffsetOfExpr>(S)) {
@@ -2210,6 +2319,19 @@ void stmt_references(const clang::Stmt* S,
     /// foo(...) / obj.foo(...) where foo names an overload set — clang
     /// already stores the candidates.
     if(auto* OE = llvm::dyn_cast<clang::OverloadExpr>(S)) {
+        if(auto* splice = OE->getSpliceOperand()) {
+            if(resolver && OE->decls_begin() == OE->decls_end()) {
+                if(auto* templ = llvm::dyn_cast_if_present<clang::TemplateDecl>(
+                       resolver->reflected_decl(splice))) {
+                    refer(out, template_target(templ), RelationKind::Guess, splice->getBeginLoc());
+                }
+            }
+            for(const auto* decl: OE->decls()) {
+                auto* templ = llvm::cast<clang::TemplateDecl>(decl->getUnderlyingDecl());
+                refer(out, template_target(templ), RelationKind::Reference, splice->getBeginLoc());
+            }
+            return;
+        }
         if(!resolver) {
             refer_candidates(out, OE->decls(), OE->getNameInfo(), RelationKind::Candidate);
             return;
@@ -2259,6 +2381,16 @@ void stmt_references(const clang::Stmt* S,
     ///   ^~~~ guess, resolved through the template resolver
     if(auto* DSME = llvm::dyn_cast<clang::CXXDependentScopeMemberExpr>(S)) {
         if(resolver) {
+            if(auto* splice = DSME->getSpliceOperand()) {
+                for(auto* target: resolver->lookup(DSME)) {
+                    auto* templ = llvm::dyn_cast<clang::TemplateDecl>(target);
+                    refer(out,
+                          templ ? template_target(templ) : target,
+                          RelationKind::Guess,
+                          splice->getBeginLoc());
+                }
+                return;
+            }
             if(call) {
                 refer_candidates(out,
                                  resolver->callees(call),

@@ -40,7 +40,7 @@ stdout = '''
   "to": "core",
   "entities": [
     {
-      "id": "#b8bee78ef9a03d1c",
+      "id": "#8e0b562d99462026",
       "entity": "Token",
       "owner": "core/token.h",
       "users": [
@@ -49,7 +49,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#dc4558e34d577431",
+      "id": "#20e221107565dbb1",
       "entity": "answer",
       "owner": "core/api.h",
       "users": [
@@ -58,7 +58,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#f1e204a3696c3d3b",
+      "id": "#5cd226cce320d5ae",
       "entity": "same",
       "owner": "core/token.h",
       "users": [

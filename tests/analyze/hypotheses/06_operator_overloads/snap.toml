@@ -12,7 +12,7 @@ stdout = '''
   "to": "core",
   "entities": [
     {
-      "id": "#37678d02f01af111",
+      "id": "#6b1441966555922c",
       "entity": "Vec",
       "owner": "core/vec.h",
       "users": [
@@ -21,7 +21,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#40f49ce51856d364",
+      "id": "#03947bd0884830a0",
       "entity": "Vec::x",
       "owner": "core/vec.h",
       "users": [
@@ -30,7 +30,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#8551d63cc27a9a18",
+      "id": "#6ec2b46022ded565",
       "entity": "operator+",
       "owner": "core/vec.h",
       "users": [
@@ -39,7 +39,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#abb59c9d7198af9f",
+      "id": "#86e6d1e248b08119",
       "entity": "operator+",
       "owner": "core/vec.h",
       "users": [
@@ -59,7 +59,7 @@ stdout = '''
   "to": "core",
   "entities": [
     {
-      "id": "#37678d02f01af111",
+      "id": "#6b1441966555922c",
       "entity": "Vec",
       "owner": "core/vec.h",
       "users": [
@@ -68,7 +68,7 @@ stdout = '''
       "interface": false
     },
     {
-      "id": "#40f49ce51856d364",
+      "id": "#03947bd0884830a0",
       "entity": "Vec::x",
       "owner": "core/vec.h",
       "users": [

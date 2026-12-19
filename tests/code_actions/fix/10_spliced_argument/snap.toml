@@ -1,0 +1,13 @@
+[[answers.width.code_actions]]
+kind = "quickfix"
+title = "a splice-expression used as a template argument must be parenthesized"
+compiles = true
+
+[answers.width.code_actions.edits]
+"main.cpp" = '''
+ constexpr unsigned width = sizeof(T);
+
+-using Header = Frame<template [:^^width:]<unsigned>>;
++using Header = Frame<(template [:^^width:]<unsigned>)>;
+ static_assert(sizeof(Header) == sizeof(unsigned));
+'''

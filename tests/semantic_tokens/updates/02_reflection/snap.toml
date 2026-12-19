@@ -1,0 +1,147 @@
+[retarget.initial]
+diagnostics = []
+
+[retarget.before]
+tokens = [
+    { at = "⟦struct⟧ Row {", type = "keyword" },
+    { at = "struct ⟦Row⟧ {", type = "struct", modifiers = ["definition", "global"] },
+    { at = "⟦int⟧ count;", type = "primitive" },
+    { at = "int ⟦count⟧;", type = "field", modifiers = ["definition", "member"] },
+    { at = "⟦long⟧ price;", type = "primitive" },
+    { at = "long ⟦price⟧;", type = "field", modifiers = ["definition", "member"] },
+    { at = "⟦constexpr⟧ auto field = ^^Row::count;", type = "keyword" },
+    { at = "constexpr ⟦auto⟧ field = ^^Row::count;", type = "keyword" },
+    {
+        at = "constexpr auto ⟦field⟧ = ^^Row::count;",
+        type = "variable",
+        modifiers = ["definition", "readonly", "internal", "constexpr"],
+    },
+    { at = "constexpr auto field ⟦=⟧ ^^Row::count;", type = "operator" },
+    { at = "constexpr auto field = ⟦^^⟧Row::count;", type = "operator" },
+    { at = "constexpr auto field = ^^⟦Row⟧::count;", type = "struct", modifiers = ["global"] },
+    { at = "constexpr auto field = ^^Row::⟦count⟧;", type = "field", modifiers = ["member"] },
+    { at = "⟦using⟧ Value = [:__builtin_meta_type_of(field):];", type = "keyword" },
+    {
+        at = "using ⟦Value⟧ = [:__builtin_meta_type_of(field):];",
+        type = "typeAlias",
+        modifiers = ["definition", "global"],
+    },
+    { at = "using Value ⟦=⟧ [:__builtin_meta_type_of(field):];", type = "operator" },
+    { at = "using Value = ⟦[:⟧__builtin_meta_type_of(field):];", type = "operator" },
+    {
+        at = "using Value = [:⟦__builtin_meta_type_of⟧(field):];",
+        type = "function",
+        modifiers = ["defaultLibrary", "global", "constexpr"],
+    },
+    {
+        at = "using Value = [:__builtin_meta_type_of(⟦field⟧):];",
+        type = "variable",
+        modifiers = ["readonly", "internal", "constexpr"],
+    },
+    { at = "using Value = [:__builtin_meta_type_of(field)⟦:]⟧;", type = "operator" },
+    { at = "⟦Value⟧ read(Row row) {", type = "typeAlias", modifiers = ["global"] },
+    { at = "Value ⟦read⟧(Row row) {", type = "function", modifiers = ["definition", "global"] },
+    { at = "Value read(⟦Row⟧ row) {", type = "struct", modifiers = ["global"] },
+    { at = "Value read(Row ⟦row⟧) {", type = "parameter", modifiers = ["definition", "local"] },
+    { at = "⟦return⟧ row.[:field:];", type = "keyword", modifiers = ["controlFlow"] },
+    { at = "return ⟦row⟧.[:field:];", type = "parameter", modifiers = ["local"] },
+    { at = "return row.⟦[:⟧field:];", type = "operator" },
+    { at = "return row.[:⟦field⟧:];", type = "variable", modifiers = ["readonly", "internal", "constexpr"] },
+    { at = "return row.[:field⟦:]⟧;", type = "operator" },
+    { at = "⟦auto⟧ number = read({});", type = "keyword" },
+    { at = "auto ⟦number⟧ = read({});", type = "variable", modifiers = ["definition", "global"] },
+    { at = "auto number ⟦=⟧ read({});", type = "operator" },
+    { at = "auto number = ⟦read⟧({});", type = "function", modifiers = ["global"] },
+]
+outline = [
+    {
+        name = "Row",
+        kind = "Struct",
+        at = "struct ⟦Row⟧ {",
+        children = [
+            { name = "count", kind = "Field", at = "int ⟦count⟧;" },
+            { name = "price", kind = "Field", at = "long ⟦price⟧;" },
+        ],
+    },
+    { name = "field", kind = "Variable", at = "constexpr auto ⟦field⟧ = ^^Row::count;" },
+    { name = "Value", kind = "Class", at = "using ⟦Value⟧ = [:__builtin_meta_type_of(field):];" },
+    { name = "read", kind = "Function", at = "Value ⟦read⟧(Row row) {" },
+    { name = "number", kind = "Variable", at = "auto ⟦number⟧ = read({});" },
+]
+references = ["int ⟦count⟧;", "constexpr auto field = ^^Row::⟦count⟧;", "return row.⟦[:⟧field:];"]
+selector = [
+    "constexpr auto ⟦field⟧ = ^^Row::count;",
+    "using Value = [:__builtin_meta_type_of(⟦field⟧):];",
+    "return row.[:⟦field⟧:];",
+]
+
+[retarget.before.type]
+markdown = '''
+**variable** `number`
+
+```cpp
+auto number = read({})
+```
+**Type:** `Value` (aka `int`)
+'''
+range = "auto ⟦number⟧ = read({});"
+
+[retarget.broken]
+diagnostics = [
+    {
+        at = "constexpr auto field = ^^Row::⟦missing⟧;",
+        severity = "error",
+        message = "no member named 'missing' in 'Row'",
+        source = "clang",
+        code = "err_no_member",
+    },
+    {
+        at = "⟦Value⟧ read(Row row) {",
+        severity = "error",
+        message = "unknown type name 'Value'",
+        source = "clang",
+        code = "err_unknown_typename",
+    },
+]
+
+[retarget.unaffected.semantic_token]
+text = "price"
+type = "field"
+modifiers = ["definition", "member"]
+
+[retarget.recovered]
+diagnostics = []
+definition = ["long ⟦price⟧;"]
+references = ["long ⟦price⟧;", "constexpr auto field = ^^Row::⟦price⟧;", "return row.⟦[:⟧field:];"]
+previous = ["int ⟦count⟧;"]
+outline = [
+    {
+        name = "Row",
+        kind = "Struct",
+        at = "struct ⟦Row⟧ {",
+        children = [
+            { name = "count", kind = "Field", at = "int ⟦count⟧;" },
+            { name = "price", kind = "Field", at = "long ⟦price⟧;" },
+        ],
+    },
+    { name = "field", kind = "Variable", at = "constexpr auto ⟦field⟧ = ^^Row::price;" },
+    { name = "Value", kind = "Class", at = "using ⟦Value⟧ = [:__builtin_meta_type_of(field):];" },
+    { name = "read", kind = "Function", at = "Value ⟦read⟧(Row row) {" },
+    { name = "number", kind = "Variable", at = "auto ⟦number⟧ = read({});" },
+]
+
+[retarget.recovered.token]
+text = "price"
+type = "field"
+modifiers = ["member"]
+
+[retarget.recovered.type]
+markdown = '''
+**variable** `number`
+
+```cpp
+auto number = read({})
+```
+**Type:** `Value` (aka `long`)
+'''
+range = "auto ⟦number⟧ = read({});"

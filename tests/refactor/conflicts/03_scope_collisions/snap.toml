@@ -16,7 +16,7 @@ stdout = '''
         "locator": "Base::size",
         "name": "size",
         "kind": "Field",
-        "symbol": "#c350322930f81f68",
+        "symbol": "#19bfc2b09407e104",
         "newName": "capacity",
         "edits": 2,
         "conflicts": [
@@ -66,7 +66,7 @@ stdout = '''
         "locator": "Derived::capacity",
         "name": "capacity",
         "kind": "Field",
-        "symbol": "#80e37e8e82dc5f4e",
+        "symbol": "#a15badd420cacc78",
         "newName": "size",
         "edits": 2,
         "conflicts": [
@@ -116,7 +116,7 @@ stdout = '''
         "locator": "Base::grow",
         "name": "grow",
         "kind": "Method",
-        "symbol": "#306112250c16db1a",
+        "symbol": "#05406dfe83329852",
         "newName": "Base",
         "edits": 3,
         "conflicts": [
@@ -172,7 +172,7 @@ stdout = '''
         "locator": "Derived",
         "name": "Derived",
         "kind": "Struct",
-        "symbol": "#e323c1345836abf9",
+        "symbol": "#7f9e305997834b4f",
         "newName": "capacity",
         "edits": 2,
         "conflicts": [
@@ -229,7 +229,7 @@ stdout = '''
         "locator": "alpha",
         "name": "alpha",
         "kind": "Namespace",
-        "symbol": "#2c3adf01f3a0a33b",
+        "symbol": "#c3bd6227aa65df5d",
         "newName": "beta",
         "edits": 2,
         "conflicts": [
@@ -279,7 +279,7 @@ stdout = '''
         "locator": "volume",
         "name": "volume",
         "kind": "Function",
-        "symbol": "#270889d45f5b78cb",
+        "symbol": "#b57bffb51af81b49",
         "newName": "LIMIT",
         "edits": 2,
         "conflicts": [
@@ -330,7 +330,7 @@ stdout = '''
         "locator": "area",
         "name": "area",
         "kind": "Function",
-        "symbol": "#d0d2146b227072ef",
+        "symbol": "#3fe7e9d6a98a5c04",
         "newName": "volume",
         "edits": 3,
         "conflicts": [],
@@ -393,7 +393,7 @@ stdout = '''
         "locator": "factor path:main.cpp",
         "name": "factor",
         "kind": "Parameter",
-        "symbol": "#44305b53c0734c1e path:${WS}/main.cpp",
+        "symbol": "#54d9e0637be57e82 path:${WS}/main.cpp",
         "newName": "length",
         "edits": 2,
         "conflicts": [
@@ -444,7 +444,7 @@ stdout = '''
         "locator": "result path:main.cpp",
         "name": "result",
         "kind": "Variable",
-        "symbol": "#a9415c8170499f5b path:${WS}/main.cpp",
+        "symbol": "#ae74ecca911a4629 path:${WS}/main.cpp",
         "newName": "length",
         "edits": 2,
         "conflicts": [],

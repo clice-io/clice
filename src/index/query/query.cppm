@@ -585,11 +585,11 @@ private:
 
     /// The `kind` relations of `hash` in the entries of a live TU index's
     /// other files than its focus file (an overlay's headers, a buffer's
-    /// imported declarations) that may contribute results: files that are
-    /// themselves open serve a buffer-true index through their sessions,
-    /// and entries of text the disk no longer holds point nowhere (clause
-    /// 2). False once the visitor stopped.
+    /// imported declarations) that may contribute results. An importer may
+    /// instantiate a definition absent from the module's own session.
+    /// False once the visitor stopped.
     bool visit_overlay_relations(const TUIndex& state,
+                                 bool importer,
                                  SymbolHash hash,
                                  RelationKind kind,
                                  RelationVisitor visitor) const;

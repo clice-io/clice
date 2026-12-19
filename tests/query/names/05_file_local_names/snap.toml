@@ -17,7 +17,7 @@ stdout = '''
         "file": "${WS}/b.cpp",
         "line": 1,
         "container": null,
-        "symbol": "#6c62b808c327f9b9 path:${WS}/b.cpp"
+        "symbol": "#e330982153722b78 path:${WS}/b.cpp"
       }
     ]
   },
@@ -38,7 +38,7 @@ stdout = '''
         "file": "${WS}/a.cpp",
         "line": 2,
         "container": "helper",
-        "symbol": "#5a9a02ac580fd19c path:${WS}/a.cpp"
+        "symbol": "#24689c1c80fe08dd path:${WS}/a.cpp"
       },
       {
         "name": "rows",
@@ -47,7 +47,7 @@ stdout = '''
         "file": "${WS}/a.cpp",
         "line": 4,
         "container": "a",
-        "symbol": "#d52822e2f6939fba path:${WS}/a.cpp"
+        "symbol": "#9b039e70a6715493 path:${WS}/a.cpp"
       }
     ]
   },
@@ -68,7 +68,7 @@ stdout = '''
         "file": "${WS}/b.cpp",
         "line": 1,
         "container": null,
-        "symbol": "#6c62b808c327f9b9 path:${WS}/b.cpp"
+        "symbol": "#e330982153722b78 path:${WS}/b.cpp"
       }
     ]
   },
@@ -89,7 +89,7 @@ stdout = '''
         "file": "${WS}/a.cpp",
         "line": 2,
         "container": "helper",
-        "symbol": "#5a9a02ac580fd19c path:${WS}/a.cpp"
+        "symbol": "#24689c1c80fe08dd path:${WS}/a.cpp"
       }
     ]
   },
@@ -104,7 +104,7 @@ stdout = '''
   "result": {
     "name": "rows",
     "kind": "Variable",
-    "symbol": "#d52822e2f6939fba path:${WS}/a.cpp",
+    "symbol": "#9b039e70a6715493 path:${WS}/a.cpp",
     "documentation": null,
     "definition": {
       "file": "${WS}/a.cpp",
@@ -130,7 +130,7 @@ stdout = '''
       "file": "${WS}/a.cpp",
       "line": 2,
       "container": "helper",
-      "symbol": "#5a9a02ac580fd19c path:${WS}/a.cpp"
+      "symbol": "#24689c1c80fe08dd path:${WS}/a.cpp"
     },
     {
       "name": "rows",
@@ -139,7 +139,7 @@ stdout = '''
       "file": "${WS}/a.cpp",
       "line": 4,
       "container": "a",
-      "symbol": "#d52822e2f6939fba path:${WS}/a.cpp"
+      "symbol": "#9b039e70a6715493 path:${WS}/a.cpp"
     }
   ],
   "stale": []
@@ -147,13 +147,13 @@ stdout = '''
 '''
 exit = 1
 
-[test."$ clice query definition \"#5a9a02ac580fd19c path:${WS}/a.cpp\""]
+[test."$ clice query definition \"#24689c1c80fe08dd path:${WS}/a.cpp\""]
 stdout = '''
 {
   "result": {
     "name": "rows",
     "kind": "Parameter",
-    "symbol": "#5a9a02ac580fd19c path:${WS}/a.cpp",
+    "symbol": "#24689c1c80fe08dd path:${WS}/a.cpp",
     "documentation": null,
     "definition": {
       "file": "${WS}/a.cpp",
@@ -167,13 +167,13 @@ stdout = '''
 '''
 exit = 0
 
-[test."$ clice query definition \"#d52822e2f6939fba path:${WS}/a.cpp\""]
+[test."$ clice query definition \"#9b039e70a6715493 path:${WS}/a.cpp\""]
 stdout = '''
 {
   "result": {
     "name": "rows",
     "kind": "Variable",
-    "symbol": "#d52822e2f6939fba path:${WS}/a.cpp",
+    "symbol": "#9b039e70a6715493 path:${WS}/a.cpp",
     "documentation": null,
     "definition": {
       "file": "${WS}/a.cpp",

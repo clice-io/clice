@@ -53,7 +53,7 @@ stdout = '''
       "kind": "Function",
       "file": "${WS}/shared.h",
       "line": 3,
-      "symbol": "#47b3cbe2c9c9c087"
+      "symbol": "#90334f989810e2aa"
     },
     "callers": [
       {
@@ -62,7 +62,7 @@ stdout = '''
         "kind": "Function",
         "file": "${WS}/alpha.cpp",
         "line": 3,
-        "symbol": "#c48b0aac187ddc9f"
+        "symbol": "#5a4ffab21da49cc2"
       },
       {
         "name": "zeta",
@@ -70,7 +70,7 @@ stdout = '''
         "kind": "Function",
         "file": "${WS}/zeta.cpp",
         "line": 3,
-        "symbol": "#c8aa36b3f44282eb"
+        "symbol": "#c003f8c841793969"
       }
     ],
     "callees": []
@@ -135,7 +135,7 @@ stdout = '''
       "kind": "Function",
       "file": "${WS}/shared.h",
       "line": 3,
-      "symbol": "#47b3cbe2c9c9c087"
+      "symbol": "#90334f989810e2aa"
     },
     "callers": [
       {
@@ -144,7 +144,7 @@ stdout = '''
         "kind": "Function",
         "file": "${WS}/alpha.cpp",
         "line": 3,
-        "symbol": "#c48b0aac187ddc9f"
+        "symbol": "#5a4ffab21da49cc2"
       },
       {
         "name": "zeta",
@@ -152,7 +152,7 @@ stdout = '''
         "kind": "Function",
         "file": "${WS}/zeta.cpp",
         "line": 3,
-        "symbol": "#c8aa36b3f44282eb"
+        "symbol": "#c003f8c841793969"
       }
     ],
     "callees": []

@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#9446c5dbefd0eafb path:${WS}/util.h",
+    "symbol": "#f34cba20d1b2fb93 path:${WS}/util.h",
     "references": [
       {
         "file": "${WS}/a.cpp",
@@ -45,7 +45,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#9446c5dbefd0eafb path:${WS}/util.h",
+    "symbol": "#f34cba20d1b2fb93 path:${WS}/util.h",
     "references": [
       {
         "file": "${WS}/a.cpp",
@@ -79,7 +79,7 @@ stdout = '''
   "result": {
     "name": "local",
     "kind": "Variable",
-    "symbol": "#7265f35943e5ffe1 path:${WS}/b.cpp",
+    "symbol": "#0755834242edb8b4 path:${WS}/b.cpp",
     "references": [
       {
         "file": "${WS}/b.cpp",
@@ -117,7 +117,7 @@ stdout = '''
         "kind": "Function",
         "startLine": 2,
         "endLine": 2,
-        "symbol": "#9446c5dbefd0eafb path:${WS}/util.h"
+        "symbol": "#f34cba20d1b2fb93 path:${WS}/util.h"
       }
     ]
   },
@@ -136,7 +136,7 @@ stdout = '''
         "kind": "Function",
         "startLine": 2,
         "endLine": 2,
-        "symbol": "#ced39bcb233c03d8"
+        "symbol": "#b82c86b86d1ddc92"
       }
     ]
   },
@@ -145,13 +145,13 @@ stdout = '''
 '''
 exit = 0
 
-[test."$ clice query definition \"#9446c5dbefd0eafb path:${WS}/util.h\""]
+[test."$ clice query definition \"#f34cba20d1b2fb93 path:${WS}/util.h\""]
 stdout = '''
 {
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#9446c5dbefd0eafb path:${WS}/util.h",
+    "symbol": "#f34cba20d1b2fb93 path:${WS}/util.h",
     "documentation": null,
     "definition": {
       "file": "${WS}/util.h",
@@ -165,13 +165,13 @@ stdout = '''
 '''
 exit = 0
 
-[test."$ clice query definition \"#9446c5dbefd0eafb path:util.h\""]
+[test."$ clice query definition \"#f34cba20d1b2fb93 path:util.h\""]
 stdout = '''
 {
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#9446c5dbefd0eafb path:${WS}/util.h",
+    "symbol": "#f34cba20d1b2fb93 path:${WS}/util.h",
     "documentation": null,
     "definition": {
       "file": "${WS}/util.h",
@@ -185,13 +185,13 @@ stdout = '''
 '''
 exit = 0
 
-[test."$ clice query definition \"#9446c5dbefd0eafb path:a.cpp\""]
+[test."$ clice query definition \"#f34cba20d1b2fb93 path:a.cpp\""]
 stdout = '''
 {
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#9446c5dbefd0eafb path:${WS}/util.h",
+    "symbol": "#f34cba20d1b2fb93 path:${WS}/util.h",
     "documentation": null,
     "definition": {
       "file": "${WS}/util.h",
@@ -205,7 +205,7 @@ stdout = '''
 '''
 exit = 0
 
-[test."$ clice query symbol-search \"#9446c5dbefd0eafb path:a.cpp\""]
+[test."$ clice query symbol-search \"#f34cba20d1b2fb93 path:a.cpp\""]
 stdout = '''
 {
   "result": {
@@ -217,7 +217,7 @@ stdout = '''
         "file": "${WS}/util.h",
         "line": 2,
         "container": null,
-        "symbol": "#9446c5dbefd0eafb path:${WS}/util.h"
+        "symbol": "#f34cba20d1b2fb93 path:${WS}/util.h"
       }
     ]
   },
@@ -226,7 +226,7 @@ stdout = '''
 '''
 exit = 0
 
-[test."$ clice query definition \"#9446c5dbefd0eafb path:gone.cpp\""]
+[test."$ clice query definition \"#f34cba20d1b2fb93 path:gone.cpp\""]
 stdout = '''
 {
   "error": "no such file: ${WS}/gone.cpp",
@@ -235,7 +235,7 @@ stdout = '''
 '''
 exit = 1
 
-[test."$ clice query definition \"#9446c5dbefd0eafb path:new.cpp\""]
+[test."$ clice query definition \"#f34cba20d1b2fb93 path:new.cpp\""]
 stdout = '''
 {
   "error": "symbol not found; 1 file not in the index: run `clice index`",
@@ -258,7 +258,7 @@ stdout = '''
         "file": "${WS}/util.h",
         "line": 2,
         "container": null,
-        "symbol": "#9446c5dbefd0eafb path:${WS}/util.h"
+        "symbol": "#f34cba20d1b2fb93 path:${WS}/util.h"
       }
     ]
   },

@@ -1,0 +1,327 @@
+[answers.call]
+definition = ["constexpr Charge ⟦operator()⟧(unsigned short, const Payload&) const & noexcept;"]
+
+[answers.return_type]
+definition = ["struct ⟦Charge⟧ {"]
+
+[answers.signature_alias]
+definition = ["using ⟦Signature⟧ = Charge(unsigned short, const Payload&) const & noexcept;"]
+
+[answers.result_type]
+definition = ["struct ⟦Charge⟧ {"]
+
+[answers.result]
+definition = ["constexpr auto ⟦result⟧ = meta::invoke_result(^^Decode, args);"]
+
+[answers.refund_type]
+definition = ["struct ⟦Refund⟧ {"]
+
+[answers.refund]
+definition = ["constexpr auto ⟦refund⟧ = meta::variant_alternative(1, payload);"]
+
+[answers.cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.credit]
+definition = ["unsigned ⟦credit⟧;"]
+
+[answers.decoded]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.receipt_template]
+definition = ["struct ⟦Receipt⟧ {"]
+
+[answers.generated]
+definition = ['meta::data_member_spec(^^unsigned, {.name = "⟦cents⟧"}),']
+
+[answers.use]
+definition = ['meta::data_member_spec(^^unsigned, {.name = "⟦cents⟧"}),']
+
+[answers.primary]
+definition = ["T ⟦cents⟧;"]
+
+[answers.splice]
+definition = ['meta::data_member_spec(^^unsigned, {.name = "⟦cents⟧"}),']
+
+[answers.fallback]
+definition = ["constexpr const Charge& ⟦fallback⟧ = Charge{42};"]
+
+[answers.default_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.object]
+definition = ["constexpr auto ⟦fallback_object⟧ = meta::object_of(^^fallback);"]
+
+[answers.object_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.selected]
+definition = ["constexpr const auto& ⟦selected⟧ = fallback;"]
+
+[answers.item]
+definition = ["constexpr Charge ⟦item⟧{Amount};"]
+
+[answers.local_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.batch_template]
+definition = ["struct ⟦Batch⟧ {"]
+
+[answers.count]
+definition = ["constexpr unsigned ⟦count⟧ = 2; @-1"]
+
+[answers.entries]
+definition = ["Charge ⟦entries⟧[N];"]
+
+[answers.batch_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.raw_name]
+definition = ['meta::data_member_spec(^^unsigned, {.name = u8R"fee(⟦fee⟧)fee", .bit_width = 8}),']
+
+[answers.raw_use]
+definition = ['meta::data_member_spec(^^unsigned, {.name = u8R"fee(⟦fee⟧)fee", .bit_width = 8}),']
+
+[answers.prefix_use]
+definition = ['meta::data_member_spec(^^unsigned, {.name = u8"⟦u8⟧"}),']
+
+[answers.factory_call]
+definition = ["static constexpr T ⟦make⟧(unsigned value) noexcept(__is_trivially_copyable(T)) {"]
+
+[answers.factory]
+definition = ["constexpr auto ⟦factory⟧ = meta::constant_of(meta::members_of("]
+
+[answers.factory_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.published]
+definition = ["Charge ⟦published⟧{42};"]
+
+[answers.public_splice]
+definition = ["Charge ⟦published⟧{42};"]
+
+[answers.public_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.billed]
+definition = ["T ⟦billed⟧{42};"]
+
+[answers.billed_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.reserved]
+definition = ["T ⟦reserved⟧{5};"]
+
+[answers.reserved_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.stages]
+definition = [
+    "struct ⟦Factory⟧ {",
+    "template<class T> using ⟦Input⟧ = const T&;",
+    "template<template<class> class... ⟦Stages⟧>",
+]
+
+[answers.input_stage]
+definition = ["template<class T> using ⟦Input⟧ = const T&;"]
+
+[answers.build]
+definition = ["static constexpr T ⟦make⟧(unsigned value) noexcept(__is_trivially_copyable(T)) {"]
+
+[answers.pipeline_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.summary]
+definition = ["constexpr auto ⟦summary⟧ = ^^Summary;"]
+
+[answers.base_fee]
+definition = ['meta::data_member_spec(^^unsigned, {.name = u8R"fee(⟦fee⟧)fee", .bit_width = 8}),']
+
+[answers.audit_fee]
+definition = ["unsigned ⟦fee⟧;"]
+
+[answers.journal_entry]
+definition = ["Entry ⟦entry⟧;"]
+
+[answers.journal_cents]
+definition = ["unsigned ⟦cents⟧;"]
+
+[answers.journal_type]
+definition = ["using ⟦Entry⟧ = typename [:meta::template_arguments_of(owner())[0]:];"]
+
+[answers.rename.rename]
+compiles = true
+
+[answers.rename.rename.edits]
+"main.cpp" = '''
+
+ struct Charge {
+-    unsigned cents;
++    unsigned amount;
+ };
+ struct Refund {
+…
+ constexpr auto charge = typename [:result:]{42};
+ constexpr auto adjustment = typename [:refund:]{5};
+-static_assert(charge.cents - adjustment.credit == 37);
++static_assert(charge.amount - adjustment.credit == 37);
+
+ namespace billing {
+…
+ };
+ }
+-static_assert(billing::decode(charge).cents == 42);
++static_assert(billing::decode(charge).amount == 42);
+
+ template<class T>
+…
+ constexpr const Charge& fallback = Charge{42};
+ constexpr auto& default_charge = meta::extract<const Charge&>(^^fallback);
+-static_assert(&default_charge == &fallback && default_charge.cents == 42);
++static_assert(&default_charge == &fallback && default_charge.amount == 42);
+ constexpr auto fallback_object = meta::object_of(^^fallback);
+ static_assert(&[:fallback_object:] == &fallback);
+-static_assert([:fallback_object:].cents == 42);
++static_assert([:fallback_object:].amount == 42);
+
+ template<unsigned Amount>
+…
+     return meta::extract<Charge>(^^item);
+ }
+-static_assert(local_charge<37>().cents == 37);
++static_assert(local_charge<37>().amount == 37);
+
+ template<unsigned N> requires (N > 0)
+…
+     constexpr auto batch = meta::substitute(^^Batch, {^^count});
+     constexpr typename [:batch:] items{{charge, charge}};
+-    static_assert(items.entries[1].cents == 42);
++    static_assert(items.entries[1].amount == 42);
+ }
+
+…
+ static_assert(meta::type_of(factory) == ^^Charge (*)(unsigned) noexcept);
+ static_assert(noexcept([:factory:](42)));
+-static_assert([:factory:](42).cents == 42);
++static_assert([:factory:](42).amount == 42);
+
+ class Account {
+…
+ constexpr auto public_column = meta::nonstatic_data_members_of(^^Account, audit).front();
+ static_assert(public_column == ^^Account::published);
+-static_assert(Account{}.[:public_column:].cents == 42);
++static_assert(Account{}.[:public_column:].amount == 42);
+
+ template<class T>
+…
+ constexpr auto external = meta::nonstatic_data_members_of(^^Bill, audit).front();
+ constexpr auto internal = meta::nonstatic_data_members_of(^^Bill, review).front();
+-static_assert(Bill{}.[:external:].cents == 42);
+-static_assert(Bill{}.[:internal:].cents == 5);
++static_assert(Bill{}.[:external:].amount == 42);
++static_assert(Bill{}.[:internal:].amount == 5);
+
+ template<template<class> class... Steps>
+…
+ static_assert(builder == ^^Factory);
+ using BuildCharge = [:meta::substitute(builder, {^^Charge}):];
+-static_assert(BuildCharge::make(42).cents == 42);
++static_assert(BuildCharge::make(42).amount == 42);
+
+ struct AuditedSummary : Summary {
+…
+ };
+ constexpr Journal<Charge> journal{{42}};
+-static_assert(journal.entry.cents == 42);
++static_assert(journal.entry.amount == 42);
+ static_assert(__is_same(Journal<Refund>::Entry, Refund));
+'''
+
+[answers.generatedRename.rename]
+compiles = true
+
+[answers.generatedRename.rename.edits]
+"main.cpp" = '''
+ consteval {
+     meta::define_aggregate(^^Receipt<Charge>, {
+-        meta::data_member_spec(^^unsigned, {.name = "cents"}),
++        meta::data_member_spec(^^unsigned, {.name = "total"}),
+     });
+ }
+-constexpr auto value = ^^Receipt<Charge>::cents;
+-static_assert(Receipt<Charge>{42}.cents == Receipt<long>{42}.cents);
++constexpr auto value = ^^Receipt<Charge>::total;
++static_assert(Receipt<Charge>{42}.total == Receipt<long>{42}.cents);
+ static_assert(Receipt<Charge>{42}.[:value:] == 42);
+'''
+
+[answers.rawRename.rename]
+compiles = true
+
+[answers.rawRename.rename.edits]
+"main.cpp" = '''
+ consteval {
+     meta::define_aggregate(^^Summary, {
+-        meta::data_member_spec(^^unsigned, {.name = u8R"fee(fee)fee", .bit_width = 8}),
++        meta::data_member_spec(^^unsigned, {.name = u8R"fee(tax)fee", .bit_width = 8}),
+         meta::data_member_spec(^^unsigned, {.bit_width = 0}),
+         meta::data_member_spec(^^unsigned, {.name = u8"u8"}),
+…
+     });
+ }
+-static_assert(meta::bit_size_of(^^Summary::fee) == 8);
++static_assert(meta::bit_size_of(^^Summary::tax) == 8);
+ static_assert(meta::nonstatic_data_members_of(^^Summary, meta::access_context::current())[1] == ^^Summary::u8);
+-static_assert(Summary{7, 42}.fee == 7);
++static_assert(Summary{7, 42}.tax == 7);
+ static_assert(Summary{7, 42}.u8 == 42);
+ static_assert(Summary{7, 42, 12, 3}.amount == 12);
+…
+ constexpr auto summary = ^^Summary;
+ constexpr AuditedSummary record{{7, 42, 12, 3}, 9};
+-static_assert(record.[:summary:]::fee == 7);
+-static_assert((&record)->[:summary:]::fee == 7 && record.fee == 9);
++static_assert(record.[:summary:]::tax == 7);
++static_assert((&record)->[:summary:]::tax == 7 && record.fee == 9);
+
+ consteval meta::access_context capture(meta::access_context ctx = meta::access_context::current()) {
+'''
+
+[answers.prefixRename.rename]
+compiles = true
+
+[answers.prefixRename.rename.edits]
+"main.cpp" = '''
+         meta::data_member_spec(^^unsigned, {.name = u8R"fee(fee)fee", .bit_width = 8}),
+         meta::data_member_spec(^^unsigned, {.bit_width = 0}),
+-        meta::data_member_spec(^^unsigned, {.name = u8"u8"}),
++        meta::data_member_spec(^^unsigned, {.name = u8"count"}),
+         meta::data_member_spec(^^unsigned, {.name = AmountName{}}),
+         meta::data_member_spec(^^unsigned, {.name = CurrencyName{}}),
+…
+ }
+ static_assert(meta::bit_size_of(^^Summary::fee) == 8);
+-static_assert(meta::nonstatic_data_members_of(^^Summary, meta::access_context::current())[1] == ^^Summary::u8);
++static_assert(meta::nonstatic_data_members_of(^^Summary, meta::access_context::current())[1] == ^^Summary::count);
+ static_assert(Summary{7, 42}.fee == 7);
+-static_assert(Summary{7, 42}.u8 == 42);
++static_assert(Summary{7, 42}.count == 42);
+ static_assert(Summary{7, 42, 12, 3}.amount == 12);
+ static_assert(Summary{7, 42, 12, 3}.币种 == 3);
+'''
+
+[answers.stagesRename.rename]
+compiles = true
+
+[answers.stagesRename.rename.edits]
+"main.cpp" = '''
+ struct Pipeline {};
+ template<class T> using Input = const T&;
+-template<template<class> class... Stages>
++template<template<class> class... Transforms>
+ consteval meta::info pipeline() {
+-    return meta::substitute(^^Pipeline, {^^Stages...});
++    return meta::substitute(^^Pipeline, {^^Transforms...});
+ }
+ constexpr auto plan = pipeline<Input, Factory>();
+'''

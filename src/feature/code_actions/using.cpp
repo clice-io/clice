@@ -144,7 +144,7 @@ std::optional<DirectiveText> directive_text(CompilationUnit& unit,
     auto content = focus.content();
     auto begin = directive->getQualifierLoc() ? directive->getQualifierLoc().getBeginLoc()
                                               : directive->getIdentLocation();
-    auto name = editable_range(unit, {begin, directive->getIdentLocation()});
+    auto name = editable_range(unit, {begin, directive->getEndLoc()});
     auto whole = editable_range(unit, directive->getSourceRange());
     if(!name || !whole) {
         return std::nullopt;

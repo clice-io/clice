@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "measure",
     "kind": "Method",
-    "symbol": "#a759f2e00cefff10",
+    "symbol": "#895b67eb523802a9",
     "references": [
       {
         "file": "${WS}/app/main.cpp",

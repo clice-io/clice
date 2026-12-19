@@ -40,6 +40,11 @@ auto destructor_of(clang::QualType type) -> const clang::CXXDestructorDecl*;
 /// template arguments as written for class template specializations.
 auto declared_type(const clang::TypeDecl* decl) -> clang::QualType;
 
+auto substitute_array(clang::ASTContext& context,
+                      const clang::DependentSizedArrayType* array,
+                      clang::QualType element,
+                      const clang::TemplateArgument& bound) -> clang::QualType;
+
 /// The type a placeholder stands for. `written` is the node owning its
 /// keyword and `owner` the declaration at or above it, never null:
 /// - an `auto` or `decltype(auto)` of a declarator, the type deduced for it;

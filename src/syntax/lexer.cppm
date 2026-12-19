@@ -8,6 +8,7 @@ namespace clice {
 struct RawDialectOptions {
     bool declspec = false;
     bool microsoft_ext = false;
+    bool reflection = false;
 
     auto operator<=>(const RawDialectOptions&) const = default;
 };

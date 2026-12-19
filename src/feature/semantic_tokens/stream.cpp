@@ -47,6 +47,9 @@ bool is_operator(clang::tok::TokenKind kind) {
         case clang::tok::greaterequal:
         case clang::tok::greatergreaterequal:
         case clang::tok::caret:
+        case clang::tok::caretcaret:
+        case clang::tok::l_splice:
+        case clang::tok::r_splice:
         case clang::tok::caretequal:
         case clang::tok::pipe:
         case clang::tok::pipepipe:
@@ -716,12 +719,14 @@ private:
         switch(kind) {
             case clang::tok::l_paren:
             case clang::tok::l_square:
+            case clang::tok::l_splice:
             case clang::tok::l_brace: {
                 depth += 1;
                 break;
             }
             case clang::tok::r_paren:
             case clang::tok::r_square:
+            case clang::tok::r_splice:
             case clang::tok::r_brace: {
                 if(depth > 0) {
                     depth -= 1;

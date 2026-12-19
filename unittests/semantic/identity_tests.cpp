@@ -175,6 +175,65 @@ void §(2)func(T t) requires (sizeof(T) == 8) {};
     ZEXPECT(entity("1") != entity("2"));
 }
 
+ZEST_CASE(ReflectionConstraints) {
+    add_focus("main.cpp", R"cpp(
+consteval auto left() { return ^^int; }
+consteval auto right() { return ^^int; }
+template<class T> void §(1)f(T) requires (left() == ^^int);
+template<class T> void §(2)f(T) requires (right() == ^^int);
+template<auto R> void §(3)apply(typename [:R:]<int>);
+template<auto R> void §(4)apply(typename [:R:]<double>);
+template<auto R> void §(5)apply(typename [:R:]<int>);
+template<class T> void §(6)write(T) requires (^^T::template field<int> == ^^int);
+template<class T> void §(7)write(T) requires (^^T::template field<long> == ^^int);
+template<class T> void §(8)write(T) requires (^^T::template field<int> == ^^int);
+)cpp");
+    prepare("-std=c++26");
+    params.input.arguments.push_back("-freflection");
+    ZASSERT(try_compile());
+    ZASSERT(!unit->context().getDiagnostics().hasErrorOccurred());
+    ZEXPECT(entity("1") != entity("2"));
+    ZEXPECT(entity("3") != entity("4"));
+    ZEXPECT(entity("3") == entity("5"));
+    ZEXPECT(entity("6") != entity("7"));
+    ZEXPECT(entity("6") == entity("8"));
+}
+
+ZEST_CASE(ReflectedSlots) {
+    add_focus("main.cpp", R"cpp(
+using info = decltype(^^int);
+struct Slots;
+consteval {
+    auto field = __builtin_meta_data_member_spec(^^int, "_", -1, -1, false);
+    info fields[] = {field, field};
+    __builtin_meta_define_aggregate(^^Slots, fields, 2);
+}
+template<info> struct Column {};
+constexpr auto first = __builtin_meta_nonstatic_data_member_at(^^Slots, 0);
+constexpr auto second = __builtin_meta_nonstatic_data_member_at(^^Slots, 1);
+void §(left)read(Column<first>);
+void §(right)read(Column<second>);
+void §(again)read(Column<__builtin_meta_nonstatic_data_member_at(^^Slots, 0)>);
+constexpr const int& a = 42;
+constexpr const int& b = 42;
+void §(a)read(Column<__builtin_meta_object_of(^^a)>);
+void §(b)read(Column<__builtin_meta_object_of(^^b)>);
+constexpr auto spec = __builtin_meta_data_member_spec(^^int, "state", -1, -1, false);
+constexpr auto automatic = __builtin_meta_enumerator_spec(spec, info{});
+constexpr auto fixed = __builtin_meta_enumerator_spec(spec, __builtin_meta_constant_of(^^a));
+void §(automatic)read(Column<automatic>);
+void §(fixed)read(Column<fixed>);
+)cpp");
+    prepare("-std=c++26");
+    params.input.arguments.push_back("-freflection");
+    ZASSERT(try_compile());
+    ZASSERT(!unit->context().getDiagnostics().hasErrorOccurred());
+    ZEXPECT(entity("left") != entity("right"));
+    ZEXPECT(entity("left") == entity("again"));
+    ZEXPECT(entity("a") != entity("b"));
+    ZEXPECT(entity("automatic") != entity("fixed"));
+}
+
 ZEST_CASE(VariableTemplateConstraint) {
     add_focus("main.cpp", R"cpp(
 template <typename T>

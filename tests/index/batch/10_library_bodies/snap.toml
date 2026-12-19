@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#29c887fa32fe43be",
+    "symbol": "#ed63d802b96853af",
     "references": [],
     "total": 0
   },
@@ -33,7 +33,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#29c887fa32fe43be",
+    "symbol": "#ed63d802b96853af",
     "references": [
       {
         "file": "${WS}/system/lib.h",

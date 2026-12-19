@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "checksum",
     "kind": "Function",
-    "symbol": "#d66a02363978a7d7",
+    "symbol": "#9a71eb856d58a9d1",
     "documentation": null,
     "definition": {
       "file": "${WS}/lib.h",

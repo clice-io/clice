@@ -998,7 +998,7 @@ stdout = '''
   "result": {
     "name": "move",
     "kind": "Function",
-    "symbol": "#42092b6624be7099",
+    "symbol": "#57ad9e7e17c6b995",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1026,7 +1026,7 @@ stdout = '''
   "result": {
     "name": "move",
     "kind": "Function",
-    "symbol": "#ebb260bbeb796684",
+    "symbol": "#674588bce536b4d4",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1054,7 +1054,7 @@ stdout = '''
   "result": {
     "name": "scale",
     "kind": "Function",
-    "symbol": "#a31dfd778bdc477f",
+    "symbol": "#9e718f05a0ffdd7a",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1088,7 +1088,7 @@ stdout = '''
   "result": {
     "name": "red",
     "kind": "EnumMember",
-    "symbol": "#058eaf1c0767d3e2",
+    "symbol": "#9b3e0976d7b01efb",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1116,7 +1116,7 @@ stdout = '''
   "result": {
     "name": "report",
     "kind": "Function",
-    "symbol": "#61e259f763284050",
+    "symbol": "#0b3f0b851d4b8b46",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1150,7 +1150,7 @@ stdout = '''
   "result": {
     "name": "Size",
     "kind": "Struct",
-    "symbol": "#cb1d796eef0d2411",
+    "symbol": "#1a5593393278a579",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1190,7 +1190,7 @@ stdout = '''
   "result": {
     "name": "x",
     "kind": "Field",
-    "symbol": "#6b4e5616a26714cd",
+    "symbol": "#5bc93c6008d7a44d",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1218,7 +1218,7 @@ stdout = '''
   "result": {
     "name": "area",
     "kind": "Method",
-    "symbol": "#3cbd050db827556b",
+    "symbol": "#c851a042019bc9b5",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1252,7 +1252,7 @@ stdout = '''
   "result": {
     "name": "base_area",
     "kind": "Function",
-    "symbol": "#92e2a32a33818507",
+    "symbol": "#853ca7a507128ae7",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1280,7 +1280,7 @@ stdout = '''
   "result": {
     "name": "count",
     "kind": "Variable",
-    "symbol": "#f37a429233bd2a90",
+    "symbol": "#4a273c83869733b2",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1314,7 +1314,7 @@ stdout = '''
   "result": {
     "name": "limit",
     "kind": "Variable",
-    "symbol": "#6818d364df451149",
+    "symbol": "#c529f361a3046cff",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1342,7 +1342,7 @@ stdout = '''
   "result": {
     "name": "local_bonus",
     "kind": "Function",
-    "symbol": "#42f7fc184bf99e63 path:${WS}/include/extra.h",
+    "symbol": "#9d1ad5027921027c path:${WS}/include/extra.h",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1370,7 +1370,7 @@ stdout = '''
   "result": {
     "name": "local_seed",
     "kind": "Function",
-    "symbol": "#e653991efa5e7414 path:${WS}/include/base.h",
+    "symbol": "#f16c5595a62bba47 path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1404,7 +1404,7 @@ stdout = '''
   "result": {
     "name": "area",
     "kind": "Method",
-    "symbol": "#90548ac3f44c46c2",
+    "symbol": "#9c5dad809f322ef6",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1439,7 +1439,7 @@ stdout = '''
   "result": {
     "name": "move",
     "kind": "Function",
-    "symbol": "#42092b6624be7099",
+    "symbol": "#57ad9e7e17c6b995",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1467,7 +1467,7 @@ stdout = '''
   "result": {
     "name": "move",
     "kind": "Function",
-    "symbol": "#ebb260bbeb796684",
+    "symbol": "#674588bce536b4d4",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1495,7 +1495,7 @@ stdout = '''
   "result": {
     "name": "scale",
     "kind": "Function",
-    "symbol": "#a31dfd778bdc477f",
+    "symbol": "#9e718f05a0ffdd7a",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1529,7 +1529,7 @@ stdout = '''
   "result": {
     "name": "red",
     "kind": "EnumMember",
-    "symbol": "#058eaf1c0767d3e2",
+    "symbol": "#9b3e0976d7b01efb",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1557,7 +1557,7 @@ stdout = '''
   "result": {
     "name": "report",
     "kind": "Function",
-    "symbol": "#61e259f763284050",
+    "symbol": "#0b3f0b851d4b8b46",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1591,7 +1591,7 @@ stdout = '''
   "result": {
     "name": "Size",
     "kind": "Struct",
-    "symbol": "#cb1d796eef0d2411",
+    "symbol": "#1a5593393278a579",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1631,7 +1631,7 @@ stdout = '''
   "result": {
     "name": "x",
     "kind": "Field",
-    "symbol": "#6b4e5616a26714cd",
+    "symbol": "#5bc93c6008d7a44d",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1659,7 +1659,7 @@ stdout = '''
   "result": {
     "name": "area",
     "kind": "Method",
-    "symbol": "#3cbd050db827556b",
+    "symbol": "#c851a042019bc9b5",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1693,7 +1693,7 @@ stdout = '''
   "result": {
     "name": "base_area",
     "kind": "Function",
-    "symbol": "#92e2a32a33818507",
+    "symbol": "#853ca7a507128ae7",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1721,7 +1721,7 @@ stdout = '''
   "result": {
     "name": "count",
     "kind": "Variable",
-    "symbol": "#f37a429233bd2a90",
+    "symbol": "#4a273c83869733b2",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1755,7 +1755,7 @@ stdout = '''
   "result": {
     "name": "limit",
     "kind": "Variable",
-    "symbol": "#6818d364df451149",
+    "symbol": "#c529f361a3046cff",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1783,7 +1783,7 @@ stdout = '''
   "result": {
     "name": "local_bonus",
     "kind": "Function",
-    "symbol": "#42f7fc184bf99e63 path:${WS}/include/extra.h",
+    "symbol": "#9d1ad5027921027c path:${WS}/include/extra.h",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -1811,7 +1811,7 @@ stdout = '''
   "result": {
     "name": "local_seed",
     "kind": "Function",
-    "symbol": "#e653991efa5e7414 path:${WS}/include/base.h",
+    "symbol": "#f16c5595a62bba47 path:${WS}/include/base.h",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -1845,7 +1845,7 @@ stdout = '''
   "result": {
     "name": "area",
     "kind": "Method",
-    "symbol": "#90548ac3f44c46c2",
+    "symbol": "#9c5dad809f322ef6",
     "references": [
       {
         "file": "${WS}/include/base.h",

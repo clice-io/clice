@@ -41,7 +41,20 @@ bool in_anonymous_namespace(const clang::NamedDecl* decl) {
     return false;
 }
 
-NameForm name_form_of(clang::DeclarationName name) {
+NameForm name_form_of(const clang::NamedDecl* decl) {
+    if(decl->getKind() == clang::Decl::EnumConstant &&
+       decl->getASTContext().getLangOpts().Reflection &&
+       llvm::cast<clang::EnumDecl>(decl->getDeclContext())->getBraceRange().isInvalid()) {
+        return NameForm::Other;
+    }
+    if(decl->getKind() == clang::Decl::Field) {
+        auto* record = llvm::cast<clang::FieldDecl>(decl)->getParent();
+        if(record->isImplicit() && record->getPreviousDecl() &&
+           decl->getLocation() == record->getLocation()) {
+            return NameForm::Other;
+        }
+    }
+    auto name = decl->getDeclName();
     switch(name.getNameKind()) {
         case clang::DeclarationName::Identifier: return NameForm::Identifier;
         case clang::DeclarationName::CXXConstructorName: return NameForm::Constructor;
@@ -162,7 +175,7 @@ Symbol Builder::describe(const clang::NamedDecl* decl) {
     if(decls::is_exported(decl)) {
         flags |= SymbolFlags::Exported;
     }
-    symbol.flags = with_form(flags, name_form_of(decl->getDeclName()));
+    symbol.flags = with_form(flags, name_form_of(decl));
     symbol.token_class = token_class(decl);
     return symbol;
 }

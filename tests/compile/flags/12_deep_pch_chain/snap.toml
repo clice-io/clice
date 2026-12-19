@@ -55,7 +55,7 @@ stdout = '''
   "result": {
     "name": "a",
     "kind": "Field",
-    "symbol": "#e1ad47926fc48f45",
+    "symbol": "#f302e7ffb2b30c7c",
     "references": [
       {
         "file": "${WS}/include/alpha.h",

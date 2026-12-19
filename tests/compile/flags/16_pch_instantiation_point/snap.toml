@@ -12,7 +12,7 @@ stdout = '''
   "result": {
     "name": "helper",
     "kind": "Function",
-    "symbol": "#d9cc1011e282ba69",
+    "symbol": "#369185953a645d46",
     "references": [
       {
         "file": "${WS}/main.cpp",

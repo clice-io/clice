@@ -93,7 +93,373 @@ unsigned scan(CompilationUnit& unit) {
     return visited;
 }
 
+auto resolved_aliases(CompilationUnit& unit) {
+    return [nodes = Nodes(unit.context()),
+            &resolver = unit.get<types::TemplateResolver>()](llvm::StringRef name) {
+        auto* alias = nodes.named<clang::TypedefNameDecl>(name);
+        ZASSERT(alias);
+        return resolver.resolve(alias->getUnderlyingType()).getCanonicalType();
+    };
+}
+
 ZEST_SUITE(TemplateResolver, Tester) {
+
+ZEST_CASE(ReflectedMembers) {
+    add_focus("main.cpp", R"cpp(
+        struct Row { int count; long price; };
+        struct Extended : Row { short count; };
+        struct Other { short count; };
+        using Info = decltype(^^int);
+        consteval Info field_type(Info field) { return __builtin_meta_type_of(field); }
+        template<class T, unsigned I, class Tag> struct Select {
+            static constexpr auto field = __builtin_meta_nonstatic_data_member_at(^^T, I + 1);
+            using result = typename [:field_type(field):];
+            using first = typename [:__builtin_meta_type_of(^^T::count):];
+        };
+        template<auto Field, class Tag> struct Element {
+            using result = typename [:__builtin_meta_remove_cvref(__builtin_meta_type_of(Field)):];
+        };
+        template<bool Price, class Tag> struct Chosen {
+            using result = typename [:field_type(Price ? ^^Row::price : ^^Row::count):];
+        };
+        struct Line { const Row& row; };
+        template<class T> using Pointer = T*;
+        template<auto Family, class Tag> struct Storage {
+            using handle = typename [:Family:]<Row>;
+        };
+        inline Row current;
+        inline constexpr long limit = 42;
+        template<auto Object, class Tag> struct View {
+            using value = decltype([:Object:]);
+        };
+        template<auto Type, auto Field, class Tag>
+        struct Column {
+            using record = typename [:Type:];
+            static record row;
+            using result = decltype(row.[:Field:]);
+        };
+        template<class Tag> struct Report {
+            using quantity = typename Column<^^Row, ^^Row::count, Tag>::result;
+            using inherited = typename Column<^^Extended, ^^Row::count, Tag>::result;
+            using unrelated = typename Column<^^Other, ^^Row::count, Tag>::result;
+            using cost = typename Column<^^Row, ^^Row::price, Tag>::result;
+            using source = typename Column<^^Row, ^^Row::price, Tag>::record;
+            using pointer = typename Storage<^^Pointer, Tag>::handle;
+            using value = typename View<^^current, Tag>::value;
+            using object = typename View<__builtin_meta_object_of(^^current), Tag>::value;
+            using constant = typename View<__builtin_meta_constant_of(^^limit), Tag>::value;
+            using indexed = typename Select<Row, 0, Tag>::result;
+            using named = typename Select<Row, 0, Tag>::first;
+            using element = typename Element<^^Line::row, Tag>::result;
+            using selected = typename Chosen<true, Tag>::result;
+            using alternate = typename Chosen<false, Tag>::result;
+        };
+    )cpp");
+    prepare("-std=c++26");
+    params.input.arguments.push_back("-freflection");
+    ZASSERT(try_compile());
+    auto& context = unit->context();
+    ZASSERT(!context.getDiagnostics().hasErrorOccurred());
+    auto resolved = resolved_aliases(*unit);
+    ZEXPECT(resolved("quantity") == context.IntTy);
+    ZEXPECT(resolved("inherited") == context.IntTy);
+    ZEXPECT(resolved("unrelated")->isDependentType());
+    ZEXPECT(resolved("cost") == context.LongTy);
+    ZASSERT(resolved("source")->getAsCXXRecordDecl());
+    ZEXPECT(resolved("source")->getAsCXXRecordDecl()->getName() == "Row");
+    ZEXPECT(resolved("pointer") == context.getPointerType(resolved("source")));
+    ZEXPECT(resolved("value") == resolved("source"));
+    ZEXPECT(resolved("object") == resolved("source"));
+    ZEXPECT(resolved("constant") == context.LongTy);
+    ZEXPECT(resolved("indexed") == context.LongTy);
+    ZEXPECT(resolved("named") == context.IntTy);
+    ZEXPECT(resolved("element") == resolved("source"));
+    ZEXPECT(resolved("selected") == context.LongTy);
+    ZEXPECT(resolved("alternate") == context.IntTy);
+}
+
+ZEST_CASE(ReflectedSelection) {
+    add_focus("main.cpp", R"cpp(
+        using Info = decltype(^^int);
+        struct Row { int quantity; long price; };
+        consteval Info select(Info field) { return __builtin_meta_type_of(field); }
+        consteval Info select(unsigned, Info type = ^^Row) { return type; }
+        template<auto Key, class Tag> struct Projection {
+            using result = typename [:select(Key):];
+        };
+        template<class RowType, unsigned Index, class Tag> struct View {
+            static constexpr Info columns[] = {^^RowType::price, ^^RowType::quantity};
+            using type = typename [:select(columns[Index]):];
+        };
+        template<class RowType, class Tag, Info Field = ^^RowType::quantity>
+        struct Default {
+            using type = typename Projection<Field, Tag>::result;
+        };
+        template<Info Value, class Tag> struct ValueType {
+            using type = typename [:__builtin_meta_is_type(Value) ? Value : select(Value):];
+        };
+        template<class T, class Tag> struct Width {
+            using type = typename [:^^T == ^^long ? ^^int : ^^short:];
+        };
+        template<auto Source, auto Target, class Tag> struct Conversion {
+            using type = typename [:Source == Target ? ^^void : select(Target):];
+        };
+        template<class Tag, Info... Members> struct Columns {
+            using last = typename [:select(Members...[sizeof...(Members) - 1]):];
+        };
+        template<unsigned I, class Tag, class... Ts> struct Types {
+            using element = typename [:^^Ts...[I]:];
+            static constexpr Info rows[] = {^^Ts..., ^^short};
+            using selected = typename [:rows[I]:];
+        };
+        template<class T> inline constexpr Info key = ^^T::quantity;
+        template<class T> inline constexpr Info key<T*> = ^^T::price;
+        template<> inline constexpr Info key<Row*> = ^^Row::quantity;
+        struct Item { short quantity; long price; };
+        template<auto Member> consteval Info column_type() {
+            return __builtin_meta_type_of(Member);
+        }
+        template<class T, class Tag> struct Key {
+            using result = typename [:select(key<T>):];
+            using forwarded = typename [:column_type<key<T>>():];
+        };
+        template<class Tag, unsigned I, class... Pending> struct Query {
+            using price = typename Projection<^^Row::price, Tag>::result;
+            using row = typename Projection<1u, Tag>::result;
+            using first = typename View<Row, 0, Tag>::type;
+            using second = typename View<Row, 1, Tag>::type;
+            using missing = typename View<Row, 2, Tag>::type;
+            using undecided = typename View<Row, I, Tag>::type;
+            using fallback = typename Default<Row, Tag>::type;
+            using from_type = typename ValueType<^^int, Tag>::type;
+            using from_member = typename ValueType<^^Row::price, Tag>::type;
+            using narrow = typename Width<long, Tag>::type;
+            using other = typename Width<int, Tag>::type;
+            using identity = typename Conversion<^^Row::price, ^^Row::price, Tag>::type;
+            using converted = typename Conversion<^^Row::quantity, ^^Row::price, Tag>::type;
+            using tail = typename Columns<Tag, ^^Row::quantity, ^^Row::price>::last;
+            using packed = typename Types<1, Tag, long, int>::element;
+            using empty = typename Columns<Tag>::last;
+            using pending = typename Types<I, Tag, long, int>::element;
+            using expanded = typename Types<1, Tag, int, long>::selected;
+            using trailing = typename Types<2, Tag, int, long>::selected;
+            using no_rows = typename Types<0, Tag>::selected;
+            using unknown = typename Types<1, Tag, Pending...>::selected;
+            using regular = typename Key<Item, Tag>::result;
+            using partial = typename Key<Item*, Tag>::result;
+            using special = typename Key<Row*, Tag>::result;
+            using by_key = typename Key<Item*, Tag>::forwarded;
+            using by_override = typename Key<Row*, Tag>::forwarded;
+        };
+    )cpp");
+    prepare("-std=c++26");
+    params.input.arguments.push_back("-freflection");
+    ZASSERT(try_compile());
+    auto& context = unit->context();
+    ZASSERT(!context.getDiagnostics().hasErrorOccurred());
+    auto resolved = resolved_aliases(*unit);
+    ZEXPECT(resolved("price") == context.LongTy);
+    auto* row = resolved("row")->getAsCXXRecordDecl();
+    ZASSERT(row);
+    ZEXPECT(row->getName() == "Row");
+    ZEXPECT(resolved("first") == context.LongTy);
+    ZEXPECT(resolved("second") == context.IntTy);
+    ZEXPECT(resolved("missing")->isDependentType());
+    ZEXPECT(resolved("undecided")->isDependentType());
+    ZEXPECT(resolved("fallback") == context.IntTy);
+    ZEXPECT(resolved("from_type") == context.IntTy);
+    ZEXPECT(resolved("from_member") == context.LongTy);
+    ZEXPECT(resolved("narrow") == context.IntTy);
+    ZEXPECT(resolved("other") == context.ShortTy);
+    ZEXPECT(resolved("identity") == context.VoidTy);
+    ZEXPECT(resolved("converted") == context.LongTy);
+    ZEXPECT(resolved("tail") == context.LongTy);
+    ZEXPECT(resolved("packed") == context.IntTy);
+    ZEXPECT(resolved("empty")->isDependentType());
+    ZEXPECT(resolved("pending")->isDependentType());
+    ZEXPECT(resolved("expanded") == context.LongTy);
+    ZEXPECT(resolved("trailing") == context.ShortTy);
+    ZEXPECT(resolved("no_rows") == context.ShortTy);
+    ZEXPECT(resolved("unknown")->isDependentType());
+    ZEXPECT(resolved("regular") == context.ShortTy);
+    ZEXPECT(resolved("partial") == context.LongTy);
+    ZEXPECT(resolved("special") == context.IntTy);
+    ZEXPECT(resolved("by_key") == context.LongTy);
+    ZEXPECT(resolved("by_override") == context.IntTy);
+}
+
+ZEST_CASE(ReflectedNames) {
+    add_focus("main.cpp", R"cpp(
+        template<class T> struct Box { using value_type = T; };
+        struct Catalog {
+            struct Entry {};
+            template<class T> using View = const T*;
+            static int lookup(int);
+            static long lookup(long);
+        };
+        template<class T, class Tag> struct Schema {
+            using nested = typename [:^^T::Entry:];
+            using element = typename [:^^T::value_type:];
+            using view = typename [:^^T::template View<long>:];
+            using box = typename [:^^T::template Box<int>:];
+            using method = typename [:__builtin_meta_type_of(^^T::lookup):];
+        };
+        using Target = Box<int>;
+        template<class Tag> struct Query {
+            using entry = typename Schema<Catalog, Tag>::nested;
+            using item = typename Schema<Box<long>, Tag>::element;
+            using pointer = typename Schema<Catalog, Tag>::view;
+            using rebound = typename Schema<Box<long>, Tag>::box;
+            using ambiguous = typename Schema<Catalog, Tag>::method;
+        };
+    )cpp");
+    prepare("-std=c++26");
+    params.input.arguments.push_back("-freflection");
+    ZASSERT(try_compile());
+    auto& context = unit->context();
+    ZASSERT(!context.getDiagnostics().hasErrorOccurred());
+    auto resolved = resolved_aliases(*unit);
+    auto* entry = resolved("entry")->getAsCXXRecordDecl();
+    ZASSERT(entry);
+    ZEXPECT(entry->getName() == "Entry");
+    ZEXPECT(resolved("item") == context.LongTy);
+    ZEXPECT(resolved("pointer") == context.getPointerType(context.LongTy.withConst()));
+    ZEXPECT(resolved("rebound") == resolved("Target"));
+    ZEXPECT(resolved("ambiguous")->isDependentType());
+}
+
+ZEST_CASE(ReflectedFunctions) {
+    add_focus("main.cpp", R"cpp(
+        using Info = decltype(^^int);
+        struct Row { short quantity; long price; };
+        template<class T, unsigned Offset = 0> consteval auto column(unsigned index) {
+            constexpr Info row = ^^T;
+            return __builtin_meta_nonstatic_data_member_at(row, index + Offset);
+        }
+        template<class T, bool Price = false> consteval Info choose() {
+            if constexpr (__builtin_meta_is_type(^^T)) {
+                if constexpr (Price)
+                    return column<T, 1>(0);
+            }
+            return column<T>(0);
+        }
+        template<unsigned N> consteval Info select(Info type) {
+            if constexpr (N == 0)
+                return type;
+            else
+                return select<N - 1>(N == 1 ? ^^short : ^^long);
+        }
+        template<class T> consteval Info field_type(unsigned index) {
+            const auto quantity = ^^T::quantity;
+            if (index == 0)
+                return __builtin_meta_type_of(quantity);
+            if (index == 1)
+                return __builtin_meta_type_of(^^T::price);
+            return ^^void;
+        }
+        template<class T> consteval Info normalize(Info field) {
+            return __builtin_meta_type_of(field);
+        }
+        template<> consteval Info normalize<int>(Info) {
+            return ^^int;
+        }
+        template<Info Item> requires (__builtin_meta_is_type(Item))
+        consteval Info describe() { return __builtin_meta_remove_cvref(Item); }
+        template<Info Item> requires (!__builtin_meta_is_type(Item))
+        consteval Info describe() { return __builtin_meta_type_of(Item); }
+        template<Info Item> requires (__builtin_meta_is_type(Item))
+        consteval Info only_type() { return ^^int; }
+        template<Info Item, class Tag> struct Description {
+            using result = typename [:describe<Item>():];
+            using checked = typename [:only_type<Item>():];
+        };
+        template<Info... Fields> consteval Info last_type() {
+            return __builtin_meta_type_of(Fields...[sizeof...(Fields) - 1]);
+        }
+        template<class Tag, class... Rows> struct Report {
+            using tail = typename [:last_type<^^Rows::price...>():];
+        };
+        struct Discount { int price; };
+        consteval Info field_at(const unsigned& index) {
+            return __builtin_meta_nonstatic_data_member_at(^^Row, index);
+        }
+        template<class T, unsigned I, class Tag> struct Schema {
+            using field = typename [:normalize<T>(column<T>(I)):];
+            using by_index = typename [:field_type<T>(I):];
+            using next = typename [:__builtin_meta_type_of(field_at(I + 1)):];
+            using first = typename [:__builtin_meta_type_of(choose<T>()):];
+            using last = typename [:__builtin_meta_type_of(choose<T, true>()):];
+            using fixed = typename [:normalize<T>(^^Row::price):];
+            using recursive = typename [:select<I>(^^long):];
+        };
+        template<class Tag, unsigned I> struct Query {
+            using quantity = typename Schema<Row, 0, Tag>::field;
+            using price = typename Schema<Row, 1, Tag>::field;
+            using unknown = typename Schema<Row, I, Tag>::field;
+            using successor = typename Schema<Row, 0, Tag>::next;
+            using amount = typename Schema<Row, 0, Tag>::by_index;
+            using cost = typename Schema<Row, 1, Tag>::by_index;
+            using absent = typename Schema<Row, 2, Tag>::by_index;
+            using pending = typename Schema<Row, I, Tag>::by_index;
+            using front = typename Schema<Row, 0, Tag>::first;
+            using back = typename Schema<Row, 0, Tag>::last;
+            using overridden = typename Schema<int, 0, Tag>::fixed;
+            using forwarded = typename Schema<Row, 1, Tag>::recursive;
+            using described = typename Description<^^const short&, Tag>::result;
+            using from_field = typename Description<^^Row::price, Tag>::result;
+            using rejected = typename Description<^^Row::price, Tag>::checked;
+            using final_price = typename Report<Tag, Row, Discount>::tail;
+            using no_price = typename Report<Tag>::tail;
+        };
+    )cpp");
+    prepare("-std=c++26");
+    params.input.arguments.push_back("-freflection");
+    ZASSERT(try_compile());
+    auto& context = unit->context();
+    ZASSERT(!context.getDiagnostics().hasErrorOccurred());
+    auto resolved = resolved_aliases(*unit);
+    ZEXPECT(resolved("quantity") == context.ShortTy);
+    ZEXPECT(resolved("price") == context.LongTy);
+    ZEXPECT(resolved("unknown")->isDependentType());
+    ZEXPECT(resolved("successor") == context.LongTy);
+    ZEXPECT(resolved("amount") == context.ShortTy);
+    ZEXPECT(resolved("cost") == context.LongTy);
+    ZEXPECT(resolved("absent") == context.VoidTy);
+    ZEXPECT(resolved("pending")->isDependentType());
+    ZEXPECT(resolved("front") == context.ShortTy);
+    ZEXPECT(resolved("back") == context.LongTy);
+    ZEXPECT(resolved("overridden") == context.IntTy);
+    ZEXPECT(resolved("forwarded") == context.ShortTy);
+    ZEXPECT(resolved("described") == context.ShortTy);
+    ZEXPECT(resolved("from_field") == context.LongTy);
+    ZEXPECT(resolved("rejected")->isDependentType());
+    ZEXPECT(resolved("final_price") == context.IntTy);
+    ZEXPECT(resolved("no_price")->isDependentType());
+}
+
+ZEST_CASE(ReflectionLookup) {
+    add_focus("main.cpp", R"cpp(
+        namespace std::meta {
+            using info = decltype(^^int);
+            enum class operators {};
+            consteval bool is_type(info value) { return value == ^^int; }
+        }
+        template<class T> struct Traits { using key = std::meta::info; };
+        template<class T> consteval bool check(typename Traits<T>::key value) {
+            return is_type(value);
+        }
+    )cpp");
+    prepare("-std=c++26");
+    params.input.arguments.push_back("-freflection");
+    ZASSERT(try_compile());
+    ZASSERT(!unit->context().getDiagnostics().hasErrorOccurred());
+    Nodes nodes(unit->context());
+    auto* call = nodes.call_through<clang::UnresolvedLookupExpr>();
+    ZASSERT(call);
+    auto found = unit->get<types::TemplateResolver>().callees(call);
+    ZASSERT(found.size() == 1);
+    ZEXPECT(found.front() == nodes.named<clang::FunctionDecl>("is_type"));
+}
 
 ZEST_CASE(CallArityOccurrences) {
     /// The production occurrence path must apply the arity filter: the

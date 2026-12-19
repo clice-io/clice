@@ -69,6 +69,8 @@ public:
 
     void VisitTemplateArgument(const clang::TemplateArgument& argument);
 
+    void visit_reflection(const clang::APValue& value);
+
     /// The kept upstream visitors.
     void VisitDeclStmt(const clang::DeclStmt* stmt);
     void VisitNullStmt(const clang::NullStmt* stmt);

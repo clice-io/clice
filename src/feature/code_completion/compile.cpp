@@ -827,6 +827,9 @@ private:
         /// Sema computes no declaration context for an enumeration inside a
         /// template; offer its enumerators directly.
         if(auto* enumeration = llvm::dyn_cast<clang::EnumDecl>(tag)) {
+            if(sema.CodeCompletion().CompletingReflectionTemplate) {
+                return false;
+            }
             std::vector<clang::CodeCompletionResult> enumerators;
             for(auto* enumerator: enumeration->enumerators()) {
                 enumerators.emplace_back(enumerator, clang::CCP_Constant);
@@ -1009,8 +1012,11 @@ private:
             items,
             nullptr);
         auto& completion = other.CodeCompletion();
-        auto* consumer = completion.CodeCompleter;
-        completion.CodeCompleter = &nested;
+        llvm::SaveAndRestore<clang::CodeCompleteConsumer*> consumer(completion.CodeCompleter,
+                                                                    &nested);
+        llvm::SaveAndRestore reflection(
+            completion.CompletingReflectionTemplate,
+            completing.unit.sema().CodeCompletion().CompletingReflectionTemplate);
         clang::Sema::ContextRAII entered(other, found.context);
         // Where the parse stood, as far as Sema asks: whether the context is
         // a template.
@@ -1048,7 +1054,6 @@ private:
                 answered = nested.complete_scope(other, &scope, tag, range, {});
             }
         }
-        completion.CodeCompleter = consumer;
         completing.more_names = completing.more_names || (answered && more);
         return answered;
     }

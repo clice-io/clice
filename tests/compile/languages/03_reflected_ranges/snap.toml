@@ -1,0 +1,314 @@
+[completion.public_column.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return destination.⟦postcode⟧ + address.postcode +",
+        insert_range = "return destination.⟦post⟧code + address.postcode +",
+    },
+]
+
+[completion.normalized.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return destination.postcode + address.⟦postcode⟧ +",
+        insert_range = "return destination.postcode + address.⟦post⟧code +",
+    },
+]
+
+[completion.numeric.completion]
+items = [
+    {
+        label = "account",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "account",
+        replace = "owner.⟦account⟧ + member.postcode + record.account;",
+        insert_range = "owner.⟦acc⟧ount + member.postcode + record.account;",
+    },
+]
+
+[completion.from_member.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "owner.account + member.⟦postcode⟧ + record.account;",
+        insert_range = "owner.account + member.⟦post⟧code + record.account;",
+    },
+]
+
+[completion.from_type.completion]
+items = [
+    {
+        label = "account",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "account",
+        replace = "owner.account + member.postcode + record.⟦account⟧;",
+        insert_range = "owner.account + member.postcode + record.⟦acc⟧ount;",
+    },
+]
+
+[completion.origin.completion]
+items = [
+    {
+        label = "account",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "account",
+        replace = "return sender.⟦account⟧ && receiver.postcode == last.postcode;",
+        insert_range = "return sender.⟦acc⟧ount && receiver.postcode == last.postcode;",
+    },
+]
+
+[completion.destination.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return sender.account && receiver.⟦postcode⟧ == last.postcode;",
+        insert_range = "return sender.account && receiver.⟦post⟧code == last.postcode;",
+    },
+]
+
+[completion.last.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return sender.account && receiver.postcode == last.⟦postcode⟧;",
+        insert_range = "return sender.account && receiver.postcode == last.⟦post⟧code;",
+    },
+]
+
+[completion.refund.completion]
+items = [
+    {
+        label = "account",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "account",
+        replace = "return trip.receiver.⟦account⟧;",
+        insert_range = "return trip.receiver.⟦acc⟧ount;",
+    },
+]
+
+[completion.sender.completion]
+items = [
+    {
+        label = "account",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "account",
+        replace = "return customer.⟦account⟧ + shipping.postcode +",
+        insert_range = "return customer.⟦acc⟧ount + shipping.postcode +",
+    },
+]
+
+[completion.receiver.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return customer.account + shipping.⟦postcode⟧ +",
+        insert_range = "return customer.account + shipping.⟦post⟧code +",
+    },
+]
+
+[completion.fallback.completion]
+items = [
+    {
+        label = "account",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "account",
+        replace = "fallback.⟦account⟧;",
+        insert_range = "fallback.⟦acc⟧ount;",
+    },
+]
+
+[completion.payer.completion]
+items = [
+    {
+        label = "account",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "account",
+        replace = "return billing.⟦account⟧ + shipping.postcode;",
+        insert_range = "return billing.⟦acc⟧ount + shipping.postcode;",
+    },
+]
+
+[completion.ship_to.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return billing.account + shipping.⟦postcode⟧;",
+        insert_range = "return billing.account + shipping.⟦post⟧code;",
+    },
+]
+
+[completion.recipients.completion]
+items = [
+    {
+        label = "recipients",
+        kind = "Field",
+        detail = "Address[2]",
+        insert = "recipients",
+        replace = "return packet.⟦recipients⟧[1].postcode == destination.postcode;",
+        insert_range = "return packet.⟦reci⟧pients[1].postcode == destination.postcode;",
+    },
+]
+
+[completion.copy.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return packet.recipients[1].⟦postcode⟧ == destination.postcode;",
+        insert_range = "return packet.recipients[1].⟦post⟧code == destination.postcode;",
+    },
+]
+
+[completion.recipient.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return packet.recipients[1].postcode == destination.⟦postcode⟧;",
+        insert_range = "return packet.recipients[1].postcode == destination.⟦post⟧code;",
+    },
+]
+
+[completion.contact.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return channel.contact.⟦postcode⟧ + customer.account;",
+        insert_range = "return channel.contact.⟦post⟧code + customer.account;",
+    },
+]
+
+[completion.source.completion]
+items = [
+    {
+        label = "account",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "account",
+        replace = "return channel.contact.postcode + customer.⟦account⟧;",
+        insert_range = "return channel.contact.postcode + customer.⟦acc⟧ount;",
+    },
+]
+
+[completion.reprinted.completion]
+items = [
+    {
+        label = "recipients",
+        kind = "Field",
+        detail = "Address[5]",
+        insert = "recipients",
+        replace = "return extra.⟦recipients⟧[4].postcode;",
+        insert_range = "return extra.⟦reci⟧pients[4].postcode;",
+    },
+]
+
+[completion.label.completion]
+items = [
+    {
+        label = "postcode",
+        kind = "Field",
+        detail = "unsigned int",
+        insert = "postcode",
+        replace = "return extra.recipients[4].⟦postcode⟧;",
+        insert_range = "return extra.recipients[4].⟦post⟧code;",
+    },
+]
+
+[navigation.public_column]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.normalized]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.numeric]
+definition = ["schema.hpp │ unsigned ⟦account⟧;"]
+
+[navigation.from_member]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.from_type]
+definition = ["schema.hpp │ unsigned ⟦account⟧;"]
+
+[navigation.origin]
+definition = ["schema.hpp │ unsigned ⟦account⟧;"]
+
+[navigation.destination]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.last]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.refund]
+definition = ["schema.hpp │ unsigned ⟦account⟧;"]
+
+[navigation.sender]
+definition = ["schema.hpp │ unsigned ⟦account⟧;"]
+
+[navigation.receiver]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.fallback]
+definition = ["schema.hpp │ unsigned ⟦account⟧;"]
+
+[navigation.payer]
+definition = ["schema.hpp │ unsigned ⟦account⟧;"]
+
+[navigation.ship_to]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.recipients]
+definition = ["schema.hpp │ To ⟦recipients⟧[Copies];"]
+
+[navigation.copy]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.recipient]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.contact]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]
+
+[navigation.source]
+definition = ["schema.hpp │ unsigned ⟦account⟧;"]
+
+[navigation.reprinted]
+definition = ["schema.hpp │ To ⟦recipients⟧[Copies];"]
+
+[navigation.label]
+definition = ["schema.hpp │ unsigned ⟦postcode⟧;"]

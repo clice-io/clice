@@ -13,7 +13,7 @@ namespace {
 
 /// Seeds every hash; bump it whenever a rule below changes so old hashes
 /// can never collide with new ones by accident.
-constexpr std::uint8_t identity_scheme = 3;
+constexpr std::uint8_t identity_scheme = 4;
 
 /// Segment markers. Their numeric values are part of the hash, so append
 /// only.
@@ -70,6 +70,7 @@ enum class Tag : std::uint8_t {
     Value,
     UnresolvedMacro,
     CommandLine,
+    FieldIndex,
 };
 
 bool has_c_linkage(const clang::Decl* decl) {
@@ -419,6 +420,13 @@ std::uint64_t EntityTable::type_hash(clang::QualType type) {
             break;
         }
 
+        case Type::OverflowBehavior: {
+            auto* integer = cast<OverflowBehaviorType>(T);
+            add_type(hasher, integer->getUnderlyingType());
+            hasher.add(static_cast<std::uint64_t>(integer->getBehaviorKind()));
+            break;
+        }
+
         case Type::Pointer: {
             add_type(hasher, cast<PointerType>(T)->getPointeeType());
             break;
@@ -571,6 +579,12 @@ std::uint64_t EntityTable::type_hash(clang::QualType type) {
             auto* type_of = cast<TypeOfExprType>(T);
             add_expr(hasher, type_of->getUnderlyingExpr());
             hasher.add(static_cast<std::uint64_t>(type_of->getKind()));
+            if(auto* args = type_of->getSpliceArgs()) {
+                hasher.add(static_cast<std::uint64_t>(args->getNumTemplateArgs()));
+                for(const auto& arg: args->arguments()) {
+                    add_template_argument(hasher, arg.getArgument());
+                }
+            }
             break;
         }
 
@@ -729,6 +743,13 @@ std::uint64_t EntityTable::type_hash(clang::QualType type) {
     return result;
 }
 
+static std::uint64_t profile_hash(llvm::FoldingSetNodeID& id) {
+    llvm::BumpPtrAllocator scratch;
+    auto data = id.Intern(scratch);
+    return llvm::xxh3_64bits(llvm::StringRef(reinterpret_cast<const char*>(data.getData()),
+                                             data.getSize() * sizeof(unsigned)));
+}
+
 std::uint64_t EntityTable::expr_hash(const clang::Expr* expr) {
     assert(expr);
 
@@ -740,10 +761,7 @@ std::uint64_t EntityTable::expr_hash(const clang::Expr* expr) {
     Leaves leaves(*this, id);
     ExprHasher(id, leaves).Visit(expr);
 
-    llvm::BumpPtrAllocator scratch;
-    auto data = id.Intern(scratch);
-    auto result = llvm::xxh3_64bits(llvm::StringRef(reinterpret_cast<const char*>(data.getData()),
-                                                    data.getSize() * sizeof(unsigned)));
+    auto result = profile_hash(id);
     exprs[expr] = result;
     return result;
 }
@@ -885,7 +903,13 @@ void EntityTable::add_self(Hasher& hasher, const clang::NamedDecl* decl) {
         hasher.add(decl->getName());
     } else if(isa<FieldDecl, MSPropertyDecl>(decl)) {
         hasher.add(Tag::Field);
-        if(decl->getDeclName().isEmpty()) {
+        if(decl->getKind() == Decl::Field &&
+           (!decl->getIdentifier() ||
+            decl->isPlaceholderVar(decl->getASTContext().getLangOpts()))) {
+            auto* field = cast<FieldDecl>(decl);
+            hasher.add(Tag::FieldIndex);
+            hasher.add(static_cast<std::uint64_t>(field->getFieldIndex()));
+        } else if(decl->getDeclName().isEmpty()) {
             add_location(hasher, decl->getLocation());
         } else {
             hasher.add(decl->getName());
@@ -1480,7 +1504,13 @@ void EntityTable::add_value(Hasher& hasher, const clang::APValue& value) {
             } else if(auto* decl = base.dyn_cast<const ValueDecl*>()) {
                 hasher.add(entity(decl));
             } else if(auto* expr = base.dyn_cast<const Expr*>()) {
-                add_expr(hasher, expr);
+                if(auto* temporary = dyn_cast<MaterializeTemporaryExpr>(expr);
+                   temporary && temporary->getExtendingDecl()) {
+                    hasher.add(entity(temporary->getExtendingDecl()));
+                    hasher.add(static_cast<std::uint64_t>(temporary->getManglingNumber()));
+                } else {
+                    add_expr(hasher, expr);
+                }
             } else if(base.is<TypeInfoLValue>()) {
                 add_type(hasher, base.getTypeInfoType());
             } else {
@@ -1524,6 +1554,14 @@ void EntityTable::add_value(Hasher& hasher, const clang::APValue& value) {
             hasher.add(static_cast<std::uint64_t>(value.getVectorLength()));
             for(unsigned i = 0; i < value.getVectorLength(); i += 1) {
                 add_value(hasher, value.getVectorElt(i));
+            }
+            break;
+        }
+        case APValue::Matrix: {
+            hasher.add(static_cast<std::uint64_t>(value.getMatrixNumRows()));
+            hasher.add(static_cast<std::uint64_t>(value.getMatrixNumColumns()));
+            for(unsigned i = 0; i < value.getMatrixNumElements(); i += 1) {
+                add_value(hasher, value.getMatrixElt(i));
             }
             break;
         }
@@ -1594,6 +1632,13 @@ void EntityTable::add_value(Hasher& hasher, const clang::APValue& value) {
             for(auto* record: value.getMemberPointerPath()) {
                 hasher.add(entity(record));
             }
+            break;
+        }
+        case APValue::Reflection: {
+            llvm::FoldingSetNodeID id;
+            Leaves leaves(*this, id);
+            ExprHasher(id, leaves).visit_reflection(value);
+            hasher.add(profile_hash(id));
             break;
         }
         case APValue::AddrLabelDiff: {

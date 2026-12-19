@@ -30,7 +30,7 @@ stdout = '''
             "file": "${WS}/src/main.cpp",
             "line": 1,
             "container": "a",
-            "symbol": "#9c57e69129319909"
+            "symbol": "#42e2edf086588224"
           },
           {
             "name": "f",
@@ -39,7 +39,7 @@ stdout = '''
             "file": "${WS}/src/main.cpp",
             "line": 2,
             "container": "b",
-            "symbol": "#2958be403d89dcba"
+            "symbol": "#c11ba73d5ce2aa1a"
           }
         ]
       }
@@ -79,7 +79,7 @@ stdout = '''
             "file": "${WS}/src/one.cpp",
             "line": 1,
             "container": null,
-            "symbol": "#201240d4973fe70a path:${WS}/src/one.cpp"
+            "symbol": "#ab636c77106a7c97 path:${WS}/src/one.cpp"
           },
           {
             "name": "helper",
@@ -88,7 +88,7 @@ stdout = '''
             "file": "${WS}/src/two.cpp",
             "line": 1,
             "container": null,
-            "symbol": "#019182782be5f93b path:${WS}/src/two.cpp"
+            "symbol": "#0201a8d13fb36532 path:${WS}/src/two.cpp"
           }
         ]
       }
@@ -114,7 +114,7 @@ stdout = '''
         "locator": "mix path:src/mixed.cpp",
         "name": "mix",
         "kind": "Function",
-        "symbol": "#ab24b90c41f62a77",
+        "symbol": "#b576628c89161042",
         "newName": "h",
         "edits": 4,
         "conflicts": [],
@@ -174,7 +174,7 @@ stdout = '''
         "locator": "S::g",
         "name": "g",
         "kind": "Method",
-        "symbol": "#f19c7722b3f68f76",
+        "symbol": "#9c298968a35b79d8",
         "newName": "h",
         "edits": 6,
         "conflicts": [],

@@ -1,0 +1,2 @@
+compiles = true
+flags = ["-std=c++26", "-freflection", "--target=x86_64-unknown-linux-gnu"]

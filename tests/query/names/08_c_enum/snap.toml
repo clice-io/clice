@@ -11,7 +11,7 @@ stdout = '''
   "result": {
     "name": "red",
     "kind": "EnumMember",
-    "symbol": "#e95e5f4b750fab0f",
+    "symbol": "#6fe0e44c8e1a31e3",
     "references": [
       {
         "file": "${WS}/a.c",

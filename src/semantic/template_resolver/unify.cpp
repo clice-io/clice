@@ -1215,10 +1215,9 @@ bool same_expression(clang::ASTContext& context,
 /// (through parentheses) join separately checked atomic constraints, so a
 /// satisfied disjunct decides a disjunction and an unsatisfied conjunct a
 /// conjunction, whatever the other side.
-std::optional<bool>
-    satisfaction(clang::ASTContext& context,
-                 const clang::Expr* constraint,
-                 llvm::function_ref<std::optional<llvm::APSInt>(const clang::Expr*)> value_of) {
+std::optional<bool> satisfaction(clang::ASTContext& context,
+                                 const clang::Expr* constraint,
+                                 IntegerLookup value_of) {
     constraint = constraint->IgnoreParens();
     if(auto* binary = llvm::dyn_cast<clang::BinaryOperator>(constraint);
        binary && binary->isLogicalOp()) {

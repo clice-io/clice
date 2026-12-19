@@ -17,7 +17,7 @@ stdout = '''
         "file": "${WS}/src/a.cpp",
         "line": 2,
         "container": null,
-        "symbol": "#1cd41d5e89999fa9"
+        "symbol": "#408616a1554c27f2"
       }
     ]
   },
@@ -38,7 +38,7 @@ stdout = '''
         "file": "${WS}/src/a.cpp",
         "line": 1,
         "container": null,
-        "symbol": "#57a2be133a46c8eb path:${WS}/src/a.cpp"
+        "symbol": "#cba4e92d44886094 path:${WS}/src/a.cpp"
       }
     ]
   },
@@ -59,7 +59,7 @@ stdout = '''
         "file": "${WS}/lib/src/b.cpp",
         "line": 1,
         "container": null,
-        "symbol": "#de225bfbc61b7522 path:${WS}/lib/src/b.cpp"
+        "symbol": "#25650826911e62a7 path:${WS}/lib/src/b.cpp"
       }
     ]
   },
@@ -80,7 +80,7 @@ stdout = '''
         "file": "${WS}/lib/src/b.cpp",
         "line": 1,
         "container": null,
-        "symbol": "#de225bfbc61b7522 path:${WS}/lib/src/b.cpp"
+        "symbol": "#25650826911e62a7 path:${WS}/lib/src/b.cpp"
       }
     ]
   },
@@ -101,7 +101,7 @@ stdout = '''
         "file": "${WS}/lib/src/b.cpp",
         "line": 2,
         "container": null,
-        "symbol": "#aaabfc1069310ec5"
+        "symbol": "#839b6ca3a12c6f9e"
       }
     ]
   },

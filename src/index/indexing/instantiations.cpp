@@ -291,7 +291,13 @@ void Builder::project_bases(const clang::CXXRecordDecl* record) {
         if(!target) {
             continue;
         }
-        auto written = unit.written_range(base.getTypeSourceInfo()->getTypeLoc().getSourceRange());
+        auto type = base.getTypeSourceInfo()->getTypeLoc();
+        auto range = type.getSourceRange();
+        if(auto splice = type.getAs<clang::TypeOfExprTypeLoc>();
+           splice && splice.getTypePtr()->getKind() == clang::TypeOfKind::Splice) {
+            range = clang::SourceRange(splice.getLParenLoc());
+        }
+        auto written = unit.written_range(range);
         if(!written || written->file != home) {
             continue;
         }

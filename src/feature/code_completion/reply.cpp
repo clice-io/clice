@@ -1543,6 +1543,10 @@ void Reply::render(clang::CodeCompletionResult& candidate, Candidate item) {
             item.return_type = display::type(sema.getASTContext(), type, display_options).text;
         }
     }
+    if(sema.CodeCompletion().CompletingReflectionTemplate) {
+        add_item(item);
+        return;
+    }
     // LIMITATION: a function passed where a parameter takes a
     // `std::function` still gets its parentheses, as in clangd; a
     // variable holding a callable that returns one object pointer is

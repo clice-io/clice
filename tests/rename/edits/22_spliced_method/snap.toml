@@ -1,0 +1,54 @@
+[test.method]
+definition = ["amount.cppm │ constexpr T ⟦convert⟧() const { return T(units); }"]
+
+[test.bound]
+definition = ["amount.cppm │ constexpr T ⟦convert⟧() const { return T(units); }"]
+
+[test.selector]
+definition = ["amount.cppm │ export inline constexpr auto ⟦convert⟧ = ^^Amount::convert;"]
+
+[test.prepare.prepare_rename]
+at = "constexpr auto reader = &template ⟦[:⟧convert:]<long>;"
+placeholder = "convert"
+
+[test.callRename.rename]
+compiles = true
+
+[test.callRename.rename.edits]
+"amount.cppm" = '''
+
+     template<class T>
+-    constexpr T convert() const { return T(units); }
++    constexpr T as_units() const { return T(units); }
+ };
+
+-export inline constexpr auto convert = ^^Amount::convert;
++export inline constexpr auto convert = ^^Amount::as_units;
+'''
+"main.cpp" = '''
+ constexpr Amount value{42};
+ constexpr auto reader = &template [:convert:]<long>;
+-static_assert((value.*reader)() == value.convert<long>());
++static_assert((value.*reader)() == value.as_units<long>());
+ static_assert(value.template [:convert:]<int>() == 42);
+'''
+
+[test.selectorRename.rename]
+compiles = true
+
+[test.selectorRename.rename.edits]
+"amount.cppm" = '''
+ };
+
+-export inline constexpr auto convert = ^^Amount::convert;
++export inline constexpr auto conversion = ^^Amount::convert;
+'''
+"main.cpp" = '''
+
+ constexpr Amount value{42};
+-constexpr auto reader = &template [:convert:]<long>;
++constexpr auto reader = &template [:conversion:]<long>;
+ static_assert((value.*reader)() == value.convert<long>());
+-static_assert(value.template [:convert:]<int>() == 42);
++static_assert(value.template [:conversion:]<int>() == 42);
+'''

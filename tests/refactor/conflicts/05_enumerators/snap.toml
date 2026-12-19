@@ -16,7 +16,7 @@ stdout = '''
         "locator": "fast",
         "name": "fast",
         "kind": "EnumMember",
-        "symbol": "#1020b8a6dd53b750",
+        "symbol": "#80b89a83ca68aa6d",
         "newName": "compute",
         "edits": 2,
         "conflicts": [
@@ -66,7 +66,7 @@ stdout = '''
         "locator": "fast",
         "name": "fast",
         "kind": "EnumMember",
-        "symbol": "#1020b8a6dd53b750",
+        "symbol": "#80b89a83ca68aa6d",
         "newName": "slow",
         "edits": 2,
         "conflicts": [
@@ -116,7 +116,7 @@ stdout = '''
         "locator": "Color::red",
         "name": "red",
         "kind": "EnumMember",
-        "symbol": "#32e2e12e0f62dc9c",
+        "symbol": "#b5998932a1eee0f4",
         "newName": "compute",
         "edits": 2,
         "conflicts": [],
@@ -164,7 +164,7 @@ stdout = '''
         "locator": "Color::red",
         "name": "red",
         "kind": "EnumMember",
-        "symbol": "#32e2e12e0f62dc9c",
+        "symbol": "#b5998932a1eee0f4",
         "newName": "green",
         "edits": 2,
         "conflicts": [

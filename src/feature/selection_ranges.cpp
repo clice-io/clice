@@ -590,6 +590,8 @@ bool ends_statement(const SelectionTree::Node& node) {
         bodies = {loop->getInit(), loop->getBody()};
     } else if(const auto* loop = llvm::dyn_cast<clang::CXXForRangeStmt>(owner)) {
         bodies = {loop->getInit(), loop->getBody()};
+    } else if(const auto* loop = llvm::dyn_cast<clang::CXXExpansionStmtPattern>(owner)) {
+        bodies = {loop->getInit(), loop->getBody()};
     } else if(const auto* loop = llvm::dyn_cast<clang::WhileStmt>(owner)) {
         bodies = {loop->getBody()};
     } else if(const auto* loop = llvm::dyn_cast<clang::DoStmt>(owner)) {

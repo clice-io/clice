@@ -288,6 +288,16 @@ ZEST_CASE(DialectOfLanguage) {
     ZEXPECT(bool(openclcxx.OpenCLCPlusPlus));
     ZEXPECT((openclcxx.LangStd == clang::LangStandard::lang_openclcpp2021));
 
+    tmp.touch("latest.cpp", "");
+    tmp.touch("plain.cpp", "");
+    auto& latest =
+        project.dialect(add("clang++ -std=c++26 -freflection-latest", "latest.cpp"), nullptr);
+    ZEXPECT(bool(latest.Reflection));
+    auto& plain = project.dialect(
+        add("clang++ -std=c++26 -freflection-latest -fno-reflection-latest", "plain.cpp"),
+        nullptr);
+    ZEXPECT(!bool(plain.Reflection));
+
     tmp.touch("win.cpp", "");
     tmp.touch("mingw.cpp", "");
     tmp.touch("msvc_no_ext.cpp", "");

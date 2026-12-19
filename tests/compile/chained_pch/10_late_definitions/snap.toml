@@ -330,7 +330,7 @@ stdout = '''
   "result": {
     "name": "run",
     "kind": "Method",
-    "symbol": "#ba0de5b4f842315c",
+    "symbol": "#5e44468ccfeff84a",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -370,7 +370,7 @@ stdout = '''
   "result": {
     "name": "square",
     "kind": "Variable",
-    "symbol": "#935d6e9b001eee85",
+    "symbol": "#7fd26aeb7815d906",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -398,7 +398,7 @@ stdout = '''
   "result": {
     "name": "get",
     "kind": "Method",
-    "symbol": "#eb1bde7812d96685",
+    "symbol": "#806e248bfa9ab73a",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -433,7 +433,7 @@ stdout = '''
   "result": {
     "name": "later",
     "kind": "Method",
-    "symbol": "#7fd15f65267cf980",
+    "symbol": "#b2a933fc85766d4c",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -475,7 +475,7 @@ stdout = '''
   "result": {
     "name": "run",
     "kind": "Method",
-    "symbol": "#ba0de5b4f842315c",
+    "symbol": "#5e44468ccfeff84a",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -515,7 +515,7 @@ stdout = '''
   "result": {
     "name": "square",
     "kind": "Variable",
-    "symbol": "#935d6e9b001eee85",
+    "symbol": "#7fd26aeb7815d906",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -543,7 +543,7 @@ stdout = '''
   "result": {
     "name": "get",
     "kind": "Method",
-    "symbol": "#eb1bde7812d96685",
+    "symbol": "#806e248bfa9ab73a",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -578,7 +578,7 @@ stdout = '''
   "result": {
     "name": "later",
     "kind": "Method",
-    "symbol": "#7fd15f65267cf980",
+    "symbol": "#b2a933fc85766d4c",
     "references": [
       {
         "file": "${WS}/include/base.h",

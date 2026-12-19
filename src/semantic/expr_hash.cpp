@@ -222,11 +222,19 @@ void ExprHasher::VisitExpr(const Expr* node) {
 }
 
 void ExprHasher::VisitConstantExpr(const ConstantExpr* node) {
+    if(node->getResultAPValueKind() == APValue::Reflection) {
+        id.AddInteger(Stmt::CXXReflectExprClass);
+        visit_reflection(node->getAPValueResult());
+        return;
+    }
     Visit(node->getSubExpr());
 }
 
 void ExprHasher::VisitDeclRefExpr(const DeclRefExpr* node) {
     VisitExpr(node);
+    if(auto* splice = node->getSpliceOperand()) {
+        Visit(splice);
+    }
     visit_decl(node->getDecl());
 }
 
@@ -351,6 +359,9 @@ void ExprHasher::VisitCallExpr(const CallExpr* node) {
 
 void ExprHasher::VisitMemberExpr(const MemberExpr* node) {
     VisitExpr(node);
+    if(auto* splice = node->getSpliceOperand()) {
+        Visit(splice);
+    }
     visit_decl(node->getMemberDecl());
     id.AddBoolean(node->isArrow());
 }
@@ -865,8 +876,91 @@ void ExprHasher::VisitLambdaExpr(const LambdaExpr* node) {
     visit_decl(node->getLambdaClass());
 }
 
-void ExprHasher::VisitCXXReflectExpr(const CXXReflectExpr*) {
-    // Upstream asserts "not implemented yet" and profiles nothing, so neither does this.
+void ExprHasher::VisitCXXReflectExpr(const CXXReflectExpr* node) {
+    VisitExpr(node);
+    if(auto* operand = node->getDependentOperand()) {
+        if(auto* name = llvm::dyn_cast<DependentScopeDeclRefExpr>(operand)) {
+            id.AddBoolean(name->hasTemplateKeyword());
+        }
+    } else {
+        visit_reflection(APValue(node->getKind(), node->getOpaqueValue()));
+    }
+}
+
+void ExprHasher::visit_reflection(const APValue& value) {
+    auto kind = value.getReflectionOperandKind();
+    id.AddInteger(static_cast<int>(kind));
+    const auto* operand = value.getReflectionOpaqueOperand();
+    switch(kind) {
+        case decltype(kind)::Null:
+        case decltype(kind)::GlobalNamespace: return;
+        case decltype(kind)::Declaration:
+            visit_decl(static_cast<const NamedDecl*>(operand));
+            return;
+        case decltype(kind)::Value: {
+            auto* constant = static_cast<const UnnamedGlobalConstantDecl*>(operand);
+            leaves.add_structural_value(constant->getType(), constant->getValue());
+            return;
+        }
+        case decltype(kind)::Object: {
+            auto* object = static_cast<const ValueDecl*>(operand);
+            switch(object->getKind()) {
+                case Decl::UnnamedGlobalConstant: {
+                    auto* reference = cast<UnnamedGlobalConstantDecl>(object);
+                    leaves.add_structural_value(reference->getType(), reference->getValue());
+                    return;
+                }
+                case Decl::TemplateParamObject: {
+                    auto* parameter = cast<TemplateParamObjectDecl>(object);
+                    leaves.add_structural_value(parameter->getType(), parameter->getValue());
+                    return;
+                }
+                default: visit_decl(object); return;
+            }
+        }
+        case decltype(kind)::Base: {
+            const auto& base = value.getReflectionBase();
+            visit_decl(base.Derived);
+            id.AddInteger(base.Index);
+            return;
+        }
+        case decltype(kind)::DataMemberSpec: {
+            auto* field = static_cast<const FieldDecl*>(operand);
+            leaves.add_type(field->getType());
+            id.AddString(field->getName());
+            id.AddInteger(field->getMaxAlignment());
+            id.AddBoolean(field->hasAttr<NoUniqueAddressAttr>());
+            id.AddBoolean(field->isBitField());
+            if(field->isBitField()) {
+                id.AddInteger(field->getBitWidthValue());
+            }
+            const auto& specs = field->getASTContext().EnumeratorSpecs;
+            auto spec = specs.find(field);
+            id.AddBoolean(spec != specs.end());
+            if(spec != specs.end()) {
+                auto* value = spec->second;
+                id.AddBoolean(value != nullptr);
+                if(value) {
+                    leaves.add_structural_value(value->getType(), value->getValue());
+                }
+            }
+            return;
+        }
+        case decltype(kind)::Type: break;
+    }
+    auto* source = static_cast<const TypeSourceInfo*>(operand);
+    auto type = source->getType();
+    auto alias = value.getReflectionAlias();
+    id.AddBoolean(alias.has_value());
+    if(!alias) {
+        leaves.add_type(type);
+        return;
+    }
+    visit_decl(alias->Decl->getCanonicalDecl());
+    id.AddInteger(alias->Args.size());
+    for(const auto& arg: alias->Args) {
+        VisitTemplateArgument(arg);
+    }
 }
 
 void ExprHasher::VisitCXXDeleteExpr(const CXXDeleteExpr* node) {
@@ -906,7 +1000,9 @@ void ExprHasher::VisitOverloadExpr(const OverloadExpr* node) {
     VisitExpr(node);
     bool describing_dependent_var_template =
         node->getNumDecls() == 1 && isa<VarTemplateDecl>(*node->decls_begin());
-    if(describing_dependent_var_template) {
+    if(auto* splice = node->getSpliceOperand()) {
+        Visit(splice);
+    } else if(describing_dependent_var_template) {
         visit_decl(*node->decls_begin());
     } else {
         leaves.add_nested_name_specifier(node->getQualifier());
@@ -962,8 +1058,12 @@ void ExprHasher::VisitCXXDependentScopeMemberExpr(const CXXDependentScopeMemberE
         VisitExpr(node);
         id.AddBoolean(node->isArrow());
     }
-    leaves.add_nested_name_specifier(node->getQualifier());
-    leaves.add_name(node->getMember(), false);
+    if(auto* splice = node->getSpliceOperand()) {
+        Visit(splice);
+    } else {
+        leaves.add_nested_name_specifier(node->getQualifier());
+        leaves.add_name(node->getMember(), false);
+    }
     id.AddBoolean(node->hasExplicitTemplateArgs());
     if(node->hasExplicitTemplateArgs())
         VisitTemplateArguments(node->getTemplateArgs(), node->getNumTemplateArgs());
@@ -975,8 +1075,12 @@ void ExprHasher::VisitUnresolvedMemberExpr(const UnresolvedMemberExpr* node) {
         VisitExpr(node);
         id.AddBoolean(node->isArrow());
     }
-    leaves.add_nested_name_specifier(node->getQualifier());
-    leaves.add_name(node->getMemberName(), false);
+    if(auto* splice = node->getSpliceOperand()) {
+        Visit(splice);
+    } else {
+        leaves.add_nested_name_specifier(node->getQualifier());
+        leaves.add_name(node->getMemberName(), false);
+    }
     id.AddBoolean(node->hasExplicitTemplateArgs());
     if(node->hasExplicitTemplateArgs())
         VisitTemplateArguments(node->getTemplateArgs(), node->getNumTemplateArgs());

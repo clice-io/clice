@@ -5,6 +5,17 @@ import :support.prelude;
 
 namespace clice::types {
 
+inline auto expression_splice(const clang::Stmt* stmt) -> const clang::ParenExpr* {
+    auto* object = llvm::dyn_cast<clang::PseudoObjectExpr>(stmt);
+    if(!object) {
+        return nullptr;
+    }
+    auto* operand = llvm::dyn_cast<clang::ParenExpr>(object->getSyntacticForm());
+    return operand && (operand->isTypeDependent() || operand->getType()->isMetaInfoType())
+               ? operand
+               : nullptr;
+}
+
 /// What a parameter of the template a query is inside of stands for when
 /// no instantiation in progress binds it.
 struct ResolverOptions {
@@ -172,6 +183,8 @@ public:
     /// subscript or `auto` variable (`box.inner.leaf`, `rows[0].size`) is
     /// resolved to the type it evaluates to first.
     lookup_result lookup(const clang::CXXDependentScopeMemberExpr* expr);
+
+    const clang::NamedDecl* reflected_decl(const clang::Expr* selector);
 
     lookup_result lookup(const clang::UnresolvedUsingValueDecl* decl) {
         return lookup(decl->getQualifier(), decl->getDeclName());

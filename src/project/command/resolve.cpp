@@ -336,6 +336,8 @@ const clang::LangOptions& Project::dialect(Fid file, const ContextChoice* choice
     std::optional<bool> declspec;
     std::optional<bool> ms_ext;
     std::optional<bool> ms_compat;
+    bool reflection = false;
+    bool latest = false;
     for(auto& arg: command.args) {
         if((arg.opt_id == clang_options::OPT_std_EQ ||
             arg.opt_id == clang_options::OPT_cl_std_EQ) &&
@@ -345,6 +347,10 @@ const clang::LangOptions& Project::dialect(Fid file, const ContextChoice* choice
             target = arg.values[0];
         } else {
             switch(effective_option(arg)) {
+                case clang_options::OPT_freflection: reflection = true; break;
+                case clang_options::OPT_fno_reflection: reflection = false; break;
+                case clang_options::OPT_freflection_latest: latest = true; break;
+                case clang_options::OPT_fno_reflection_latest: latest = false; break;
                 case clang_options::OPT_fdeclspec: declspec = true; break;
                 case clang_options::OPT_fno_declspec: declspec = false; break;
                 case clang_options::OPT_fms_extensions: ms_ext = true; break;
@@ -367,7 +373,9 @@ const clang::LangOptions& Project::dialect(Fid file, const ContextChoice* choice
     return dialect_of("",
                       language,
                       standard,
-                      {.declspec = allow_declspec, .microsoft_ext = microsoft});
+                      {.declspec = allow_declspec,
+                       .microsoft_ext = microsoft,
+                       .reflection = reflection || latest});
 }
 
 std::uint64_t Project::command_identity(Fid unit) {

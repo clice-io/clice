@@ -16,7 +16,7 @@ stdout = '''
         "locator": "Count",
         "name": "Count",
         "kind": "Struct",
-        "symbol": "#7eb612d8f700ef54",
+        "symbol": "#3d132c7d5f88969a",
         "newName": "Tally",
         "edits": 2,
         "conflicts": [],

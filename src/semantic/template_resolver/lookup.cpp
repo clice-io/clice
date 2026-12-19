@@ -127,7 +127,6 @@ PseudoInstantiator::lookup_result PseudoInstantiator::lookup(clang::NestedNameSp
     // - Type: concrete or dependent type used as qualifier (e.g. `vector<T>::`);
     //   dependent chains (`base::type::inner`) are DependentNameTypes resolved
     //   recursively through the type lookup
-    // - Global/Namespace/MicrosoftSuper: not dependent, cannot resolve further
     switch(NNS.getKind()) {
         case clang::NestedNameSpecifier::Kind::Type: {
             return lookup(clang::QualType(NNS.getAsType(), 0), name);
@@ -136,7 +135,15 @@ PseudoInstantiator::lookup_result PseudoInstantiator::lookup(clang::NestedNameSp
         /// Namespaces and the global scope are ordinary declaration
         /// contexts; a plain lookup returns the full overload set.
         case clang::NestedNameSpecifier::Kind::Namespace: {
-            return NNS.getAsNamespaceAndPrefix().Namespace->getNamespace()->lookup(name);
+            auto* scope = NNS.getAsNamespaceAndPrefix().Namespace;
+            auto* target = scope->getNamespace();
+            if(!target) {
+                auto* splice = llvm::cast<clang::NamespaceAliasDecl>(scope)->getSpliceOperand();
+                auto* selected = splice ? reflected_decl(splice) : nullptr;
+                auto* ns = llvm::dyn_cast_if_present<clang::NamespaceBaseDecl>(selected);
+                target = ns ? ns->getNamespace() : nullptr;
+            }
+            return target ? target->lookup(name) : lookup_result();
         }
 
         case clang::NestedNameSpecifier::Kind::Global: {
@@ -420,9 +427,32 @@ PseudoInstantiator::lookup_result
     return lookup_in_record(finding, name);
 }
 
-PseudoInstantiator::lookup_result PseudoInstantiator::lookup_member(clang::QualType object,
-                                                                    clang::DeclarationName name) {
-    return object.isNull() ? lookup_result() : lookup(object, name);
+PseudoInstantiator::lookup_result
+    PseudoInstantiator::lookup_member(clang::QualType object,
+                                      const clang::CXXDependentScopeMemberExpr* access) {
+    if(auto* splice = access->getSpliceOperand()) {
+        auto* decl = reflected_decl(splice);
+        if(!decl || object.isNull()) {
+            return {};
+        }
+        auto* owner =
+            llvm::dyn_cast<clang::CXXRecordDecl>(decl->getDeclContext()->getRedeclContext());
+        object = resolve_object(object);
+        auto* record = object.isNull() ? nullptr : object->getAsCXXRecordDecl();
+        if(!record || !record->hasDefinition()) {
+            return {};
+        }
+        while(owner && owner->isAnonymousStructOrUnion() &&
+              owner->getCanonicalDecl() != record->getCanonicalDecl()) {
+            owner = llvm::dyn_cast<clang::CXXRecordDecl>(owner->getDeclContext());
+        }
+        if(!owner || (record->getCanonicalDecl() != owner->getCanonicalDecl() &&
+                      !record->isDerivedFrom(owner))) {
+            return {};
+        }
+        return lookup_result(decl);
+    }
+    return object.isNull() ? lookup_result() : lookup(object, access->getMember());
 }
 
 }  // namespace clice::types
