@@ -155,43 +155,70 @@ void on_sigint_info(int, ::siginfo_t* info, void*) {
     errno = saved_errno;
 }
 
-async::task<> forward_sigint(async::process& proc, async::event_loop& loop) {
+/// Installs an SA_SIGINFO SIGINT handler backed by a self-pipe before spawning
+/// the wrapped command so targeted SIGINTs cannot race child startup, while
+/// execve() still resets the child's SIGINT disposition to SIG_DFL.
+struct SigintBridge {
+    int read_fd = -1;
+    int write_fd = -1;
     struct ::sigaction prev{};
-    if(::sigaction(SIGINT, nullptr, &prev) != 0 ||
-       (!(prev.sa_flags & SA_SIGINFO) && prev.sa_handler == SIG_IGN)) {
-        co_return;
+    bool installed = false;
+
+    SigintBridge() {
+        if(::sigaction(SIGINT, nullptr, &prev) != 0 ||
+           (!(prev.sa_flags & SA_SIGINFO) && prev.sa_handler == SIG_IGN)) {
+            return;
+        }
+        int fds[2]{-1, -1};
+        if(::pipe(fds) != 0) {
+            return;
+        }
+        ::fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+        ::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+        ::fcntl(fds[1], F_SETFL, O_NONBLOCK);
+
+        struct ::sigaction sa{};
+        sa.sa_sigaction = on_sigint_info;
+        sa.sa_flags = SA_SIGINFO | SA_RESTART;
+        sigemptyset(&sa.sa_mask);
+        sigint_wake_fd.store(fds[1], std::memory_order_release);
+        if(::sigaction(SIGINT, &sa, &prev) != 0) {
+            sigint_wake_fd.store(-1, std::memory_order_release);
+            ::close(fds[0]);
+            ::close(fds[1]);
+            return;
+        }
+        read_fd = fds[0];
+        write_fd = fds[1];
+        installed = true;
     }
 
-    int fds[2]{-1, -1};
-    if(::pipe(fds) != 0) {
+    ~SigintBridge() {
+        if(installed) {
+            ::sigaction(SIGINT, &prev, nullptr);
+            sigint_wake_fd.store(-1, std::memory_order_release);
+        }
+        if(read_fd >= 0) {
+            ::close(read_fd);
+        }
+        if(write_fd >= 0) {
+            ::close(write_fd);
+        }
+    }
+
+    SigintBridge(const SigintBridge&) = delete;
+    SigintBridge& operator=(const SigintBridge&) = delete;
+};
+
+async::task<> forward_sigint(SigintBridge& bridge, async::process& proc, async::event_loop& loop) {
+    if(!bridge.installed || bridge.read_fd < 0) {
         co_return;
     }
-    ::fcntl(fds[0], F_SETFD, FD_CLOEXEC);
-    ::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
-    ::fcntl(fds[1], F_SETFL, O_NONBLOCK);
-
-    auto reader = async::pipe::open(fds[0], loop);
+    auto reader = async::pipe::open(bridge.read_fd, loop);
     if(!reader) {
-        ::close(fds[0]);
-        ::close(fds[1]);
         co_return;
     }
-
-    struct ::sigaction sa{};
-    sa.sa_sigaction = on_sigint_info;
-    sa.sa_flags = SA_SIGINFO | SA_RESTART;
-    ::sigemptyset(&sa.sa_mask);
-    sigint_wake_fd.store(fds[1], std::memory_order_release);
-    if(::sigaction(SIGINT, &sa, &prev) != 0) {
-        sigint_wake_fd.store(-1, std::memory_order_release);
-        ::close(fds[1]);
-        co_return;
-    }
-    auto restore = llvm::make_scope_exit([&] {
-        ::sigaction(SIGINT, &prev, nullptr);
-        sigint_wake_fd.store(-1, std::memory_order_release);
-        ::close(fds[1]);
-    });
+    bridge.read_fd = -1;
 
     char buf[16];
     while(true) {
@@ -272,6 +299,9 @@ async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint
     };
     opts.creation = {.process_group = false, .keep_signals = true};
 
+#ifndef _WIN32
+    SigintBridge sigint_bridge;
+#endif
     auto spawned = async::process::spawn(opts, loop);
     if(!spawned) {
         LOG_ERROR("Failed to run {}: {}", opts.program, spawned.error().message());
@@ -287,7 +317,7 @@ async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint
     signals.spawn(forward_signal(SIGTERM, spawned->proc, true));
     signals.spawn(forward_signal(sys::sighup, spawned->proc, true));
 #else
-    signals.spawn(forward_sigint(spawned->proc, loop));
+    signals.spawn(forward_sigint(sigint_bridge, spawned->proc, loop));
     signals.spawn(forward_signal(SIGTERM, spawned->proc, true));
     signals.spawn(forward_signal(sys::sighup, spawned->proc, true));
 #endif
