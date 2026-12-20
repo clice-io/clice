@@ -309,9 +309,9 @@ ZEST_CASE(MacroDefinitionDistinct) {
 }
 
 ZEST_CASE(MacroDefinedAlike) {
-    /// Identical macro definitions in distinct files share one entity;
-    /// distinct forms (body, parameter list, variadic, command-line) stay
-    /// distinct.
+    // Identical macro definitions in distinct files share one entity;
+    // distinct forms (body, parameter list, variadic, command-line) stay
+    // distinct.
     add_file("a/defs.h", "#define API 1\n");
     add_focus("main.cpp", "int x = API;\n");
     auto compile_including = [](Tester& tester, llvm::StringRef header) {
@@ -372,51 +372,86 @@ ZEST_CASE(MacroNonUtf8Encoding) {
         "// \xd6\xd0\xce\xc4\xd7\xa2\xca\xcd\n"
         "#define SAMPLE_MACRO 42\n"
         "#define TRAILING 7 // \xd0\xd0\xce\xb2\n"
+        "#define INLINE_COMMENT /* \xd6\xd0\xce\xc4 */ 7\n"
         "#define GREETING \"\xd6\xd0\xce\xc4\"\n"
+        "#define LETTER '\xd6\xd0'\n"
         "#define ADD(a, b) ((a) + (b))\n"
         "#define VER \"1.0\"\n";
-    std::string utf8 =
-        "// 中文注释\n"
-        "#define SAMPLE_MACRO 42\n"
-        "#define TRAILING 7 // 行尾\n"
-        "#define GREETING \"中文\"\n"
-        "#define ADD(a, b) ((a) + (b))\n"
-        "#define VER \"1.0\"\n";
+    llvm::StringRef utf8 = R"(// 中文注释
+#define SAMPLE_MACRO 42
+#define TRAILING 7 // 行尾
+#define INLINE_COMMENT /* 中文 */ 7
+#define GREETING "中文"
+#define LETTER '中'
+#define ADD(a, b) ((a) + (b))
+#define VER "1.0"
+)";
+    llvm::StringRef main_source = R"cpp(
+#include "legacy.h"
+int x = SAMPLE_MACRO;
+)cpp";
 
     add_file("legacy.h", gb18030);
-    add_focus("main.cpp", "#include \"legacy.h\"\nint x = SAMPLE_MACRO;\n");
+    add_focus("main.cpp", main_source);
     ZASSERT(compile());
 
     Tester open;
     open.add_file("legacy.h", utf8);
-    open.add_focus("main.cpp", "#include \"legacy.h\"\nint x = SAMPLE_MACRO;\n");
+    open.add_focus("main.cpp", main_source);
     ZASSERT(open.compile());
 
-    for(llvm::StringRef name: {"SAMPLE_MACRO", "TRAILING", "GREETING", "ADD", "VER"}) {
+    for(llvm::StringRef name:
+        {"SAMPLE_MACRO", "TRAILING", "INLINE_COMMENT", "GREETING", "LETTER", "ADD", "VER"}) {
         ZEXPECT(macro_entity(*this, "legacy.h", name) == macro_entity(open, "legacy.h", name));
     }
 
     Tester other_ver;
-    other_ver.add_file("legacy.h", "#define VER \"2.0\"\n");
-    other_ver.add_focus("main.cpp", "#include \"legacy.h\"\n");
+    other_ver.add_file("legacy.h", R"(#define VER "2.0"
+)");
+    other_ver.add_focus("main.cpp", R"(#include "legacy.h"
+)");
     ZASSERT(other_ver.compile());
     ZEXPECT(macro_entity(*this, "legacy.h", "VER") != macro_entity(other_ver, "legacy.h", "VER"));
 
     // Retained comments (-C) must not diverge across encodings either.
     Tester gb_keep;
     gb_keep.add_file("legacy.h", gb18030);
-    gb_keep.add_focus("main.cpp", "#include \"legacy.h\"\nint x = TRAILING;\n");
+    gb_keep.add_focus("main.cpp", main_source);
     ZASSERT(gb_keep.compile("-C"));
 
     Tester utf8_keep;
     utf8_keep.add_file("legacy.h", utf8);
-    utf8_keep.add_focus("main.cpp", "#include \"legacy.h\"\nint x = TRAILING;\n");
+    utf8_keep.add_focus("main.cpp", main_source);
     ZASSERT(utf8_keep.compile("-C"));
 
-    ZEXPECT(macro_entity(gb_keep, "legacy.h", "TRAILING") ==
-            macro_entity(utf8_keep, "legacy.h", "TRAILING"));
-    ZEXPECT(macro_entity(gb_keep, "legacy.h", "TRAILING") ==
-            macro_entity(*this, "legacy.h", "TRAILING"));
+    for(llvm::StringRef name: {"TRAILING", "INLINE_COMMENT"}) {
+        ZEXPECT(macro_entity(gb_keep, "legacy.h", name) ==
+                macro_entity(utf8_keep, "legacy.h", name));
+        ZEXPECT(macro_entity(gb_keep, "legacy.h", name) == macro_entity(*this, "legacy.h", name));
+    }
+}
+
+ZEST_CASE(MacroAcrossDialects) {
+    // Tokens like `true` and `bool` are identifiers in C11 and keywords in
+    // C++20; a shared header's macro must keep one entity across both.
+    llvm::StringRef header = R"(
+#define DEFAULT_OK true
+#define AS_BOOL(x) ((bool)(x))
+)";
+    add_file("common.h", header);
+    add_focus("main.c", R"(#include "common.h"
+)");
+    ZASSERT(compile("-std=c11"));
+
+    Tester cpp;
+    cpp.add_file("common.h", header);
+    cpp.add_focus("main.cpp", R"(#include "common.h"
+)");
+    ZASSERT(cpp.compile("-std=c++20"));
+
+    ZEXPECT(macro_entity(*this, "common.h", "DEFAULT_OK") ==
+            macro_entity(cpp, "common.h", "DEFAULT_OK"));
+    ZEXPECT(macro_entity(*this, "common.h", "AS_BOOL") == macro_entity(cpp, "common.h", "AS_BOOL"));
 }
 
 ZEST_CASE(NamespaceLambdasDistinct) {

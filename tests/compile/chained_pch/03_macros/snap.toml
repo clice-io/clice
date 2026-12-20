@@ -503,7 +503,7 @@ stdout = '''
   "result": {
     "name": "LIMIT",
     "kind": "Macro",
-    "symbol": "#d55612c920075c74",
+    "symbol": "#39ec18f773a70e04",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -549,7 +549,7 @@ stdout = '''
   "result": {
     "name": "MODE",
     "kind": "Macro",
-    "symbol": "#dc599412d1ed95db",
+    "symbol": "#4f2a681222b66b22",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -583,7 +583,7 @@ stdout = '''
   "result": {
     "name": "SQUARE",
     "kind": "Macro",
-    "symbol": "#ae320f2e69e11ac0",
+    "symbol": "#0ecacd3153849188",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -611,7 +611,7 @@ stdout = '''
   "result": {
     "name": "EXTRA_ONLY",
     "kind": "Macro",
-    "symbol": "#181e3af1f149cf5b",
+    "symbol": "#e1e89f38dd0b8165",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -702,7 +702,7 @@ stdout = '''
   "result": {
     "name": "LIMIT",
     "kind": "Macro",
-    "symbol": "#d55612c920075c74",
+    "symbol": "#39ec18f773a70e04",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -748,7 +748,7 @@ stdout = '''
   "result": {
     "name": "MODE",
     "kind": "Macro",
-    "symbol": "#dc599412d1ed95db",
+    "symbol": "#4f2a681222b66b22",
     "references": [
       {
         "file": "${WS}/include/extra.h",
@@ -782,7 +782,7 @@ stdout = '''
   "result": {
     "name": "SQUARE",
     "kind": "Macro",
-    "symbol": "#ae320f2e69e11ac0",
+    "symbol": "#0ecacd3153849188",
     "references": [
       {
         "file": "${WS}/include/base.h",
@@ -810,7 +810,7 @@ stdout = '''
   "result": {
     "name": "EXTRA_ONLY",
     "kind": "Macro",
-    "symbol": "#181e3af1f149cf5b",
+    "symbol": "#e1e89f38dd0b8165",
     "references": [
       {
         "file": "${WS}/include/extra.h",

@@ -1,9 +1,12 @@
 module clice;
 
 import :feature.navigation;
+import :index.indexing;
+import :index.project_index;
 import :index.symbol;
 import :semantic.symbol;
 import :server.served_project;
+import :support.text;
 import :unittests.server.served_project_fixture;
 import :unittests.utils.index_query_tester;
 import :unittests.utils.tester;
@@ -225,10 +228,10 @@ ZEST_CASE(DeletedDefinitionFallsBack) {
     ZASSERT(results.front().site.path.ends_with("header.h"));
 }
 
-ZEST_CASE(MacroDefinitionPrefersAnchorFile) {
+ZEST_CASE(MacroPrefersAnchorFile) {
     add_file("a.h", R"(
         #define SHARED 1
-        inline int from_a() { return §(use_a)SHARED; }
+        inline int from_a() { return SHARED; }
     )");
     add_focus("a.cpp", R"(
         #include "a.h"
@@ -262,6 +265,49 @@ ZEST_CASE(MacroDefinitionPrefersAnchorFile) {
     // From a consumer that does not define it, every matching definition shows.
     auto all_sites = feature::definition_sites(query(), hash, a_cpp_id);
     ZEXPECT(all_sites.size() == 2U);
+
+    // Across two projects sharing a header with the same macro definition, a
+    // file defining the macro itself (unknown to the peer project) still
+    // resolves to its own definition alone — from both a use and the #define.
+    Tester own_tu;
+    own_tu.add_file("a.h", R"(
+        #define SHARED 1
+    )");
+    own_tu.add_focus("own.cpp", R"(
+        #include "a.h"
+        #undef SHARED
+        #define §(own_def)SHARED 1
+        int run_own() { return §(own_use)SHARED; }
+    )");
+    index_workspace(own_tu);
+    auto own_id = focus_id;
+
+    index::ProjectIndex peer_index(project.file_table);
+    Tester peer_tu;
+    peer_tu.add_file("a.h", R"(
+        #define SHARED 1
+    )");
+    peer_tu.add_focus("peer.cpp", R"(
+        #include "a.h"
+        #undef SHARED
+        #define SHARED 1
+        int run_peer() { return SHARED; }
+    )");
+    peer_tu.kind = CompilationKind::Whole;
+    ZASSERT(peer_tu.compile());
+    auto peer_bytes = index::build_tu_index(*peer_tu.unit);
+    ZASSERT(peer_index.merge(as_chars(peer_bytes), {}).has_value());
+
+    auto multi = query().asking({
+        index::IndexQuery{peer_index, project.file_table, nullptr}
+    });
+    for(auto offset: {own_tu.point("own_use"), own_tu.point("own_def")}) {
+        auto cursor = multi.symbol_at(own_id, offset);
+        ZASSERT(cursor);
+        auto multi_sites = feature::definition(multi, *cursor);
+        ZASSERT(multi_sites.size() == 1U);
+        ZEXPECT(multi_sites.front().path.ends_with("own.cpp"));
+    }
 }
 
 };  // ZEST_SUITE(IndexQuery)

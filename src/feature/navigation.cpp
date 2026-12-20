@@ -26,6 +26,17 @@ void drop_cursor_site(std::vector<index::Site>& sites, const index::Site& cursor
     }
 }
 
+/// Files defining a macro alike define one macro; from one of them, its own
+/// definition is the one.
+void prefer_own_macro(std::vector<index::Site>& sites,
+                      const std::optional<index::SymbolInfo>& info,
+                      Fid anchor) {
+    if(info && info->kind == SymbolKind::Macro &&
+       ranges::any_of(sites, [&](const index::Site& site) { return site.file == anchor; })) {
+        std::erase_if(sites, [&](const index::Site& site) { return site.file != anchor; });
+    }
+}
+
 std::vector<index::Site> mismatched_declarations(const index::IndexQuery& index,
                                                  index::SymbolHash hash,
                                                  Fid anchor) {
@@ -335,12 +346,7 @@ std::vector<index::Site> definition_sites(const index::IndexQuery& index,
     auto info = index.symbol_info(hash, anchor);
     if(!info || info->kind != SymbolKind::Namespace) {
         auto sites = index.sites(hash, anchor, RelationKind::Definition);
-        // Files defining a macro alike define one macro; from one of them,
-        // its own definition is the one.
-        if(info && info->kind == SymbolKind::Macro &&
-           ranges::any_of(sites, [&](const index::Site& site) { return site.file == anchor; })) {
-            std::erase_if(sites, [&](const index::Site& site) { return site.file != anchor; });
-        }
+        prefer_own_macro(sites, info, anchor);
         return sites;
     }
     // The first block in the file the table names for the namespace stands
@@ -557,10 +563,12 @@ std::vector<index::Site> definition(const index::IndexQuery& query,
     auto file = cursor.site.file;
     std::vector<index::Site> result;
     for(auto symbol: cursor.symbols) {
+        auto info = query.symbol_info(symbol, file);
         auto defined =
             query.gather(symbol, file, [&](const index::IndexQuery& from, index::SymbolHash named) {
                 return definition_sites(from, named, file);
             });
+        prefer_own_macro(defined, info, file);
         if(defined.empty() || ranges::any_of(defined, [&](const index::Site& site) {
                return index::covers(site, cursor.site);
            })) {
@@ -570,6 +578,7 @@ std::vector<index::Site> definition(const index::IndexQuery& query,
                 [&](const index::IndexQuery& from, index::SymbolHash named) {
                     return project_definition(from, {.symbols = {named}, .site = cursor.site});
                 });
+            prefer_own_macro(defined, info, file);
         }
         result.append_range(std::move(defined));
     }

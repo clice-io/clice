@@ -62,13 +62,7 @@ test(async (t) => {
         references: s.references(t.marker("sample")),
     });
     const closedTrailing = await s.definition(t.marker("trailing"));
-    expect(closedTrailing).toHaveLength(1);
-    expect(closedTrailing[0]?.path).toBe("legacy.h");
-    expect(closedTrailing[0]?.range.start.line).toBe(3);
     const closedGreeting = await s.definition(t.marker("greeting"));
-    expect(closedGreeting).toHaveLength(1);
-    expect(closedGreeting[0]?.path).toBe("legacy.h");
-    expect(closedGreeting[0]?.range.start.line).toBe(4);
 
     // 2. Header opened as UTF-8 buffer without a prior pull request on it:
     // definition compiles the outdated open buffer on demand instead of empty.
@@ -83,17 +77,21 @@ test(async (t) => {
     // 3. Header open and compiled: hover, definition, and references work both
     // from the consumer and from the open header itself.
     expect(await s.errors("legacy.h")).toEqual([]);
+    const openTrailing = s.definition(t.marker("trailing"));
+    const openGreeting = s.definition(t.marker("greeting"));
     await t.show("open", {
         hover: s.hover(t.marker("sample")),
         sample: s.definition(t.marker("sample")),
-        trailing: s.definition(t.marker("trailing")),
-        greeting: s.definition(t.marker("greeting")),
+        trailing: openTrailing,
+        greeting: openGreeting,
         add: s.definition(t.marker("add")),
         branch: s.definition(t.marker("branch")),
         func: s.definition(t.marker("func")),
         references: s.references(t.marker("sample")),
         references_from_header: s.references(t.at("legacy.h", "#define |SAMPLE_MACRO")),
     });
+    expect(closedTrailing).toEqual(await openTrailing);
+    expect(closedGreeting).toEqual(await openGreeting);
 
     // 4. Closing the header restores the disk index and inactive branches.
     s.close("legacy.h");

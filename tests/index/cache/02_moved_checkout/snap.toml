@@ -17,7 +17,7 @@ stdout = '''
         "file": "${WS}/before/inc/util.h",
         "line": 2,
         "container": null,
-        "symbol": "#4c0845ba30631fd7"
+        "symbol": "#d58ba3fab1779ae9"
       }
     ]
   },
@@ -87,7 +87,7 @@ stdout = '''
         "file": "${WS}/after/inc/util.h",
         "line": 2,
         "container": null,
-        "symbol": "#4c0845ba30631fd7"
+        "symbol": "#d58ba3fab1779ae9"
       }
     ]
   },

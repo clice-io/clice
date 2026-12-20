@@ -347,24 +347,25 @@ std::uint64_t EntityTable::entity(const clang::MacroInfo* macro) {
             for(auto* parameter: macro->params()) {
                 hasher.add(parameter->getName());
             }
-            std::uint64_t token_count = 0;
-            for(auto& token: macro->tokens()) {
-                if(!token.is(clang::tok::comment)) {
-                    token_count += 1;
-                }
-            }
+            auto token_count = static_cast<std::uint64_t>(
+                ranges::count_if(macro->tokens(), [](const clang::Token& token) {
+                    return !token.is(clang::tok::comment);
+                }));
             hasher.add(token_count);
             for(auto& token: macro->tokens()) {
                 if(token.is(clang::tok::comment)) {
                     continue;
                 }
                 auto spelling = unit.token_spelling(token.getLocation());
-                hasher.add(static_cast<std::uint64_t>(token.getKind()));
-                // Raw bytes of a non-ASCII literal differ between a non-UTF-8
-                // disk file and the editor's UTF-8 buffer; hash its token kind
-                // alone so both views produce the same macro identity.
+                // LIMITATION: raw bytes of a non-ASCII literal differ between a
+                // non-UTF-8 disk file and the editor's UTF-8 buffer, so both
+                // views hash its token kind alone (prefixed by an empty string,
+                // which no real token spells). Two conditional definitions of
+                // the same macro that differ only in their non-ASCII literal
+                // text therefore share one entity.
                 if(is_non_ascii_literal(token.getKind(), spelling)) {
                     hasher.add(llvm::StringRef());
+                    hasher.add(static_cast<std::uint64_t>(token.getKind()));
                 } else {
                     hasher.add(spelling);
                 }
