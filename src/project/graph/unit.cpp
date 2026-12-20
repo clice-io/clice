@@ -83,6 +83,9 @@ async::task<UnitResult>
     // consumes whatever arrived and the worker reports its own failure if
     // they are not enough.
     auto scanned = co_await project.scan_imports(path_id, resolved, nullptr);
+    if(attempt.token().cancelled()) {
+        co_return UnitResult{.status = Status::Preempted};
+    }
     // The scan's imports are the unit's edges even when its compile or a
     // build fails, so fixing or providing an import re-dirties it — the
     // include reverse map carries no import edges, and the index records
@@ -321,7 +324,11 @@ async::task<UnitResult>
     if(reply.error().code == worker::dispatch_errc::worker_died ||
        reply.error().code == worker::dispatch_errc::worker_lost) {
         history().named_oom = false;
-        co_return UnitResult{.status = Status::Lost, .error = reply.error().message};
+        bool ignored_cancel = reply.error().data &&
+                              (*reply.error().data)["ignored_cancel"].get_bool().value_or(false);
+        co_return UnitResult{.status = Status::Lost,
+                             .ignored_cancel = ignored_cancel,
+                             .error = reply.error().message};
     }
     if(reply.error().code == worker::dispatch_errc::worker_unavailable &&
        project.pool->will_serve(false)) {

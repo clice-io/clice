@@ -35,7 +35,7 @@ ZEST_CASE(EmptyBatchNoEffects) {
 ZEST_CASE(NewProviderDirtiesImporters) {
     // Consumers that scanned the name unresolved hold durable edges to
     // its unresolved-import node; the first provider cascades through them. A
-    // closed TU reindexes as ContentChanged (its dep snapshot never
+    // closed TU reindexes as Rebuild (its dep snapshot never
     // named the interface, so the hash gate cannot see the change); an
     // open document recompiles. Nothing is ever dropped — a consumer
     // that can no longer build keeps serving its last-known index.
@@ -58,15 +58,14 @@ ZEST_CASE(NewProviderDirtiesImporters) {
 
     auto affected = project.files_changed({iface}, open_files);
 
-    ZEXPECT(project.background_index.queue().pending_reason(closed) ==
-            ReindexReason::ContentChanged);
+    ZEXPECT(pending_kind(project, closed) == ReindexKind::Rebuild);
     ZEXPECT(ranges::contains(affected.stale, open));
     ZEXPECT(project.index.indexed(closed));
 
     // The same save again: the name already has its provider.
     project.background_index.forget(closed);
     affected = project.files_changed({iface}, open_files);
-    ZEXPECT(!project.background_index.queue().pending_reason(closed).has_value());
+    ZEXPECT(!pending_kind(project, closed).has_value());
     ZEXPECT(!ranges::contains(affected.stale, open));
 }
 
@@ -89,7 +88,7 @@ ZEST_CASE(ReloadProviderCascades) {
 
     project.update_members({.added = {iface}, .removed = {removed}}, open_files);
 
-    ZEXPECT(!project.background_index.queue().pending_reason(removed).has_value());
+    ZEXPECT(!pending_kind(project, removed).has_value());
     ZEXPECT(!project.index.indexed(removed));
 }
 
@@ -118,7 +117,7 @@ ZEST_CASE(DiskChangeSparesSession) {
     // The open file's own compile reads its buffer, never its disk: it is
     // not stale, while its disk index is.
     ZASSERT(!ranges::contains(affected.stale, saved));
-    ZASSERT(queued(project, ReindexReason::ContentChanged) == llvm::SmallVector<Fid>{saved});
+    ZASSERT(queued(project, ReindexKind::Rebuild) == llvm::SmallVector<Fid>{saved});
 }
 
 ZEST_CASE(CascadeSplitsOpenClosed) {
@@ -135,8 +134,8 @@ ZEST_CASE(CascadeSplitsOpenClosed) {
     // recompile, closed files go back to the background indexer. The
     // changed unit, dirtied too, is owed the reindex of its own content.
     ZEXPECT(ranges::contains(affected.stale, open_user));
-    ZEXPECT(queued(project, ReindexReason::DepsOnly) == llvm::SmallVector<Fid>{closed_user});
-    ZEXPECT(queued(project, ReindexReason::ContentChanged) == llvm::SmallVector<Fid>{mod});
+    ZEXPECT(queued(project, ReindexKind::Check) == llvm::SmallVector<Fid>{closed_user});
+    ZEXPECT(queued(project, ReindexKind::Rebuild) == llvm::SmallVector<Fid>{mod});
 }
 
 ZEST_CASE(ChainHitAndMiss) {
@@ -170,8 +169,8 @@ ZEST_CASE(SaveMarksDependents) {
     // dependent's own content did not change: deps-only. The header is no
     // unit: it owes no reindex of its own.
     ZASSERT(ranges::contains(affected.stale, open_tu));
-    ZASSERT(queued(project, ReindexReason::DepsOnly) == llvm::SmallVector<Fid>{closed_tu});
-    ZASSERT(queued(project, ReindexReason::ContentChanged).empty());
+    ZASSERT(queued(project, ReindexKind::Check) == llvm::SmallVector<Fid>{closed_tu});
+    ZASSERT(queued(project, ReindexKind::Rebuild).empty());
 }
 
 ZEST_CASE(OpenDependentsReindex) {
@@ -190,7 +189,7 @@ ZEST_CASE(OpenDependentsReindex) {
     ZASSERT(ranges::contains(affected.stale, open_tu));
     llvm::SmallVector<Fid> reindexed{open_tu, closed_tu};
     ranges::sort(reindexed);
-    ZASSERT(queued(project, ReindexReason::DepsOnly) == reindexed);
+    ZASSERT(queued(project, ReindexKind::Check) == reindexed);
 }
 
 ZEST_CASE(TransitiveDependentsEnqueue) {
@@ -204,8 +203,8 @@ ZEST_CASE(TransitiveDependentsEnqueue) {
     project.files_changed({header}, open_files);
 
     // Only root TUs own index shards; neither header is one.
-    ZASSERT(queued(project, ReindexReason::DepsOnly) == llvm::SmallVector<Fid>{root});
-    ZASSERT(queued(project, ReindexReason::ContentChanged).empty());
+    ZASSERT(queued(project, ReindexKind::Check) == llvm::SmallVector<Fid>{root});
+    ZASSERT(queued(project, ReindexKind::Rebuild).empty());
 }
 
 ZEST_CASE(ForcedHeaderReachesUnits) {
@@ -223,7 +222,7 @@ ZEST_CASE(ForcedHeaderReachesUnits) {
     auto affected = project.files_changed({header}, open_files);
 
     ZASSERT(ranges::contains(affected.stale, open));
-    ZASSERT(queued(project, ReindexReason::DepsOnly) == llvm::SmallVector<Fid>{closed});
+    ZASSERT(queued(project, ReindexKind::Check) == llvm::SmallVector<Fid>{closed});
 }
 
 ZEST_CASE(BatchSeesEarlierEdges) {
@@ -250,7 +249,7 @@ ZEST_CASE(BatchSeesEarlierEdges) {
 
     auto affected = project.files_changed({added, header}, open_files);
 
-    ZASSERT(ranges::contains(queued(project, ReindexReason::DepsOnly), known));
+    ZASSERT(ranges::contains(queued(project, ReindexKind::Check), known));
     ZASSERT(ranges::contains(affected.stale, added));
     ZASSERT(ranges::contains(project.dep_graph.get_includers(header), added));
 }
@@ -267,13 +266,13 @@ ZEST_CASE(RemovedUnitStaysClear) {
     project.dep_graph.set_includes(kept, 0, {{header}});
     project.dep_graph.build_reverse_map();
     // A change observed just before the deletion.
-    project.background_index.enqueue(removed, ReindexReason::ContentChanged);
+    project.background_index.enqueue(removed, ReindexKind::Rebuild);
     project.file_table.disk.saw_missing(removed);
 
     project.files_changed({removed, header}, open_files);
 
-    ZASSERT(!project.background_index.queue().pending_reason(removed).has_value());
-    ZASSERT(project.background_index.queue().pending_reason(kept) == ReindexReason::DepsOnly);
+    ZASSERT(!pending_kind(project, removed).has_value());
+    ZASSERT(pending_kind(project, kept) == ReindexKind::Check);
 }
 
 ZEST_CASE(RescanKeepsGuardedProvider) {
@@ -312,7 +311,7 @@ ZEST_CASE(BatchChangesDeduplicate) {
 
     project.files_changed({saved, saved}, open_files);
 
-    ZASSERT(queued(project, ReindexReason::ContentChanged) == llvm::SmallVector<Fid>{saved});
+    ZASSERT(queued(project, ReindexKind::Rebuild) == llvm::SmallVector<Fid>{saved});
 }
 
 ZEST_CASE(DiskChangeClosedCascades) {
@@ -329,8 +328,8 @@ ZEST_CASE(DiskChangeClosedCascades) {
     // dependent only rebuilds semantics, and the header, no unit, owes no
     // reindex of its own.
     ZASSERT(ranges::contains(affected.stale, open_tu));
-    ZASSERT(queued(project, ReindexReason::ContentChanged).empty());
-    ZASSERT(queued(project, ReindexReason::DepsOnly) == llvm::SmallVector<Fid>{closed_tu});
+    ZASSERT(queued(project, ReindexKind::Rebuild).empty());
+    ZASSERT(queued(project, ReindexKind::Check) == llvm::SmallVector<Fid>{closed_tu});
 }
 
 ZEST_CASE(DiskChangeOpenCascades) {
@@ -352,8 +351,8 @@ ZEST_CASE(DiskChangeOpenCascades) {
 
     ZASSERT(ranges::contains(affected.stale, open_tu));
     ZASSERT(!ranges::contains(affected.stale, header));
-    ZASSERT(queued(project, ReindexReason::ContentChanged).empty());
-    ZASSERT(queued(project, ReindexReason::DepsOnly) == llvm::SmallVector<Fid>{closed_tu});
+    ZASSERT(queued(project, ReindexKind::Rebuild).empty());
+    ZASSERT(queued(project, ReindexKind::Check) == llvm::SmallVector<Fid>{closed_tu});
 }
 
 ZEST_CASE(CompiledIncluderCascades) {
@@ -377,7 +376,7 @@ ZEST_CASE(CompiledIncluderCascades) {
 
     llvm::SmallVector<Fid> reindexed{scanned, compiled};
     ranges::sort(reindexed);
-    ZASSERT(queued(project, ReindexReason::DepsOnly) == reindexed);
+    ZASSERT(queued(project, ReindexKind::Check) == reindexed);
     // Until they are indexed again, what their runs walked is outdated —
     // and the file's own, should it be a unit of its own.
     ZEXPECT(IndexInternals::outdated(project.index, compiled));
@@ -396,7 +395,7 @@ ZEST_CASE(ModuleReadHeaderCascades) {
 
     project.files_changed({header}, open_files);
 
-    ZASSERT(project.background_index.queue().pending_reason(user) == ReindexReason::DepsOnly);
+    ZASSERT(pending_kind(project, user) == ReindexKind::Check);
 }
 
 ZEST_CASE(FailedModuleHeaderCascades) {
@@ -412,12 +411,12 @@ ZEST_CASE(FailedModuleHeaderCascades) {
 
     ZASSERT(ranges::contains(project.readers(header), mod));
     project.files_changed({header}, open_files);
-    ZASSERT(project.background_index.queue().pending_reason(user) == ReindexReason::DepsOnly);
+    ZASSERT(pending_kind(project, user) == ReindexKind::Check);
 
     project.background_index.forget(user);
     project.file_table.disk.saw_missing(header);
     project.files_changed({header}, open_files);
-    ZASSERT(project.background_index.queue().pending_reason(user) == ReindexReason::DepsOnly);
+    ZASSERT(pending_kind(project, user) == ReindexKind::Check);
 }
 
 ZEST_CASE(AppearedHeaderCascades) {
@@ -435,7 +434,7 @@ ZEST_CASE(AppearedHeaderCascades) {
 
     auto affected = project.files_changed({header}, open_files);
 
-    ZASSERT(queued(project, ReindexReason::DepsOnly) == llvm::SmallVector<Fid>{closed});
+    ZASSERT(queued(project, ReindexKind::Check) == llvm::SmallVector<Fid>{closed});
     ZASSERT(ranges::contains(affected.stale, open));
 }
 
@@ -447,7 +446,7 @@ ZEST_CASE(DiskRemovedDropsIncluder) {
     project.dep_graph.set_includes(other_tu, 0, {{header}});
     project.dep_graph.build_reverse_map();
     // A change observed just before the deletion.
-    project.background_index.enqueue(removed_tu, ReindexReason::ContentChanged);
+    project.background_index.enqueue(removed_tu, ReindexKind::Rebuild);
     project.file_table.disk.saw_missing(removed_tu);
     auto epoch = project.context_epoch();
 
@@ -475,7 +474,7 @@ ZEST_CASE(RemoveRecreateOrder) {
     fs::remove_all(tmp.path("a.cpp"));
     project.file_table.disk.look(file);
     project.files_changed({file}, open_files);
-    ZASSERT(!project.background_index.queue().pending_reason(file).has_value());
+    ZASSERT(!pending_kind(project, file).has_value());
 
     // Delete then recreate (an editor's atomic save): the later change must
     // survive — the recreated file needs its reindex.
@@ -484,7 +483,7 @@ ZEST_CASE(RemoveRecreateOrder) {
     tmp.touch("a.cpp", "int a;");
     project.file_table.disk.look(file);
     project.files_changed({file}, open_files);
-    ZASSERT(project.background_index.queue().pending_reason(file) == ReindexReason::ContentChanged);
+    ZASSERT(pending_kind(project, file) == ReindexKind::Rebuild);
 }
 
 ZEST_CASE(CDBAddedScansEnqueues) {
@@ -505,9 +504,9 @@ ZEST_CASE(CDBAddedScansEnqueues) {
     // A command change rewrites the index as thoroughly as an edit, and the
     // old index serves until the reindex merges.
     ZASSERT(project.dep_graph.get_includers(header_id) == llvm::ArrayRef<Fid>{main_id});
-    ZASSERT(queued(project, ReindexReason::ContentChanged) == llvm::SmallVector<Fid>{main_id});
+    ZASSERT(queued(project, ReindexKind::Rebuild) == llvm::SmallVector<Fid>{main_id});
     ZASSERT(project.index.indexed(main_id));
-    ZASSERT(queued(project, ReindexReason::DepsOnly).empty());
+    ZASSERT(queued(project, ReindexKind::Check).empty());
 }
 
 ZEST_CASE(CDBChangedCascadesModule) {
@@ -533,11 +532,11 @@ ZEST_CASE(CDBChangedCascadesModule) {
     // exactly like a content change: importers' PCMs went stale. The
     // unit itself is reached twice (its own entry changed AND the cascade
     // dirtied its PCM); the queue's absorbing upgrade leaves it
-    // ContentChanged.
+    // Rebuild.
     ZEXPECT(ranges::contains(affected.stale, open_user));
-    ZEXPECT(queued(project, ReindexReason::ContentChanged) == llvm::SmallVector<Fid>{mod});
+    ZEXPECT(queued(project, ReindexKind::Rebuild) == llvm::SmallVector<Fid>{mod});
     ZEXPECT(project.index.indexed(mod));
-    ZEXPECT(queued(project, ReindexReason::DepsOnly) == llvm::SmallVector<Fid>{closed_user});
+    ZEXPECT(queued(project, ReindexKind::Check) == llvm::SmallVector<Fid>{closed_user});
 }
 
 ZEST_CASE(DiskRemovedReindexesIncluders) {
@@ -554,8 +553,8 @@ ZEST_CASE(DiskRemovedReindexesIncluders) {
     // Dependents now compile against a missing include: open ones
     // recompile, closed ones reindex.
     ZASSERT(ranges::contains(affected.stale, open_tu));
-    ZASSERT(queued(project, ReindexReason::DepsOnly) == llvm::SmallVector<Fid>{closed_tu});
-    ZASSERT(queued(project, ReindexReason::ContentChanged).empty());
+    ZASSERT(queued(project, ReindexKind::Check) == llvm::SmallVector<Fid>{closed_tu});
+    ZASSERT(queued(project, ReindexKind::Rebuild).empty());
 }
 
 ZEST_CASE(CDBRemovedDropsIncluder) {
@@ -583,7 +582,7 @@ ZEST_CASE(CDBRemovedDropsIncluder) {
     ZASSERT(project.dep_graph.get_all_includes(gone_id).empty());
     ZASSERT(project.dep_graph.get_includers(header_id) == llvm::ArrayRef<Fid>{kept_id});
     ZASSERT(!project.index.indexed(gone_id));
-    ZASSERT(queued(project, ReindexReason::ContentChanged).empty());
+    ZASSERT(queued(project, ReindexKind::Rebuild).empty());
 }
 
 ZEST_CASE(CDBRemovedStillCovered) {
@@ -606,7 +605,7 @@ ZEST_CASE(CDBRemovedStillCovered) {
     project.update_members({.removed = {gone_id}}, open_files);
 
     ZASSERT(project.index.indexed(gone_id));
-    ZASSERT(queued(project, ReindexReason::ContentChanged) == llvm::SmallVector<Fid>{gone_id});
+    ZASSERT(queued(project, ReindexKind::Rebuild) == llvm::SmallVector<Fid>{gone_id});
 }
 
 ZEST_CASE(EmptyDeltaNoEffects) {
@@ -626,8 +625,8 @@ ZEST_CASE(BatchDiskEventsDeduplicate) {
 
     llvm::SmallVector<Fid> expected{first, second};
     ranges::sort(expected);
-    ZASSERT(queued(project, ReindexReason::ContentChanged) == expected);
-    ZASSERT(queued(project, ReindexReason::DepsOnly).empty());
+    ZASSERT(queued(project, ReindexKind::Rebuild) == expected);
+    ZASSERT(queued(project, ReindexKind::Check).empty());
 }
 
 };  // ZEST_SUITE(Changes)

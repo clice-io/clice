@@ -10,6 +10,7 @@ import type {
     ContextItem,
     CounterpartsResult,
     CurrentContextResult,
+    IndexingResult,
     ListConfigurationsResult,
     QueryContextResult,
     SwitchConfigurationResult,
@@ -818,6 +819,37 @@ suite("clice E2E", function () {
         assert.ok(back.success, back.reason ?? "");
         await restored;
         assert.strictEqual(await active(), configurations.active);
+    });
+
+    test("toggle background indexing and reindex workspace", async function () {
+        this.timeout(120 * 1000);
+        await sync();
+        const initial = await client().sendRequest<IndexingResult>("clice/indexing", {
+            action: "status",
+        });
+        assert.strictEqual(initial.paused, false);
+
+        await vscode.commands.executeCommand("clice.toggleIndexing");
+        const paused = await client().sendRequest<IndexingResult>("clice/indexing", {
+            action: "status",
+        });
+        assert.strictEqual(paused.paused, true);
+        assert.strictEqual(paused.manual, true);
+
+        await vscode.commands.executeCommand("clice.reindex");
+        await sync();
+        const afterReindex = await client().sendRequest<IndexingResult>("clice/indexing", {
+            action: "status",
+        });
+        assert.strictEqual(afterReindex.paused, true);
+        assert.strictEqual(afterReindex.manual, true);
+
+        await vscode.commands.executeCommand("clice.toggleIndexing");
+        const resumed = await client().sendRequest<IndexingResult>("clice/indexing", {
+            action: "status",
+        });
+        assert.strictEqual(resumed.paused, false);
+        assert.strictEqual(resumed.manual, false);
     });
 
     test("the restart command restarts the server", async function () {

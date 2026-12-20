@@ -199,6 +199,14 @@ public:
     /// into index_progress and tell the client.
     void index_progress_changed(ServedProject& project);
 
+    /// Effective background indexing pause state aggregated across served
+    /// projects.
+    ext::IndexingStateParams indexing_state() const;
+
+    /// A project's pause/lease state or the served project list changed:
+    /// notify the client if the aggregated state changed.
+    void indexing_state_changed();
+
     /// Hand the disk changes the file table saw to every project knowing
     /// the file (ServedProject::knows); how many there were.
     std::size_t apply_disk_changes();

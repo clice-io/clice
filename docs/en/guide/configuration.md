@@ -172,6 +172,16 @@ The most compile workers at once, the background index's, completion's, signatur
 
 <div class="config-option">
 
+| Option     | Type     | Default  |
+| ---------- | -------- | -------- |
+| `indexing` | `string` | `"auto"` |
+
+Whether the server's background index runs automatically ("auto") or starts paused ("manual"). In "manual" mode, file changes are still tracked in the queue, and indexing runs only when explicitly triggered or resumed; unlike `[[rules]] background_index = false`, existing index data is kept and served. Ignored by one-shot CLI commands such as `clice index`.
+
+</div>
+
+<div class="config-option">
+
 | Option                | Type     | Default |
 | --------------------- | -------- | ------- |
 | `background_delay_ms` | `uint32` | `3000`  |

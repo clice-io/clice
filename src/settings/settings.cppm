@@ -358,6 +358,19 @@ struct CacheSettings {
     std::uint64_t pcm_bytes = 0;
 };
 
+/// Whether the server's background index runs automatically or waits for an
+/// explicit reindex or resume (`[workers] indexing`).
+enum class IndexingMode : std::uint8_t {
+    /// Background indexing starts automatically after `background_delay_ms`
+    /// and whenever files change or open.
+    Auto,
+    /// Background indexing starts paused: file changes are still queued, and
+    /// indexing runs only on an explicit reindex (`clice index`, editor
+    /// command) or after resuming. Unlike `[[rules]] background_index = false`,
+    /// nothing is excluded or dropped from the saved index.
+    Manual,
+};
+
 /// Corresponds to the `[workers]` section in clice.toml: the worker
 /// processes and when background work starts.
 KANNOTATE_TYPE(struct WorkersSettings, presence_all = optional);
@@ -387,6 +400,17 @@ struct WorkersSettings {
                   "They start as work needs them and stop after 30 "
                   "seconds idle.")
     Count max = Automatic::Auto;
+
+    KANNOTATE(&indexing,
+              description =
+                  "Whether the server's background index runs automatically "
+                  "(\"auto\") or starts paused (\"manual\"). In \"manual\" "
+                  "mode, file changes are still tracked in the queue, and "
+                  "indexing runs only when explicitly triggered or resumed; "
+                  "unlike `[[rules]] background_index = false`, existing "
+                  "index data is kept and served. Ignored by one-shot CLI "
+                  "commands such as `clice index`.")
+    IndexingMode indexing = IndexingMode::Auto;
 
     KANNOTATE(&background_delay_ms,
               description =
@@ -779,3 +803,6 @@ LoadedSettings load_settings(CanonicalRef root, const LoadSettingsOptions& optio
 /// The settings spell a mode in lowercase (`off`).
 template <>
 struct kotatsu::codec::repr<clice::ReadonlyMode> : clice::LowercaseNames {};
+
+template <>
+struct kotatsu::codec::repr<clice::IndexingMode> : clice::LowercaseNames {};

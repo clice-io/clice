@@ -114,6 +114,10 @@ public:
     /// begin/report/end lifecycle, reading MasterServer::index_progress.
     void report_index_progress();
 
+    /// Notify the client if the effective background indexing pause state
+    /// changed (`clice/indexingState`).
+    void report_indexing_state();
+
     /// Follow a document's compile to `phase` with work-done progress (see
     /// CompileProgress); capability-gated.
     void report_compile_phase(Fid path_id, CompilePhase phase);
@@ -452,6 +456,10 @@ private:
     llvm::StringSet<> shown_guidance;
 
     std::shared_ptr<IndexProgressState> index_progress = std::make_shared<IndexProgressState>();
+
+    /// Last `clice/indexingState` reported to the client; starts at the
+    /// default unpaused state so default startup emits no notification.
+    ext::IndexingStateParams reported_indexing_state;
 
     /// The documents whose compile runs or whose announcement is pending.
     llvm::DenseMap<Fid, std::shared_ptr<CompileProgress>> compile_progress;

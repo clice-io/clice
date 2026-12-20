@@ -257,6 +257,39 @@ export const CounterpartsRequest = new RequestType<CounterpartsParams, Counterpa
     "clice/counterparts",
 );
 
+export type IndexingAction = "status" | "pause" | "resume" | "toggle" | "reindex";
+
+/// clice/indexing: inspect or control background indexing. `uri` targets the
+/// project serving that document; omitted targets all loaded projects.
+export interface IndexingParams {
+    action: IndexingAction;
+    uri?: string;
+}
+
+export interface IndexingResult {
+    paused: boolean;
+    manual: boolean;
+    leases: number;
+    running: boolean;
+    queued: number;
+}
+
+export const IndexingRequest = new RequestType<IndexingParams, IndexingResult, void>(
+    "clice/indexing",
+);
+
+/// clice/indexingState, server to client: emitted whenever the effective
+/// background indexing pause state changes across served projects.
+export interface IndexingStateParams {
+    paused: boolean;
+    manual: boolean;
+    leases: number;
+}
+
+export const IndexingStateNotification = new NotificationType<IndexingStateParams>(
+    "clice/indexingState",
+);
+
 /// clice/internal/poll — TEST-ONLY, not a stable API. Runs one look at the
 /// disk (the databases, or the files and the default-command sources) and
 /// responds only once the changes are applied, so tests can

@@ -46,8 +46,8 @@ struct Cascade {
         }
         auto& background = project.background_index;
         background.forget_skipped_diagnostics(file);
-        auto reason = content ? ReindexReason::ContentChanged : ReindexReason::DepsOnly;
-        if(background.enqueue(file, reason) && opened(file) &&
+        auto kind = content ? ReindexKind::Rebuild : ReindexKind::Check;
+        if(background.enqueue(file, kind) && opened(file) &&
            !ranges::contains(affected.reindexed, file)) {
             affected.reindexed.push_back(file);
         }
@@ -95,7 +95,7 @@ struct Cascade {
     /// re-dirties the module alone: what its importers read is unchanged.
     /// When `force_reindex` is set (the module's provider identity changed
     /// without its on-disk bytes changing), importers in both the live graph
-    /// and the persisted index are booked for ContentChanged reindexing so
+    /// and the persisted index are booked for Rebuild reindexing so
     /// the freshness shortcut cannot keep them on the displaced provider.
     void invalidate_module(Fid file, bool force_reindex = false) {
         auto force = [&](Fid importer) {
@@ -125,14 +125,14 @@ struct Cascade {
     /// A module name just gained its first provider: invalidate the
     /// dependents of its unresolved import — their keys name the import as
     /// unresolved, so their next attempts rebuild — and route them to
-    /// recompiles and ContentChanged reindexes.
+    /// recompiles and Rebuild reindexes.
     void provider_appeared(llvm::StringRef name) {
         // Every consumer whose scan met the name unresolved declared an
         // edge to its unresolved-import node; the graph cascade is the complete list — no
         // side bookkeeping, no reverse-map walk. Their shards lack the
         // module's symbols and their dep snapshots never named the
-        // interface, so the content-hash gate would filter a DepsOnly
-        // reindex — ContentChanged bypasses it. Nothing is dropped: a
+        // interface, so the content-hash gate would filter a Check
+        // reindex — Rebuild bypasses it. Nothing is dropped: a
         // rebuild replaces the shards, and a unit that can no longer build keeps
         // its last-known one (queries withhold a deleted file's).
         for(auto id: project.graph.invalidate(unresolved_import(name))) {
@@ -496,7 +496,7 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     // whose shard stays behind (queries withhold it). A unit whose command
     // changed keeps its index serving until the reindex merges; its manifest
     // names the old command, so no freshness check skips the reindex, in
-    // this session or after a restart. ContentChanged: a new command can
+    // this session or after a restart. Rebuild: a new command can
     // rewrite the index (macros, includes) as thoroughly as an edit.
     Cascade cascade{*this, open};
     for(auto file: llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {

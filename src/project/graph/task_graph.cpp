@@ -460,6 +460,24 @@ async::task<> TaskGraph::attempt_finished(NodeId id) {
     co_await attempt->completion.wait();
 }
 
+async::task<> TaskGraph::drain_unreferenced() {
+    while(true) {
+        llvm::SmallVector<std::shared_ptr<AttemptState>, 8> orphaned;
+        for(auto& [_, node]: nodes) {
+            if(node.compiling() && node.refcount == 0) {
+                cancel_attempt(node);
+                orphaned.push_back(node.attempt);
+            }
+        }
+        if(orphaned.empty()) {
+            co_return;
+        }
+        for(auto& attempt: orphaned) {
+            co_await attempt->completion.wait();
+        }
+    }
+}
+
 std::uint64_t TaskGraph::generation(NodeId id) const {
     auto it = nodes.find(id);
     return it != nodes.end() ? it->second.generation : 0;

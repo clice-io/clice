@@ -350,6 +350,16 @@
         "command": "clice.showCompileCommand",
         "title": "Show Compile Command",
         "category": "clice"
+      },
+      {
+        "command": "clice.toggleIndexing",
+        "title": "Toggle Background Indexing",
+        "category": "clice"
+      },
+      {
+        "command": "clice.reindex",
+        "title": "Reindex Workspace",
+        "category": "clice"
       }
     ],
     "keybindings": [

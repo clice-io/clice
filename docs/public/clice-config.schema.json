@@ -44,6 +44,7 @@
                 "foreground": 2,
                 "background": "auto",
                 "max": "auto",
+                "indexing": "auto",
                 "background_delay_ms": 3000
             }
         },
@@ -214,6 +215,14 @@
                         }
                     ],
                     "description": "The most compile workers at once, the background index's, completion's, signature help's and the precompiled headers' and modules' together: \"auto\", the machine's physical cores, or a number, at least 1. They start as work needs them and stop after 30 seconds idle.",
+                    "default": "auto"
+                },
+                "indexing": {
+                    "enum": [
+                        "auto",
+                        "manual"
+                    ],
+                    "description": "Whether the server's background index runs automatically (\"auto\") or starts paused (\"manual\"). In \"manual\" mode, file changes are still tracked in the queue, and indexing runs only when explicitly triggered or resumed; unlike `[[rules]] background_index = false`, existing index data is kept and served. Ignored by one-shot CLI commands such as `clice index`.",
                     "default": "auto"
                 },
                 "background_delay_ms": {

@@ -1,3 +1,12 @@
+module;
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 module clice;
 
 import :server.control;
@@ -47,6 +56,36 @@ ZEST_CASE(SocketOwnerOnly) {
     ZASSERT(status);
     ZEXPECT(status->type == fs::FileType::Socket);
     ZEXPECT(status->permissions == 0600);
+}
+
+ZEST_CASE(LeaseForwardsTargetedSigint) {
+    // Targeted kill(pid, SIGINT) (si_code == SI_USER) must reach the wrapped
+    // child regardless of whether stdin is a terminal or a pipe.
+    TempDir tmp;
+    auto fifo = tmp.path("ready");
+    ZASSERT(::mkfifo(fifo.c_str(), 0600) == 0);
+    std::string script = std::format("echo x > \"{}\" && exec sleep 30", fifo);
+    std::vector<std::string> cmd = {"/bin/sh", "-c", script};
+
+    std::atomic<bool> done{false};
+    std::thread sender([&] {
+        int fd = ::open(fifo.c_str(), O_RDONLY);
+        if(fd >= 0) {
+            char byte = 0;
+            [[maybe_unused]] auto n = ::read(fd, &byte, 1);
+            ::close(fd);
+        }
+        if(!done.load(std::memory_order_relaxed)) {
+            ::kill(::getpid(), SIGINT);
+        }
+    });
+    int code = control::run_with_lease(std::nullopt, cmd);
+    done.store(true, std::memory_order_relaxed);
+    if(int wfd = ::open(fifo.c_str(), O_WRONLY | O_NONBLOCK); wfd >= 0) {
+        ::close(wfd);
+    }
+    sender.join();
+    ZEXPECT(code == 128 + SIGINT);
 }
 
 };  // ZEST_SUITE(ControlChannel)

@@ -259,6 +259,8 @@ patterns = ["benchmarks/**", "**/*.h"]
 background_index = false
 ```
 
+如果希望控制后台索引何时运行，而不是将文件排除出索引，可以设置 `[workers] indexing = "manual"` 让服务器启动时默认暂停：文件修改仍会入队，已有分片继续提供服务，只有显式触发（`clice index`、**clice: Reindex Workspace**）或恢复（**clice: Toggle Background Indexing**、`clice index resume`）时才会运行索引。与 `[[rules]] background_index = false` 不同，这不会将任何文件从索引中排除或移除。你也可以用 `clice index pause -- <cmd...>` 包装高负载的构建命令，在命令运行期间临时让出 CPU。
+
 同一时间只有一个进程写入项目的索引。针对同一项目启动的第二个服务器（例如第二个编辑器窗口）最多等待五秒，让第一个进程释放索引，这足以让重启前的旧服务器保存完毕；若超时后索引仍被占用，第二个服务器不会服务该项目的任何内容，并指明占用索引的进程。
 
 ## 库的内部实现

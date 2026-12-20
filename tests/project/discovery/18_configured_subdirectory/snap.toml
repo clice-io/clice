@@ -18,7 +18,7 @@ exit = 0
 
 ["sub becomes a project between runs"."$ clice index --jobs 1 #2"]
 stdout = '''
-Indexed 0 translation units in #s: 3 file shards (# KB), 4 symbols.
+Indexed 0 translation units in #s: 2 file shards (# KB), 2 symbols.
 Session log: ${WS}/.clice/logs/${SESSION}
 '''
 exit = 0

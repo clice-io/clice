@@ -20,106 +20,114 @@ ZEST_SUITE(BackgroundIndexRequeue) {
 ZEST_CASE(PreemptionKeepsBudget) {
     IndexerFixture f;
     auto id = list_unit(f.project.cdb, "/proj/a.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
+    f.background.enqueue(id, ReindexKind::Rebuild);
 
     // A preemption under memory pressure requeues without spending the
     // crash budget, no matter how often it repeats.
     for(unsigned i = 0; i < 2 * IndexerFixture::budget; i += 1) {
-        ZASSERT(int(f.fail(id, ReindexQueue::Failure::Preempted)) ==
-                int(IndexerFixture::Decision::Requeued));
+        auto taken = f.take();
+        ZASSERT(taken);
+        ZASSERT(f.fail(*taken, ReindexQueue::Failure::Preempted).decision ==
+                IndexerFixture::Decision::Requeued);
     }
     ZASSERT(f.requeues(id) == 0u);
-    ZASSERT(f.queue.pending_reason(id));
+    ZASSERT(f.queue.queued(id));
 }
 
 ZEST_CASE(OwnCrashGivesUp) {
     IndexerFixture f;
     auto id = list_unit(f.project.cdb, "/proj/poison.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
+    f.background.enqueue(id, ReindexKind::Rebuild);
+    auto taken = f.take();
+    ZASSERT(taken);
 
     // The run named by its dying worker would crash the next one too: the
     // file waits for its content to change.
-    ZASSERT(int(f.fail(id, ReindexQueue::Failure::Crashed)) ==
-            int(IndexerFixture::Decision::GaveUp));
-    ZASSERT(!f.queue.pending_reason(id).has_value());
+    ZASSERT(f.fail(*taken, ReindexQueue::Failure::Crashed).decision ==
+            IndexerFixture::Decision::GaveUp);
+    ZASSERT(!f.queue.contains(id));
 }
 
 ZEST_CASE(LostSpendsBudget) {
     IndexerFixture f;
     auto id = list_unit(f.project.cdb, "/proj/poison.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
+    f.background.enqueue(id, ReindexKind::Rebuild);
 
     for(unsigned i = 0; i < IndexerFixture::budget; i += 1) {
-        ZASSERT(int(f.fail(id, ReindexQueue::Failure::Lost)) ==
-                int(IndexerFixture::Decision::Requeued));
+        auto taken = f.take();
+        ZASSERT(taken);
+        ZASSERT(f.fail(*taken, ReindexQueue::Failure::Lost).decision ==
+                IndexerFixture::Decision::Requeued);
     }
     ZASSERT(f.requeues(id) == IndexerFixture::budget);
 
     // A preemption still requeues a file whose budget is spent: dropping
-    // it would erase the pending state and serve the stale shard as fresh.
-    // Only the next lost run gives up.
-    ZASSERT(int(f.fail(id, ReindexQueue::Failure::Preempted)) ==
-            int(IndexerFixture::Decision::Requeued));
+    // it would erase the pending state. Only the next lost run gives up.
+    auto preempted = f.take();
+    ZASSERT(preempted);
+    ZASSERT(f.fail(*preempted, ReindexQueue::Failure::Preempted).decision ==
+            IndexerFixture::Decision::Requeued);
     ZASSERT(f.requeues(id) == IndexerFixture::budget);
 
-    // Giving up clears the pending reindex: nothing is left to requeue, and
-    // the stale shard serves as fresh — the accepted cost of abandoning.
-    ZASSERT(int(f.fail(id, ReindexQueue::Failure::Lost)) == int(IndexerFixture::Decision::GaveUp));
-    ZASSERT(!f.queue.pending_reason(id).has_value());
-    ZASSERT(int(f.fail(id, ReindexQueue::Failure::Lost)) == int(IndexerFixture::Decision::Dropped));
+    auto last = f.take();
+    ZASSERT(last);
+    ZASSERT(f.fail(*last, ReindexQueue::Failure::Lost).decision ==
+            IndexerFixture::Decision::GaveUp);
+    ZASSERT(!f.queue.contains(id));
+    ZASSERT(f.fail(*last, ReindexQueue::Failure::Lost).decision ==
+            IndexerFixture::Decision::Dropped);
 }
 
 ZEST_CASE(StaleCrashKeepsBudget) {
     IndexerFixture f;
     auto id = list_unit(f.project.cdb, "/proj/edited.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
-    auto stale = f.seq(id);
+    f.background.enqueue(id, ReindexKind::Rebuild);
+    auto stale = f.take();
+    ZASSERT(stale);
 
     // The user fixes the file while the old bytes' dispatch is in flight:
     // the stale crash must not spend the fixed content's budget or touch
     // its pending reindex.
-    f.background.enqueue(id, ReindexReason::ContentChanged);
-    ZASSERT(int(f.fail_at(id, stale, ReindexQueue::Failure::Lost)) ==
-            int(IndexerFixture::Decision::Outdated));
+    f.background.enqueue(id, ReindexKind::Rebuild);
+    ZASSERT(f.fail(*stale, ReindexQueue::Failure::Lost).decision ==
+            IndexerFixture::Decision::Outdated);
     ZASSERT(f.requeues(id) == 0u);
-    ZASSERT(f.queue.pending_reason(id));
+    ZASSERT(f.queue.queued(id));
 }
 
-ZEST_CASE(DepsDowngradeKeepsContent) {
+ZEST_CASE(CheckDowngradeKeepsRebuild) {
     IndexerFixture f;
     auto id = list_unit(f.project.cdb, "/proj/c.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
-    auto launch = f.seq(id);
+    f.background.enqueue(id, ReindexKind::Rebuild);
+    auto launch = f.take();
+    ZASSERT(launch);
 
-    // The content pass is dispatched; a deps-only cascade arrives mid-flight
-    // and downgrades the pending reason, betting on that pass to cover the
-    // edit. The pass fails — the requeue must restore the ContentChanged
-    // reindex or the stale shard stops being suppressed.
-    f.consume(id);
-    f.background.enqueue(id, ReindexReason::DepsOnly);
-    ZASSERT(int(*f.queue.pending_reason(id)) == int(ReindexReason::DepsOnly));
+    // A Check cascade arrives mid-flight while the Rebuild pass runs. The
+    // pass fails — the requeue must restore Rebuild from the taken snapshot.
+    f.background.enqueue(id, ReindexKind::Check);
+    ZASSERT(IndexerFixture::pending_kind(f.queue, id) == ReindexKind::Check);
 
-    ZASSERT(int(f.fail_at(id, launch, ReindexQueue::Failure::Lost)) ==
-            int(IndexerFixture::Decision::Requeued));
-    ZASSERT(int(*f.queue.pending_reason(id)) == int(ReindexReason::ContentChanged));
+    ZASSERT(f.fail(*launch, ReindexQueue::Failure::Lost).decision ==
+            IndexerFixture::Decision::Requeued);
+    ZASSERT(IndexerFixture::pending_kind(f.queue, id) == ReindexKind::Rebuild);
     ZASSERT(f.requeues(id) == 1u);
 }
 
 ZEST_CASE(GaveUpClearsDowngraded) {
     IndexerFixture f;
     auto id = list_unit(f.project.cdb, "/proj/d.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
-    auto launch = f.seq(id);
+    f.background.enqueue(id, ReindexKind::Rebuild);
+    auto launch = f.take();
+    ZASSERT(launch);
     f.set_requeues(id, IndexerFixture::budget);
 
-    // A deps-only enqueue arrives mid-flight, then the content pass spends
-    // its last life. The downgraded entry must not stay queued: its retry
-    // is doomed, and the give-up already accepted the staleness.
-    f.consume(id);
-    f.background.enqueue(id, ReindexReason::DepsOnly);
-    ZASSERT(int(f.fail_at(id, launch, ReindexQueue::Failure::Lost)) ==
-            int(IndexerFixture::Decision::GaveUp));
-    ZASSERT(!f.queue.pending_reason(id).has_value());
+    // A Check enqueue arrives mid-flight, then the Rebuild pass spends its
+    // last life. The follow-up must not stay queued: its retry is doomed.
+    f.background.enqueue(id, ReindexKind::Check);
+    ZASSERT(f.fail(*launch, ReindexQueue::Failure::Lost).decision ==
+            IndexerFixture::Decision::GaveUp);
+    ZASSERT(!f.queue.contains(id));
+    ZASSERT(f.queue.queued() == 0u);
 }
 
 ZEST_CASE(OnlyUnitsBooked) {
@@ -130,17 +138,17 @@ ZEST_CASE(OnlyUnitsBooked) {
     auto unlisted = f.project.file_table.intern(Spelling::absolute("/fake/gone.cpp"));
     auto unit = list_unit(f.project.cdb, "/fake/a.cpp");
 
-    ZEXPECT(!f.background.enqueue(header, ReindexReason::ContentChanged));
-    ZEXPECT(!f.background.enqueue(unlisted, ReindexReason::DepsOnly));
-    ZEXPECT(f.background.enqueue(unit, ReindexReason::DepsOnly));
+    ZEXPECT(!f.background.enqueue(header, ReindexKind::Rebuild));
+    ZEXPECT(!f.background.enqueue(unlisted, ReindexKind::Check));
+    ZEXPECT(f.background.enqueue(unit, ReindexKind::Check));
     ZEXPECT(IndexerFixture::pending_files(f.queue) == llvm::SmallVector<Fid>{unit});
 }
 
 ZEST_CASE(StartBooksOwed) {
     // Before its owner starts it the index runs no pass, and what is booked
     // waits. The start books what the index owes — every member it holds
-    // nothing of and every outdated unit, DepsOnly, every unit owed the
-    // variants a rebuild discarded, ContentChanged — and runs the pass.
+    // nothing of and every outdated unit as Check, every unit owed the
+    // variants a rebuild discarded as Rebuild — and runs the pass.
     IndexerFixture f;
     f.project.settings.workers.background_delay_ms = 0;
     auto unindexed = list_unit(f.project.cdb, "/fake/unindexed.cpp");
@@ -157,7 +165,7 @@ ZEST_CASE(StartBooksOwed) {
     f.project.index.mark_outdated(outdated);
     IndexInternals::owe(f.project.index, owed);
 
-    f.background.enqueue(edited, ReindexReason::ContentChanged);
+    f.background.enqueue(edited, ReindexKind::Rebuild);
     f.background.schedule();
     f.loop.run();
     ZEXPECT(f.background.idle());
@@ -165,11 +173,11 @@ ZEST_CASE(StartBooksOwed) {
     ZEXPECT(IndexerFixture::pending_files(f.queue) == llvm::SmallVector<Fid>{edited});
 
     f.background.start();
-    ZEXPECT(f.queue.pending_reason(unindexed) == ReindexReason::DepsOnly);
-    ZEXPECT(f.queue.pending_reason(outdated) == ReindexReason::DepsOnly);
-    ZEXPECT(f.queue.pending_reason(owed) == ReindexReason::ContentChanged);
-    ZEXPECT(f.queue.pending_reason(edited) == ReindexReason::ContentChanged);
-    ZEXPECT(!f.queue.pending_reason(current).has_value());
+    ZEXPECT(IndexerFixture::pending_kind(f.queue, unindexed) == ReindexKind::Check);
+    ZEXPECT(IndexerFixture::pending_kind(f.queue, outdated) == ReindexKind::Check);
+    ZEXPECT(IndexerFixture::pending_kind(f.queue, owed) == ReindexKind::Rebuild);
+    ZEXPECT(IndexerFixture::pending_kind(f.queue, edited) == ReindexKind::Rebuild);
+    ZEXPECT(!f.queue.contains(current));
     ZEXPECT(!f.background.idle());
 
     // No worker runs here: each booked unit's run fails.
@@ -186,18 +194,18 @@ ZEST_CASE(ShutdownEndsPasses) {
     f.project.settings.workers.background_delay_ms = 60'000;
     auto unit = list_unit(f.project.cdb, "/fake/a.cpp");
     f.background.start();
-    f.background.enqueue(unit, ReindexReason::ContentChanged);
+    f.background.enqueue(unit, ReindexKind::Rebuild);
     auto task = f.project.shutdown();
     f.loop.schedule(task);
     f.loop.run();
-    ZEXPECT(f.queue.pending_reason(unit) == ReindexReason::ContentChanged);
+    ZEXPECT(IndexerFixture::pending_kind(f.queue, unit) == ReindexKind::Rebuild);
     ZEXPECT(f.background.idle());
 
     f.project.settings.workers.background_delay_ms = 0;
     f.background.schedule();
     f.background.schedule(/*immediate=*/true);
     f.loop.run();
-    ZEXPECT(f.queue.pending_reason(unit) == ReindexReason::ContentChanged);
+    ZEXPECT(IndexerFixture::pending_kind(f.queue, unit) == ReindexKind::Rebuild);
     ZEXPECT(f.failures() == 0u);
     ZEXPECT(f.background.idle());
 }
@@ -205,111 +213,188 @@ ZEST_CASE(ShutdownEndsPasses) {
 ZEST_CASE(DroppedWithoutPending) {
     IndexerFixture f;
     auto id = f.project.file_table.intern(Spelling::absolute("/proj/gone.cpp"));
-    ZASSERT(int(f.fail(id, ReindexQueue::Failure::Lost)) == int(IndexerFixture::Decision::Dropped));
+    ZASSERT(f.fail({.id = id, .seq = 1}, ReindexQueue::Failure::Lost).decision ==
+            IndexerFixture::Decision::Dropped);
 }
 
 ZEST_CASE(AttemptWaitPerSeq) {
     IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 60'000;
     auto id = list_unit(f.project.cdb, "/proj/waited.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
-    auto launch = f.seq(id);
+    f.background.start();
+    f.background.enqueue(id, ReindexKind::Rebuild);
+    auto launch = f.take();
+    ZASSERT(launch);
 
     bool first_woke = false;
-    auto first_body = [&]() -> async::task<> {
-        co_await f.background.await_attempt(id);
-        first_woke = true;
-    };
-    auto first = first_body();
-    f.loop.schedule(first);
-    f.loop.run();
-
-    // A requeue arrives mid-flight: the entry stays pending under a fresh
-    // sequence number, and a new waiter binds to that newer attempt.
-    f.consume(id);
-    f.background.enqueue(id, ReindexReason::DepsOnly);
     bool second_woke = false;
-    auto second_body = [&]() -> async::task<> {
-        co_await f.background.await_attempt(id);
-        second_woke = true;
+    auto wait_body = [](BackgroundIndex& bg, Fid file, bool& woke) -> async::task<> {
+        co_await bg.await_attempt(file);
+        woke = true;
     };
-    auto second = second_body();
-    f.loop.schedule(second);
+    auto first = wait_body(f.background, id, first_woke);
+    auto second = wait_body(f.background, id, second_woke);
+
+    auto driver_body = [&]() -> async::task<> {
+        // Schedule `first` and yield so it registers on `launch->seq` before
+        // the mid-flight Check advances `latest_seq`.
+        f.loop.schedule(first);
+        co_await async::yield();
+
+        f.background.enqueue(id, ReindexKind::Check);
+        f.loop.schedule(second);
+        co_await async::yield();
+
+        // The flight's completion covers the sequence number its waiter
+        // observed, no matter the requeue: await_attempt promises one
+        // attempt, not an idle file.
+        f.wake_waiters(id, launch->seq);
+        co_await async::yield();
+        ZASSERT(first_woke);
+        ZASSERT(!second_woke);
+
+        f.wake_waiters(id, f.seq(id));
+        co_await async::yield();
+        ZASSERT(second_woke);
+
+        co_await f.background.stop();
+    };
+    auto driver = driver_body();
+    f.loop.schedule(driver);
     f.loop.run();
 
-    // The flight's completion covers the sequence number its waiter observed, no
-    // matter the requeue: await_attempt promises one attempt, and holding
-    // the waiter through every follow-up would park a feature request for
-    // as long as edits keep arriving.
-    f.wake_waiters(id, launch);
     ZASSERT(first_woke);
-    ZASSERT(!second_woke);
-
-    f.wake_waiters(id, f.seq(id));
     ZASSERT(second_woke);
 }
 
-ZEST_CASE(ContentChangeResetsBudget) {
+ZEST_CASE(AwaitAttemptReturnsWhenPassesDisallowed) {
+    IndexerFixture f;
+    auto id = list_unit(f.project.cdb, "/proj/wait.cpp");
+    f.background.enqueue(id, ReindexKind::Rebuild);
+
+    auto check_immediate = [&] {
+        bool woke = false;
+        auto wait_task = [](BackgroundIndex& bg, Fid file, bool& done) -> async::task<> {
+            co_await bg.await_attempt(file);
+            done = true;
+        }(f.background, id, woke);
+        f.loop.schedule(wait_task);
+        f.loop.run();
+        ZEXPECT(woke);
+    };
+
+    // Off (not yet started)
+    check_immediate();
+
+    // Manually paused after start
+    f.background.set_manual_pause(true);
+    f.background.start();
+    check_immediate();
+
+    // Leased while automatic
+    f.background.set_manual_pause(false);
+    {
+        auto lease = f.background.acquire_lease();
+        check_immediate();
+    }
+
+    // Stopped
+    auto stop = f.background.stop();
+    f.loop.schedule(stop);
+    f.loop.run();
+    f.background.enqueue(id, ReindexKind::Rebuild);
+    check_immediate();
+}
+
+ZEST_CASE(WaitIdleWakesWhenScheduledPassStopped) {
+    // Regression: wait_idle() parked while an idle timer is armed must wake
+    // cleanly if stop() cancels the scheduled pass before dispatch.
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 60'000;
+    list_unit(f.project.cdb, "/fake/a.cpp");
+    f.background.start();
+    ZEXPECT(f.background.scheduled());
+
+    bool idle_woke = false;
+    auto waiter = [](BackgroundIndex& bg, bool& done) -> async::task<> {
+        co_await bg.wait_idle();
+        done = true;
+    }(f.background, idle_woke);
+    auto stopper = [](BackgroundIndex& bg) -> async::task<> {
+        co_await async::yield();
+        co_await bg.stop();
+    }(f.background);
+    f.loop.schedule(waiter);
+    f.loop.schedule(stopper);
+    f.loop.run();
+
+    ZEXPECT(idle_woke);
+    ZEXPECT(f.background.idle());
+}
+
+ZEST_CASE(RebuildResetsBudget) {
     IndexerFixture f;
     auto id = list_unit(f.project.cdb, "/proj/fixed.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
+    f.background.enqueue(id, ReindexKind::Rebuild);
 
-    ZASSERT(int(f.fail(id, ReindexQueue::Failure::Lost)) ==
-            int(IndexerFixture::Decision::Requeued));
-    ZASSERT(int(f.fail(id, ReindexQueue::Failure::Lost)) ==
-            int(IndexerFixture::Decision::Requeued));
+    for(int i = 0; i < 2; i += 1) {
+        auto taken = f.take();
+        ZASSERT(taken);
+        ZASSERT(f.fail(*taken, ReindexQueue::Failure::Lost).decision ==
+                IndexerFixture::Decision::Requeued);
+    }
     ZASSERT(f.requeues(id) == 2u);
 
-    // The user fixes the file: new content starts a fresh poison budget.
-    f.background.enqueue(id, ReindexReason::ContentChanged);
+    // New Rebuild starts a fresh retry budget.
+    f.background.enqueue(id, ReindexKind::Rebuild);
     ZASSERT(f.requeues(id) == 0u);
 
-    // A deps-only cascade is not new content and keeps the attempt count.
-    ZASSERT(int(f.fail(id, ReindexQueue::Failure::Lost)) ==
-            int(IndexerFixture::Decision::Requeued));
-    f.background.enqueue(id, ReindexReason::DepsOnly);
+    // A Check cascade keeps the lost-run count.
+    auto taken = f.take();
+    ZASSERT(taken);
+    ZASSERT(f.fail(*taken, ReindexQueue::Failure::Lost).decision ==
+            IndexerFixture::Decision::Requeued);
+    f.background.enqueue(id, ReindexKind::Check);
     ZASSERT(f.requeues(id) == 1u);
 }
 
 ZEST_CASE(PassSnapshotBoundary) {
-    // Manual passes of a background index never started: the tail
-    // schedule() no-ops, so the boundary between the two passes stays
-    // observable.
     IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
 
     auto a = list_unit(f.project.cdb, "/fake/a.cpp");
     auto b = list_unit(f.project.cdb, "/fake/b.cpp");
+
+    f.background.enqueue(a, ReindexKind::Rebuild);
+    f.background.enqueue(b, ReindexKind::Rebuild);
+    f.background.start();
+
+    // List `c` after start() so it is not scanned into the first pass; the
+    // first Report enqueues it mid-pass and it must wait for the second pass.
     auto c = list_unit(f.project.cdb, "/fake/c.cpp");
-
-    f.background.enqueue(a, ReindexReason::ContentChanged);
-    f.background.enqueue(b, ReindexReason::ContentChanged);
-
-    // Grow the queue from inside the pass: the first Report enqueues a
-    // third file, which must arrive past the pass snapshot and wait for the
-    // next pass instead of being consumed by this one.
     bool grew = false;
-    BackgroundIndex::Progress first_end;
+    std::vector<BackgroundIndex::Progress> ends;
     auto conn = f.background.on_progress_changed.connect([&] {
         auto& progress = f.background.progress();
         if(progress.stage == BackgroundIndex::Progress::Stage::Report && !grew) {
             grew = true;
-            f.background.enqueue(c, ReindexReason::ContentChanged);
+            f.background.enqueue(c, ReindexKind::Rebuild);
         }
-        if(progress.stage == BackgroundIndex::Progress::Stage::End && first_end.total == 0) {
-            first_end = progress;
+        if(progress.stage == BackgroundIndex::Progress::Stage::End) {
+            ends.push_back(progress);
         }
     });
 
-    f.run_pass();
+    f.loop.run();
 
     ZASSERT(grew);
-    ZASSERT(first_end.total == 2u);
-    ZASSERT(first_end.completed == 2u);
-    ZASSERT(first_end.indexed == 0u);
-    ZASSERT(first_end.failed == 2u);
-    ZASSERT(f.queue.queued() == 1u);
-
-    f.run_pass();
-
+    ZASSERT(ends.size() == 2u);
+    ZASSERT(ends[0].total == 2u);
+    ZASSERT(ends[0].completed == 2u);
+    ZASSERT(ends[0].indexed == 0u);
+    ZASSERT(ends[0].failed == 2u);
+    ZASSERT(ends[1].total == 1u);
+    ZASSERT(ends[1].completed == 1u);
     ZASSERT(f.queue.queued() == 0u);
     ZASSERT(f.failures() == 3u);
     ZASSERT(f.background.idle());
@@ -317,13 +402,14 @@ ZEST_CASE(PassSnapshotBoundary) {
 
 ZEST_CASE(PauseResumesPass) {
     IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
 
     auto a = list_unit(f.project.cdb, "/fake/a.cpp");
     auto b = list_unit(f.project.cdb, "/fake/b.cpp");
-    f.background.enqueue(a, ReindexReason::ContentChanged);
-    f.background.enqueue(b, ReindexReason::ContentChanged);
+    f.background.enqueue(a, ReindexKind::Rebuild);
+    f.background.enqueue(b, ReindexKind::Rebuild);
 
-    // Pause from inside the pass (the first Report), resume from a
+    // Soft-pause from inside the pass (the first Report), resume from a
     // separately scheduled task: the feeder must park on the resume event
     // and drain the rest of the pass afterwards.
     bool paused = false;
@@ -334,13 +420,14 @@ ZEST_CASE(PauseResumesPass) {
         }
     });
 
+    f.background.start();
     auto resume_body = [&]() -> async::task<> {
-        co_await async::yield();
+        while(!paused) {
+            co_await async::yield();
+        }
         f.background.resume();
     };
-    auto pass = f.pass_task();
     auto resumer = resume_body();
-    f.loop.schedule(pass);
     f.loop.schedule(resumer);
     f.loop.run();
 
@@ -348,6 +435,46 @@ ZEST_CASE(PauseResumesPass) {
     ZASSERT(f.queue.queued() == 0u);
     ZASSERT(f.failures() == 2u);
     ZASSERT(f.background.idle());
+}
+
+ZEST_CASE(CollectingSkippedDiagnosticsRespectsBuildPolicy) {
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 60'000;
+    auto regular = list_unit(f.project.cdb, "/fake/regular.cpp");
+    f.project.cdb.add_command("/fake",
+                              "/fake/pch.h",
+                              llvm::StringRef("clang++ -x c++-header -o pch.h.pch pch.h"));
+    auto build_backed = f.project.file_table.intern(Spelling::absolute("/fake/pch.h"));
+    ZASSERT(f.project.compiled_by_build(build_backed));
+    ZASSERT(!f.project.compiled_by_build(regular));
+    f.background.start({.skipped_diagnostics = true});
+
+    // A regular unit dispatched without explicit diagnostics collects them
+    // whenever options.skipped_diagnostics is enabled; a build-backed unit
+    // only collects them when explicitly requested.
+    f.background.enqueue(regular, ReindexKind::Check, /*diagnostics=*/false);
+    auto reg_taken = f.take();
+    ZASSERT(reg_taken);
+    ZEXPECT(reg_taken->id == regular);
+    ZEXPECT(f.background.collecting_skipped_diagnostics(regular));
+    f.queue.finish(*reg_taken);
+
+    f.background.enqueue(build_backed, ReindexKind::Check, /*diagnostics=*/false);
+    auto first = f.take();
+    ZASSERT(first);
+    ZEXPECT(first->id == build_backed);
+    ZEXPECT(!f.background.collecting_skipped_diagnostics(build_backed));
+    f.queue.finish(*first);
+
+    f.background.enqueue(build_backed, ReindexKind::Check, /*diagnostics=*/true);
+    auto second = f.take();
+    ZASSERT(second);
+    ZEXPECT(second->id == build_backed);
+    ZEXPECT(f.background.collecting_skipped_diagnostics(build_backed));
+
+    auto stop = f.background.stop();
+    f.loop.schedule(stop);
+    f.loop.run();
 }
 
 };  // ZEST_SUITE(BackgroundIndexRequeue)
@@ -371,10 +498,6 @@ ZEST_CASE(MergeReportsIndexChanged) {
 }
 
 ZEST_CASE(DropReportsServedIndex) {
-    // drop_index deletes entries an index-served session may already have
-    // consumed; the report must carry every affected file so the serving
-    // side can refresh — dropped entries change answers exactly like merged
-    // entries do, and no later merge or compile is owed to cover them.
     IndexerFixture f;
     TempDir tmp;
     tmp.touch("dep.h", "#pragma once\ninline int dep() { return 1; }\n");
@@ -397,9 +520,6 @@ ZEST_CASE(DropReportsServedIndex) {
 }
 
 ZEST_CASE(RetireReportsIndexChanged) {
-    // The save-side recovery source: a shard retired by the compaction
-    // vanishes from memory, which changes index-served answers exactly
-    // like a merge — the report must say so.
     IndexerFixture f;
     TempDir tmp;
     tmp.touch("dep.h", "#pragma once\ninline int dep() { return 1; }\n");
@@ -410,8 +530,6 @@ ZEST_CASE(RetireReportsIndexChanged) {
     ZASSERT(f.merge(indexed.data));
     f.save();
 
-    // The TU stops including the header: its contribution dies, and the
-    // next save retires the header's shard entirely.
     tmp.touch("main.cpp", "int use() { return 0; }\n");
     auto second = index_file(tmp, tmp.path("main.cpp"));
     ZASSERT(!second.data.empty());
@@ -428,14 +546,11 @@ ZEST_CASE(RetireReportsIndexChanged) {
 }
 
 ZEST_CASE(IndexFirstRearmsTimer) {
-    // s#9: an index_first colliding with an already-armed idle timer must re-arm
-    // it to fire now. Un-fixed, this test waits out the full idle window
-    // below instead of finishing promptly.
     IndexerFixture f;
     f.project.settings.workers.background_delay_ms = 60'000;
 
     auto id = list_unit(f.project.cdb, "/fake/a.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
+    f.background.enqueue(id, ReindexKind::Rebuild);
     f.background.start();
     f.background.index_first(id);
     f.loop.run();
@@ -445,13 +560,11 @@ ZEST_CASE(IndexFirstRearmsTimer) {
 }
 
 ZEST_CASE(OtherCommandNotSkipped) {
-    // The skip check runs a unit whose index is current by content but was
-    // built under another command than the build gives it — as a run that
-    // started under the old command merges it.
     TempDir tmp;
     tmp.touch("same.cpp", "int same() { return 1; }\n");
     tmp.touch("moved.cpp", "int moved() { return 2; }\n");
     IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
     f.project.cdb.add_command(tmp.root,
                               tmp.path("same.cpp"),
                               llvm::StringRef("clang++ -c same.cpp"));
@@ -465,9 +578,10 @@ ZEST_CASE(OtherCommandNotSkipped) {
                                   {},
                                   f.project.command_identity(moved) + 1));
 
-    f.background.enqueue(same, ReindexReason::DepsOnly);
-    f.background.enqueue(moved, ReindexReason::DepsOnly);
-    f.run_pass();
+    f.background.enqueue(same, ReindexKind::Check);
+    f.background.enqueue(moved, ReindexKind::Check);
+    f.background.start();
+    f.loop.run();
 
     // No worker runs here: the run fails, the skip does not.
     ZEXPECT(!f.background.failed(same));
@@ -475,15 +589,11 @@ ZEST_CASE(OtherCommandNotSkipped) {
 }
 
 ZEST_CASE(SaveStartsOwedPass) {
-    // A save outside any pass that finds the database corrupt owes every
-    // unit a reindex: their pass starts, rather than waiting for the next
-    // edit or checkpoint.
     TempDir tmp;
     tmp.touch("main.cpp", "int use() { return 0; }\n");
     IndexerFixture f;
     open_store(tmp, f.project);
     f.project.settings.workers.background_delay_ms = 0;
-    // The index started long before: its first pass is over.
     f.background.start();
     f.loop.run();
     f.project.database = std::make_unique<FailingDatabase>(std::move(f.project.database), true);
@@ -499,17 +609,14 @@ ZEST_CASE(SaveStartsOwedPass) {
 }
 
 ZEST_CASE(SaveKeepsQueuedSchedule) {
-    // A reindex an edit queued waits out the idle window its own schedule
-    // armed: a save meanwhile owes it nothing.
     IndexerFixture f;
-    // The index started: its first pass found nothing to index.
     f.project.settings.workers.background_delay_ms = 0;
     f.background.start();
     f.loop.run();
     f.project.settings.workers.background_delay_ms = 60'000;
 
     auto id = list_unit(f.project.cdb, "/fake/a.cpp");
-    f.background.enqueue(id, ReindexReason::ContentChanged);
+    f.background.enqueue(id, ReindexKind::Rebuild);
     auto task = f.project.save();
     f.loop.schedule(task);
     f.loop.run();
@@ -519,20 +626,15 @@ ZEST_CASE(SaveKeepsQueuedSchedule) {
 }
 
 ZEST_CASE(IndexFirstSparesPass) {
-    // A file put first once the running pass took it — in flight, or done
-    // as here — is queued past the pass and leads the next one. Moved into
-    // the running pass, it would run there a second time and push the
-    // pass's last file out.
     IndexerFixture f;
     f.project.settings.workers.background_delay_ms = 0;
 
     llvm::SmallVector<Fid> files;
     for(auto name: {"/fake/a.cpp", "/fake/b.cpp", "/fake/c.cpp"}) {
         files.push_back(list_unit(f.project.cdb, name));
-        f.background.enqueue(files.back(), ReindexReason::DepsOnly);
+        f.background.enqueue(files.back(), ReindexKind::Check);
     }
 
-    // The index_first arrives as the first file's attempt ends.
     std::vector<llvm::SmallVector<Fid>> passes(1);
     std::vector<std::size_t> completed;
     auto finished = f.background.on_attempt_finished.connect([&](Fid id) {
@@ -558,11 +660,10 @@ ZEST_CASE(IndexFirstSparesPass) {
 }
 
 ZEST_CASE(EmptyPassBuildsSearch) {
-    // A session finding nothing to index still owes the search index the
-    // idle rebuild the previous one never reached.
     TempDir tmp;
     tmp.touch("main.cpp", "int value() { return 1; }\n");
     IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
     open_store(tmp, f.project);
     auto indexed = index_file(tmp, tmp.path("main.cpp"));
     ZASSERT(!indexed.data.empty());
@@ -570,13 +671,12 @@ ZEST_CASE(EmptyPassBuildsSearch) {
     f.save();
     ZASSERT(!f.project.index.search_index().loaded());
 
-    f.run_pass();
+    f.background.start();
+    f.loop.run();
     ZEXPECT(f.project.index.search_index().loaded());
 }
 
 ZEST_CASE(EmptyPassDiscardsDamage) {
-    // A scan met a damaged page after the load: a session finding nothing
-    // to index, its search index current, still discards the database.
     struct DamagedPage final : ForwardingDatabase {
         using ForwardingDatabase::ForwardingDatabase;
 
@@ -597,6 +697,7 @@ ZEST_CASE(EmptyPassDiscardsDamage) {
     TempDir tmp;
     tmp.touch("main.cpp", "int value() { return 1; }\n");
     IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
     open_store(tmp, f.project);
     bool condemned = false;
     auto spy = std::make_unique<DamagedPage>(std::move(f.project.database));
@@ -612,9 +713,255 @@ ZEST_CASE(EmptyPassDiscardsDamage) {
 
     page.damaged = true;
     ZEXPECT(f.project.index.damaged());
-    f.run_pass();
-    // The recovery replaced the database, the spy with it.
+    f.background.start();
+    f.loop.run();
     ZEXPECT(condemned);
+}
+
+ZEST_CASE(ManualPauseQueuesAndResumes) {
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
+    auto a = list_unit(f.project.cdb, "/fake/a.cpp");
+
+    f.background.set_manual_pause(true);
+    f.background.start();
+    f.loop.run();
+
+    ZEXPECT(f.background.manual_paused());
+    ZEXPECT(f.background.hard_paused());
+    ZEXPECT(!f.background.pass_allowed());
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 1u);
+    ZEXPECT(f.failures() == 0u);
+
+    // await_attempt returns immediately when paused instead of deadlocking.
+    bool awaited = false;
+    auto wait_task = [](BackgroundIndex& bg, Fid id, bool& done) -> async::task<> {
+        co_await bg.await_attempt(id);
+        done = true;
+    }(f.background, a, awaited);
+    f.loop.schedule(wait_task);
+    f.loop.run();
+    ZEXPECT(awaited);
+
+    // Resuming drains what accumulated while paused.
+    f.background.set_manual_pause(false);
+    f.loop.run();
+    ZEXPECT(!f.background.manual_paused());
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 1u);
+}
+
+ZEST_CASE(OneOffDrainsThenStaysPaused) {
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
+    auto a = list_unit(f.project.cdb, "/fake/a.cpp");
+    list_unit(f.project.cdb, "/fake/b.cpp");
+
+    f.background.set_manual_pause(true);
+    f.background.start();
+    f.loop.run();
+    ZEXPECT(f.background.queue().queued() == 2u);
+
+    auto gen = f.background.pause_generation();
+    ZEXPECT(f.background.start_one_off());
+    bool completed = false;
+    auto drain_waiter = [](BackgroundIndex& bg, std::uint64_t g, bool& ok) -> async::task<> {
+        ok = co_await bg.wait_drain(g);
+    }(f.background, gen, completed);
+    f.loop.schedule(drain_waiter);
+    f.loop.run();
+    ZEXPECT(completed);
+    ZEXPECT(f.background.manual_paused());
+    ZEXPECT(!f.background.pass_allowed());
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 2u);
+
+    // Later edits stay queued while manual pause remains in force.
+    f.background.enqueue(a, ReindexKind::Rebuild);
+    f.background.schedule(true);
+    f.loop.run();
+    ZEXPECT(f.background.queue().queued() == 1u);
+    ZEXPECT(f.failures() == 2u);
+}
+
+ZEST_CASE(WaitDrainWakesImmediatelyOnPauseAndResume) {
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 60'000;
+    list_unit(f.project.cdb, "/fake/a.cpp");
+
+    f.background.set_manual_pause(true);
+    f.background.start();
+    f.loop.run();
+
+    auto gen = f.background.pause_generation();
+    ZEXPECT(f.background.start_one_off());
+    // Soft-pause so the drain waits before interrupting it.
+    f.background.pause();
+
+    bool completed = true;
+    auto waiter = [](BackgroundIndex& bg, std::uint64_t g, bool& ok) -> async::task<> {
+        ok = co_await bg.wait_drain(g);
+    }(f.background, gen, completed);
+    auto interrupter = [](BackgroundIndex& bg) -> async::task<> {
+        co_await async::yield();
+        bg.set_manual_pause(true);
+        // Immediate resume starts unrelated automatic work; wait_drain must
+        // still report false for the interrupted drain.
+        bg.set_manual_pause(false);
+        bg.resume();
+    }(f.background);
+    f.loop.schedule(waiter);
+    f.loop.schedule(interrupter);
+    f.loop.run();
+
+    ZEXPECT(!completed);
+    ZEXPECT(f.background.idle());
+}
+
+ZEST_CASE(SaveGeneratedWorkStaysInsideManualDrain) {
+    // A manual one-off drain whose save encounters a corrupt database must
+    // drain the newly owed units before returning to Paused.
+    TempDir tmp;
+    tmp.touch("main.cpp", "int use() { return 0; }\n");
+    IndexerFixture f;
+    open_store(tmp, f.project);
+    f.project.settings.workers.background_delay_ms = 0;
+
+    f.background.set_manual_pause(true);
+    f.background.start();
+    f.loop.run();
+
+    f.project.database = std::make_unique<FailingDatabase>(std::move(f.project.database), true);
+    f.list_units(tmp, {{"main.cpp"}});
+    ZASSERT(f.merge(index_file(tmp, tmp.path("main.cpp")).data));
+    ZEXPECT(f.project.has_unsaved_state());
+    ZEXPECT(f.background.queue().queued() == 0u);
+
+    auto gen = f.background.pause_generation();
+    ZEXPECT(f.background.start_one_off());
+    bool completed = false;
+    auto waiter = [](BackgroundIndex& bg, std::uint64_t g, bool& ok) -> async::task<> {
+        ok = co_await bg.wait_drain(g);
+    }(f.background, gen, completed);
+    f.loop.schedule(waiter);
+    f.loop.run();
+
+    ZEXPECT(completed);
+    ZEXPECT(f.background.manual_paused());
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 1u);
+}
+
+ZEST_CASE(ReindexDuringAbortedPassSurvives) {
+    // Pausing an active pass and immediately requesting a one-off drain while
+    // the aborted pass is still unwinding must not let the old pass's tail
+    // reset Mode::Drain back to Paused and strand the remaining work.
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
+    list_unit(f.project.cdb, "/fake/a.cpp");
+    list_unit(f.project.cdb, "/fake/b.cpp");
+
+    bool triggered = false;
+    std::uint64_t drain_gen = 0;
+    auto conn = f.background.on_progress_changed.connect([&] {
+        if(!triggered &&
+           f.background.progress().stage == BackgroundIndex::Progress::Stage::Report) {
+            triggered = true;
+            f.background.set_manual_pause(true);
+            drain_gen = f.background.pause_generation();
+            ZEXPECT(f.background.start_one_off());
+        }
+    });
+
+    f.background.start();
+    bool drain_ok = false;
+    auto waiter_body = [&]() -> async::task<> {
+        while(!triggered) {
+            co_await async::yield();
+        }
+        drain_ok = co_await f.background.wait_drain(drain_gen);
+    };
+    auto waiter = waiter_body();
+    f.loop.schedule(waiter);
+    f.loop.run();
+
+    ZEXPECT(triggered);
+    ZEXPECT(drain_ok);
+    ZEXPECT(f.background.manual_paused());
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 2u);
+}
+
+ZEST_CASE(PauseThenImmediateResumeRunsPass) {
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 50;
+    list_unit(f.project.cdb, "/fake/a.cpp");
+
+    f.background.start();
+    f.background.set_manual_pause(true);
+    f.background.set_manual_pause(false);
+    f.loop.run();
+
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 1u);
+}
+
+ZEST_CASE(LeaseRefCountAndRestoresPriorState) {
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
+    auto a = list_unit(f.project.cdb, "/fake/a.cpp");
+
+    f.background.start();
+    f.loop.run();
+    ZEXPECT(f.failures() == 1u);
+
+    auto b = list_unit(f.project.cdb, "/fake/b.cpp");
+
+    // Nested leases while auto-indexing: releasing the first stays paused,
+    // releasing the last automatically drains queued work.
+    {
+        auto lease1 = f.background.acquire_lease();
+        auto lease2 = f.background.acquire_lease();
+        ZEXPECT(f.background.lease_count() == 2u);
+        ZEXPECT(f.background.hard_paused());
+        ZEXPECT(!f.background.start_one_off());
+
+        f.background.enqueue(b, ReindexKind::Rebuild);
+        f.background.schedule(true);
+        f.loop.run();
+        ZEXPECT(f.background.queue().queued() == 1u);
+
+        { auto dropped = std::move(lease2); }
+        ZEXPECT(f.background.lease_count() == 1u);
+        ZEXPECT(f.background.hard_paused());
+        f.loop.run();
+        ZEXPECT(f.background.queue().queued() == 1u);
+    }
+    ZEXPECT(f.background.lease_count() == 0u);
+    ZEXPECT(!f.background.hard_paused());
+    f.loop.run();
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 2u);
+
+    // Manual pause changed while a lease is held is honored when the lease
+    // drops.
+    {
+        auto lease = f.background.acquire_lease();
+        f.background.set_manual_pause(true);
+        f.background.enqueue(a, ReindexKind::Rebuild);
+        f.loop.run();
+        ZEXPECT(f.background.queue().queued() == 1u);
+    }
+    f.loop.run();
+    ZEXPECT(f.background.manual_paused());
+    ZEXPECT(f.background.queue().queued() == 1u);
+    ZEXPECT(f.failures() == 2u);
 }
 
 };  // ZEST_SUITE(BackgroundIndexReports)

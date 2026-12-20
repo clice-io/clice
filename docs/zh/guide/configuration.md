@@ -172,6 +172,16 @@ clice 在独立的 worker 进程中执行编译。前台 worker 负责让已打�
 
 <div class="config-option">
 
+| 选项       | 类型     | 默认值   |
+| ---------- | -------- | -------- |
+| `indexing` | `string` | `"auto"` |
+
+控制服务器的后台索引是自动运行（"auto"）还是启动时默认暂停（"manual"）。在 "manual" 模式下，文件变动仍会在队列中记录，仅在显式触发或恢复时才运行索引；与 `[[rules]] background_index = false` 不同，已有索引数据会保留并继续提供服务。`clice index` 等单次运行的命令行工具会忽略此项。
+
+</div>
+
+<div class="config-option">
+
 | 选项                  | 类型     | 默认值 |
 | --------------------- | -------- | ------ |
 | `background_delay_ms` | `uint32` | `3000` |

@@ -29,6 +29,28 @@ ServedProject::ServedProject(MasterServer& server, CanonicalPath root) :
     auto& background = project.background_index;
     progress_conn = background.on_progress_changed.connect(
         [this] { this->server.index_progress_changed(*this); });
+    pause_conn = background.on_pause_changed.connect([this] {
+        if(this->server.shutting_down()) {
+            return;
+        }
+        if(started && !broken() && !project.background_index.pass_allowed()) {
+            llvm::SmallVector<Fid> switched;
+            for(auto& [path_id, document]: documents) {
+                if(!document.compiles && !query().serving(path_id)) {
+                    start_compiling(path_id);
+                    if(document.compiles) {
+                        switched.push_back(path_id);
+                    }
+                }
+            }
+            if(!switched.empty()) {
+                if(auto* client = this->server.client) {
+                    client->index_changed(switched);
+                }
+            }
+        }
+        this->server.indexing_state_changed();
+    });
     attempt_conn = background.on_attempt_finished.connect([this](Fid path_id) {
         auto* document = find_document(path_id);
         if(!document) {
@@ -181,6 +203,10 @@ void ServedProject::configure(const std::optional<codec::dyn::Value>& init_optio
         if(auto error = use_temporary_cache(project.settings)) {
             refuse_cache(*error);
         }
+    }
+    if(!broken()) {
+        project.background_index.set_manual_pause(project.settings.workers.indexing ==
+                                                  IndexingMode::Manual);
     }
 
     // The files' problems are listed as their diagnostics, with one message;
@@ -505,15 +531,17 @@ void ServedProject::decide_compiling(Fid path_id) {
         return;
     }
     // Nothing indexed yet: reading this file is the reason to index it
-    // first — unless the background index has not started (its index waits
-    // for the writer lock) or the file is no unit of the build (a header,
-    // which only the units reading it index), in which
-    // case no shard will arrive soon and only an AST can serve the
-    // document. An index_first the background index cannot fulfill
-    // starts compiling through the attempt-finished check.
-    if(background.started() && project.is_unit(path_id)) {
+    // first — unless the background index cannot run passes now (not started
+    // yet, or paused/leased) or the file is no unit of the build (a header,
+    // which only the units reading it index), in which case no shard will
+    // arrive soon and only an AST can serve a readonly="auto" document.
+    // Still queue at the front when started so resuming indexes it first.
+    if(background.pass_allowed() && project.is_unit(path_id)) {
         background.index_first(path_id);
     } else {
+        if(background.started() && project.is_unit(path_id)) {
+            background.index_first(path_id);
+        }
         start_compiling(path_id);
     }
 }
@@ -561,7 +589,7 @@ void ServedProject::record_saved(Fid path_id) {
     if(!project.rules.parses_every_body()) {
         auto& background = project.background_index;
         for(auto& [open, document]: documents) {
-            if(background.queue().pending_reason(open) && !background.queue().in_flight(open)) {
+            if(background.queue().queued(open)) {
                 background.index_first(open);
             }
         }

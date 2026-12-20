@@ -413,8 +413,7 @@ ZEST_CASE(IdleSaveShrinks) {
     ZEXPECT(space.copies == 1u);
     // Not started, the background index leaves the reindex queued:
     // started, the save starts its pass, whose own idle save shrinks.
-    p.f.background.enqueue(list_unit(p.f.project.cdb, p.tmp.path("b.cpp")),
-                           ReindexReason::ContentChanged);
+    p.f.background.enqueue(list_unit(p.f.project.cdb, p.tmp.path("b.cpp")), ReindexKind::Rebuild);
     save(index::SearchRebuild::Idle);
     ZEXPECT(space.copies == 1u);
 }

@@ -27,6 +27,7 @@ import { registerConflictCheck } from "./feature/conflicts";
 import { registerCounterparts } from "./feature/counterparts";
 import { registerIncludeCompletion } from "./feature/includes";
 import { registerInactiveRegions } from "./feature/inactive";
+import { registerBackgroundIndexing } from "./feature/indexing";
 import { registerRefactorCommands } from "./feature/refactor";
 
 let client: ClientHandle | undefined;
@@ -448,6 +449,7 @@ export async function activate(context: ExtensionContext) {
         }),
     );
 
+    const indexingStatusBar = registerBackgroundIndexing(client, context);
     registerBuildConfiguration(client, context);
     registerCompileCommand(client, context);
     registerCompilationContext(client, context);
@@ -460,7 +462,7 @@ export async function activate(context: ExtensionContext) {
     await startServer(context);
 
     // Exposed for E2E tests to exercise custom requests directly.
-    return { client };
+    return { client, indexingStatusBar };
 }
 
 // The extension host gives deactivate 5 s and then exits, leaving the

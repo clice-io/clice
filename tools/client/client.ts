@@ -24,6 +24,8 @@ import {
     GateRequest,
     HeldNotification,
     HoldRequest,
+    IndexingRequest,
+    IndexingStateNotification,
     ListConfigurationsRequest,
     LogFloodRequest,
     PollRequest,
@@ -39,6 +41,9 @@ import {
     type BuildKind,
     type CounterpartsResult,
     type CurrentContextResult,
+    type IndexingAction,
+    type IndexingResult,
+    type IndexingStateParams,
     type ListConfigurationsResult,
     type LogFloodResult,
     type PollResult,
@@ -139,6 +144,10 @@ export interface StartOptions {
     /// The environment the server starts from in place of this process's:
     /// an editor's, as the compat scenarios start it.
     baseEnv?: NodeJS.ProcessEnv | undefined;
+    /// Start the server in its own process group / session on POSIX so
+    /// stopping it with SIGSTOP cannot trigger macOS orphaned-group SIGHUP
+    /// against the runner's shared process group.
+    detached?: boolean | undefined;
 }
 
 export interface InitializeOptions {
@@ -223,6 +232,9 @@ export class CliceClient {
     logMessages: proto.LogMessageParams[] = [];
     /// Every window/showMessage text, oldest first.
     shownMessages: string[] = [];
+    /// Every clice/indexingState notification, oldest first.
+    indexingStates: IndexingStateParams[] = [];
+    private indexingStateWaiters: ((state: IndexingStateParams) => void)[] = [];
     progressTokens: string[] = [];
     /// Every progress notification, with when it arrived (`performance.now()`).
     progressEvents: { token: string; value: unknown; at: number }[] = [];
@@ -245,6 +257,8 @@ export class CliceClient {
     private stderrPumping = false;
     /// Resolves when the stderr stream reaches EOF (server closed/exited).
     stderrEof: Promise<void>;
+    /// Resolves once stdout has drained and closed (every notification delivered).
+    private stdoutEof: Promise<void>;
 
     exited: Promise<number | null>;
 
@@ -285,6 +299,14 @@ export class CliceClient {
                 resolve();
             });
         });
+        this.stdoutEof = new Promise((resolve) => {
+            child.stdout.on("end", () => {
+                resolve();
+            });
+            child.stdout.on("close", () => {
+                resolve();
+            });
+        });
 
         this.onNotification(proto.PublishDiagnosticsNotification.type, (params) => {
             this.publishedDiagnostics.push(params);
@@ -318,6 +340,12 @@ export class CliceClient {
                 resolve();
             }
             this.parkWaiters.delete(p.id);
+        });
+        this.onNotification(IndexingStateNotification, (p) => {
+            this.indexingStates.push(p);
+            for (const notify of [...this.indexingStateWaiters]) {
+                notify(p);
+            }
         });
         this.connection.onRequest(proto.WorkDoneProgressCreateRequest.type, async (p) => {
             const token = String(p.token);
@@ -381,6 +409,7 @@ export class CliceClient {
         const child = spawn(executable, options.args ?? ["serve"], {
             stdio: ["pipe", "pipe", "pipe"],
             cwd: options.cwd,
+            ...(options.detached === undefined ? {} : { detached: options.detached }),
             env: {
                 ...(options.checked === false
                     ? (options.baseEnv ?? process.env)
@@ -1137,6 +1166,49 @@ export class CliceClient {
 
     counterparts(uri: string): Promise<CounterpartsResult> {
         return this.sendRequest(CounterpartsRequest, { uri });
+    }
+
+    indexing(action: IndexingAction, uri?: string): Promise<IndexingResult> {
+        return this.sendRequest(IndexingRequest, uri === undefined ? { action } : { action, uri });
+    }
+
+    waitIndexingState(
+        match: (state: IndexingStateParams) => boolean,
+        after = 0,
+    ): Promise<IndexingStateParams> {
+        for (const state of this.indexingStates.slice(after)) {
+            if (match(state)) {
+                return Promise.resolve(state);
+            }
+        }
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const cleanup = () => {
+                const index = this.indexingStateWaiters.indexOf(listener);
+                if (index >= 0) {
+                    this.indexingStateWaiters.splice(index, 1);
+                }
+            };
+            const listener = (state: IndexingStateParams) => {
+                if (!settled && this.indexingStates.length > after && match(state)) {
+                    settled = true;
+                    cleanup();
+                    resolve(state);
+                }
+            };
+            this.indexingStateWaiters.push(listener);
+            void Promise.all([this.exited, this.stdoutEof]).then(([code]) => {
+                if (!settled) {
+                    settled = true;
+                    cleanup();
+                    reject(
+                        new Error(
+                            `server exited (code ${String(code)}) before clice/indexingState matched`,
+                        ),
+                    );
+                }
+            });
+        });
     }
 
     /// clice/internal/poll (test hook): run one tracker tick and apply its

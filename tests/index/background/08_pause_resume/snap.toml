@@ -1,0 +1,24 @@
+["workers.indexing = manual starts paused and one-off reindex stays paused".gamma]
+workspace_symbols = [
+    { name = "gamma()", kind = "Function", at = "main.cpp │ int ⟦gamma⟧() { return 3; }" },
+]
+
+["workers.indexing = manual starts paused and one-off reindex stays paused".delta]
+workspace_symbols = [
+    { name = "delta()", kind = "Function", at = "other.cpp │ int ⟦delta⟧() { return 4; }" },
+]
+
+["readonly auto falls back to AST and readonly on does not deadlock when paused".hover.hover]
+markdown = '''
+**function** `alpha`
+
+```cpp
+int alpha()
+```
+'''
+range = "int ⟦alpha⟧() {"
+
+["readonly auto falls back to AST and readonly on does not deadlock when paused".outline]
+document_symbols = [
+    { name = "alpha", kind = "Function", at = "int ⟦alpha⟧() {" },
+]

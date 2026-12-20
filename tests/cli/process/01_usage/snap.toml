@@ -121,6 +121,8 @@ Subcommands:
   symbol  What the persisted index records about symbols
   file    A file's persisted records: variants, contributing units and counts
   unit    A translation unit's persisted manifest: include tree and contributions
+  pause   Pause background indexing on a running server, or hold a pause lease while a command runs
+  resume  Resume background indexing on a running server
 '''
 exit = 0
 

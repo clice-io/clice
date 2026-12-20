@@ -15,6 +15,8 @@
 ---   applies every fix the buffer's diagnostics carry.
 --- - `:LspCliceSwitchSourceHeader`: open the file the buffer pairs with — a header's source, a
 ---   source's header, a module's interface or implementation — or pick one when several qualify.
+--- - `:LspCliceToggleIndexing`: pause or resume background indexing for the workspace.
+--- - `:LspCliceReindex`: trigger a one-off workspace reindex without leaving manual pause.
 
 ---@param client vim.lsp.Client
 ---@param bufnr integer
@@ -207,6 +209,32 @@ local function switch_source_header(client, bufnr)
   end)
 end
 
+---@param client vim.lsp.Client
+---@param bufnr integer
+local function toggle_indexing(client, bufnr)
+  request(client, bufnr, 'clice/indexing', { action = 'toggle' }, function(result)
+    if result.manual then
+      vim.notify('clice: background indexing paused')
+    elseif result.leases > 0 then
+      vim.notify('clice: manual pause cleared; waiting for active CLI lease to end')
+    else
+      vim.notify('clice: background indexing resumed')
+    end
+  end)
+end
+
+---@param client vim.lsp.Client
+---@param bufnr integer
+local function reindex_workspace(client, bufnr)
+  request(client, bufnr, 'clice/indexing', { action = 'reindex' }, function(result)
+    if result.leases > 0 then
+      vim.notify('clice: cannot reindex while a CLI pause lease is active', vim.log.levels.WARN)
+    else
+      vim.notify('clice: workspace reindex started')
+    end
+  end)
+end
+
 -- `Client:_restart` (internal, what Neovim 0.12+'s `:lsp restart` calls)
 -- restarts only the client that asked, not every `clice` in the session.
 local restarts = type(vim.lsp.client and (vim.lsp.client.restart or vim.lsp.client._restart)) == 'function'
@@ -282,5 +310,11 @@ return {
     vim.api.nvim_buf_create_user_command(bufnr, 'LspCliceSwitchSourceHeader', function()
       switch_source_header(client, bufnr)
     end, { desc = 'Switch between source and header' })
+    vim.api.nvim_buf_create_user_command(bufnr, 'LspCliceToggleIndexing', function()
+      toggle_indexing(client, bufnr)
+    end, { desc = 'Pause or resume background indexing' })
+    vim.api.nvim_buf_create_user_command(bufnr, 'LspCliceReindex', function()
+      reindex_workspace(client, bufnr)
+    end, { desc = 'Reindex the workspace' })
   end,
 }

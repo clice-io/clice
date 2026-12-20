@@ -25,11 +25,15 @@ import {
 } from "../../process_gate.ts";
 import { withTimeout } from "../../promise.ts";
 import {
+    IndexingStateNotification,
     RestartServerRequest,
     WatchRequest,
     type BuildKind,
     type ContextItem,
     type CurrentContextResult,
+    type IndexingAction,
+    type IndexingResult,
+    type IndexingStateParams,
     type ListConfigurationsResult,
     type LoopEvent,
     type QueryContextResult,
@@ -199,6 +203,9 @@ export interface ServerOptions {
     /// The test kills workers from outside (`s.killWorkers`): Debug builds
     /// do not trap on the crashes the server reports for them.
     killWorkers?: true;
+    /// Start the server in its own POSIX session/process group (needed when
+    /// a test sends SIGSTOP so macOS does not SIGHUP the shared runner group).
+    detached?: true;
 }
 
 /// Work the server holds where the test parked it (`s.park`).
@@ -640,6 +647,23 @@ export class Serve extends Client {
         return this.ask(`switch to the configuration ${JSON.stringify(name)}`, (client) =>
             client.switchConfiguration(name, file === undefined ? undefined : this.uri(file)),
         );
+    }
+
+    indexing(action: IndexingAction, file?: string): Promise<IndexingResult> {
+        return this.ask(`indexing ${action}${file === undefined ? "" : ` of ${file}`}`, (client) =>
+            client.indexing(action, file === undefined ? undefined : this.uri(file)),
+        );
+    }
+
+    indexingStates(): readonly IndexingStateParams[] {
+        return this.client.indexingStates;
+    }
+
+    waitIndexingState(
+        match: (state: IndexingStateParams) => boolean,
+        after = 0,
+    ): Promise<IndexingStateParams> {
+        return this.client.waitIndexingState(match, after);
     }
 
     private renderDiagnostics(
@@ -1275,6 +1299,7 @@ export class Serve extends Client {
                 args,
                 env: { ...(serverEnv() as Record<string, string>), ...env },
                 drainStderr: this.options.stderr !== "unread",
+                detached: this.options.detached,
             }),
         );
         this.server = client;
@@ -1504,6 +1529,9 @@ export class Serve extends Client {
             }
             if (server.restartRequests.length > 0) {
                 record("method", RestartServerRequest.method);
+            }
+            if (server.indexingStates.length > 0) {
+                record("method", IndexingStateNotification.method);
             }
         }
         for (const server of [...this.servers].reverse()) {

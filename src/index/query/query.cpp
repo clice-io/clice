@@ -199,7 +199,7 @@ const Shard* IndexQuery::buffer_shard(const OpenBuffer& buffer) const {
         return nullptr;
     }
     // A shard compiled from exactly the buffer's bytes describes it however
-    // its dependencies moved since (the shard's DepsOnly contract).
+    // its dependencies moved since.
     auto& state = *buffer.index;
     auto& shard = state.shard_of(state.focus_file());
     if(buffer.current || shard.matches_content(buffer.text.size(), buffer.hash)) {

@@ -390,7 +390,7 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
     // TUs' contributions pin. Those owners are usually already pending from
     // the same content event (enqueue dedupes); one whose attempt already
     // failed — or that reads fresh by hash after a revert, which is why
-    // ContentChanged — has no in-process event left to rebuild its index.
+    // Rebuild — has no in-process event left to rebuild its index.
     for(auto path_id: rebuilt_ids) {
         auto* rebuilt = shard(path_id);
         for_each_contribution(path_id, [&](Fid tu, std::uint64_t variant) {
