@@ -9,9 +9,12 @@ test(
     "a stopped server",
     { except: { win32: "Windows has no SIGSTOP to send a process" }, errors: [SILENT] },
     async (t) => {
-        // Isolate the SIGSTOPped server in its own POSIX session so concurrent
-        // child reparenting in another test cannot trigger macOS orphaned-group
-        // SIGHUP across the CI runner's shared process group.
+        // Isolate the SIGSTOPped server in its own POSIX session: on macOS CI
+        // runners, job steps share a process group with Runner.Worker and
+        // Runner.Listener, so a stopped process in that group alongside a
+        // concurrent test reparenting a child can trigger an orphaned-group
+        // SIGHUP+SIGCONT that kills the runner stack
+        // (actions/runner-images#14833, dotnet/runtime#131944).
         const s = await t.start({ detached: true });
         await s.indexed();
         await t.cli("index");

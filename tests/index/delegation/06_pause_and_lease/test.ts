@@ -133,7 +133,9 @@ test(
         const cliEnv = serverEnv();
         // Run the lease wrappers in their own POSIX session so hard-killing
         // `holder` while its wrapped child survives cannot trigger macOS
-        // orphaned-group SIGHUP in the runner's shared process group.
+        // orphaned-group SIGHUP across a CI runner's shared process group
+        // when a concurrent test has a stopped process
+        // (actions/runner-images#14833, dotnet/runtime#131944).
         const detached = process.platform !== "win32";
 
         // Hold a long-lived lease, verify concurrent nesting, then SIGKILL holder.
