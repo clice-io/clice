@@ -41,13 +41,20 @@ test("read-only server refreshes snapshot when writer commits", async (t) => {
     await second.guidance();
     await t.show("initial", second.workspaceSymbols("Shared"));
 
-    const refreshed = await second.watch("snapshotRefreshed");
     t.disk.write(
         "header.h",
         "#pragma once\n\nstruct Shared {\n    int x;\n};\n\nstruct AddedByWriter {\n    int z;\n};\n",
     );
     await t.cli("index");
-    await refreshed.reached();
+    // `first` may commit an intermediate save before its final pass finishes;
+    // once `clice index` returns, `AddedByWriter` is durable on disk and
+    // `second` either already picked it up or will on the next refresh tick.
+    if ((await second.workspaceSymbols("AddedByWriter")).length === 0) {
+        const refreshed = await second.watch("snapshotRefreshed");
+        if ((await second.workspaceSymbols("AddedByWriter")).length === 0) {
+            await refreshed.reached();
+        }
+    }
     await t.show("refreshed", second.workspaceSymbols("AddedByWriter"));
 
     // Stopping a read-only server must not unlink the active writer's endpoint.
