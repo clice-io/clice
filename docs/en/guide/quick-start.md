@@ -29,6 +29,44 @@ channels = ["conda-forge", "https://conda.clice.io"]
 clice = "*"
 ```
 
+### Nix
+
+Use the [clice-io/nix](https://github.com/clice-io/nix) flake for prebuilt `clice` (stable), `clice-nightly` and `xclang` packages on Linux (x64, ARM64) and macOS (x64, ARM64) (requires Nix with `nix-command` and `flakes` enabled):
+
+```shell
+nix run github:clice-io/nix -- --version
+nix shell github:clice-io/nix
+```
+
+To add `clice` to a project's `devShell` (either via `clice.packages.${system}.clice` or via `overlays.default`, which provides `clice`, `clice-nightly` and `xclang`):
+
+```nix
+{
+  inputs = {
+    # Intel macOS (x86_64-darwin): use "github:NixOS/nixpkgs/nixpkgs-26.05-darwin".
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    clice.url = "github:clice-io/nix";
+  };
+
+  outputs = { nixpkgs, clice, ... }:
+    let
+      system = "x86_64-linux"; # or aarch64-linux, aarch64-darwin, x86_64-darwin
+      pkgs = import nixpkgs {
+        inherit system;
+        overlays = [ clice.overlays.default ];
+      };
+    in {
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [
+          pkgs.clice
+          # pkgs.clice-nightly
+          # pkgs.xclang
+        ];
+      };
+    };
+}
+```
+
 ### Download Prebuilt Binary
 
 Download the latest binary from the [Releases](https://github.com/clice-io/clice/releases) page.
