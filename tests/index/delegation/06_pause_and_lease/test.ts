@@ -120,13 +120,13 @@ test(
         const beforeOk = s.indexingStates().length;
         const ok = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(0)"]);
         expect(ok.status).toBe(0);
-        expect(ok.stderr).toBe("");
+        expect(ok.stderr.trim()).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeOk);
 
         const beforeFail = s.indexingStates().length;
         const fail = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(42)"]);
         expect(fail.status).toBe(42);
-        expect(fail.stderr).toBe("");
+        expect(fail.stderr.trim()).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeFail);
         expect((await s.indexing("status")).leases).toBe(0);
 

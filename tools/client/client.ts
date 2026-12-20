@@ -253,6 +253,8 @@ export class CliceClient {
     private stderrPumping = false;
     /// Resolves when the stderr stream reaches EOF (server closed/exited).
     stderrEof: Promise<void>;
+    /// Resolves once stdout has drained and closed (every notification delivered).
+    private stdoutEof: Promise<void>;
 
     exited: Promise<number | null>;
 
@@ -290,6 +292,14 @@ export class CliceClient {
         });
         this.stderrEof = new Promise((resolve) => {
             child.stderr.on("close", () => {
+                resolve();
+            });
+        });
+        this.stdoutEof = new Promise((resolve) => {
+            child.stdout.on("end", () => {
+                resolve();
+            });
+            child.stdout.on("close", () => {
                 resolve();
             });
         });
@@ -1182,7 +1192,7 @@ export class CliceClient {
                 }
             };
             this.indexingStateWaiters.push(listener);
-            void this.exited.then((code) => {
+            void Promise.all([this.exited, this.stdoutEof]).then(([code]) => {
                 if (!settled) {
                     settled = true;
                     cleanup();
