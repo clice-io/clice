@@ -252,7 +252,54 @@ ZEST_CASE(ReadOnlyWithoutDatabase) {
     ZEXPECT(second.database == nullptr);
     ZEXPECT(second.precompiled_store.has_value());
     ZEXPECT(!second.private_precompiled_dir.empty());
-    ZEXPECT(!second.refresh_read_only());
+    ZEXPECT(!second.refresh_read_only().has_value());
+}
+
+ZEST_CASE(PromotionClearsRemovedChoices) {
+    // If the writer discards or clears ContextChoices while a second server
+    // is read-only without local choice edits, promotion clears stale cached
+    // choice bytes rather than resurrecting them.
+    open(project, {.cache = Project::OpenOptions::Cache::Write});
+    ZASSERT(project.writer_lock.has_value());
+    ZASSERT(project.database != nullptr);
+    ContextChoice saved_choice{.host = fid("main.cpp")};
+    project.save_choices({
+        {fid("util.h"), &saved_choice}
+    });
+    ZASSERT(project.database->write(
+        {
+            {.kind = index::BlobKind::ContextChoices,
+             .key = "contexts",
+             .bytes = copy_bytes(project.choices.bytes)},
+    },
+        {}));
+    project.database.reset();
+
+    FileTable second_files;
+    Project second{second_files};
+    open(second, {.cache = Project::OpenOptions::Cache::Write});
+    Project::Opened ro;
+    second.open_read_only(ro);
+    ZEXPECT(!second.saved_choices().empty());
+    // Close second's handle briefly while simulating writer removing the blob.
+    second.index.clear();
+    second.database.reset();
+
+    {
+        auto db = index::open_database(*project.store, project.database_key);
+        ZASSERT(db.has_value());
+        ZASSERT((*db)->write(
+            {
+        },
+            {{index::BlobKind::ContextChoices, "contexts"}}));
+    }
+    project.writer_lock.reset();
+    auto lock = index::WriterLock::acquire(second.settings.cache_dir);
+    ZASSERT(lock.has_value());
+    Project::Opened promoted;
+    second.open_index(std::move(*lock), promoted);
+    ZEXPECT(promoted.unwritable.empty());
+    ZEXPECT(second.saved_choices().empty());
 }
 
 };  // ZEST_SUITE(ProjectOpen)

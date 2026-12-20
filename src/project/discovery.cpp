@@ -469,7 +469,14 @@ bool Project::databases_moved() const {
 
 void Project::watch_databases() {
     for(std::size_t i = 0; i < cdb.source_count(); i += 1) {
-        watch_database(*this, SourceID(i));
+        SourceID id(i);
+        if(ranges::none_of(disk_watch.databases,
+                           [&](const WatchedDatabase& watched) { return watched.id == id; })) {
+            watch_database(*this, id);
+        }
+    }
+    if(!disk_watch.checkout.empty()) {
+        return;
     }
     auto git = git_dir(root);
     if(!git) {

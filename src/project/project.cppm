@@ -481,8 +481,9 @@ struct Project {
     /// While serving in read-only mode without the writer lock, reload the
     /// read-only database snapshot if the writer committed newer data,
     /// replaced/created the database file, or the open snapshot became
-    /// unreadable. Returns whether the visible index state changed.
-    bool refresh_read_only();
+    /// unreadable. Returns what newly joined saved members changed when the
+    /// visible index state updated, or nullopt when nothing changed.
+    std::optional<CDBDiff> refresh_read_only();
 
     /// The index open() left closed (index_waits), or a read-only session
     /// promoting once the writer lock comes free, as its writer under `lock`.

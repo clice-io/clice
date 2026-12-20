@@ -550,6 +550,9 @@ Project::Opened Project::open(const OpenOptions& options) {
         index.clear();
         database.reset();
     }
+    if(!opened.unwritable.empty()) {
+        writer_lock.reset();
+    }
     // Marked before any run writes the index: the instantiations they
     // walked hold no more (ProjectIndex::known_instantiations), whether the
     // background index rebuilds them or not.
@@ -615,43 +618,48 @@ CDBDiff Project::open_read_only(Opened& opened) {
     return joined;
 }
 
-bool Project::refresh_read_only() {
+std::optional<CDBDiff> Project::refresh_read_only() {
     if(!store || writer_lock) {
-        return false;
+        return std::nullopt;
     }
     if(database) {
-        if(database->corrupted() || index.damaged()) {
+        bool stale = database->snapshot_stale();
+        if(!stale && (database->corrupted() || index.damaged())) {
             LOG_WARN("Persisted index under {} became unreadable; closing read-only snapshot",
                      std::string_view(settings.cache_dir));
             failed_read_only_stamp = read_only_db_stamp(*store, database_key);
             index.clear();
             database.reset();
-            return true;
+            return CDBDiff{};
         }
-        if(!database->snapshot_stale()) {
-            return false;
+        if(!stale) {
+            return std::nullopt;
         }
     } else {
         auto stamp = read_only_db_stamp(*store, database_key);
         if(!stamp || stamp == failed_read_only_stamp) {
-            return false;
+            return std::nullopt;
         }
     }
     bool had_database = database != nullptr;
+    auto empty_if = [&](bool changed) -> std::optional<CDBDiff> {
+        return changed ? std::optional(CDBDiff{}) : std::nullopt;
+    };
     index.clear();
     database.reset();
     auto stamp = read_only_db_stamp(*store, database_key);
     if(!stamp) {
         failed_read_only_stamp.reset();
-        return had_database;
+        return empty_if(had_database);
     }
     auto db = index::open_database(*store, database_key, /*read_only=*/true);
     if(!db) {
         LOG_WARN("{}; serving open files without persisted index", db.error());
         failed_read_only_stamp = stamp;
-        return had_database;
+        return empty_if(had_database);
     }
     database = std::move(*db);
+    auto joined = join_saved_members(*this, *database);
     index::IndexReport report;
     bool decoded = load_saved(/*reconcile=*/true, report, /*load_metadata=*/false);
     if(!decoded || !database || index.damaged()) {
@@ -660,11 +668,11 @@ bool Project::refresh_read_only() {
         index.clear();
         database.reset();
         failed_read_only_stamp = stamp;
-        return had_database;
+        return empty_if(had_database);
     }
     failed_read_only_stamp.reset();
     sync_read_only_disk(*this);
-    return true;
+    return joined;
 }
 
 CDBDiff Project::open_index(index::WriterLock lock, Opened& opened) {
@@ -693,6 +701,10 @@ CDBDiff Project::open_index(index::WriterLock lock, Opened& opened) {
     }
     joined = join_saved_members(*this, *database);
     load_saved_state(*this, true, false, opened);
+    if(!opened.unwritable.empty()) {
+        writer_lock.reset();
+        return joined;
+    }
     index.stale_units();
     opened.members = members();
     return joined;

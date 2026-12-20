@@ -1080,6 +1080,10 @@ private:
     /// Writer-lock wait and read-only promotion watcher; cancelled before
     /// worker drain in MasterServer::stop() so shutdown never promotes.
     async::task_group<> writer_watch;
+
+    bool writer_watch_stopping = false;
+
+    async::event writer_watch_stopped{false};
 };
 
 template <typename R>

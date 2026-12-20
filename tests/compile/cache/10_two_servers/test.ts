@@ -60,10 +60,11 @@ test("read-only server refreshes snapshot when writer commits", async (t) => {
 // background indexing starts automatically once the writer exits.
 test("read-only server serves before any index is built", async (t) => {
     const first = await t.start({ config: { workers: { indexing: "manual" } } });
+    await first.sync();
     const second = await t.start({
         env: { CLICE_TEST_WRITER_WAIT_MS: "200", CLICE_TEST_WRITER_POLL_MS: "100" },
     });
-    await second.guidance();
+    expect((await second.guidance()).length).toBe(1);
     expect(await second.errors("main.cpp")).toEqual([]);
 
     const promoted = await second.watch("writerPromoted");

@@ -686,6 +686,8 @@ bool Project::load_saved(bool reconcile, index::IndexReport& report, bool load_m
         if(!this->choices.modified) {
             if(auto choices = db.read(index::BlobKind::ContextChoices, "contexts")) {
                 this->choices.bytes = choices.buffer->getBuffer().str();
+            } else {
+                this->choices.bytes.clear();
             }
         }
     };
