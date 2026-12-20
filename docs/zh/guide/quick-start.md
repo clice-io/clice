@@ -137,7 +137,7 @@ bazel run @compdb//:refresh -- --output_groups=+compilation_prerequisites_INTERN
 }
 ```
 
-MSBuild 项目（`.vcxproj`）可使用 [catter](https://github.com/clice-io/catter) 生成编译数据库。
+MSBuild 项目（`.vcxproj`）可在 Visual Studio 中使用 [Clang Power Tools](https://github.com/Caphyon/clang-power-tools)，或在命令行使用 [MsBuildCompileCommandsJson](https://github.com/0xabu/MsBuildCompileCommandsJson) 导出编译数据库。
 
 ### Makefile
 
@@ -171,7 +171,7 @@ xmake project -k compile_commands --lsp=clangd build
 
 ### 其他构建系统
 
-使用其他构建系统时，可借助 [catter](https://github.com/clice-io/catter)——它采用伪编译器方案，适用于任意构建系统。
+使用其他构建系统时，可借助 [Bear](https://github.com/rizsotto/Bear)（在构建过程中拦截编译器调用）或 [compiledb](https://github.com/nickdiego/compiledb)（解析构建输出日志）生成 `compile_commands.json`。
 
 ## 预构建索引（可选）
 
