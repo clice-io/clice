@@ -64,10 +64,15 @@ function waitForExit(child: ChildProcess): Promise<number | null> {
     });
 }
 
+function diag(msg: string): void {
+    process.stderr.write(`[diag-06] ${msg}\n`);
+}
+
 test(
     "clice index pause and resume control running server and one-off keeps pause",
     { errors: ["missing command after '--'"] },
     async (t) => {
+        diag(`test1 start worker=${String(process.pid)}`);
         const s = await t.start();
         await s.indexed();
 
@@ -106,6 +111,7 @@ test(
         expect(resumed.status).toBe(0);
         expect((await s.indexing("status")).paused).toBe(false);
         expect(s.indexingStates().at(-1)).toEqual({ paused: false, manual: false, leases: 0 });
+        diag("test1 done");
     },
 );
 
@@ -113,22 +119,31 @@ test(
     "clice index pause -- holds lease, nests, forwards exit code, and recovers on kill -9",
     { errors: ["background indexing is paused by an active lease"] },
     async (t) => {
+        diag(`test2 start worker=${String(process.pid)}`);
         const s = await t.start();
+        diag(`test2 started server=${String(s.client.child.pid)}`);
         await s.indexed();
+        diag("test2 indexed");
 
         // Normal exit and non-zero exit code forwarding.
         const beforeOk = s.indexingStates().length;
         const ok = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(0)"]);
+        diag(`test2 ok status=${String(ok.status)} states=${String(s.indexingStates().length)}`);
         expect(ok.status).toBe(0);
         expect(ok.stderr.trim()).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeOk);
+        diag("test2 after ok waitIndexingState");
 
         const beforeFail = s.indexingStates().length;
         const fail = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(42)"]);
+        diag(
+            `test2 fail status=${String(fail.status)} states=${String(s.indexingStates().length)}`,
+        );
         expect(fail.status).toBe(42);
         expect(fail.stderr.trim()).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeFail);
         expect((await s.indexing("status")).leases).toBe(0);
+        diag("test2 after fail");
 
         const cliEnv = serverEnv();
 
@@ -140,11 +155,13 @@ test(
             ["index", "pause", "--", process.execPath, "-e", holdScript],
             { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
         );
+        diag(`test2 spawned holder=${String(holder.pid)}`);
         let innerPid: number | undefined;
         let nested: ChildProcess | undefined;
         let nestedPid: number | undefined;
         try {
             innerPid = Number(await waitForLine(holder));
+            diag(`test2 holder innerPid=${String(innerPid)}`);
             expect(Number.isInteger(innerPid) && innerPid > 0).toBe(true);
             const st1 = await s.indexing("status");
             expect(st1.paused).toBe(true);
@@ -154,6 +171,7 @@ test(
             // Concurrent `clice index` refuses while a lease is held.
             const blocked = await t.cli(["index"]);
             expect(blocked.status).toBe(2);
+            diag("test2 after blocked");
 
             // A second nested lease increments lease count and releases cleanly.
             nested = spawn(
@@ -161,14 +179,18 @@ test(
                 ["index", "pause", "--", process.execPath, "-e", holdScript],
                 { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
             );
+            diag(`test2 spawned nested=${String(nested.pid)}`);
             try {
                 nestedPid = Number(await waitForLine(nested));
+                diag(`test2 nested nestedPid=${String(nestedPid)}`);
                 expect(Number.isInteger(nestedPid) && nestedPid > 0).toBe(true);
                 expect((await s.indexing("status")).leases).toBe(2);
                 const beforeDrop = s.indexingStates().length;
                 nested.stdin?.end();
                 expect(await waitForExit(nested)).toBe(0);
+                diag("test2 nested exited");
                 await s.waitIndexingState((st) => st.leases === 1, beforeDrop);
+                diag("test2 nested lease dropped");
             } finally {
                 closePipes(nested);
                 if (nested.exitCode === null && nested.signalCode === null) {
@@ -189,15 +211,21 @@ test(
             expect(await s.poll("workspace")).toBe(1);
             await s.sync();
             expect((await s.indexing("status")).queued).toBe(1);
+            diag("test2 before holder SIGKILL");
 
             // Hard-kill lease holder: server observes EOF, releases lease, and resumes.
             const beforeKill = s.indexingStates().length;
             holder.kill("SIGKILL");
             await waitForExit(holder);
+            diag("test2 holder exited after SIGKILL");
             await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeKill);
+            diag("test2 lease released after SIGKILL");
             await s.indexed();
+            diag("test2 reindexed after SIGKILL");
             await t.show("after kill", s.workspaceSymbols("after_kill"));
+            diag("test2 showed after_kill");
         } finally {
+            diag("test2 finally start");
             closePipes(holder);
             if (holder.exitCode === null && holder.signalCode === null) {
                 holder.kill("SIGKILL");
@@ -207,11 +235,13 @@ test(
                 killPid(innerPid);
                 await t.gone([innerPid]);
             }
+            diag("test2 finally done");
         }
     },
 );
 
 test("clice index pause -- runs command directly when no server is running", async (t) => {
+    diag(`test3 start worker=${String(process.pid)}`);
     const ok = await t.cli([
         "index",
         "pause",
@@ -225,4 +255,5 @@ test("clice index pause -- runs command directly when no server is running", asy
 
     const nonZero = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(7)"]);
     expect(nonZero.status).toBe(7);
+    diag("test3 done");
 });
