@@ -82,7 +82,7 @@ pixi global install -c https://conda.clice.io clice
 conda install -c https://conda.clice.io clice
 ```
 
-The [clice Nix flake](https://github.com/clice-io/nix) provides prebuilt `clice` (stable), `clice-nightly` and `xclang` packages for Linux (x64, ARM64) and macOS (x64, ARM64):
+The [clice Nix flake](https://github.com/clice-io/nix) provides prebuilt `clice` (stable), `clice-nightly` and `xclang` packages for Linux (x64, ARM64) and macOS (x64, ARM64) (requires Nix with `nix-command` and `flakes` enabled):
 
 ```shell
 nix run github:clice-io/nix -- --version

@@ -31,7 +31,7 @@ clice = "*"
 
 ### Nix
 
-使用 [clice-io/nix](https://github.com/clice-io/nix) flake 可在 Linux（x64、ARM64）和 macOS（x64、ARM64）上获取预构建的 `clice`（稳定版）、`clice-nightly` 和 `xclang` 包：
+使用 [clice-io/nix](https://github.com/clice-io/nix) flake 可在 Linux（x64、ARM64）和 macOS（x64、ARM64）上获取预构建的 `clice`（稳定版）、`clice-nightly` 和 `xclang` 包（需要 Nix 启用 `nix-command` 和 `flakes`）：
 
 ```shell
 nix run github:clice-io/nix -- --version
@@ -43,13 +43,14 @@ nix shell github:clice-io/nix
 ```nix
 {
   inputs = {
+    # Intel macOS (x86_64-darwin): use "github:NixOS/nixpkgs/nixpkgs-26.05-darwin".
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     clice.url = "github:clice-io/nix";
   };
 
   outputs = { nixpkgs, clice, ... }:
     let
-      system = "x86_64-linux";
+      system = "x86_64-linux"; # or aarch64-linux, aarch64-darwin, x86_64-darwin
       pkgs = import nixpkgs {
         inherit system;
         overlays = [ clice.overlays.default ];
