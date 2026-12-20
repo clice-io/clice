@@ -1166,17 +1166,33 @@ export class CliceClient {
                 return Promise.resolve(state);
             }
         }
-        return new Promise((resolve) => {
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const cleanup = () => {
+                const index = this.indexingStateWaiters.indexOf(listener);
+                if (index >= 0) {
+                    this.indexingStateWaiters.splice(index, 1);
+                }
+            };
             const listener = (state: IndexingStateParams) => {
-                if (this.indexingStates.length > after && match(state)) {
-                    const index = this.indexingStateWaiters.indexOf(listener);
-                    if (index >= 0) {
-                        this.indexingStateWaiters.splice(index, 1);
-                    }
+                if (!settled && this.indexingStates.length > after && match(state)) {
+                    settled = true;
+                    cleanup();
                     resolve(state);
                 }
             };
             this.indexingStateWaiters.push(listener);
+            void this.exited.then((code) => {
+                if (!settled) {
+                    settled = true;
+                    cleanup();
+                    reject(
+                        new Error(
+                            `server exited (code ${String(code)}) before clice/indexingState matched`,
+                        ),
+                    );
+                }
+            });
         });
     }
 

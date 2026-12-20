@@ -41,6 +41,10 @@ export class Processes {
     /// test starts after is killed as it starts.
     async end(): Promise<void> {
         this.owner.ended = true;
+        for (const child of this.owner.started) {
+            child.stdin?.on("error", () => undefined);
+            child.stdin?.end();
+        }
         const running = this.owner.started.filter(
             (child) =>
                 child.pid !== undefined && child.exitCode === null && child.signalCode === null,
@@ -52,5 +56,9 @@ export class Processes {
                 await exited;
             }),
         );
+        for (const child of this.owner.started) {
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+        }
     }
 }

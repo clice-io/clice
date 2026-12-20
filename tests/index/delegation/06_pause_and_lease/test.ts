@@ -9,7 +9,12 @@ import { test } from "@clice/tools/testing";
 function waitForLine(child: ChildProcess): Promise<string> {
     return new Promise((resolve, reject) => {
         let buf = "";
+        let err = "";
         child.stdout?.setEncoding("utf8");
+        child.stderr?.setEncoding("utf8");
+        child.stderr?.on("data", (chunk: string) => {
+            err += chunk;
+        });
         child.stdout?.on("data", (chunk: string) => {
             buf += chunk;
             const nl = buf.indexOf("\n");
@@ -20,11 +25,32 @@ function waitForLine(child: ChildProcess): Promise<string> {
         child.once("exit", (code, signal) => {
             reject(
                 new Error(
-                    `child exited before printing line (code=${String(code)}, sig=${String(signal)})`,
+                    `child exited before printing line (code=${String(code)}, sig=${String(signal)}, stderr=${JSON.stringify(err.trim())})`,
                 ),
             );
         });
     });
+}
+
+function killPid(pid: number | undefined): void {
+    if (pid === undefined || !Number.isInteger(pid) || pid <= 0) {
+        return;
+    }
+    try {
+        process.kill(pid, "SIGKILL");
+    } catch {
+        // Already gone.
+    }
+}
+
+function closePipes(child: ChildProcess | undefined): void {
+    if (child === undefined) {
+        return;
+    }
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end();
+    child.stdout?.destroy();
+    child.stderr?.destroy();
 }
 
 function waitForExit(child: ChildProcess): Promise<number | null> {
@@ -94,11 +120,13 @@ test(
         const beforeOk = s.indexingStates().length;
         const ok = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(0)"]);
         expect(ok.status).toBe(0);
+        expect(ok.stderr).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeOk);
 
         const beforeFail = s.indexingStates().length;
         const fail = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(42)"]);
         expect(fail.status).toBe(42);
+        expect(fail.stderr).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeFail);
         expect((await s.indexing("status")).leases).toBe(0);
 
@@ -106,15 +134,18 @@ test(
 
         // Hold a long-lived lease, verify concurrent nesting, then SIGKILL holder.
         const holdScript =
-            'process.stdout.write(String(process.pid) + "\\n"); process.stdin.on("end", () => process.exit(0)); process.stdin.resume();';
+            'process.stdin.on("end", () => process.exit(0)); process.stdin.resume(); process.stdout.write(String(process.pid) + "\\n");';
         const holder = spawn(
             cliceExecutable(),
             ["index", "pause", "--", process.execPath, "-e", holdScript],
-            { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "ignore"] },
+            { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
         );
         let innerPid: number | undefined;
+        let nested: ChildProcess | undefined;
+        let nestedPid: number | undefined;
         try {
             innerPid = Number(await waitForLine(holder));
+            expect(Number.isInteger(innerPid) && innerPid > 0).toBe(true);
             const st1 = await s.indexing("status");
             expect(st1.paused).toBe(true);
             expect(st1.manual).toBe(false);
@@ -125,25 +156,28 @@ test(
             expect(blocked.status).toBe(2);
 
             // A second nested lease increments lease count and releases cleanly.
-            const nestedScript =
-                'process.stdout.write("ready\\n"); process.stdin.on("end", () => process.exit(0)); process.stdin.resume();';
-            const nested = spawn(
+            nested = spawn(
                 cliceExecutable(),
-                ["index", "pause", "--", process.execPath, "-e", nestedScript],
-                { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "ignore"] },
+                ["index", "pause", "--", process.execPath, "-e", holdScript],
+                { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
             );
             try {
-                expect(await waitForLine(nested)).toBe("ready");
+                nestedPid = Number(await waitForLine(nested));
+                expect(Number.isInteger(nestedPid) && nestedPid > 0).toBe(true);
                 expect((await s.indexing("status")).leases).toBe(2);
                 const beforeDrop = s.indexingStates().length;
-                nested.stdin.end();
+                nested.stdin?.end();
                 expect(await waitForExit(nested)).toBe(0);
                 await s.waitIndexingState((st) => st.leases === 1, beforeDrop);
             } finally {
-                nested.stdin.end();
+                closePipes(nested);
                 if (nested.exitCode === null && nested.signalCode === null) {
                     nested.kill("SIGKILL");
                     await waitForExit(nested);
+                }
+                if (nestedPid !== undefined && Number.isInteger(nestedPid) && nestedPid > 0) {
+                    killPid(nestedPid);
+                    await t.gone([nestedPid]);
                 }
             }
 
@@ -164,17 +198,13 @@ test(
             await s.indexed();
             await t.show("after kill", s.workspaceSymbols("after_kill"));
         } finally {
-            holder.stdin.end();
+            closePipes(holder);
             if (holder.exitCode === null && holder.signalCode === null) {
                 holder.kill("SIGKILL");
                 await waitForExit(holder);
             }
-            if (innerPid !== undefined) {
-                try {
-                    process.kill(innerPid, "SIGKILL");
-                } catch {
-                    // Already gone.
-                }
+            if (innerPid !== undefined && Number.isInteger(innerPid) && innerPid > 0) {
+                killPid(innerPid);
                 await t.gone([innerPid]);
             }
         }
