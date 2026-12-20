@@ -147,6 +147,29 @@ test(
 
         const cliEnv = serverEnv();
 
+        let watchdog: ChildProcess | undefined;
+        if (process.platform === "darwin") {
+            const script = [
+                "sleep 15",
+                'echo "[diag-06-wd] === STALL 15s ==="',
+                'ps -axo pid,ppid,pgid,stat,etime,command | grep -E "clice|node|vitest|Runner|pixi" | head -n 50',
+                `for p in ${String(s.client.child.pid ?? 0)} ${String(process.pid)} ${String(process.ppid)} $(pgrep -f "bin/clice" 2>/dev/null); do`,
+                '  if [ "$p" -gt 0 ] 2>/dev/null && kill -0 "$p" 2>/dev/null; then',
+                '    echo "[diag-06-wd] === SAMPLE $p ==="',
+                '    sample "$p" 1 2>&1 | head -n 50',
+                "  fi",
+                "done",
+                'echo "[diag-06-wd] === MASTER LOG ==="',
+                `tail -n 60 "${t.root}"/.clice/logs/*/master.log 2>&1 || true`,
+                'echo "[diag-06-wd] === END ==="',
+            ].join("\n");
+            watchdog = spawn("/bin/sh", ["-c", script], {
+                detached: true,
+                stdio: ["ignore", 2, 2],
+            });
+            watchdog.unref();
+        }
+
         // Hold a long-lived lease, verify concurrent nesting, then SIGKILL holder.
         const holdScript =
             'process.stdin.on("end", () => process.exit(0)); process.stdin.resume(); process.stdout.write(String(process.pid) + "\\n");';
@@ -156,6 +179,9 @@ test(
             { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
         );
         diag(`test2 spawned holder=${String(holder.pid)}`);
+        holder.stderr.on("data", (chunk: Buffer) => {
+            diag(`test2 holder stderr=${JSON.stringify(chunk.toString("utf8"))}`);
+        });
         let innerPid: number | undefined;
         let nested: ChildProcess | undefined;
         let nestedPid: number | undefined;
@@ -180,40 +206,6 @@ test(
                 { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
             );
             diag(`test2 spawned nested=${String(nested.pid)}`);
-            let watchdog: ChildProcess | undefined;
-            if (process.platform === "darwin") {
-                const pids = [
-                    s.client.child.pid,
-                    holder.pid,
-                    innerPid,
-                    nested.pid,
-                    process.pid,
-                    process.ppid,
-                ]
-                    .filter((p): p is number => typeof p === "number" && p > 0)
-                    .join(" ");
-                const script = [
-                    "sleep 15",
-                    'echo "[diag-06-wd] === STALL 15s ==="',
-                    'ps -axo pid,ppid,pgid,stat,etime,command | grep -E "clice|node|vitest|Runner|pixi" | head -n 40',
-                    `for p in ${pids}; do`,
-                    '  if kill -0 "$p" 2>/dev/null; then',
-                    '    echo "[diag-06-wd] === SAMPLE $p ==="',
-                    '    sample "$p" 1 2>&1 | head -n 45',
-                    "  else",
-                    '    echo "[diag-06-wd] pid $p GONE"',
-                    "  fi",
-                    "done",
-                    'echo "[diag-06-wd] === MASTER LOG ==="',
-                    `tail -n 40 "${t.root}"/.clice/logs/*/master.log 2>&1 || true`,
-                    'echo "[diag-06-wd] === END ==="',
-                ].join("\n");
-                watchdog = spawn("/bin/sh", ["-c", script], {
-                    detached: true,
-                    stdio: ["ignore", 2, 2],
-                });
-                watchdog.unref();
-            }
             nested.stderr?.on("data", (chunk: Buffer) => {
                 diag(`test2 nested stderr=${JSON.stringify(chunk.toString("utf8"))}`);
             });
@@ -229,13 +221,6 @@ test(
                 await s.waitIndexingState((st) => st.leases === 1, beforeDrop);
                 diag("test2 nested lease dropped");
             } finally {
-                if (watchdog?.pid !== undefined && watchdog.pid > 0) {
-                    try {
-                        process.kill(-watchdog.pid, "SIGKILL");
-                    } catch {
-                        // Already gone.
-                    }
-                }
                 closePipes(nested);
                 if (nested.exitCode === null && nested.signalCode === null) {
                     nested.kill("SIGKILL");
@@ -270,6 +255,13 @@ test(
             diag("test2 showed after_kill");
         } finally {
             diag("test2 finally start");
+            if (watchdog?.pid !== undefined && watchdog.pid > 0) {
+                try {
+                    process.kill(-watchdog.pid, "SIGKILL");
+                } catch {
+                    // Already gone.
+                }
+            }
             closePipes(holder);
             if (holder.exitCode === null && holder.signalCode === null) {
                 holder.kill("SIGKILL");
