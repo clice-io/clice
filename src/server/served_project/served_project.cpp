@@ -507,16 +507,12 @@ void ServedProject::promote_to_writer(index::WriterLock lock) {
         }
         server.forget_choices(*this);
         server.load_choices(*this);
-        bool choices_changed = false;
         for(auto& [path_id, before]: before_choices) {
             if(before != current_choice(path_id)) {
                 choice_changed(*server.find_session(path_id));
-                choices_changed = true;
             }
         }
-        if(choices_changed) {
-            server.update_owners_later();
-        }
+        server.update_owners_later();
     }
     follow({.commands = std::move(commands)});
     start_writer_services();
@@ -547,10 +543,7 @@ async::task<> ServedProject::stop_writer_watch() {
     }
     writer_watch.cancel();
     co_await writer_watch.join();
-    if(project.index_waits) {
-        project.index_waits = false;
-        loaded.set();
-    }
+    project.index_waits = false;
     writer_watch_stopped.set();
 }
 

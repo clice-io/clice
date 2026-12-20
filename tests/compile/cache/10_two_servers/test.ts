@@ -73,3 +73,14 @@ test("read-only server serves before any index is built", async (t) => {
     await second.indexed();
     await t.show("promoted symbols", second.workspaceSymbols("Shared"));
 });
+
+// Shutting down while a document compile is parked on the initial handover
+// wait must exit cleanly without reaching an unopened precompiled store.
+test("shutdown during handover wait exits cleanly", async (t) => {
+    const first = await t.start();
+    await first.indexed();
+    const second = await t.start({ env: { CLICE_TEST_WRITER_WAIT_MS: "60000" } });
+    const pending = second.diagnostics("main.cpp").catch(() => null);
+    await second.stop();
+    await pending;
+});
