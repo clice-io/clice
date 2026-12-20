@@ -1,3 +1,10 @@
+module;
+
+#ifndef _WIN32
+#include <signal.h>
+#include <unistd.h>
+#endif
+
 module clice;
 
 import :server.control;
@@ -47,6 +54,30 @@ ZEST_CASE(SocketOwnerOnly) {
     ZASSERT(status);
     ZEXPECT(status->type == fs::FileType::Socket);
     ZEXPECT(status->permissions == 0600);
+}
+
+ZEST_CASE(LeaseForwardsTargetedSigint) {
+    // Targeted kill(pid, SIGINT) (si_code == SI_USER) must reach the wrapped
+    // child regardless of whether stdin is a terminal or a pipe.
+    TempDir tmp;
+    auto ready = tmp.path("ready");
+    std::string script = std::format("touch \"{}\" && exec sleep 30", ready);
+    std::vector<std::string> cmd = {"/bin/sh", "-c", script};
+
+    std::atomic<bool> done{false};
+    std::thread sender([&] {
+        while(!done.load(std::memory_order_relaxed) && !fs::exists(ready)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if(!done.load(std::memory_order_relaxed)) {
+            ::kill(::getpid(), SIGINT);
+        }
+    });
+    int code = control::run_with_lease(std::nullopt, cmd);
+    done.store(true, std::memory_order_relaxed);
+    sender.join();
+    ZEXPECT(code == 128 + SIGINT);
 }
 
 };  // ZEST_SUITE(ControlChannel)

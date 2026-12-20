@@ -1,3 +1,12 @@
+module;
+
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
+#endif
+
 module clice;
 
 import :index.project_index;
@@ -123,6 +132,78 @@ async::task<> forward_signal(int signum, async::process& proc, bool forward) {
     }
 }
 
+#ifndef _WIN32
+std::atomic<int> sigint_wake_fd{-1};
+
+void on_sigint_info(int, ::siginfo_t* info, void*) {
+    int saved_errno = errno;
+    // Terminal Ctrl-C is delivered to the entire foreground process group
+    // (which the child shares); only forward SIGINT that did not originate
+    // from the kernel/TTY.
+#ifdef SI_KERNEL
+    bool from_tty = info && info->si_code == SI_KERNEL;
+#else
+    bool from_tty = info && info->si_code == 0 && info->si_pid == 0;
+#endif
+    if(!from_tty) {
+        int fd = sigint_wake_fd.load(std::memory_order_relaxed);
+        if(fd >= 0) {
+            char byte = 1;
+            [[maybe_unused]] auto ignored = ::write(fd, &byte, 1);
+        }
+    }
+    errno = saved_errno;
+}
+
+async::task<> forward_sigint(async::process& proc, async::event_loop& loop) {
+    struct ::sigaction prev{};
+    if(::sigaction(SIGINT, nullptr, &prev) != 0 ||
+       (!(prev.sa_flags & SA_SIGINFO) && prev.sa_handler == SIG_IGN)) {
+        co_return;
+    }
+
+    int fds[2]{-1, -1};
+    if(::pipe(fds) != 0) {
+        co_return;
+    }
+    ::fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    ::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    ::fcntl(fds[1], F_SETFL, O_NONBLOCK);
+
+    auto reader = async::pipe::open(fds[0], loop);
+    if(!reader) {
+        ::close(fds[0]);
+        ::close(fds[1]);
+        co_return;
+    }
+
+    struct ::sigaction sa{};
+    sa.sa_sigaction = on_sigint_info;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    ::sigemptyset(&sa.sa_mask);
+    sigint_wake_fd.store(fds[1], std::memory_order_release);
+    if(::sigaction(SIGINT, &sa, &prev) != 0) {
+        sigint_wake_fd.store(-1, std::memory_order_release);
+        ::close(fds[1]);
+        co_return;
+    }
+    auto restore = llvm::make_scope_exit([&] {
+        ::sigaction(SIGINT, &prev, nullptr);
+        sigint_wake_fd.store(-1, std::memory_order_release);
+        ::close(fds[1]);
+    });
+
+    char buf[16];
+    while(true) {
+        auto n = co_await reader->read_some(std::span<char>(buf));
+        if(!n || *n == 0) {
+            co_return;
+        }
+        proc.kill(SIGINT);
+    }
+}
+#endif
+
 async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint,
                             llvm::ArrayRef<std::string> command) {
     auto& loop = async::event_loop::current();
@@ -206,10 +287,7 @@ async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint
     signals.spawn(forward_signal(SIGTERM, spawned->proc, true));
     signals.spawn(forward_signal(sys::sighup, spawned->proc, true));
 #else
-    // On a terminal, Ctrl+C is already delivered to the foreground process
-    // group (which the child shares); forward SIGINT only when non-interactive
-    // so a single Ctrl+C never delivers two SIGINTs to the child.
-    signals.spawn(forward_signal(SIGINT, spawned->proc, !sys::is_console(0)));
+    signals.spawn(forward_sigint(spawned->proc, loop));
     signals.spawn(forward_signal(SIGTERM, spawned->proc, true));
     signals.spawn(forward_signal(sys::sighup, spawned->proc, true));
 #endif
