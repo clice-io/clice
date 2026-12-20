@@ -64,15 +64,10 @@ function waitForExit(child: ChildProcess): Promise<number | null> {
     });
 }
 
-function diag(msg: string): void {
-    process.stderr.write(`[diag-06] ${msg}\n`);
-}
-
 test(
     "clice index pause and resume control running server and one-off keeps pause",
     { errors: ["missing command after '--'"] },
     async (t) => {
-        diag(`test1 start worker=${String(process.pid)}`);
         const s = await t.start();
         await s.indexed();
 
@@ -111,7 +106,6 @@ test(
         expect(resumed.status).toBe(0);
         expect((await s.indexing("status")).paused).toBe(false);
         expect(s.indexingStates().at(-1)).toEqual({ paused: false, manual: false, leases: 0 });
-        diag("test1 done");
     },
 );
 
@@ -119,12 +113,8 @@ test(
     "clice index pause -- holds lease, nests, forwards exit code, and recovers on kill -9",
     { errors: ["background indexing is paused by an active lease"] },
     async (t) => {
-        diag(`test2 start worker=${String(process.pid)}`);
         const s = await t.start();
-        diag(`test2 started server=${String(s.client.child.pid)}`);
         await s.indexed();
-        diag("P0 done");
-        await t.elapse(2000, "diag flush");
 
         // Normal exit and non-zero exit code forwarding.
         const beforeOk = s.indexingStates().length;
@@ -132,8 +122,6 @@ test(
         expect(ok.status).toBe(0);
         expect(ok.stderr.trim()).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeOk);
-        diag("P1 done");
-        await t.elapse(2000, "diag flush");
 
         const beforeFail = s.indexingStates().length;
         const fail = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(42)"]);
@@ -141,10 +129,12 @@ test(
         expect(fail.stderr.trim()).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeFail);
         expect((await s.indexing("status")).leases).toBe(0);
-        diag("P2 done");
-        await t.elapse(2000, "diag flush");
 
         const cliEnv = serverEnv();
+        // Run the lease wrappers in their own POSIX session so hard-killing
+        // `holder` while its wrapped child survives cannot trigger macOS
+        // orphaned-group SIGHUP in the runner's shared process group.
+        const detached = process.platform !== "win32";
 
         // Hold a long-lived lease, verify concurrent nesting, then SIGKILL holder.
         const holdScript =
@@ -152,15 +142,13 @@ test(
         const holder = spawn(
             cliceExecutable(),
             ["index", "pause", "--", process.execPath, "-e", holdScript],
-            { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
+            { cwd: t.root, env: cliEnv, detached, stdio: ["pipe", "pipe", "pipe"] },
         );
-        diag(`P3 spawned holder=${String(holder.pid)}`);
         let innerPid: number | undefined;
         let nested: ChildProcess | undefined;
         let nestedPid: number | undefined;
         try {
             innerPid = Number(await waitForLine(holder));
-            diag(`P3 holder innerPid=${String(innerPid)}`);
             expect(Number.isInteger(innerPid) && innerPid > 0).toBe(true);
             const st1 = await s.indexing("status");
             expect(st1.paused).toBe(true);
@@ -170,19 +158,15 @@ test(
             // Concurrent `clice index` refuses while a lease is held.
             const blocked = await t.cli(["index"]);
             expect(blocked.status).toBe(2);
-            diag("P3 done");
-            await t.elapse(2000, "diag flush");
 
             // A second nested lease increments lease count and releases cleanly.
             nested = spawn(
                 cliceExecutable(),
                 ["index", "pause", "--", process.execPath, "-e", holdScript],
-                { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
+                { cwd: t.root, env: cliEnv, detached, stdio: ["pipe", "pipe", "pipe"] },
             );
-            diag(`P4 spawned nested=${String(nested.pid)}`);
             try {
                 nestedPid = Number(await waitForLine(nested));
-                diag(`P4 nested nestedPid=${String(nestedPid)}`);
                 expect(Number.isInteger(nestedPid) && nestedPid > 0).toBe(true);
                 expect((await s.indexing("status")).leases).toBe(2);
                 const beforeDrop = s.indexingStates().length;
@@ -200,8 +184,6 @@ test(
                     await t.gone([nestedPid]);
                 }
             }
-            diag("P4 done");
-            await t.elapse(2000, "diag flush");
 
             // Edit while lease 1 is still held: stays queued.
             t.disk.edit("other.cpp", {
@@ -219,10 +201,7 @@ test(
             await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeKill);
             await s.indexed();
             await t.show("after kill", s.workspaceSymbols("after_kill"));
-            diag("P5 done");
-            await t.elapse(2000, "diag flush");
         } finally {
-            diag("P6 start");
             closePipes(holder);
             if (holder.exitCode === null && holder.signalCode === null) {
                 holder.kill("SIGKILL");
@@ -232,14 +211,11 @@ test(
                 killPid(innerPid);
                 await t.gone([innerPid]);
             }
-            diag("P6 done");
-            await t.elapse(2000, "diag flush");
         }
     },
 );
 
 test("clice index pause -- runs command directly when no server is running", async (t) => {
-    diag(`test3 start worker=${String(process.pid)}`);
     const ok = await t.cli([
         "index",
         "pause",
@@ -253,5 +229,4 @@ test("clice index pause -- runs command directly when no server is running", asy
 
     const nonZero = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(7)"]);
     expect(nonZero.status).toBe(7);
-    diag("test3 done");
 });

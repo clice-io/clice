@@ -203,6 +203,9 @@ export interface ServerOptions {
     /// The test kills workers from outside (`s.killWorkers`): Debug builds
     /// do not trap on the crashes the server reports for them.
     killWorkers?: true;
+    /// Start the server in its own POSIX session/process group (needed when
+    /// a test sends SIGSTOP so macOS does not SIGHUP the shared runner group).
+    detached?: true;
 }
 
 /// Work the server holds where the test parked it (`s.park`).
@@ -1296,6 +1299,7 @@ export class Serve extends Client {
                 args,
                 env: { ...(serverEnv() as Record<string, string>), ...env },
                 drainStderr: this.options.stderr !== "unread",
+                detached: this.options.detached,
             }),
         );
         this.server = client;

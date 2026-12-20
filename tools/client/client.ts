@@ -144,6 +144,10 @@ export interface StartOptions {
     /// The environment the server starts from in place of this process's:
     /// an editor's, as the compat scenarios start it.
     baseEnv?: NodeJS.ProcessEnv | undefined;
+    /// Start the server in its own process group / session on POSIX so
+    /// stopping it with SIGSTOP cannot trigger macOS orphaned-group SIGHUP
+    /// against the runner's shared process group.
+    detached?: boolean | undefined;
 }
 
 export interface InitializeOptions {
@@ -405,6 +409,7 @@ export class CliceClient {
         const child = spawn(executable, options.args ?? ["serve"], {
             stdio: ["pipe", "pipe", "pipe"],
             cwd: options.cwd,
+            ...(options.detached === undefined ? {} : { detached: options.detached }),
             env: {
                 ...(options.checked === false
                     ? (options.baseEnv ?? process.env)
