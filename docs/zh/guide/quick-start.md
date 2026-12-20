@@ -29,6 +29,43 @@ channels = ["conda-forge", "https://conda.clice.io"]
 clice = "*"
 ```
 
+### Nix
+
+使用 [clice-io/nix](https://github.com/clice-io/nix) flake 可在 Linux（x64、ARM64）和 macOS（x64、ARM64）上获取预构建的 `clice`（稳定版）、`clice-nightly` 和 `xclang` 包：
+
+```shell
+nix run github:clice-io/nix -- --version
+nix shell github:clice-io/nix
+```
+
+要将 `clice` 加入项目的 `devShell`（可使用 `clice.packages.${system}.clice` 或 `overlays.default`，后者提供 `clice`、`clice-nightly` 和 `xclang`）：
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    clice.url = "github:clice-io/nix";
+  };
+
+  outputs = { nixpkgs, clice, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = import nixpkgs {
+        inherit system;
+        overlays = [ clice.overlays.default ];
+      };
+    in {
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [
+          pkgs.clice
+          # pkgs.clice-nightly
+          # pkgs.xclang
+        ];
+      };
+    };
+}
+```
+
 ### 下载预编译二进制文件
 
 从 [Releases](https://github.com/clice-io/clice/releases) 页面下载最新二进制文件。
