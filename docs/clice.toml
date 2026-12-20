@@ -35,6 +35,9 @@ foreground = 2
 background = "auto"
 # The most compile workers at once: "auto" (the physical cores) or a number.
 max = "auto"
+# Whether background indexing runs automatically ("auto") or starts paused
+# ("manual"), running only on an explicit reindex or after resuming.
+indexing = "auto"
 # How long the background index waits, once work is queued, before it starts.
 background_delay_ms = 3000
 

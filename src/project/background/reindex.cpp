@@ -68,7 +68,7 @@ std::optional<ReindexQueue::TakenReindex> ReindexQueue::take_next() {
         queued_files.erase(id);
         moved_files.erase(id);
         if(auto it = entries.find(id); it != entries.end()) {
-            return TakenReindex{id, it->second.seq};
+            return TakenReindex{id, it->second.seq, it->second.reason};
         }
     }
     return std::nullopt;
@@ -92,7 +92,7 @@ std::optional<ReindexQueue::TakenReindex> ReindexQueue::peek(Fid id) const {
     if(it == entries.end()) {
         return std::nullopt;
     }
-    return TakenReindex{id, it->second.seq};
+    return TakenReindex{id, it->second.seq, it->second.reason};
 }
 
 void ReindexQueue::finish(const TakenReindex& taken) {
@@ -142,7 +142,9 @@ ReindexQueue::FailureDecision ReindexQueue::on_dispatch_failure(const TakenReind
     // for a user edit, wrong for this requeue of the same bytes — so
     // restore the entry afterwards.
     auto reason =
-        it->second.content_seq == taken.seq ? ReindexReason::ContentChanged : it->second.reason;
+        taken.reason == ReindexReason::ContentChanged || it->second.content_seq == taken.seq
+            ? ReindexReason::ContentChanged
+            : it->second.reason;
     auto requeues = it->second.requeues;
     record(taken.id, reason);
     entries.find(taken.id)->second.requeues = requeues;

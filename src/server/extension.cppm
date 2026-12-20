@@ -1,5 +1,6 @@
 module clice:server.extension;
 
+import :support.json;
 import :support.prelude;
 
 namespace clice::ext {
@@ -219,7 +220,53 @@ struct RestartServerParams {
     std::string reason;
 };
 
+/// Action of `clice/indexing`.
+enum class IndexingAction : std::uint8_t {
+    Status,
+    Pause,
+    Resume,
+    Toggle,
+    Reindex,
+};
+
+/// clice/indexing: inspect or control background indexing. `uri` targets the
+/// project serving that document; omitted targets all loaded projects.
+struct IndexingParams {
+    IndexingAction action = IndexingAction::Status;
+    std::optional<std::string> uri;
+};
+
+struct IndexingResult {
+    /// Whether background indexing is effectively paused (manual or lease).
+    bool paused = false;
+
+    /// Whether manual pause is active (set by user or `[workers] indexing = "manual"`).
+    bool manual = false;
+
+    /// Number of active control-channel idle leases.
+    std::uint32_t leases = 0;
+
+    /// Whether a background indexing pass is currently active.
+    bool running = false;
+
+    /// Number of units currently queued for indexing.
+    std::uint32_t queued = 0;
+};
+
+/// clice/indexingState, server to client: emitted whenever the effective
+/// background indexing pause state changes across served projects.
+struct IndexingStateParams {
+    bool paused = false;
+    bool manual = false;
+    std::uint32_t leases = 0;
+
+    friend bool operator==(const IndexingStateParams&, const IndexingStateParams&) = default;
+};
+
 }  // namespace clice::ext
+
+template <>
+struct kotatsu::codec::repr<clice::ext::IndexingAction> : clice::LowercaseNames {};
 
 namespace kotatsu::ipc::protocol {
 
@@ -227,6 +274,11 @@ template <>
 struct RequestTraits<clice::ext::RestartServerParams> {
     using Result = null;
     constexpr inline static std::string_view method = "clice/restartServer";
+};
+
+template <>
+struct NotificationTraits<clice::ext::IndexingStateParams> {
+    constexpr inline static std::string_view method = "clice/indexingState";
 };
 
 }  // namespace kotatsu::ipc::protocol

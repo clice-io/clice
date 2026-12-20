@@ -58,6 +58,7 @@ public:
     struct TakenReindex {
         Fid id;
         std::uint64_t seq = 0;
+        ReindexReason reason = ReindexReason::DepsOnly;
     };
 
     /// Why a dispatch failed.
@@ -389,30 +390,114 @@ public:
     /// start(): what is booked waits for it.
     void schedule(bool immediate = false);
 
-    /// No pass runs, and none is owed: nothing is queued, or it never runs.
+    /// No pass runs, and none is owed: nothing is scheduled or active, and
+    /// either nothing is queued or passes cannot run now (stopped, off, or
+    /// paused/leased without an active one-off run).
     bool idle() const {
-        return !active && (reindexes.queued() == 0 || !started());
+        return !active && !scheduled && (reindexes.queued() == 0 || !pass_allowed());
     }
 
-    /// Wait until idle(): every pass, requeue passes included, has run and
-    /// saved its results.
+    /// Wait until idle(): every allowed pass, requeue passes included, has run
+    /// and saved its results (or an aborted pass has unwound and saved).
     async::task<> wait_idle();
 
     /// Wait until the pending (re)index attempt observed at call time finishes
     /// — the merge committed, the attempt gave up, or the entry was cleared —
-    /// and return immediately when nothing is pending. One attempt, not an
-    /// idle file: a requeue arriving during the flight does not extend the
-    /// wait. For replies clients cache with no refresh request (outline,
-    /// links): answered while the didOpen index_first is still running, the
-    /// empty result would freeze until the next edit.
+    /// and return immediately when nothing is pending or passes are disallowed.
+    /// One attempt, not an idle file: a requeue arriving during the flight does
+    /// not extend the wait. For replies clients cache with no refresh request
+    /// (outline, links): answered while the didOpen index_first is still
+    /// running, the empty result would freeze until the next edit.
     async::task<> await_attempt(Fid file);
 
-    /// Temporarily pause background indexing to give priority to user
-    /// requests. Indexing tasks already dispatched to workers continue, but no
-    /// new tasks are sent until resume() is called. Nested pairs work.
+    /// Temporarily pause dispatching new background tasks to give priority to
+    /// user requests. Indexing tasks already dispatched to workers continue,
+    /// and no new tasks are sent until resume() is called. Nested pairs work.
     void pause();
 
     void resume();
+
+    /// Manual pause (from `[workers] indexing = "manual"`, LSP, or CLI).
+    /// Setting it true immediately cancels any running pass (including a
+    /// one-off pass) so in-flight units are preempted back into the queue,
+    /// completed work is saved, and CPU is released. Clearing it resumes
+    /// automatic passes when no lease is held.
+    void set_manual_pause(bool paused);
+
+    bool manual_paused() const {
+        return manual_pause;
+    }
+
+    /// RAII hold on a control-channel idle lease; a moved-from one holds
+    /// nothing. While any lease is held, background indexing stays paused and
+    /// no pass (automatic or one-off) may run.
+    struct [[nodiscard]] Lease {
+        BackgroundIndex* background = nullptr;
+
+        Lease() = default;
+
+        explicit Lease(BackgroundIndex& background) : background(&background) {}
+
+        Lease(Lease&& other) noexcept : background(std::exchange(other.background, nullptr)) {}
+
+        Lease& operator=(Lease&& other) noexcept {
+            if(this != &other) {
+                if(background) {
+                    background->release_lease();
+                }
+                background = std::exchange(other.background, nullptr);
+            }
+            return *this;
+        }
+
+        Lease(const Lease&) = delete;
+        Lease& operator=(const Lease&) = delete;
+
+        ~Lease() {
+            if(background) {
+                background->release_lease();
+            }
+        }
+    };
+
+    /// Acquire a reference-counted idle lease: cancels any active or scheduled
+    /// pass (automatic or one-off) and prevents new passes until the returned
+    /// Lease is destroyed.
+    Lease acquire_lease();
+
+    std::size_t lease_count() const {
+        return leases;
+    }
+
+    /// Externally paused: manual pause or at least one active lease.
+    bool hard_paused() const {
+        return manual_pause || leases > 0;
+    }
+
+    /// Whether a background indexing pass is currently allowed to run.
+    bool pass_allowed() const {
+        return started() && leases == 0 && (!manual_pause || one_off);
+    }
+
+    /// Whether a background indexing pass (including its save) is active now.
+    bool running() const {
+        return active;
+    }
+
+    /// Start a one-off indexing pass that drains the queue (requeues included)
+    /// and saves, then leaves `manual_pause` intact. Returns false if not
+    /// started or a lease is currently held.
+    bool start_one_off();
+
+    /// Incremented whenever an active/scheduled pass is aborted by pause,
+    /// lease acquisition, or stop — lets callers distinguish a completed
+    /// one-off drain from an interrupted one.
+    std::uint64_t pause_generation() const {
+        return pause_gen;
+    }
+
+    /// Emitted when manual pause, lease count, or pass eligibility changes.
+    Signal<> on_pause_changed;
 
     /// Pause once `units` more files are dispatched, so exactly that many
     /// finish before the pause holds (CLICE_TEST_PAUSE).
@@ -460,7 +545,7 @@ private:
     /// One pass, once the idle delay schedule() armed has passed: index the
     /// files queued when it starts, save, and schedule the next pass for
     /// what it queued.
-    async::task<> run_pass();
+    async::task<> run_pass(std::shared_ptr<async::timer> timer = nullptr);
 
     async::task<> feed(async::task_group<>& workers,
                        PassState& pass,
@@ -471,6 +556,18 @@ private:
                       std::size_t index,
                       std::size_t total,
                       PassState& pass);
+
+    /// Stop and detach any pending idle timer so a paused-then-resumed pass
+    /// never races the cancelled timer's coroutine.
+    void cancel_scheduled();
+
+    /// Cancel any scheduled or active pass and wake parked attempt waiters.
+    void abort_pass();
+
+    void release_lease();
+
+    /// Wake every parked await_attempt waiter across all files.
+    void wake_all_waiters();
 
     /// Wake the file's waiters whose observed sequence number the finished
     /// attempt covers (`seq` and older) and drop their events. The default
@@ -544,6 +641,21 @@ private:
     std::size_t pause_depth = 0;
 
     async::event resume_event{true};
+
+    /// User/config manual pause state; in-memory only.
+    bool manual_pause = false;
+
+    /// Active control-channel idle lease count.
+    std::size_t leases = 0;
+
+    /// True while an explicit one-off reindex is draining during manual pause.
+    bool one_off = false;
+
+    /// Incremented on every abort_pass() / stop().
+    std::uint64_t pause_gen = 0;
+
+    /// Live pass state while `with_task_group` runs inside `run_pass()`.
+    PassState* current_pass = nullptr;
 
     /// Dispatches left before pause_after() pauses; zero when none is due.
     std::size_t dispatches_before_pause = 0;

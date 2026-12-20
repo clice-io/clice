@@ -221,6 +221,11 @@ public:
     /// Returns once the attempt of the node in flight now, if any, finished.
     async::task<> attempt_finished(NodeId id);
 
+    /// Cancel every compiling node whose interest has already dropped to zero
+    /// (orphaned background dependencies such as PCMs or PCHs no foreground
+    /// request waits on) and await those exact attempts until none remain.
+    async::task<> drain_unreferenced();
+
     /// How many invalidations reached the node: what an attempt started at
     /// one generation produced describes the node's inputs while it is still
     /// the node's. 0 for a node that does not exist.

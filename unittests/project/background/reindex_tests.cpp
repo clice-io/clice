@@ -309,6 +309,27 @@ ZEST_CASE(MovedLeadNextPass) {
     ZEXPECT(order == std::vector<Fid>{Fid{3}, Fid{2}, Fid{1}});
 }
 
+ZEST_CASE(PreemptPreservesContentChangedAfterDuplicateDeps) {
+    // Recording DepsOnly over a queued ContentChanged advances seq while
+    // keeping ContentChanged; a later in-flight DepsOnly downgrades the entry
+    // to DepsOnly, so preempting the taken run must still restore
+    // ContentChanged from the taken reason rather than comparing content_seq.
+    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    queue.record(Fid{1}, ReindexReason::DepsOnly);
+    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::ContentChanged);
+
+    auto taken = take();
+    ZASSERT(taken);
+    ZEXPECT(taken->reason == ReindexReason::ContentChanged);
+
+    queue.record(Fid{1}, ReindexReason::DepsOnly);
+    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::DepsOnly);
+
+    ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Preempted) == Decision::Requeued);
+    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::ContentChanged);
+    ZEXPECT(queue.queued() == 1u);
+}
+
 };  // ZEST_SUITE(ReindexQueue)
 
 }  // namespace

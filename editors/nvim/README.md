@@ -30,6 +30,8 @@ Saving `clice.toml`, `.clice/clice.toml`, `.clice/clice.local.toml` or the user'
 | `:LspCliceSwitchConfiguration` | Select the build configuration (the `configuration` tags of the `clice.toml` rules) and restart clice under it (Neovim 0.12 or later; before, from its next start).                |
 | `:LspCliceRefactor {kind}`     | Apply the refactoring of a code action kind at the cursor, such as `refactor.rewrite.populateSwitch`, offering a choice when several apply.                                        |
 | `:LspCliceSwitchSourceHeader`  | Open the file the buffer pairs with — a header's source, a source's header, a module's interface or implementation — or pick one when several qualify.                             |
+| `:LspCliceToggleIndexing`      | Pause or resume background indexing for the workspace.                                                                                                                             |
+| `:LspCliceReindex`             | Trigger a one-off workspace reindex; when paused, indexing stays paused after the pass finishes.                                                                                   |
 
 ## Features
 

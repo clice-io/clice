@@ -63,13 +63,34 @@ struct Unit {
     ProjectOptions where;
 };
 
+KANNOTATE_TYPE(
+    struct Pause,
+    description =
+        "Pause background indexing on a running server, or hold a pause lease while a command runs");
+struct Pause {
+    ProjectOptions where;
+
+    KANNOTATE(&command,
+              cli::rest = true,
+              cli::meta_var = "<COMMAND>",
+              description =
+                  "Command to run after `--` while holding a pause lease; indexing resumes when it "
+                  "exits")
+    std::optional<std::vector<std::string>> command;
+};
+
+KANNOTATE_TYPE(struct Resume, description = "Resume background indexing on a running server");
+struct Resume {
+    ProjectOptions where;
+};
+
 KANNOTATE_TYPE(struct Index, description = "Index a project ahead of time");
 struct Index {
     ProjectOptions where;
     JobsOption jobs;
     JsonReportOption report;
     KANNOTATE(&operation, cli::meta_var = "<operation>")
-    std::optional<std::variant<Stats, Symbol, File, Unit>> operation;
+    std::optional<std::variant<Stats, Symbol, File, Unit, Pause, Resume>> operation;
 };
 
 /// The current pass's progress to the driver's callback; nothing before
@@ -1093,6 +1114,55 @@ int run(File& file) {
 int run(Unit& unit) {
     return read_index(unit.where,
                       [&](Project& project) { return run_show_tu(project, unit.target.path); });
+}
+
+int run(Pause& pause) {
+    if(pause.command && pause.command->empty()) {
+        LOG_ERROR("missing command after '--'");
+        return 2;
+    }
+    auto read = read_project(pause.where);
+    if(!read) {
+        return print_error(read.error());
+    }
+    auto& [root, loaded] = *read;
+    auto writer = index::check_writer(loaded.settings.cache_dir);
+    if(pause.command) {
+        std::optional<index::ServerEndpoint> endpoint;
+        if(writer.state == index::WriterStatus::State::Server) {
+            endpoint = writer.endpoint;
+        }
+        return control::run_with_lease(endpoint, *pause.command);
+    }
+    if(writer.state != index::WriterStatus::State::Server) {
+        driver::println("No running clice server for this project.");
+        return 0;
+    }
+    if(auto paused = control::request_pause(writer.endpoint); !paused) {
+        LOG_ERROR("{}", paused.error().message);
+        return 2;
+    }
+    driver::println("Paused background indexing on clice server (pid {}).", writer.endpoint.pid);
+    return 0;
+}
+
+int run(Resume& resume) {
+    auto read = read_project(resume.where);
+    if(!read) {
+        return print_error(read.error());
+    }
+    auto& [root, loaded] = *read;
+    auto writer = index::check_writer(loaded.settings.cache_dir);
+    if(writer.state != index::WriterStatus::State::Server) {
+        driver::println("No running clice server for this project.");
+        return 0;
+    }
+    if(auto resumed = control::request_resume(writer.endpoint); !resumed) {
+        LOG_ERROR("{}", resumed.error().message);
+        return 2;
+    }
+    driver::println("Resumed background indexing on clice server (pid {}).", writer.endpoint.pid);
+    return 0;
 }
 
 int run(Index& index) {

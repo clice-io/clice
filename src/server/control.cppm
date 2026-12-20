@@ -29,6 +29,21 @@ struct IndexResult {
     std::vector<std::string> failed;
 };
 
+/// Pause the server's background index, cancelling any in-flight pass and
+/// answering once the background index is idle. When `lease` is true, holds a
+/// reference-counted idle lease for the lifetime of this connection instead of
+/// flipping manual pause.
+struct PauseParams {
+    bool lease = false;
+};
+
+struct PauseResult {};
+
+/// Clear manual pause on the server's background index.
+struct ResumeParams {};
+
+struct ResumeResult {};
+
 /// What a server answers first, within a bound: that it serves at all.
 struct StatusParams {};
 
@@ -50,6 +65,20 @@ struct AskError {
 /// that goes away mid-request is the error.
 std::expected<IndexResult, AskError> request_index(const index::ServerEndpoint& endpoint,
                                                    llvm::StringRef configuration);
+
+/// Ask the serving writer at `endpoint` to pause background indexing and wait
+/// until its background index is idle.
+std::expected<void, AskError> request_pause(const index::ServerEndpoint& endpoint);
+
+/// Ask the serving writer at `endpoint` to resume background indexing.
+std::expected<void, AskError> request_resume(const index::ServerEndpoint& endpoint);
+
+/// Hold an idle lease on `endpoint` (when present and reachable) while running
+/// `command` with inherited stdio, forwarding termination signals and
+/// returning the child's exit code. If no server is running or the server
+/// cannot be reached within the bound, runs `command` directly.
+int run_with_lease(const std::optional<index::ServerEndpoint>& endpoint,
+                   llvm::ArrayRef<std::string> command);
 
 /// Where a project's control channel listens.
 struct Listener {
@@ -83,6 +112,18 @@ template <>
 struct RequestTraits<clice::control::IndexParams> {
     using Result = clice::control::IndexResult;
     constexpr inline static std::string_view method = "clice/index";
+};
+
+template <>
+struct RequestTraits<clice::control::PauseParams> {
+    using Result = clice::control::PauseResult;
+    constexpr inline static std::string_view method = "clice/pause";
+};
+
+template <>
+struct RequestTraits<clice::control::ResumeParams> {
+    using Result = clice::control::ResumeResult;
+    constexpr inline static std::string_view method = "clice/resume";
 };
 
 }  // namespace kotatsu::ipc::protocol

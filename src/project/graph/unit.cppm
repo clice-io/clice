@@ -127,6 +127,10 @@ struct UnitResult {
 
     Status status = Status::Failed;
 
+    /// Lost because the worker ignored a cooperative cancel past its grace
+    /// period rather than dying on its own.
+    bool ignored_cancel = false;
+
     /// Findings of the tidy pass (UnitRequest::tidy).
     std::vector<worker::TidyDiagnostic> tidy_diagnostics;
 

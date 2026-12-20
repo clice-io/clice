@@ -25,11 +25,15 @@ import {
 } from "../../process_gate.ts";
 import { withTimeout } from "../../promise.ts";
 import {
+    IndexingStateNotification,
     RestartServerRequest,
     WatchRequest,
     type BuildKind,
     type ContextItem,
     type CurrentContextResult,
+    type IndexingAction,
+    type IndexingResult,
+    type IndexingStateParams,
     type ListConfigurationsResult,
     type LoopEvent,
     type QueryContextResult,
@@ -640,6 +644,16 @@ export class Serve extends Client {
         return this.ask(`switch to the configuration ${JSON.stringify(name)}`, (client) =>
             client.switchConfiguration(name, file === undefined ? undefined : this.uri(file)),
         );
+    }
+
+    indexing(action: IndexingAction, file?: string): Promise<IndexingResult> {
+        return this.ask(`indexing ${action}${file === undefined ? "" : ` of ${file}`}`, (client) =>
+            client.indexing(action, file === undefined ? undefined : this.uri(file)),
+        );
+    }
+
+    indexingStates(): readonly IndexingStateParams[] {
+        return this.client.indexingStates;
     }
 
     private renderDiagnostics(
@@ -1504,6 +1518,9 @@ export class Serve extends Client {
             }
             if (server.restartRequests.length > 0) {
                 record("method", RestartServerRequest.method);
+            }
+            if (server.indexingStates.length > 0) {
+                record("method", IndexingStateNotification.method);
             }
         }
         for (const server of [...this.servers].reverse()) {

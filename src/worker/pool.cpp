@@ -625,6 +625,13 @@ ipc::Error WorkerPool::death_error(const WorkerDeath& death,
     auto code = named && ranges::contains(death.named, tag)               ? errc::worker_crashed
                 : !named && death.in_flight <= 1 && !death.ignored_cancel ? errc::worker_died
                                                                           : errc::worker_lost;
+    if(death.ignored_cancel && code == errc::worker_lost) {
+        return ipc::Error{
+            code,
+            death.cause,
+            codec::dyn::Value{{"ignored_cancel", true}, {"death", std::move(identity)}},
+        };
+    }
     return ipc::Error{code, death.cause, std::move(identity)};
 }
 

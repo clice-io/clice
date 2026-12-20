@@ -24,6 +24,8 @@ import {
     GateRequest,
     HeldNotification,
     HoldRequest,
+    IndexingRequest,
+    IndexingStateNotification,
     ListConfigurationsRequest,
     LogFloodRequest,
     PollRequest,
@@ -39,6 +41,9 @@ import {
     type BuildKind,
     type CounterpartsResult,
     type CurrentContextResult,
+    type IndexingAction,
+    type IndexingResult,
+    type IndexingStateParams,
     type ListConfigurationsResult,
     type LogFloodResult,
     type PollResult,
@@ -223,6 +228,8 @@ export class CliceClient {
     logMessages: proto.LogMessageParams[] = [];
     /// Every window/showMessage text, oldest first.
     shownMessages: string[] = [];
+    /// Every clice/indexingState notification, oldest first.
+    indexingStates: IndexingStateParams[] = [];
     progressTokens: string[] = [];
     /// Every progress notification, with when it arrived (`performance.now()`).
     progressEvents: { token: string; value: unknown; at: number }[] = [];
@@ -318,6 +325,9 @@ export class CliceClient {
                 resolve();
             }
             this.parkWaiters.delete(p.id);
+        });
+        this.onNotification(IndexingStateNotification, (p) => {
+            this.indexingStates.push(p);
         });
         this.connection.onRequest(proto.WorkDoneProgressCreateRequest.type, async (p) => {
             const token = String(p.token);
@@ -1137,6 +1147,10 @@ export class CliceClient {
 
     counterparts(uri: string): Promise<CounterpartsResult> {
         return this.sendRequest(CounterpartsRequest, { uri });
+    }
+
+    indexing(action: IndexingAction, uri?: string): Promise<IndexingResult> {
+        return this.sendRequest(IndexingRequest, uri === undefined ? { action } : { action, uri });
     }
 
     /// clice/internal/poll (test hook): run one tracker tick and apply its

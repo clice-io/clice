@@ -4,6 +4,7 @@ import :feature.counterparts;
 import :feature.query;
 import :index.project_index;
 import :project.background;
+import :project.graph.task_graph;
 import :project.graph.unit;
 import :project.project;
 import :support.logging;
@@ -22,6 +23,15 @@ struct BackgroundIndex::PassState {
 
     /// Set whenever a task finishes, waking a feeder waiting out the cap.
     async::event task_done{false};
+
+    /// Set when an external pause or lease aborts this pass.
+    bool aborted = false;
+
+    /// Fires on abort to wake the feeder immediately from any wait.
+    async::cancellation_source abort_source;
+
+    /// Units currently awaiting Project::compile_unit() in this pass.
+    llvm::SmallVector<Fid, 8> inflight_units;
 };
 
 /// One dispatched unit of a background pass: admit, compile the TU
@@ -41,18 +51,30 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
     bool content_changed = reindexes.pending_reason(path_id) == ReindexReason::ContentChanged;
     bool diagnostics = reindexes.wants_diagnostics(path_id);
     if(content_changed || diagnostics || !project.index_holds(path_id)) {
-        LOG_INFO("[{}/{}] Indexing {}", index, total, file_path);
+        std::optional<UnitResult> result;
         Timer timer;
         // A build compiling the unit indexes it but brings no such
         // diagnostics: only a booking asking for them compiles it for them.
         bool wants_skipped =
             options.skipped_diagnostics && (!project.compiled_by_build(path_id) || diagnostics);
-        auto result = co_await project.compile_unit(
-            path_id,
-            {.index = true,
-             .errors = options.errors,
-             .skipped_diagnostics = wants_skipped,
-             .outdated = [this, taken] { return reindexes.outdated(taken); }});
+        if(pass.aborted) {
+            result = UnitResult{.status = Status::Preempted, .error = "background indexing paused"};
+        } else {
+            LOG_INFO("[{}/{}] Indexing {}", index, total, file_path);
+            pass.inflight_units.push_back(path_id);
+            auto remove_inflight = llvm::make_scope_exit([&] {
+                if(auto it = ranges::find(pass.inflight_units, path_id);
+                   it != pass.inflight_units.end()) {
+                    pass.inflight_units.erase(it);
+                }
+            });
+            result = co_await project.compile_unit(
+                path_id,
+                {.index = true,
+                 .errors = options.errors,
+                 .skipped_diagnostics = wants_skipped,
+                 .outdated = [this, taken] { return reindexes.outdated(taken); }});
+        }
         if(!result) {
             // The graph shut down: nothing ran, so the reindex
             // stays booked for the final snapshot and the next session;
@@ -120,10 +142,11 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
                 // or that ran out of memory alone, waits for the file to
                 // change: the same bytes would again.
                 using enum ReindexQueue::Failure;
-                auto failure = result->status == Status::Crashed || result->status == Status::TooBig
-                                   ? Crashed
-                               : result->status == Status::Lost ? Lost
-                                                                : Preempted;
+                auto failure =
+                    result->status == Status::Crashed || result->status == Status::TooBig ? Crashed
+                    : result->status == Status::Lost && !(pass.aborted && result->ignored_cancel)
+                        ? Lost
+                        : Preempted;
                 switch(reindexes.on_dispatch_failure(taken, failure)) {
                     case ReindexQueue::FailureDecision::Dropped: {
                         LOG_INFO("[{}/{}] {} was removed while it was indexed",
@@ -227,13 +250,20 @@ async::task<> BackgroundIndex::feed(async::task_group<>& workers,
                                     std::size_t total,
                                     std::size_t& dispatched) {
     auto& pool = *project.pool;
-    while(reindexes.pass_left()) {
+    auto abort_token = pass.abort_source.token();
+    auto wait_event = [](async::event& event) -> async::task<> {
+        co_await event.wait();
+    };
+    while(!pass.aborted && reindexes.pass_left()) {
         // Every wait loops back to re-check ALL gates: a pause arriving
         // while parked on capacity (or a capacity loss while parked on the
         // pause) must not let one file slip through on wake-up.
-        while(true) {
+        while(!pass.aborted) {
             if(pause_depth > 0) {
-                co_await resume_event.wait();
+                auto waited = co_await async::with_token(wait_event(resume_event), abort_token);
+                if(waited.is_cancelled()) {
+                    break;
+                }
                 continue;
             }
 
@@ -242,8 +272,14 @@ async::task<> BackgroundIndex::feed(async::task_group<>& workers,
             // failure; park until a slot returns to service. With none ever
             // returning such failures are terminal and take the normal
             // failure path.
-            if(pool.schedulable_stateless() == 0 && co_await pool.await_capacity(false)) {
-                continue;
+            if(pool.schedulable_stateless() == 0) {
+                auto waited = co_await async::with_token(pool.await_capacity(false), abort_token);
+                if(waited.is_cancelled()) {
+                    break;
+                }
+                if(*waited) {
+                    continue;
+                }
             }
 
             // Feed at most twice the pool's low budget: deep enough that
@@ -252,9 +288,15 @@ async::task<> BackgroundIndex::feed(async::task_group<>& workers,
             // arrives.
             if(pass.inflight >= 2 * pool.background_limit()) {
                 pass.task_done.reset();
-                co_await pass.task_done.wait();
+                auto waited = co_await async::with_token(wait_event(pass.task_done), abort_token);
+                if(waited.is_cancelled()) {
+                    break;
+                }
                 continue;
             }
+            break;
+        }
+        if(pass.aborted) {
             break;
         }
 
@@ -322,82 +364,153 @@ void BackgroundIndex::wake_waiters(Fid file, std::uint64_t seq) {
     }
 }
 
-async::task<> BackgroundIndex::run_pass() {
-    auto& index = project.index;
-    if(idle_timer) {
-        co_await idle_timer->wait();
-    }
-    scheduled = false;
-
-    if(reindexes.queued() == 0) {
-        LOG_DEBUG("Background indexing: queue exhausted");
-        // Nothing to index, yet the search index may be owed the full build
-        // a previous session never reached — until it runs, every search
-        // scans the symbol records — or a run of the entries it left
-        // pending, or the start-up scan met a damaged record, which only a
-        // save discards (a damaged database the save discarded queues
-        // every unit, and the save starts their pass).
-        if(index.damaged() || index.search_update_due(index::SearchRebuild::Idle)) {
-            co_await project.save(index::SearchRebuild::Idle);
+void BackgroundIndex::wake_all_waiters() {
+    auto waits = std::move(attempt_waits);
+    attempt_waits.clear();
+    for(auto& [_, list]: waits) {
+        for(auto& wait: list) {
+            wait.event->set();
         }
-        co_return;
+    }
+}
+
+void BackgroundIndex::cancel_scheduled() {
+    if(idle_timer) {
+        auto timer = std::move(idle_timer);
+        scheduled = false;
+        timer->stop();
+    }
+}
+
+void BackgroundIndex::abort_pass() {
+    pause_gen += 1;
+    one_off = false;
+    cancel_scheduled();
+    if(current_pass && !current_pass->aborted) {
+        current_pass->aborted = true;
+        current_pass->abort_source.cancel();
+        auto units = current_pass->inflight_units;
+        for(auto unit: units) {
+            project.graph.invalidate(NodeId{NodeKind::Unit, unit.raw});
+        }
+    }
+    wake_all_waiters();
+    if(idle()) {
+        pass_ended.set();
+    }
+}
+
+async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
+    bool scheduled_pass = timer != nullptr;
+    if(timer) {
+        auto waited = co_await timer->wait();
+        if(waited.has_error() || idle_timer != timer) {
+            if(idle()) {
+                pass_ended.set();
+            }
+            co_return;
+        }
+        idle_timer.reset();
+        scheduled = false;
     }
 
     active = true;
-    LOG_DEBUG("Background indexing: starting, {} files queued", reindexes.queued());
+    auto on_cancel = llvm::make_scope_exit([&] {
+        current_pass = nullptr;
+        active = false;
+        one_off = false;
+        pass_ended.set();
+    });
 
-    // FileVersion results hold for one pass: the disk can change under a
-    // running pass, but staleness is re-judged per pass anyway.
-    index.clear_staleness_cache();
+    bool allowed = scheduled_pass ? pass_allowed() : (leases == 0 && (!manual_pause || one_off));
+    if(allowed) {
+        auto& index = project.index;
+        if(reindexes.queued() == 0) {
+            LOG_DEBUG("Background indexing: queue exhausted");
+            // Nothing to index, yet the search index may be owed the full build
+            // a previous session never reached — until it runs, every search
+            // scans the symbol records — or a run of the entries it left
+            // pending, or the start-up scan met a damaged record, which only a
+            // save discards (a damaged database the save discarded queues
+            // every unit, and the save starts their pass).
+            if(index.damaged() || index.search_update_due(index::SearchRebuild::Idle)) {
+                co_await project.save(index::SearchRebuild::Idle);
+            }
+        } else {
+            LOG_DEBUG("Background indexing: starting, {} files queued", reindexes.queued());
 
-    auto total = reindexes.begin_pass([&](Fid id) { return !project.module_name_of(id).empty(); });
-    std::size_t dispatched = 0;
-    PassState pass;
+            // FileVersion results hold for one pass: the disk can change under a
+            // running pass, but staleness is re-judged per pass anyway.
+            index.clear_staleness_cache();
 
-    // Announce the pass; a progress reporter reads the counts from
-    // `progress` and owns the LSP token's begin/report/end handshake. With
-    // no subscriber the signal is simply a no-op.
-    current = {.stage = Progress::Stage::Begin, .total = total};
-    on_progress_changed.emit();
+            auto total =
+                reindexes.begin_pass([&](Fid id) { return !project.module_name_of(id).empty(); });
+            std::size_t dispatched = 0;
+            PassState pass;
+            current_pass = &pass;
 
-    // Timed at the start of real work; the reporter's token handshake runs
-    // off to the side and cannot inflate the reported indexing duration.
-    Timer timer;
-    // The dispatch loop runs as the first child of the group it fills, so a
-    // shutdown cancel reaches the feeder and every in-flight task alike.
-    co_await async::with_task_group(
-        [&](async::task_group<>& workers) { return feed(workers, pass, total, dispatched); });
+            // Announce the pass; a progress reporter reads the counts from
+            // `progress` and owns the LSP token's begin/report/end handshake. With
+            // no subscriber the signal is simply a no-op.
+            current = {.stage = Progress::Stage::Begin, .total = total};
+            on_progress_changed.emit();
 
-    current.stage = Progress::Stage::End;
-    on_progress_changed.emit();
+            // Timed at the start of real work; the reporter's token handshake runs
+            // off to the side and cannot inflate the reported indexing duration.
+            Timer elapsed;
+            // The dispatch loop runs as the first child of the group it fills, so a
+            // shutdown cancel reaches the feeder and every in-flight task alike.
+            co_await async::with_task_group([&](async::task_group<>& workers) {
+                return feed(workers, pass, total, dispatched);
+            });
+            current_pass = nullptr;
 
-    // No dispatch loop takes from the queue any more.
-    reindexes.end_pass();
+            if(pass.aborted) {
+                current.total = current.completed;
+            }
+            current.stage = Progress::Stage::End;
+            on_progress_changed.emit();
 
-    LOG_PERF("index",
-             "phase=run dispatched={} skipped={} total={} elapsed_ms={}",
-             dispatched,
-             total - dispatched,
-             total,
-             timer.ms());
-    co_await project.save(reindexes.queued() == 0 ? index::SearchRebuild::Idle
-                                                  : index::SearchRebuild::Behind);
-    // The pass's merge buffers are freed by now; without a collect the
-    // allocator would keep their pages, and the master its pass's peak, for
-    // the rest of the session.
-    co_await release_free_memory_everywhere();
+            // No dispatch loop takes from the queue any more.
+            reindexes.end_pass();
+
+            if(pass.aborted) {
+                co_await project.graph.drain_unreferenced();
+            }
+
+            LOG_PERF("index",
+                     "phase=run dispatched={} skipped={} total={} elapsed_ms={}",
+                     dispatched,
+                     total - dispatched,
+                     total,
+                     elapsed.ms());
+            auto rebuild = pass.aborted              ? index::SearchRebuild::Never
+                           : reindexes.queued() == 0 ? index::SearchRebuild::Idle
+                                                     : index::SearchRebuild::Behind;
+            co_await project.save(rebuild);
+            // The pass's merge buffers are freed by now; without a collect the
+            // allocator would keep their pages, and the master its pass's peak, for
+            // the rest of the session.
+            co_await release_free_memory_everywhere();
+        }
+    }
 
     // The pass owns the "active" gate through its save: releasing it
     // before the write await would let a next pass's save overlap this
     // one's in-flight batch, racing same-key blob writes on the pool.
+    on_cancel.release();
+    current_pass = nullptr;
     active = false;
+    if(reindexes.queued() == 0 || !pass_allowed()) {
+        one_off = false;
+    }
     pass_ended.set();
 
     // Files enqueued or requeued while the pass ran saw their schedule
     // no-op against `active`; without this kick they would wait for the
     // next external event — and a content-changed pending file's index
     // stays skipped for that whole wait.
-    if(reindexes.queued() > 0) {
+    if(reindexes.queued() > 0 && pass_allowed()) {
         schedule(/*immediate=*/true);
     }
 }
@@ -532,6 +645,9 @@ void BackgroundIndex::forget(Fid file) {
 }
 
 async::task<> BackgroundIndex::await_attempt(Fid file) {
+    if(state == State::Stopped || (hard_paused() && !one_off)) {
+        co_return;
+    }
     auto pending = reindexes.peek(file);
     if(!pending) {
         co_return;
@@ -568,27 +684,77 @@ void BackgroundIndex::resume() {
     }
 }
 
+void BackgroundIndex::set_manual_pause(bool paused) {
+    if(paused) {
+        if(manual_pause && !one_off) {
+            return;
+        }
+        manual_pause = true;
+        LOG_INFO("Background indexing paused manually");
+        abort_pass();
+        on_pause_changed.emit();
+        return;
+    }
+    if(!manual_pause) {
+        return;
+    }
+    manual_pause = false;
+    one_off = false;
+    LOG_INFO("Background indexing resumed");
+    on_pause_changed.emit();
+    if(pass_allowed() && (reindexes.queued() > 0 || project.index.damaged() ||
+                          project.index.search_update_due(index::SearchRebuild::Idle))) {
+        schedule(/*immediate=*/true);
+    }
+}
+
+BackgroundIndex::Lease BackgroundIndex::acquire_lease() {
+    leases += 1;
+    LOG_INFO("Background indexing lease acquired (active leases: {})", leases);
+    if(leases == 1 || one_off || active || scheduled) {
+        abort_pass();
+    }
+    on_pause_changed.emit();
+    return Lease(*this);
+}
+
+void BackgroundIndex::release_lease() {
+    assert(leases > 0 && "released more background indexing leases than acquired");
+    leases -= 1;
+    LOG_INFO("Background indexing lease released (active leases: {})", leases);
+    on_pause_changed.emit();
+    if(leases == 0 && pass_allowed() &&
+       (reindexes.queued() > 0 || project.index.damaged() ||
+        project.index.search_update_due(index::SearchRebuild::Idle))) {
+        schedule(/*immediate=*/true);
+    }
+}
+
+bool BackgroundIndex::start_one_off() {
+    if(!started() || leases > 0) {
+        return false;
+    }
+    if(manual_pause) {
+        one_off = true;
+    }
+    schedule(/*immediate=*/true);
+    return true;
+}
+
 async::task<> BackgroundIndex::stop() {
     state = State::Stopped;
+    pause_gen += 1;
+    one_off = false;
+    cancel_scheduled();
     tasks.cancel();
     co_await tasks.join();
-    // Cancelling the pass that waited on the idle timer leaves it armed,
-    // and an armed timer keeps the loop running until it fires.
-    if(idle_timer) {
-        idle_timer->stop();
-    }
     // Cancelled tasks unwind before their finish bookkeeping; release any
     // parked feature request rather than stranding it past shutdown.
-    for(auto& [file, waits]: attempt_waits) {
-        for(auto& wait: waits) {
-            wait.event->set();
-        }
-    }
-    attempt_waits.clear();
+    wake_all_waiters();
 }
 
 void BackgroundIndex::schedule(bool immediate) {
-    if(!started() || active) {
+    if(!pass_allowed() || active) {
         return;
     }
     if(scheduled) {
@@ -601,21 +767,20 @@ void BackgroundIndex::schedule(bool immediate) {
         }
         return;
     }
+    auto timer = std::make_shared<async::timer>(async::timer::create(*project.loop));
+    idle_timer = timer;
     scheduled = true;
 
-    if(!idle_timer) {
-        idle_timer = std::make_shared<async::timer>(async::timer::create(*project.loop));
-    }
     // Time is the feature: the idle timeout batches edit storms into one
     // pass. A follow-up pass for work requeued during the pass that just
     // ended has already been batched by that pass and starts right away —
     // a crashed file's retry must not owe an extra idle window on top of
     // the pass boundary it already waited out.
-    idle_timer->start(
+    timer->start(
         chrono::milliseconds(immediate ? 0 : project.settings.workers.background_delay_ms) +
         test_jitter());
 
-    [[maybe_unused]] bool spawned = tasks.spawn(run_pass());
+    [[maybe_unused]] bool spawned = tasks.spawn(run_pass(std::move(timer)));
     assert(spawned && "the background index's task group refused a pass before it stopped");
 }
 

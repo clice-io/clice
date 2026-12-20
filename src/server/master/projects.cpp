@@ -389,6 +389,7 @@ void MasterServer::serve_folders() {
     }
     if(client) {
         client->publish_configuration_files();
+        client->report_indexing_state();
     }
 }
 
@@ -432,6 +433,28 @@ void MasterServer::fold_index_progress() {
     index_progress = all;
     if(client) {
         client->report_index_progress();
+    }
+}
+
+ext::IndexingStateParams MasterServer::indexing_state() const {
+    ext::IndexingStateParams state;
+    bool has_folder =
+        ranges::any_of(projects, [](auto& project) { return !project->project.root.empty(); });
+    for(auto& project: projects) {
+        if(project->broken() || (has_folder && project->project.root.empty())) {
+            continue;
+        }
+        auto& bg = project->project.background_index;
+        state.manual = state.manual || bg.manual_paused();
+        state.leases += static_cast<std::uint32_t>(bg.lease_count());
+    }
+    state.paused = state.manual || state.leases > 0;
+    return state;
+}
+
+void MasterServer::indexing_state_changed() {
+    if(client) {
+        client->report_indexing_state();
     }
 }
 

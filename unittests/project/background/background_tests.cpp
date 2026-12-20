@@ -617,6 +617,137 @@ ZEST_CASE(EmptyPassDiscardsDamage) {
     ZEXPECT(condemned);
 }
 
+ZEST_CASE(ManualPauseQueuesAndResumes) {
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
+    auto a = list_unit(f.project.cdb, "/fake/a.cpp");
+
+    f.background.set_manual_pause(true);
+    f.background.start();
+    f.loop.run();
+
+    ZEXPECT(f.background.manual_paused());
+    ZEXPECT(f.background.hard_paused());
+    ZEXPECT(!f.background.pass_allowed());
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 1u);
+    ZEXPECT(f.failures() == 0u);
+
+    // await_attempt returns immediately when paused instead of deadlocking.
+    bool awaited = false;
+    auto wait_task = [](BackgroundIndex& bg, Fid id, bool& done) -> async::task<> {
+        co_await bg.await_attempt(id);
+        done = true;
+    }(f.background, a, awaited);
+    f.loop.schedule(wait_task);
+    f.loop.run();
+    ZEXPECT(awaited);
+
+    // Resuming drains what accumulated while paused.
+    f.background.set_manual_pause(false);
+    f.loop.run();
+    ZEXPECT(!f.background.manual_paused());
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 1u);
+}
+
+ZEST_CASE(OneOffDrainsThenStaysPaused) {
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
+    auto a = list_unit(f.project.cdb, "/fake/a.cpp");
+    list_unit(f.project.cdb, "/fake/b.cpp");
+
+    f.background.set_manual_pause(true);
+    f.background.start();
+    f.loop.run();
+    ZEXPECT(f.background.queue().queued() == 2u);
+
+    ZEXPECT(f.background.start_one_off());
+    f.loop.run();
+    ZEXPECT(f.background.manual_paused());
+    ZEXPECT(!f.background.pass_allowed());
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 2u);
+
+    // Later edits stay queued while manual pause remains in force.
+    f.background.enqueue(a, ReindexReason::ContentChanged);
+    f.background.schedule(true);
+    f.loop.run();
+    ZEXPECT(f.background.queue().queued() == 1u);
+    ZEXPECT(f.failures() == 2u);
+}
+
+ZEST_CASE(PauseThenImmediateResumeRunsPass) {
+    // Pausing stops an armed idle timer and clears the scheduled flag; an
+    // immediate resume must still schedule and run the pass rather than
+    // letting the cancelled timer coroutine clear the new schedule.
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 50;
+    list_unit(f.project.cdb, "/fake/a.cpp");
+
+    f.background.start();
+    f.background.set_manual_pause(true);
+    f.background.set_manual_pause(false);
+    f.loop.run();
+
+    ZEXPECT(f.background.idle());
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 1u);
+}
+
+ZEST_CASE(LeaseRefCountAndRestoresPriorState) {
+    IndexerFixture f;
+    f.project.settings.workers.background_delay_ms = 0;
+    auto a = list_unit(f.project.cdb, "/fake/a.cpp");
+
+    f.background.start();
+    f.loop.run();
+    ZEXPECT(f.failures() == 1u);
+
+    auto b = list_unit(f.project.cdb, "/fake/b.cpp");
+
+    // Nested leases while auto-indexing: releasing the first stays paused,
+    // releasing the last automatically drains queued work.
+    {
+        auto lease1 = f.background.acquire_lease();
+        auto lease2 = f.background.acquire_lease();
+        ZEXPECT(f.background.lease_count() == 2u);
+        ZEXPECT(f.background.hard_paused());
+        ZEXPECT(!f.background.start_one_off());
+
+        f.background.enqueue(b, ReindexReason::ContentChanged);
+        f.background.schedule(true);
+        f.loop.run();
+        ZEXPECT(f.background.queue().queued() == 1u);
+
+        { auto dropped = std::move(lease2); }
+        ZEXPECT(f.background.lease_count() == 1u);
+        ZEXPECT(f.background.hard_paused());
+        f.loop.run();
+        ZEXPECT(f.background.queue().queued() == 1u);
+    }
+    ZEXPECT(f.background.lease_count() == 0u);
+    ZEXPECT(!f.background.hard_paused());
+    f.loop.run();
+    ZEXPECT(f.background.queue().queued() == 0u);
+    ZEXPECT(f.failures() == 2u);
+
+    // Lease while manually paused: releasing the lease keeps manual pause.
+    f.background.set_manual_pause(true);
+    {
+        auto lease = f.background.acquire_lease();
+        f.background.enqueue(a, ReindexReason::ContentChanged);
+        f.loop.run();
+        ZEXPECT(f.background.queue().queued() == 1u);
+    }
+    f.loop.run();
+    ZEXPECT(f.background.manual_paused());
+    ZEXPECT(f.background.queue().queued() == 1u);
+    ZEXPECT(f.failures() == 2u);
+}
+
 };  // ZEST_SUITE(BackgroundIndexReports)
 
 }  // namespace

@@ -103,6 +103,18 @@ void LSPClient::report_index_progress() {
     }
 }
 
+void LSPClient::report_indexing_state() {
+    if(!client_ready) {
+        return;
+    }
+    auto state = server.indexing_state();
+    if(state == reported_indexing_state) {
+        return;
+    }
+    reported_indexing_state = state;
+    peer.send_notification(state);
+}
+
 /// What a compile in `phase` waits on, as its progress says.
 static std::string_view describe(CompilePhase phase) {
     switch(phase) {

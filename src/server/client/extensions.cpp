@@ -241,6 +241,80 @@ void LSPClient::register_extensions() {
             co_return to_raw(switch_configuration(params));
         });
 
+    on_request<ext::IndexingParams>(
+        "clice/indexing",
+        [this](RequestContext& ctx, const ext::IndexingParams& params) -> RawResult {
+            llvm::SmallVector<std::shared_ptr<ServedProject>, 4> targets;
+            if(params.uri) {
+                targets.push_back(project_for(params.uri));
+            } else {
+                bool has_folder = ranges::any_of(this->server.projects, [](auto& project) {
+                    return !project->project.root.empty();
+                });
+                for(auto& project: this->server.projects) {
+                    if(project->broken() || (has_folder && project->project.root.empty())) {
+                        continue;
+                    }
+                    targets.push_back(project);
+                }
+            }
+            using Action = ext::IndexingAction;
+            switch(params.action) {
+                case Action::Status: break;
+                case Action::Pause: {
+                    for(auto& served: targets) {
+                        served->project.background_index.set_manual_pause(true);
+                    }
+                    break;
+                }
+                case Action::Resume: {
+                    for(auto& served: targets) {
+                        served->project.background_index.set_manual_pause(false);
+                    }
+                    break;
+                }
+                case Action::Toggle: {
+                    bool any_manual = ranges::any_of(targets, [](auto& served) {
+                        return served->project.background_index.manual_paused();
+                    });
+                    for(auto& served: targets) {
+                        served->project.background_index.set_manual_pause(!any_manual);
+                    }
+                    break;
+                }
+                case Action::Reindex: {
+                    for(auto& served: targets) {
+                        served->look_for_database(/*force=*/true);
+                        if(served->broken() || served->project.background_index.lease_count() > 0) {
+                            continue;
+                        }
+                        auto& project = served->project;
+                        project.file_table.disk.look_flags();
+                        served->reload_databases(/*force=*/true);
+                        if(project.databases_moved()) {
+                            continue;
+                        }
+                        auto& background = project.background_index;
+                        for(auto member: project.members()) {
+                            background.enqueue(member, ReindexReason::DepsOnly);
+                        }
+                        background.start_one_off();
+                    }
+                    break;
+                }
+            }
+            ext::IndexingResult result;
+            for(auto& served: targets) {
+                auto& background = served->project.background_index;
+                result.manual = result.manual || background.manual_paused();
+                result.leases += static_cast<std::uint32_t>(background.lease_count());
+                result.running = result.running || background.running();
+                result.queued += static_cast<std::uint32_t>(background.queue().queued());
+            }
+            result.paused = result.manual || result.leases > 0;
+            co_return to_raw(result);
+        });
+
     on_request<protocol::ExecuteCommandParams>(
         [this](RequestContext& ctx, const protocol::ExecuteCommandParams& params) -> RawResult {
             this->server.pool.user_activity();

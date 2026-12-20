@@ -1033,6 +1033,8 @@ private:
     /// The background index's progress, relayed to the master.
     Signal<>::Connection progress_conn;
 
+    Signal<>::Connection pause_conn;
+
     Signal<Fid>::Connection attempt_conn;
 
     Signal<llvm::ArrayRef<Fid>>::Connection index_conn;

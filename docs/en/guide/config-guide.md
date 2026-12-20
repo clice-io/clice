@@ -259,6 +259,8 @@ patterns = ["benchmarks/**", "**/*.h"]
 background_index = false
 ```
 
+To control when background indexing runs rather than excluding files from the index, set `[workers] indexing = "manual"` so the server starts paused: file edits are still queued, existing shards keep serving, and indexing runs only when triggered explicitly (`clice index`, **clice: Reindex Workspace**) or resumed (**clice: Toggle Background Indexing**, `clice index resume`). Unlike `[[rules]] background_index = false`, nothing is excluded or removed from the index. You can also wrap heavy build commands with `clice index pause -- <cmd...>` to temporarily yield CPU while the command runs.
+
 One process writes a project's index at a time. A second server on the same project, such as a second editor window, waits up to five seconds for the first to release it, time enough for a restarting server's predecessor to finish saving; if it is still held, the second serves nothing of that project and says which process holds the index.
 
 ## Library Internals

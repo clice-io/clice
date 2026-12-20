@@ -10,6 +10,15 @@ One process writes the index of a project at a time. While an editor session has
 
 The run is resumable: interrupting it with Ctrl-C or SIGTERM (what `timeout` and CI job limits send) saves the progress made so far, and the next invocation continues where it left off; only a second Ctrl-C quits at once without saving. Progress is also saved every five minutes, so a crash loses at most that much work. While it runs, a progress line goes to stderr every ten seconds whatever the log level; the final summary on stdout counts the indexed units, the file shards and symbols produced, lists every unit the run compiled with errors with its first error (its index holds what parsed), every unit that failed to index, and apart from those every unit that did not fit in memory even run alone, with the memory its worker reached; it names the session log directory. `--json` prints the same report as one JSON object instead, with every error of each unit that has them. Through a running server, the summary and its JSON name only the units that failed, those that did not fit among them. When the summary finds the index database damaged, it says so in place of the counts, and the database is discarded so that the next run rebuilds the index. The exit code is 0 for a complete index, 1 when some units failed or did not fit, part of the index could not be persisted, or the database was found damaged, 2 when nothing could be indexed (no project, no compilation database or no unit, an index database that cannot be loaded, worker processes that do not start) or the arguments do not parse, and 130 when interrupted.
 
+## Pausing and resuming a running server
+
+When compiling a project or running heavy tasks alongside an open editor, you can pause the server's background indexing without stopping the server:
+
+- `clice index pause` cancels any in-flight background indexing pass on the running server (saving completed work and returning cancelled units to the queue), waits until background indexing is idle, and keeps it paused until resumed. File edits are still tracked in the queue while paused.
+- `clice index pause -- <cmd...>` holds a pause lease on the running server while `<cmd...>` runs with inherited stdio, forwarding signals and the command's exit code. As soon as `<cmd...>` exits (or the wrapper is killed), the server detects the closed control connection and releases the lease automatically, restoring its previous state (resuming automatic indexing, or staying paused if manually paused or another lease is still held). When no server is running for the project, `<cmd...>` runs directly without error.
+- `clice index resume` clears manual pause on the running server and resumes automatic indexing once no pause leases remain.
+- `clice index` connected to a paused server runs a one-off indexing pass over the build, persists the result, and leaves the server in its paused state afterward.
+
 ## Inspecting the index
 
 The same command's operations read the persisted index without touching it. Each prints plain lines meant for a terminal or `grep`, and works while an editor session holds the index open.
