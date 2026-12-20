@@ -14,8 +14,8 @@
     "@bazel/bazelisk": "^1.28.1"
   },
   "overrides": {
-    "glob": "^14.0.4",
-    "minimatch": "^11.0.1",
+    "glob": "^14.0.9",
+    "minimatch": "^11.0.19",
     "mocha": {
       "diff": "^8.0.3",
       "serialize-javascript": "^7.0.5"
