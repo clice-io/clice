@@ -469,7 +469,7 @@ bool Project::databases_moved() const {
 
 void Project::watch_databases() {
     for(std::size_t i = 0; i < cdb.source_count(); i += 1) {
-        SourceID id(i);
+        auto id = SourceID(i);
         if(ranges::none_of(disk_watch.databases,
                            [&](const WatchedDatabase& watched) { return watched.id == id; })) {
             watch_database(*this, id);
