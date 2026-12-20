@@ -123,52 +123,28 @@ test(
         const s = await t.start();
         diag(`test2 started server=${String(s.client.child.pid)}`);
         await s.indexed();
-        diag("test2 indexed");
+        diag("P0 done");
+        await t.elapse(2000, "diag flush");
 
         // Normal exit and non-zero exit code forwarding.
         const beforeOk = s.indexingStates().length;
         const ok = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(0)"]);
-        diag(`test2 ok status=${String(ok.status)} states=${String(s.indexingStates().length)}`);
         expect(ok.status).toBe(0);
         expect(ok.stderr.trim()).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeOk);
-        diag("test2 after ok waitIndexingState");
+        diag("P1 done");
+        await t.elapse(2000, "diag flush");
 
         const beforeFail = s.indexingStates().length;
         const fail = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(42)"]);
-        diag(
-            `test2 fail status=${String(fail.status)} states=${String(s.indexingStates().length)}`,
-        );
         expect(fail.status).toBe(42);
         expect(fail.stderr.trim()).toBe("");
         await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeFail);
         expect((await s.indexing("status")).leases).toBe(0);
-        diag("test2 after fail");
+        diag("P2 done");
+        await t.elapse(2000, "diag flush");
 
         const cliEnv = serverEnv();
-
-        let watchdog: ChildProcess | undefined;
-        if (process.platform === "darwin") {
-            const script = [
-                "sleep 15",
-                'echo "[diag-06-wd] === STALL 15s ==="',
-                'ps -axo pid,ppid,pgid,stat,etime,command | grep -E "clice|node|vitest|Runner|pixi" | head -n 50',
-                `for p in ${String(s.client.child.pid ?? 0)} ${String(process.pid)} ${String(process.ppid)} $(pgrep -f "bin/clice" 2>/dev/null); do`,
-                '  if [ "$p" -gt 0 ] 2>/dev/null && kill -0 "$p" 2>/dev/null; then',
-                '    echo "[diag-06-wd] === SAMPLE $p ==="',
-                '    sample "$p" 1 2>&1 | head -n 50',
-                "  fi",
-                "done",
-                'echo "[diag-06-wd] === MASTER LOG ==="',
-                `tail -n 60 "${t.root}"/.clice/logs/*/master.log 2>&1 || true`,
-                'echo "[diag-06-wd] === END ==="',
-            ].join("\n");
-            watchdog = spawn("/bin/sh", ["-c", script], {
-                detached: true,
-                stdio: ["ignore", 2, 2],
-            });
-            watchdog.unref();
-        }
 
         // Hold a long-lived lease, verify concurrent nesting, then SIGKILL holder.
         const holdScript =
@@ -178,16 +154,13 @@ test(
             ["index", "pause", "--", process.execPath, "-e", holdScript],
             { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
         );
-        diag(`test2 spawned holder=${String(holder.pid)}`);
-        holder.stderr.on("data", (chunk: Buffer) => {
-            diag(`test2 holder stderr=${JSON.stringify(chunk.toString("utf8"))}`);
-        });
+        diag(`P3 spawned holder=${String(holder.pid)}`);
         let innerPid: number | undefined;
         let nested: ChildProcess | undefined;
         let nestedPid: number | undefined;
         try {
             innerPid = Number(await waitForLine(holder));
-            diag(`test2 holder innerPid=${String(innerPid)}`);
+            diag(`P3 holder innerPid=${String(innerPid)}`);
             expect(Number.isInteger(innerPid) && innerPid > 0).toBe(true);
             const st1 = await s.indexing("status");
             expect(st1.paused).toBe(true);
@@ -197,7 +170,8 @@ test(
             // Concurrent `clice index` refuses while a lease is held.
             const blocked = await t.cli(["index"]);
             expect(blocked.status).toBe(2);
-            diag("test2 after blocked");
+            diag("P3 done");
+            await t.elapse(2000, "diag flush");
 
             // A second nested lease increments lease count and releases cleanly.
             nested = spawn(
@@ -205,21 +179,16 @@ test(
                 ["index", "pause", "--", process.execPath, "-e", holdScript],
                 { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
             );
-            diag(`test2 spawned nested=${String(nested.pid)}`);
-            nested.stderr?.on("data", (chunk: Buffer) => {
-                diag(`test2 nested stderr=${JSON.stringify(chunk.toString("utf8"))}`);
-            });
+            diag(`P4 spawned nested=${String(nested.pid)}`);
             try {
                 nestedPid = Number(await waitForLine(nested));
-                diag(`test2 nested nestedPid=${String(nestedPid)}`);
+                diag(`P4 nested nestedPid=${String(nestedPid)}`);
                 expect(Number.isInteger(nestedPid) && nestedPid > 0).toBe(true);
                 expect((await s.indexing("status")).leases).toBe(2);
                 const beforeDrop = s.indexingStates().length;
                 nested.stdin?.end();
                 expect(await waitForExit(nested)).toBe(0);
-                diag("test2 nested exited");
                 await s.waitIndexingState((st) => st.leases === 1, beforeDrop);
-                diag("test2 nested lease dropped");
             } finally {
                 closePipes(nested);
                 if (nested.exitCode === null && nested.signalCode === null) {
@@ -231,6 +200,8 @@ test(
                     await t.gone([nestedPid]);
                 }
             }
+            diag("P4 done");
+            await t.elapse(2000, "diag flush");
 
             // Edit while lease 1 is still held: stays queued.
             t.disk.edit("other.cpp", {
@@ -240,28 +211,18 @@ test(
             expect(await s.poll("workspace")).toBe(1);
             await s.sync();
             expect((await s.indexing("status")).queued).toBe(1);
-            diag("test2 before holder SIGKILL");
 
             // Hard-kill lease holder: server observes EOF, releases lease, and resumes.
             const beforeKill = s.indexingStates().length;
             holder.kill("SIGKILL");
             await waitForExit(holder);
-            diag("test2 holder exited after SIGKILL");
             await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeKill);
-            diag("test2 lease released after SIGKILL");
             await s.indexed();
-            diag("test2 reindexed after SIGKILL");
             await t.show("after kill", s.workspaceSymbols("after_kill"));
-            diag("test2 showed after_kill");
+            diag("P5 done");
+            await t.elapse(2000, "diag flush");
         } finally {
-            diag("test2 finally start");
-            if (watchdog?.pid !== undefined && watchdog.pid > 0) {
-                try {
-                    process.kill(-watchdog.pid, "SIGKILL");
-                } catch {
-                    // Already gone.
-                }
-            }
+            diag("P6 start");
             closePipes(holder);
             if (holder.exitCode === null && holder.signalCode === null) {
                 holder.kill("SIGKILL");
@@ -271,7 +232,8 @@ test(
                 killPid(innerPid);
                 await t.gone([innerPid]);
             }
-            diag("test2 finally done");
+            diag("P6 done");
+            await t.elapse(2000, "diag flush");
         }
     },
 );
