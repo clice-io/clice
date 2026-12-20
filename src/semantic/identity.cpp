@@ -70,7 +70,19 @@ enum class Tag : std::uint8_t {
     Value,
     UnresolvedMacro,
     CommandLine,
+    MacroDefinition,
 };
+
+bool is_non_ascii_literal(clang::tok::TokenKind kind, llvm::StringRef spelling) {
+    bool text_literal = clang::tok::isStringLiteral(kind) ||
+                        ranges::contains(std::array{clang::tok::char_constant,
+                                                    clang::tok::wide_char_constant,
+                                                    clang::tok::utf8_char_constant,
+                                                    clang::tok::utf16_char_constant,
+                                                    clang::tok::utf32_char_constant},
+                                         kind);
+    return text_literal && ranges::any_of(spelling, [](unsigned char c) { return c >= 0x80; });
+}
 
 bool has_c_linkage(const clang::Decl* decl) {
     if(auto* function = llvm::dyn_cast<clang::FunctionDecl>(decl)) {
@@ -318,6 +330,9 @@ std::uint64_t EntityTable::objc_method(const clang::ObjCInterfaceDecl& objc_clas
 }
 
 std::uint64_t EntityTable::entity(const clang::MacroInfo* macro) {
+    if(auto it = macros.find(macro); it != macros.end()) {
+        return it->second;
+    }
     auto definition = macro->getDefinitionLoc();
     Hasher hasher;
     hasher.add(Tag::Macro);
@@ -325,12 +340,42 @@ std::uint64_t EntityTable::entity(const clang::MacroInfo* macro) {
     if(definition.isValid()) {
         auto position = unit.written_at(definition);
         if(!unit.is_builtin_file(position.file)) {
-            add_place(hasher, position);
+            hasher.add(Tag::MacroDefinition);
+            hasher.add(static_cast<std::uint64_t>(macro->isFunctionLike()));
+            hasher.add(static_cast<std::uint64_t>(macro->isVariadic()));
+            hasher.add(static_cast<std::uint64_t>(macro->getNumParams()));
+            for(auto* parameter: macro->params()) {
+                hasher.add(parameter->getName());
+            }
+            std::uint64_t token_count = 0;
+            for(auto& token: macro->tokens()) {
+                if(!token.is(clang::tok::comment)) {
+                    token_count += 1;
+                }
+            }
+            hasher.add(token_count);
+            for(auto& token: macro->tokens()) {
+                if(token.is(clang::tok::comment)) {
+                    continue;
+                }
+                auto spelling = unit.token_spelling(token.getLocation());
+                hasher.add(static_cast<std::uint64_t>(token.getKind()));
+                // Raw bytes of a non-ASCII literal differ between a non-UTF-8
+                // disk file and the editor's UTF-8 buffer; hash its token kind
+                // alone so both views produce the same macro identity.
+                if(is_non_ascii_literal(token.getKind(), spelling)) {
+                    hasher.add(llvm::StringRef());
+                } else {
+                    hasher.add(spelling);
+                }
+            }
         } else if(unit.context().getSourceManager().isWrittenInCommandLineFile(definition)) {
             hasher.add(Tag::CommandLine);
         }
     }
-    return hasher.finish();
+    auto result = hasher.finish();
+    macros.try_emplace(macro, result);
+    return result;
 }
 
 std::uint64_t EntityTable::predefined_macro(llvm::StringRef name, bool command_line) {

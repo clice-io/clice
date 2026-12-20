@@ -88,6 +88,14 @@ void LSPClient::register_navigation() {
             if(auto result = index_definition(); !result.empty()) {
                 co_return to_raw(result);
             }
+            if(project.cursor_at(path_id, position) && co_await project.compile_outdated()) {
+                if(session && !ticket.fresh()) {
+                    co_return co_await stop_reply(GateStop{content_modified()});
+                }
+                if(auto result = index_definition(); !result.empty()) {
+                    co_return to_raw(result);
+                }
+            }
 
             // A closed file has no worker to ask: the index's answer is the
             // answer.

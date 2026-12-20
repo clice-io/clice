@@ -225,6 +225,45 @@ ZEST_CASE(DeletedDefinitionFallsBack) {
     ZASSERT(results.front().site.path.ends_with("header.h"));
 }
 
+ZEST_CASE(MacroDefinitionPrefersAnchorFile) {
+    add_file("a.h", R"(
+        #define SHARED 1
+        inline int from_a() { return §(use_a)SHARED; }
+    )");
+    add_focus("a.cpp", R"(
+        #include "a.h"
+        int run_a() { return §(use_tu)SHARED; }
+    )");
+    index_workspace();
+    auto a_cpp_id = focus_id;
+    auto a_h_id = project.file_table.intern(Spelling::absolute(TestVFS::path("a.h")));
+
+    Tester other;
+    other.add_file("b.h", R"(
+        #define SHARED 1
+        inline int from_b() { return SHARED; }
+    )");
+    other.add_focus("b.cpp", R"(
+        #include "b.h"
+        int run_b() { return SHARED; }
+    )");
+    index_workspace(other);
+
+    auto cursor_tu = query().symbol_at(a_cpp_id, point("use_tu"));
+    ZASSERT(cursor_tu);
+    ZASSERT(cursor_tu->symbols.size() == 1U);
+    auto hash = cursor_tu->symbols.front();
+
+    // From a file that defines the macro itself, its own definition wins.
+    auto own_sites = feature::definition_sites(query(), hash, a_h_id);
+    ZASSERT(own_sites.size() == 1U);
+    ZEXPECT(own_sites.front().path.ends_with("a.h"));
+
+    // From a consumer that does not define it, every matching definition shows.
+    auto all_sites = feature::definition_sites(query(), hash, a_cpp_id);
+    ZEXPECT(all_sites.size() == 2U);
+}
+
 };  // ZEST_SUITE(IndexQuery)
 
 }  // namespace

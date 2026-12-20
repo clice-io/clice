@@ -1,0 +1,44 @@
+[test.closed]
+sample = ["legacy.h │ #define ⟦SAMPLE_MACRO⟧ 42"]
+add = ["legacy.h │ #define ⟦ADD⟧(a, b) ((a) + (b))"]
+branch = ["legacy.h │ #define ⟦BRANCH_MACRO⟧ 1"]
+alt_branch = ["legacy.h │ #define ⟦BRANCH_MACRO⟧ 2"]
+func = ["legacy.h │ int ⟦legacy_func⟧();"]
+references = ["return ⟦SAMPLE_MACRO⟧;", "legacy.h │ #define ⟦SAMPLE_MACRO⟧ 42"]
+
+[test."open before compile"]
+sample = ["legacy.h │ #define ⟦SAMPLE_MACRO⟧ 42"]
+trailing = ["legacy.h │ #define ⟦TRAILING_COMMENT⟧ 7 // 行尾中文注释"]
+greeting = ['legacy.h │ #define ⟦GREETING⟧ "中文"']
+func = ["legacy.h │ int ⟦legacy_func⟧();"]
+
+[test.open]
+sample = ["legacy.h │ #define ⟦SAMPLE_MACRO⟧ 42"]
+trailing = ["legacy.h │ #define ⟦TRAILING_COMMENT⟧ 7 // 行尾中文注释"]
+greeting = ['legacy.h │ #define ⟦GREETING⟧ "中文"']
+add = ["legacy.h │ #define ⟦ADD⟧(a, b) ((a) + (b))"]
+branch = ["legacy.h │ #define ⟦BRANCH_MACRO⟧ 1"]
+func = ["legacy.h │ int ⟦legacy_func⟧();"]
+references = ["return ⟦SAMPLE_MACRO⟧;", "legacy.h │ #define ⟦SAMPLE_MACRO⟧ 42"]
+references_from_header = ["consumer.cpp │ return ⟦SAMPLE_MACRO⟧;", "#define ⟦SAMPLE_MACRO⟧ 42"]
+
+[test.open.hover]
+markdown = '''
+**macro** `SAMPLE_MACRO`
+
+```cpp
+#define SAMPLE_MACRO 42
+```
+**Expands to:**
+```cpp
+42
+```
+**Type:** `int`
+**Value:** `42 (0x2a)`
+'''
+range = "return ⟦SAMPLE_MACRO⟧;"
+
+[test.reclosed]
+sample = ["legacy.h │ #define ⟦SAMPLE_MACRO⟧ 42"]
+branch = ["legacy.h │ #define ⟦BRANCH_MACRO⟧ 1"]
+alt_branch = ["legacy.h │ #define ⟦BRANCH_MACRO⟧ 2"]

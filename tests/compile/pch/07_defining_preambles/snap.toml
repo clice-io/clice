@@ -12,4 +12,9 @@ markdown = '''
 range = "#define ⟦LIMIT⟧ 3"
 
 [test.references]
-references = ["#define ⟦LIMIT⟧ 3", "return x() + ⟦LIMIT⟧;"]
+references = [
+    "a.cpp │ #define ⟦LIMIT⟧ 3",
+    "a.cpp │ return ⟦LIMIT⟧ + x();",
+    "#define ⟦LIMIT⟧ 3",
+    "return x() + ⟦LIMIT⟧;",
+]

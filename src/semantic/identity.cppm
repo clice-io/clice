@@ -36,10 +36,16 @@ public:
                               clang::Selector selector,
                               bool instance);
 
-    /// The entity of a macro definition: its name and where the `#define`
-    /// sits, as the file's portable name (path::portable) and the offset in
-    /// it. A builtin or command-line macro has no file and is its name, with
-    /// which of the two defines it (predefined_macro).
+    /// The entity of a macro definition: its name and what it is defined
+    /// to — its parameters and replacement tokens —, whichever file defines
+    /// it. Build systems write each target's definitions into a file of its
+    /// own (Unreal's Definitions.h, one per module), and editors open
+    /// non-UTF-8 headers as UTF-8 buffers with different byte offsets than
+    /// disk: keeping the place out of the hash keeps both aligned. Files
+    /// defining a name alike define one macro, as programs each defining
+    /// `main` define one function. A builtin or command-line macro has no
+    /// file and is its name, with which of the two defines it
+    /// (predefined_macro).
     std::uint64_t entity(const clang::MacroInfo* macro);
 
     /// The entity of the macro `name` no file defines: the command line's
@@ -101,6 +107,7 @@ private:
     llvm::DenseMap<const void*, std::uint64_t> types;
     llvm::DenseMap<const clang::Expr*, std::uint64_t> exprs;
     llvm::DenseMap<clang::SourceLocation, std::uint64_t> histories;
+    llvm::DenseMap<const clang::MacroInfo*, std::uint64_t> macros;
 };
 
 }  // namespace clice

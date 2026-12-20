@@ -334,7 +334,14 @@ std::vector<index::Site> definition_sites(const index::IndexQuery& index,
                                           Fid anchor) {
     auto info = index.symbol_info(hash, anchor);
     if(!info || info->kind != SymbolKind::Namespace) {
-        return index.sites(hash, anchor, RelationKind::Definition);
+        auto sites = index.sites(hash, anchor, RelationKind::Definition);
+        // Files defining a macro alike define one macro; from one of them,
+        // its own definition is the one.
+        if(info && info->kind == SymbolKind::Macro &&
+           ranges::any_of(sites, [&](const index::Site& site) { return site.file == anchor; })) {
+            std::erase_if(sites, [&](const index::Site& site) { return site.file != anchor; });
+        }
+        return sites;
     }
     // The first block in the file the table names for the namespace stands
     // for every block, whichever files are open.

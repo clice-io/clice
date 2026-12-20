@@ -16,6 +16,10 @@ namespace {
 /// and the template wins, matching what an occurrence resolves to.
 /// Whether the file is the fixture, by the path both sides spell natively.
 bool is_fixture(Tester& tester, clang::FileID fid, llvm::StringRef file) {
+    // The command line's `-include` directives are the built-in buffer's.
+    if(tester.unit->is_builtin_file(fid)) {
+        return false;
+    }
     auto expected = TestVFS::path(file);
     std::string actual(tester.unit->file_path(fid));
 #ifdef _WIN32
@@ -287,7 +291,7 @@ public:
     ZEXPECT(entity("1") != entity("2"));
 }
 
-ZEST_CASE(MacroPathDistinct) {
+ZEST_CASE(MacroDefinitionDistinct) {
     add_file("a/x.h", R"cpp(
 #define FOO 1
 )cpp");
@@ -302,6 +306,117 @@ ZEST_CASE(MacroPathDistinct) {
     ZASSERT(compile());
 
     ZEXPECT(macro_entity(*this, "a/x.h", "FOO") != macro_entity(*this, "b/x.h", "FOO"));
+}
+
+ZEST_CASE(MacroDefinedAlike) {
+    /// Identical macro definitions in distinct files share one entity;
+    /// distinct forms (body, parameter list, variadic, command-line) stay
+    /// distinct.
+    add_file("a/defs.h", "#define API 1\n");
+    add_focus("main.cpp", "int x = API;\n");
+    auto compile_including = [](Tester& tester, llvm::StringRef header) {
+        tester.prepare();
+        auto& arguments = tester.params.input.arguments;
+        arguments.insert(arguments.end() - 1, {"-include", TestVFS::path(header)});
+        return tester.try_compile();
+    };
+    ZASSERT(compile_including(*this, "a/defs.h"));
+    auto api = macro_entity(*this, "a/defs.h", "API");
+
+    Tester other;
+    other.add_file("b/defs.h", "#define API 1\n");
+    other.add_focus("main.cpp", "int x = API;\n");
+    ZASSERT(compile_including(other, "b/defs.h"));
+    ZEXPECT(macro_entity(other, "b/defs.h", "API") == api);
+
+    Tester forms;
+    forms.add_focus("main.cpp", R"cpp(
+#define API 1
+#undef API
+#define API 2
+#undef API
+#define API
+#undef API
+#define API()
+#undef API
+#define API(x) x
+#undef API
+#define API(y) y
+#undef API
+#define API(...) __VA_ARGS__
+)cpp");
+    ZASSERT(forms.compile());
+    std::vector<std::uint64_t> defined;
+    for(auto& [fid, directive]: forms.unit->directives()) {
+        for(auto& macro: directive.macros) {
+            if(macro.kind == MacroRef::Def) {
+                defined.push_back(forms.unit->get<EntityTable>().entity(macro.macro));
+            }
+        }
+    }
+    ZASSERT(defined.size() == 7U);
+    ZEXPECT(defined[0] == api);
+    ZEXPECT(api != EntityTable::predefined_macro("API", true));
+    for(std::size_t i = 0; i < defined.size(); i += 1) {
+        for(std::size_t j = i + 1; j < defined.size(); j += 1) {
+            ZEXPECT(defined[i] != defined[j]);
+        }
+    }
+}
+
+ZEST_CASE(MacroNonUtf8Encoding) {
+    // Disk GB18030 bytes vs editor UTF-8 buffer bytes: non-ASCII comments
+    // before or inside a definition, and non-ASCII string/char literals in
+    // the body, still hash to the same macro entity.
+    std::string gb18030 =
+        "// \xd6\xd0\xce\xc4\xd7\xa2\xca\xcd\n"
+        "#define SAMPLE_MACRO 42\n"
+        "#define TRAILING 7 // \xd0\xd0\xce\xb2\n"
+        "#define GREETING \"\xd6\xd0\xce\xc4\"\n"
+        "#define ADD(a, b) ((a) + (b))\n"
+        "#define VER \"1.0\"\n";
+    std::string utf8 =
+        "// 中文注释\n"
+        "#define SAMPLE_MACRO 42\n"
+        "#define TRAILING 7 // 行尾\n"
+        "#define GREETING \"中文\"\n"
+        "#define ADD(a, b) ((a) + (b))\n"
+        "#define VER \"1.0\"\n";
+
+    add_file("legacy.h", gb18030);
+    add_focus("main.cpp", "#include \"legacy.h\"\nint x = SAMPLE_MACRO;\n");
+    ZASSERT(compile());
+
+    Tester open;
+    open.add_file("legacy.h", utf8);
+    open.add_focus("main.cpp", "#include \"legacy.h\"\nint x = SAMPLE_MACRO;\n");
+    ZASSERT(open.compile());
+
+    for(llvm::StringRef name: {"SAMPLE_MACRO", "TRAILING", "GREETING", "ADD", "VER"}) {
+        ZEXPECT(macro_entity(*this, "legacy.h", name) == macro_entity(open, "legacy.h", name));
+    }
+
+    Tester other_ver;
+    other_ver.add_file("legacy.h", "#define VER \"2.0\"\n");
+    other_ver.add_focus("main.cpp", "#include \"legacy.h\"\n");
+    ZASSERT(other_ver.compile());
+    ZEXPECT(macro_entity(*this, "legacy.h", "VER") != macro_entity(other_ver, "legacy.h", "VER"));
+
+    // Retained comments (-C) must not diverge across encodings either.
+    Tester gb_keep;
+    gb_keep.add_file("legacy.h", gb18030);
+    gb_keep.add_focus("main.cpp", "#include \"legacy.h\"\nint x = TRAILING;\n");
+    ZASSERT(gb_keep.compile("-C"));
+
+    Tester utf8_keep;
+    utf8_keep.add_file("legacy.h", utf8);
+    utf8_keep.add_focus("main.cpp", "#include \"legacy.h\"\nint x = TRAILING;\n");
+    ZASSERT(utf8_keep.compile("-C"));
+
+    ZEXPECT(macro_entity(gb_keep, "legacy.h", "TRAILING") ==
+            macro_entity(utf8_keep, "legacy.h", "TRAILING"));
+    ZEXPECT(macro_entity(gb_keep, "legacy.h", "TRAILING") ==
+            macro_entity(*this, "legacy.h", "TRAILING"));
 }
 
 ZEST_CASE(NamespaceLambdasDistinct) {

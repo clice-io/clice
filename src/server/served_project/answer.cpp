@@ -217,7 +217,7 @@ bool ServedProject::merge_again(Fid file) const {
     return before != (merged ? merged->additions : 0);
 }
 
-async::task<> ServedProject::compile_outdated() {
+async::task<bool> ServedProject::compile_outdated() {
     // Listed first: a compile suspends, and documents and projects come and
     // go meanwhile.
     std::vector<std::pair<std::shared_ptr<ServedProject>, std::shared_ptr<Session>>> owed;
@@ -229,9 +229,13 @@ async::task<> ServedProject::compile_outdated() {
             }
         }
     }
+    if(owed.empty()) {
+        co_return false;
+    }
     for(auto& [served, session]: owed) {
         co_await served->ensure_compiled(std::move(session), {.ast = false});
     }
+    co_return true;
 }
 
 index::IndexQuery ServedProject::query_all() const {

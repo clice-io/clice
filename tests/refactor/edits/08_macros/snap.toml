@@ -16,7 +16,7 @@ stdout = '''
         "locator": "LIMIT",
         "name": "LIMIT",
         "kind": "Macro",
-        "symbol": "#42ed78e2e30fcd49",
+        "symbol": "#efde44f5211eeb3f",
         "newName": "CAPACITY",
         "edits": 6,
         "conflicts": [],
