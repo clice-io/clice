@@ -353,7 +353,7 @@ async::task<bool> ServedProject::ensure_compiled(std::shared_ptr<Session> sessio
         co_await loaded.wait();
     }
     // Refused or shut down while the compile waited for the project's index.
-    if(broken() || !started) {
+    if(broken() || writer_watch_stopping) {
         co_return false;
     }
 

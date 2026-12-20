@@ -1289,7 +1289,7 @@ async::task<typename protocol::RequestTraits<Params>::Result, ipc::Error>
         co_await loaded.wait();
     }
     // Refused or shut down while the request waited for the project's index.
-    if(broken() || !this->started) {
+    if(broken() || writer_watch_stopping) {
         co_return empty_value<Result>();
     }
     Timer resolving;
