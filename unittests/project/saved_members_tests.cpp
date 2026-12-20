@@ -46,7 +46,7 @@ ZEST_CASE(OfflineCommandChangeReindexed) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(f.project.index.indexed(tu_id));
-    ZASSERT(f.queue.pending_reason(tu_id) == ReindexReason::ContentChanged);
+    ZASSERT(f.pending_kind(tu_id) == ReindexKind::Rebuild);
     // What its index walked under the old command no other unit may skip.
     ZEXPECT(IndexInternals::outdated(f.project.index, tu_id));
 }
@@ -73,7 +73,7 @@ ZEST_CASE(UnchangedCommandKept) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(f.project.index.indexed(tu_id));
-    ZASSERT(!f.queue.pending_reason(tu_id).has_value());
+    ZASSERT(!f.pending_kind(tu_id).has_value());
     ZEXPECT(!IndexInternals::outdated(f.project.index, tu_id));
 }
 
@@ -112,7 +112,7 @@ ZEST_CASE(VanishedDatabaseKeepsIndex) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(f.project.index.indexed(tu_id));
-    ZASSERT(!f.queue.pending_reason(tu_id).has_value());
+    ZASSERT(!f.pending_kind(tu_id).has_value());
 }
 
 ZEST_CASE(NestedDatabaseDropsIndex) {
@@ -190,7 +190,7 @@ ZEST_CASE(UndeclaredSourceDropsIndex) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(!f.project.index.indexed(tu_id));
-    ZASSERT(!f.queue.pending_reason(tu_id).has_value());
+    ZASSERT(!f.pending_kind(tu_id).has_value());
 }
 
 ZEST_CASE(SourceRelocationPersists) {
@@ -235,7 +235,7 @@ ZEST_CASE(SourceRelocationPersists) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(f.project.index.indexed(tu_id));
-    ZASSERT(!f.queue.pending_reason(tu_id).has_value());
+    ZASSERT(!f.pending_kind(tu_id).has_value());
     ZASSERT(f.project.saved_members.owes_save(f.project.provisional.changes()));
     f.save();
     ZASSERT(f.project.database->advance_read_snapshot());
@@ -317,7 +317,7 @@ ZEST_CASE(DefaultCommandKept) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(f.project.index.indexed(tu_id));
-    ZASSERT(!f.queue.pending_reason(tu_id).has_value());
+    ZASSERT(!f.pending_kind(tu_id).has_value());
 }
 
 ZEST_CASE(UncoveredDefaultDropsIndex) {
@@ -346,7 +346,7 @@ ZEST_CASE(UncoveredDefaultDropsIndex) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(!f.project.index.indexed(tu_id));
-    ZASSERT(!f.queue.pending_reason(tu_id).has_value());
+    ZASSERT(!f.pending_kind(tu_id).has_value());
 }
 
 ZEST_CASE(ExcludedRuleDropsIndex) {
@@ -376,7 +376,7 @@ ZEST_CASE(ExcludedRuleDropsIndex) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(!f.project.index.indexed(tu_id));
-    ZASSERT(!f.queue.pending_reason(tu_id).has_value());
+    ZASSERT(!f.pending_kind(tu_id).has_value());
 }
 
 ZEST_CASE(RuleChangeReindexed) {
@@ -410,7 +410,7 @@ ZEST_CASE(RuleChangeReindexed) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(f.project.index.indexed(tu_id));
-    ZASSERT(f.queue.pending_reason(tu_id) == ReindexReason::ContentChanged);
+    ZASSERT(f.pending_kind(tu_id) == ReindexKind::Rebuild);
 }
 
 ZEST_CASE(HeaderIndexedAloneLeaves) {
@@ -441,7 +441,7 @@ ZEST_CASE(HeaderIndexedAloneLeaves) {
 
     auto header_id = f.project.file_table.intern(Spelling::absolute(header));
     ZASSERT(!f.project.index.indexed(header_id));
-    ZASSERT(!f.queue.pending_reason(header_id).has_value());
+    ZASSERT(!f.pending_kind(header_id).has_value());
 }
 
 ZEST_CASE(UnitRuleChangeReindexed) {
@@ -476,7 +476,7 @@ ZEST_CASE(UnitRuleChangeReindexed) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(f.project.index.indexed(tu_id));
-    ZASSERT(f.queue.pending_reason(tu_id) == ReindexReason::ContentChanged);
+    ZASSERT(f.pending_kind(tu_id) == ReindexKind::Rebuild);
 }
 
 ZEST_CASE(CDBWriteFailureRetried) {
@@ -618,7 +618,7 @@ ZEST_CASE(OwedReindexOutlivesSession) {
         add_default_rule(f, "clang++ -DFOO=2 -c");
         f.load();
         auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
-        ZASSERT(f.queue.pending_reason(tu_id) == ReindexReason::ContentChanged);
+        ZASSERT(f.pending_kind(tu_id) == ReindexKind::Rebuild);
         f.save();
     }
 
@@ -631,7 +631,7 @@ ZEST_CASE(OwedReindexOutlivesSession) {
 
     auto tu_id = f.project.file_table.intern(Spelling::absolute(src));
     ZASSERT(f.project.index.indexed(tu_id));
-    ZASSERT(f.queue.pending_reason(tu_id) == ReindexReason::ContentChanged);
+    ZASSERT(f.pending_kind(tu_id) == ReindexKind::Rebuild);
 }
 
 ZEST_CASE(DeletedUnitOwesNothing) {
@@ -662,8 +662,7 @@ ZEST_CASE(DeletedUnitOwesNothing) {
     open_store(tmp, f.project);
     add_default_rule(f, "clang++ -DFOO=2 -c");
     f.load();
-    ZASSERT(
-        !f.queue.pending_reason(f.project.file_table.intern(Spelling::absolute(src))).has_value());
+    ZASSERT(!f.pending_kind(f.project.file_table.intern(Spelling::absolute(src))).has_value());
 }
 
 ZEST_CASE(CorruptWriteSavesSnapshot) {

@@ -1,6 +1,7 @@
 module clice;
 
 import :project.background;
+import :unittests.utils.indexer_fixture;
 import :unittests.utils;
 
 namespace clice::testing {
@@ -8,12 +9,13 @@ namespace {
 
 using Decision = ReindexQueue::FailureDecision;
 using Failure = ReindexQueue::Failure;
+using Finish = ReindexQueue::FinishOutcome;
 
-/// The take/finish contract and the order in isolation: a pending
-/// reindex is taken atomically at dispatch, flight-time recordings book a
-/// newer one, success consumes only the taken one, failure merges it back
-/// — bounded for crashes — and a pass runs over the files queued when it
-/// began.
+/// The take/finish contract and ordering in isolation: pending work is
+/// distinct from the immutable dispatched snapshot, flight-time recordings
+/// book follow-up pending work without mutating the dispatch, completion and
+/// failure match the active dispatch identity, and passes operate on a
+/// snapshot of live pending files.
 ZEST_SUITE(ReindexQueue) {
 
 constexpr static unsigned budget = 3;
@@ -40,180 +42,337 @@ std::vector<Fid> drain() {
     return order;
 }
 
-ZEST_CASE(ContentAbsorbsQueued) {
-    // Within one queued place ContentChanged absorbs: a deps-only cascade
-    // cannot downgrade a file whose own content already changed, and no
-    // second place is owed.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
+ZEST_CASE(RebuildAbsorbsQueued) {
+    queue.record(Fid{1}, ReindexKind::Rebuild);
+    queue.record(Fid{1}, ReindexKind::Check);
     ZEXPECT(queue.queued() == 1u);
-    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::ContentChanged);
+    ZEXPECT(IndexerFixture::pending_kind(queue, Fid{1}) == ReindexKind::Rebuild);
 
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     ZEXPECT(queue.queued() == 1u);
-    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::ContentChanged);
+    ZEXPECT(IndexerFixture::pending_kind(queue, Fid{1}) == ReindexKind::Rebuild);
 }
 
-ZEST_CASE(ConsumedPassOwnsReindex) {
-    // A deps-only recording after the place was taken is a new reindex of its
-    // own kind: the in-flight pass owns the earlier content change, and
-    // keeping ContentChanged would suppress the file's index past it.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+ZEST_CASE(DispatchedAndPendingCoexist) {
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     auto taken = take();
     ZASSERT(taken);
-    ZEXPECT(queue.in_flight(Fid{1}));
+    ZEXPECT(taken->work.kind == ReindexKind::Rebuild);
+    ZEXPECT(queue.in_flight(Fid{1}).has_value());
+    ZEXPECT(!queue.queued(Fid{1}));
+    ZEXPECT(queue.queued() == 0u);
 
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
+    // A flight-time Check queues fresh pending work without altering the
+    // dispatched snapshot or clearing in_flight().
+    queue.record(Fid{1}, ReindexKind::Check);
     ZEXPECT(queue.queued() == 1u);
-    ZEXPECT(!queue.in_flight(Fid{1}));
-    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::DepsOnly);
+    ZEXPECT(queue.queued(Fid{1}));
+    ZEXPECT(queue.in_flight(Fid{1}).has_value());
+    ZEXPECT(queue.in_flight(Fid{1})->work.kind == ReindexKind::Rebuild);
+    ZEXPECT(IndexerFixture::pending_kind(queue, Fid{1}) == ReindexKind::Check);
 }
 
 ZEST_CASE(FinishSparesNewerReindex) {
-    // A recording during the flight books a newer reindex; the older attempt's
-    // finish must leave it standing, and only the newer taken one clears it.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     auto old_taken = take();
     ZASSERT(old_taken);
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    queue.record(Fid{1}, ReindexKind::Rebuild);
 
-    queue.finish(*old_taken);
-    ZEXPECT(queue.pending_reason(Fid{1}));
+    ZEXPECT(queue.finish(*old_taken) == Finish::Superseded);
+    ZEXPECT(!queue.in_flight(Fid{1}).has_value());
+    ZEXPECT(queue.queued(Fid{1}));
 
     auto fresh = take();
     ZASSERT(fresh);
-    queue.finish(*fresh);
+    ZEXPECT(queue.finish(*fresh) == Finish::Finished);
     ZEXPECT(!queue.contains(Fid{1}));
     ZEXPECT(queue.queued() == 0u);
 }
 
-ZEST_CASE(DependenciesNeverOutdate) {
-    // Only newer content makes an in-flight pass outdated: its index describes
-    // text that no longer exists. A deps-only recording does not — the
-    // index is positionally right and the follow-up covers the drift.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+ZEST_CASE(CheckNeverOutdates) {
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     auto taken = take();
     ZASSERT(taken);
     ZEXPECT(!queue.outdated(*taken));
 
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
+    queue.record(Fid{1}, ReindexKind::Check);
     ZEXPECT(!queue.outdated(*taken));
 
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     ZEXPECT(queue.outdated(*taken));
 
-    // A cleared entry (file removed) also commits nothing.
     queue.clear(Fid{1});
     ZEXPECT(queue.outdated(*taken));
 }
 
 ZEST_CASE(OutdatedFailureSpendsNothing) {
-    // A failed dispatch of outdated bytes neither requeues nor spends
-    // the fresh content's crash budget: the newer booking redoes the
-    // work with a full budget of its own.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     auto stale = take();
     ZASSERT(stale);
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    queue.record(Fid{1}, ReindexKind::Rebuild);
 
-    ZEXPECT(queue.on_dispatch_failure(*stale, Failure::Lost) == Decision::Outdated);
+    auto stale_res = queue.on_dispatch_failure(*stale, Failure::Lost);
+    ZEXPECT(stale_res.decision == Decision::Outdated);
+    ZEXPECT(stale_res.wake_through == stale->seq);
     ZEXPECT(queue.queued() == 1u);
+    ZEXPECT(!queue.in_flight(Fid{1}).has_value());
 
-    // The fresh reindex still has the whole budget: `budget` crashes
+    // The fresh reindex still has the full budget: `budget` lost runs
     // requeue before the next one abandons.
     for(unsigned i = 0; i < budget; i += 1) {
         auto taken = take();
         ZASSERT(taken);
-        ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Lost) == Decision::Requeued);
+        ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Lost).decision == Decision::Requeued);
         ZEXPECT(queue.queued() == 1u);
     }
     auto last = take();
     ZASSERT(last);
-    ZEXPECT(queue.on_dispatch_failure(*last, Failure::Lost) == Decision::GaveUp);
+    ZEXPECT(queue.on_dispatch_failure(*last, Failure::Lost).decision == Decision::GaveUp);
     ZEXPECT(!queue.contains(Fid{1}));
     ZEXPECT(queue.queued() == 0u);
 }
 
 ZEST_CASE(PreemptionNeedsNoBudget) {
-    // Preemptions say nothing about the file: they requeue past any spent
-    // budget — capping them would silently drop coverage.
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
+    queue.record(Fid{1}, ReindexKind::Check);
     for(int i = 0; i < 10; i += 1) {
         auto taken = take();
         ZASSERT(taken);
-        ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Preempted) == Decision::Requeued);
+        ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Preempted).decision ==
+                Decision::Requeued);
     }
 }
 
-ZEST_CASE(RequeueCarriesContent) {
-    // The requeue carries the reason the dispatch was launched for: a
-    // deps-only downgrade during the flight bet on the content pass
-    // committing, and a failed pass leaves the edit uncovered.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+ZEST_CASE(RequeuePreservesRebuildAfterDuplicateCheck) {
+    // Both Lost and Preempted must restore Rebuild from the taken snapshot
+    // even when a pre-dispatch Check advanced seq past content_seq and a
+    // flight-time Check queued weaker follow-up work.
+    for(auto failure: {Failure::Lost, Failure::Preempted}) {
+        clice::ReindexQueue q{budget};
+        q.record(Fid{1}, ReindexKind::Rebuild);
+        q.record(Fid{1}, ReindexKind::Check);
+        ZEXPECT(IndexerFixture::pending_kind(q, Fid{1}) == ReindexKind::Rebuild);
+
+        q.begin_pass([](Fid) { return false; });
+        auto taken = q.take_next();
+        q.end_pass();
+        ZASSERT(taken);
+        ZEXPECT(taken->work.kind == ReindexKind::Rebuild);
+
+        q.record(Fid{1}, ReindexKind::Check);
+        ZEXPECT(IndexerFixture::pending_kind(q, Fid{1}) == ReindexKind::Check);
+
+        auto res = q.on_dispatch_failure(*taken, failure);
+        ZEXPECT(res.decision == Decision::Requeued);
+        ZEXPECT(res.wake_through == taken->seq);
+        ZEXPECT(IndexerFixture::pending_kind(q, Fid{1}) == ReindexKind::Rebuild);
+        ZEXPECT(q.queued() == 1u);
+    }
+}
+
+ZEST_CASE(DiagnosticsIsolatedOnSuccessAndMergedOnRetry) {
+    // Success consumes the dispatched diagnostics flag; a flight-time
+    // non-diagnostics successor does not inherit it.
+    queue.record(Fid{1}, ReindexKind::Check, /*diagnostics=*/true);
+    auto first = take();
+    ZASSERT(first);
+    ZEXPECT(first->work.diagnostics);
+    queue.record(Fid{1}, ReindexKind::Check, /*diagnostics=*/false);
+    ZEXPECT(!IndexerFixture::pending_work(queue, Fid{1})->diagnostics);
+    ZEXPECT(queue.finish(*first) == Finish::Superseded);
+
+    auto second = take();
+    ZASSERT(second);
+    ZEXPECT(!second->work.diagnostics);
+    ZEXPECT(queue.finish(*second) == Finish::Finished);
+
+    // Recoverable failure merges the dispatched diagnostics flag back into a
+    // non-diagnostics successor so the skipped-body diagnostics are not lost.
+    queue.record(Fid{2}, ReindexKind::Check, /*diagnostics=*/true);
+    auto retried = take();
+    ZASSERT(retried);
+    ZEXPECT(retried->work.diagnostics);
+    queue.record(Fid{2}, ReindexKind::Check, /*diagnostics=*/false);
+    ZEXPECT(!IndexerFixture::pending_work(queue, Fid{2})->diagnostics);
+
+    ZEXPECT(queue.on_dispatch_failure(*retried, Failure::Preempted).decision == Decision::Requeued);
+    ZEXPECT(IndexerFixture::pending_work(queue, Fid{2})->diagnostics);
+}
+
+ZEST_CASE(ClearRecreateRejectsStaleDispatch) {
+    // Clearing while in flight and recreating with Check initializes
+    // content_seq = 0; dispatch-identity matching ensures the old attempt can
+    // neither commit, finish, nor fail/spend budget on the recreated entry.
+    for(auto failure: {Failure::Lost, Failure::Crashed, Failure::Preempted}) {
+        clice::ReindexQueue q{budget};
+        q.record(Fid{1}, ReindexKind::Rebuild);
+        q.begin_pass([](Fid) { return false; });
+        auto stale = q.take_next();
+        q.end_pass();
+        ZASSERT(stale);
+
+        q.clear(Fid{1});
+        q.record(Fid{1}, ReindexKind::Check);
+        auto fresh_seq = q.latest_seq(Fid{1});
+        ZASSERT(fresh_seq);
+
+        ZEXPECT(q.outdated(*stale));
+        ZEXPECT(q.finish(*stale) == Finish::Dropped);
+        auto res = q.on_dispatch_failure(*stale, failure);
+        ZEXPECT(res.decision == Decision::Dropped);
+        ZEXPECT(q.queued(Fid{1}));
+        ZEXPECT(q.queued() == 1u);
+        ZEXPECT(q.latest_seq(Fid{1}) == fresh_seq);
+        ZEXPECT(IndexerFixture::pending_kind(q, Fid{1}) == ReindexKind::Check);
+    }
+}
+
+ZEST_CASE(RetryPreservesContentSeqAndLaterRebuildOutdatesIt) {
+    queue.record(Fid{1}, ReindexKind::Rebuild);
+    auto first = take();
+    ZASSERT(first);
+    queue.record(Fid{1}, ReindexKind::Check);
+
+    ZEXPECT(queue.on_dispatch_failure(*first, Failure::Lost).decision == Decision::Requeued);
+    auto retried = take();
+    ZASSERT(retried);
+    ZEXPECT(retried->work.kind == ReindexKind::Rebuild);
+    ZEXPECT(!queue.outdated(*retried));
+
+    // A later Rebuild outdates the retry and resets the retry budget.
+    queue.record(Fid{1}, ReindexKind::Rebuild);
+    ZEXPECT(queue.outdated(*retried));
+    ZEXPECT(queue.on_dispatch_failure(*retried, Failure::Lost).decision == Decision::Outdated);
+
+    for(unsigned i = 0; i < budget; i += 1) {
+        auto attempt = take();
+        ZASSERT(attempt);
+        ZEXPECT(queue.on_dispatch_failure(*attempt, Failure::Lost).decision == Decision::Requeued);
+    }
+    auto terminal = take();
+    ZASSERT(terminal);
+    ZEXPECT(queue.on_dispatch_failure(*terminal, Failure::Lost).decision == Decision::GaveUp);
+}
+
+ZEST_CASE(GaveUpWakeThroughCoversDiscardedFollowUp) {
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     auto taken = take();
     ZASSERT(taken);
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
-    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::DepsOnly);
+    queue.record(Fid{1}, ReindexKind::Check);
+    auto follow_seq = queue.latest_seq(Fid{1});
+    ZASSERT(follow_seq);
+    ZEXPECT(*follow_seq > taken->seq);
 
-    ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Lost) == Decision::Requeued);
-    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::ContentChanged);
-    ZEXPECT(queue.queued() == 1u);
+    auto res = queue.on_dispatch_failure(*taken, Failure::Crashed);
+    ZEXPECT(res.decision == Decision::GaveUp);
+    ZEXPECT(res.wake_through == *follow_seq);
+    ZEXPECT(!queue.contains(Fid{1}));
+    ZEXPECT(queue.queued() == 0u);
+}
+
+ZEST_CASE(FinishSupersededPreservesDiagnostics) {
+    // A diagnostics-producing dispatch superseded by a plain Check must carry
+    // the diagnostics requirement forward when its own diagnostics are
+    // discarded so the successor cannot skip via index_holds().
+    queue.record(Fid{1}, ReindexKind::Check, /*diagnostics=*/true);
+    auto taken = take();
+    ZASSERT(taken);
+    ZEXPECT(taken->work.diagnostics);
+
+    queue.record(Fid{1}, ReindexKind::Check, /*diagnostics=*/false);
+    auto pending = IndexerFixture::pending_work(queue, Fid{1});
+    ZASSERT(pending);
+    ZEXPECT(!pending->diagnostics);
+
+    ZEXPECT(queue.finish(*taken, /*preserve_diagnostics=*/true) == Finish::Superseded);
+    pending = IndexerFixture::pending_work(queue, Fid{1});
+    ZASSERT(pending);
+    ZEXPECT(pending->kind == ReindexKind::Check);
+    ZEXPECT(pending->diagnostics);
+
+    // Without preserve_diagnostics, a plain Check successor stays false.
+    auto second = take();
+    ZASSERT(second);
+    ZEXPECT(second->work.diagnostics);
+    queue.record(Fid{1}, ReindexKind::Check, /*diagnostics=*/false);
+    ZEXPECT(queue.finish(*second, /*preserve_diagnostics=*/false) == Finish::Superseded);
+    pending = IndexerFixture::pending_work(queue, Fid{1});
+    ZASSERT(pending);
+    ZEXPECT(!pending->diagnostics);
 }
 
 ZEST_CASE(OwnCrashGivesUp) {
-    // A run that crashed its worker would crash the retry too: no requeue,
-    // the file waits for its content to change.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     auto taken = take();
     ZASSERT(taken);
-    ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Crashed) == Decision::GaveUp);
+    ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Crashed).decision == Decision::GaveUp);
     ZEXPECT(!queue.contains(Fid{1}));
 }
 
 ZEST_CASE(ClearedEntryDrops) {
-    // A file removed mid-flight has nothing to redo.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     auto taken = take();
     ZASSERT(taken);
     queue.clear(Fid{1});
-    ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Lost) == Decision::Dropped);
+    ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Lost).decision == Decision::Dropped);
     ZEXPECT(!queue.contains(Fid{1}));
 }
 
 ZEST_CASE(ClearedPlaceReused) {
-    // A file removed from disk and recreated before its place was consumed
-    // owes no second place: both would dispatch it in one pass.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    // Before a pass: clear then recreate reuses the physical slot.
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     queue.clear(Fid{1});
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
+    ZEXPECT(queue.queued() == 0u);
+    queue.record(Fid{1}, ReindexKind::Rebuild);
     ZEXPECT(queue.queued() == 1u);
     ZEXPECT(take().has_value());
     ZEXPECT(queue.queued() == 0u);
+
+    // Mid-pass: clear then recreate before take_next consumes the slot also
+    // dispatches the file once, not twice.
+    queue.record(Fid{2}, ReindexKind::Check);
+    queue.record(Fid{3}, ReindexKind::Check);
+    ZEXPECT(queue.begin_pass([](Fid) { return false; }) == 2u);
+    queue.clear(Fid{3});
+    ZEXPECT(queue.queued() == 1u);
+    queue.record(Fid{3}, ReindexKind::Rebuild);
+    ZEXPECT(queue.queued() == 2u);
+
+    std::vector<Fid> order;
+    while(auto next = queue.take_next()) {
+        order.push_back(next->id);
+        queue.finish(*next);
+    }
+    queue.end_pass();
+    ZEXPECT(order == std::vector<Fid>{Fid{2}, Fid{3}});
+    ZEXPECT(queue.queued() == 0u);
 }
 
-ZEST_CASE(ClearedPlaceSkipped) {
-    // A place whose file was cleared before its turn dispatches nothing.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
-    queue.record(Fid{2}, ReindexReason::ContentChanged);
+ZEST_CASE(ClearedPlaceSkippedAndCompacted) {
+    queue.record(Fid{1}, ReindexKind::Rebuild);
+    queue.record(Fid{2}, ReindexKind::Rebuild);
     queue.clear(Fid{1});
-    ZEXPECT(drain() == std::vector<Fid>{Fid{2}});
+    ZEXPECT(queue.queued() == 1u);
+    ZEXPECT(queue.begin_pass([](Fid) { return false; }) == 1u);
+    auto taken = queue.take_next();
+    ZASSERT(taken);
+    ZEXPECT(taken->id == Fid{2});
+    queue.finish(*taken);
+    ZEXPECT(!queue.take_next());
+    queue.end_pass();
     ZEXPECT(queue.queued() == 0u);
 }
 
 ZEST_CASE(PassTakesItsPlaces) {
-    // A pass runs over the files queued when it began, those `first` picks
-    // ahead: one queued during the pass, a requeue of its own failures
-    // among them, waits for the next.
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
-    queue.record(Fid{2}, ReindexReason::DepsOnly);
-    queue.record(Fid{3}, ReindexReason::DepsOnly);
+    queue.record(Fid{1}, ReindexKind::Check);
+    queue.record(Fid{2}, ReindexKind::Check);
+    queue.record(Fid{3}, ReindexKind::Check);
     ZEXPECT(queue.begin_pass([](Fid id) { return id == Fid{3}; }) == 3u);
 
     auto first = queue.take_next();
     ZASSERT(first);
     ZEXPECT(first->id == Fid{3});
-    ZEXPECT(queue.on_dispatch_failure(*first, Failure::Preempted) == Decision::Requeued);
-    queue.record(Fid{4}, ReindexReason::DepsOnly);
+    ZEXPECT(queue.on_dispatch_failure(*first, Failure::Preempted).decision == Decision::Requeued);
+    queue.record(Fid{4}, ReindexKind::Check);
 
     std::vector<Fid> order;
     while(auto taken = queue.take_next()) {
@@ -227,10 +386,9 @@ ZEST_CASE(PassTakesItsPlaces) {
 }
 
 ZEST_CASE(MoveWithinRunningPass) {
-    // A file someone reads leads the places the running pass has left.
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
-    queue.record(Fid{2}, ReindexReason::DepsOnly);
-    queue.record(Fid{3}, ReindexReason::DepsOnly);
+    queue.record(Fid{1}, ReindexKind::Check);
+    queue.record(Fid{2}, ReindexKind::Check);
+    queue.record(Fid{3}, ReindexKind::Check);
     queue.begin_pass([](Fid) { return false; });
     auto taken = queue.take_next();
     ZASSERT(taken);
@@ -247,15 +405,13 @@ ZEST_CASE(MoveWithinRunningPass) {
 }
 
 ZEST_CASE(MoveSparesRunningPass) {
-    // A place queued past the running pass leads the next one instead of
-    // joining this one: the pass may have the file in flight.
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
-    queue.record(Fid{2}, ReindexReason::DepsOnly);
+    queue.record(Fid{1}, ReindexKind::Check);
+    queue.record(Fid{2}, ReindexKind::Check);
     queue.begin_pass([](Fid) { return false; });
     auto taken = queue.take_next();
     ZASSERT(taken);
-    queue.record(Fid{3}, ReindexReason::DepsOnly);
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
+    queue.record(Fid{3}, ReindexKind::Check);
+    queue.record(Fid{1}, ReindexKind::Check);
 
     queue.move_to_front(Fid{1});
     queue.finish(*taken);
@@ -269,17 +425,15 @@ ZEST_CASE(MoveSparesRunningPass) {
 }
 
 ZEST_CASE(MoveSeveralInOrder) {
-    // Files moved together lead in the order given, each on its side of the
-    // running pass's end; a file holding no place moves nothing.
     for(auto id: {1u, 2u, 3u, 4u}) {
-        queue.record(Fid{id}, ReindexReason::DepsOnly);
+        queue.record(Fid{id}, ReindexKind::Check);
     }
     queue.begin_pass([](Fid) { return false; });
     auto taken = queue.take_next();
     ZASSERT(taken);
     queue.finish(*taken);
-    queue.record(Fid{5}, ReindexReason::DepsOnly);
-    queue.record(Fid{6}, ReindexReason::DepsOnly);
+    queue.record(Fid{5}, ReindexKind::Check);
+    queue.record(Fid{6}, ReindexKind::Check);
 
     queue.move_to_front({Fid{6}, Fid{4}, Fid{9}, Fid{3}});
     std::vector<Fid> order;
@@ -293,10 +447,8 @@ ZEST_CASE(MoveSeveralInOrder) {
 }
 
 ZEST_CASE(MovedLeadNextPass) {
-    // A pass beginning keeps the files moved to the front ahead of those it
-    // picks first.
     for(auto id: {1u, 2u, 3u}) {
-        queue.record(Fid{id}, ReindexReason::DepsOnly);
+        queue.record(Fid{id}, ReindexKind::Check);
     }
     queue.move_to_front(Fid{3});
     queue.begin_pass([](Fid id) { return id == Fid{2}; });
@@ -307,27 +459,6 @@ ZEST_CASE(MovedLeadNextPass) {
     }
     queue.end_pass();
     ZEXPECT(order == std::vector<Fid>{Fid{3}, Fid{2}, Fid{1}});
-}
-
-ZEST_CASE(PreemptPreservesContentChangedAfterDuplicateDeps) {
-    // Recording DepsOnly over a queued ContentChanged advances seq while
-    // keeping ContentChanged; a later in-flight DepsOnly downgrades the entry
-    // to DepsOnly, so preempting the taken run must still restore
-    // ContentChanged from the taken reason rather than comparing content_seq.
-    queue.record(Fid{1}, ReindexReason::ContentChanged);
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
-    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::ContentChanged);
-
-    auto taken = take();
-    ZASSERT(taken);
-    ZEXPECT(taken->reason == ReindexReason::ContentChanged);
-
-    queue.record(Fid{1}, ReindexReason::DepsOnly);
-    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::DepsOnly);
-
-    ZEXPECT(queue.on_dispatch_failure(*taken, Failure::Preempted) == Decision::Requeued);
-    ZEXPECT(queue.pending_reason(Fid{1}) == ReindexReason::ContentChanged);
-    ZEXPECT(queue.queued() == 1u);
 }
 
 };  // ZEST_SUITE(ReindexQueue)

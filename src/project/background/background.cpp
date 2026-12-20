@@ -15,8 +15,8 @@ import :worker.pool;
 
 namespace clice {
 
-/// A pass's shared counters, living on run_pass's frame, which outlives
-/// every spawned task (it joins them before returning).
+/// A pass's shared state, living on `run_pass()`'s frame through save and
+/// finalization, outliving every spawned task.
 struct BackgroundIndex::PassState {
     /// Dispatched tasks not yet finished.
     std::size_t inflight = 0;
@@ -24,14 +24,16 @@ struct BackgroundIndex::PassState {
     /// Set whenever a task finishes, waking a feeder waiting out the cap.
     async::event task_done{false};
 
-    /// Set when an external pause or lease aborts this pass.
-    bool aborted = false;
-
-    /// Fires on abort to wake the feeder immediately from any wait.
+    /// Cancelled when an external pause or lease aborts this pass; also wakes
+    /// the feeder immediately from any wait.
     async::cancellation_source abort_source;
 
     /// Units currently awaiting Project::compile_unit() in this pass.
     llvm::SmallVector<Fid, 8> inflight_units;
+
+    bool aborted() const {
+        return abort_source.token().cancelled();
+    }
 };
 
 /// One dispatched unit of a background pass: admit, compile the TU
@@ -43,21 +45,19 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
     using Status = UnitResult::Status;
     auto path_id = taken.id;
     auto file_path = std::string(project.file_table.resolve(path_id));
-    // A booked content change is authoritative: whoever booked it saw
-    // the edit. The dep-hash check cannot be trusted
-    // to see a file's own edit (it validates the recorded
-    // dependencies), so only deps-only reindexes — where it exists to
-    // deduplicate cascade storms — may take the shortcut.
-    bool content_changed = reindexes.pending_reason(path_id) == ReindexReason::ContentChanged;
-    bool diagnostics = reindexes.wants_diagnostics(path_id);
-    if(content_changed || diagnostics || !project.index_holds(path_id)) {
+    bool rebuild = taken.work.kind == ReindexKind::Rebuild;
+    bool diagnostics = taken.work.diagnostics;
+    bool retired_entry = false;
+    std::uint64_t wake_through = taken.seq;
+
+    if(rebuild || diagnostics || !project.index_holds(path_id)) {
         std::optional<UnitResult> result;
         Timer timer;
-        // A build compiling the unit indexes it but brings no such
-        // diagnostics: only a booking asking for them compiles it for them.
+        // A build compiling the unit indexes it but brings no skipped-body
+        // diagnostics unless explicitly requested.
         bool wants_skipped =
             options.skipped_diagnostics && (!project.compiled_by_build(path_id) || diagnostics);
-        if(pass.aborted) {
+        if(pass.aborted()) {
             result = UnitResult{.status = Status::Preempted, .error = "background indexing paused"};
         } else {
             LOG_INFO("[{}/{}] Indexing {}", index, total, file_path);
@@ -76,10 +76,10 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
                  .outdated = [this, taken] { return reindexes.outdated(taken); }});
         }
         if(!result) {
-            // The graph shut down: nothing ran, so the reindex
-            // stays booked for the final snapshot and the next session;
-            // only the pass bookkeeping below still runs so a live feeder
-            // is not left waiting on this task.
+            // The graph shut down: nothing ran, so restore the taken work into
+            // `pending` (clearing `dispatched`) for the final snapshot and the
+            // next session, and complete pass bookkeeping for any live feeder.
+            reindexes.on_dispatch_failure(taken, ReindexQueue::Failure::Preempted);
             current.completed += 1;
             pass.inflight -= 1;
             pass.task_done.set();
@@ -90,43 +90,57 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
         // route must never observe an index as current that the merge just
         // declared stale.
         switch(result->status) {
-            case Status::Completed: {
-                record(path_id, {.errors = std::move(result->errors)});
-                // Unless a reindex booked during the run says they describe
-                // inputs that changed.
-                if(auto pending = reindexes.peek(path_id);
-                   wants_skipped && pending && pending->seq == taken.seq) {
-                    skipped[path_id] = {.hash = result->hash,
-                                        .diagnostics = std::move(result->skipped_diagnostics)};
-                }
-                indexed_units += 1;
-                current.indexed += 1;
-                LOG_INFO("[{}/{}] Indexed {} in {} ms", index, total, file_path, timer.ms());
-                LOG_PERF("index",
-                         "progress={}/{} file={} bytes={} index_ms={} merge_ms={}",
-                         index,
-                         total,
-                         file_path,
-                         result->perf.bytes,
-                         result->perf.index_ms,
-                         result->perf.merge_ms);
-                break;
-            }
-            case Status::Skipped: {
-                break;
-            }
+            case Status::Completed:
+            case Status::Skipped:
             case Status::Failed: {
-                // The scan named the files the database lists that do not
-                // exist, once for all.
-                if(fs::exists(file_path)) {
-                    LOG_WARN("[{}/{}] Cannot index {}: {}", index, total, file_path, result->error);
-                } else {
-                    LOG_DEBUG("[{}/{}] Cannot index {}, which does not exist",
-                              index,
-                              total,
-                              file_path);
+                bool was_outdated = reindexes.outdated(taken);
+                bool preserve_diagnostics =
+                    wants_skipped && (result->status == Status::Completed || diagnostics);
+                auto outcome = reindexes.finish(taken, preserve_diagnostics);
+                if(outcome != ReindexQueue::FinishOutcome::Dropped) {
+                    if(result->status == Status::Completed) {
+                        if(!was_outdated) {
+                            record(path_id, {.errors = std::move(result->errors)});
+                        }
+                        if(outcome == ReindexQueue::FinishOutcome::Finished && wants_skipped) {
+                            skipped[path_id] = {.hash = result->hash,
+                                                .diagnostics =
+                                                    std::move(result->skipped_diagnostics)};
+                        }
+                        indexed_units += 1;
+                        current.indexed += 1;
+                        LOG_INFO("[{}/{}] Indexed {} in {} ms",
+                                 index,
+                                 total,
+                                 file_path,
+                                 timer.ms());
+                        LOG_PERF("index",
+                                 "progress={}/{} file={} bytes={} index_ms={} merge_ms={}",
+                                 index,
+                                 total,
+                                 file_path,
+                                 result->perf.bytes,
+                                 result->perf.index_ms,
+                                 result->perf.merge_ms);
+                    } else if(result->status == Status::Failed && !was_outdated) {
+                        // The scan named the files the database lists that do not
+                        // exist, once for all.
+                        if(fs::exists(file_path)) {
+                            LOG_WARN("[{}/{}] Cannot index {}: {}",
+                                     index,
+                                     total,
+                                     file_path,
+                                     result->error);
+                        } else {
+                            LOG_DEBUG("[{}/{}] Cannot index {}, which does not exist",
+                                      index,
+                                      total,
+                                      file_path);
+                        }
+                        record(path_id, {.failed = true});
+                    }
+                    retired_entry = outcome == ReindexQueue::FinishOutcome::Finished;
                 }
-                record(path_id, {.failed = true});
                 break;
             }
             case Status::Crashed:
@@ -134,20 +148,15 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
             case Status::Lost:
             case Status::Preempted:
             case Status::OutOfMemory: {
-                // Preempted, killed for memory beside other work or lost to
-                // a worker death: the work itself is fine — requeue the
-                // file with its original reason so the next pass redoes it
-                // instead of silently dropping coverage; only lost runs
-                // spend the bounded budget. A run that crashed its worker,
-                // or that ran out of memory alone, waits for the file to
-                // change: the same bytes would again.
                 using enum ReindexQueue::Failure;
                 auto failure =
                     result->status == Status::Crashed || result->status == Status::TooBig ? Crashed
-                    : result->status == Status::Lost && !(pass.aborted && result->ignored_cancel)
+                    : result->status == Status::Lost && !(pass.aborted() && result->ignored_cancel)
                         ? Lost
                         : Preempted;
-                switch(reindexes.on_dispatch_failure(taken, failure)) {
+                auto failed = reindexes.on_dispatch_failure(taken, failure);
+                wake_through = failed.wake_through;
+                switch(failed.decision) {
                     case ReindexQueue::FailureDecision::Dropped: {
                         LOG_INFO("[{}/{}] {} was removed while it was indexed",
                                  index,
@@ -165,15 +174,6 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
                         break;
                     }
                     case ReindexQueue::FailureDecision::GaveUp: {
-                        // Giving up cleared the entry; no further attempt
-                        // will come, so no waiter is left waiting for one.
-                        wake_waiters(path_id);
-                        // Log-only by design: the file is usually not
-                        // open (open documents are served by their
-                        // session, not the shard), so there is no
-                        // diagnostic surface. Cross-file references
-                        // into this file stay stale until its content
-                        // changes.
                         if(result->status == Status::TooBig) {
                             LOG_WARN(
                                 "[{}/{}] {} does not fit in memory: its worker reached {} MiB "
@@ -183,22 +183,24 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
                                 file_path,
                                 result->memory >> 20);
                             record(path_id, {.failed = true, .too_big = result->memory});
-                            break;
+                        } else {
+                            LOG_WARN(
+                                "[{}/{}] Not indexing {} again ({}); what other files know of it "
+                                "stays stale until it changes",
+                                index,
+                                total,
+                                file_path,
+                                result->error);
+                            record(path_id, {.failed = true});
                         }
-                        LOG_WARN(
-                            "[{}/{}] Not indexing {} again ({}); what other files know of it stays "
-                            "stale until it changes",
-                            index,
-                            total,
-                            file_path,
-                            result->error);
-                        record(path_id, {.failed = true});
+                        retired_entry = true;
                         break;
                     }
                     case ReindexQueue::FailureDecision::Requeued: {
                         if(failure == Lost) {
                             LOG_WARN(
-                                "[{}/{}] The worker indexing {} died; it is indexed again later: {}",
+                                "[{}/{}] The worker indexing {} died; it is indexed again later: "
+                                "{}",
                                 index,
                                 total,
                                 file_path,
@@ -216,24 +218,18 @@ async::task<> BackgroundIndex::run(ReindexQueue::TakenReindex taken,
                 break;
             }
         }
+    } else {
+        auto outcome = reindexes.finish(taken);
+        retired_entry = outcome == ReindexQueue::FinishOutcome::Finished;
     }
-    // The pending window ends with the index attempt, success or not. On
-    // failure the last-known index resumes serving — deliberately: keeping
-    // the gate would hide a file that fails to index (broken compile,
-    // missing command) from every cross-file query with no recovery path,
-    // since only a future event re-enqueues it. Any such event re-judges
-    // staleness by content hash. A re-enqueue during the flight booked
-    // a newer reindex: the finish leaves it standing.
-    reindexes.finish(taken);
-    if(!reindexes.contains(path_id)) {
+
+    if(retired_entry) {
         on_attempt_finished.emit(path_id);
     }
-    // Wake the waiters parked on this attempt (and older sequence numbers it
-    // covers) after what the attempt's end made of their document, so they
-    // re-derive their route against the finished state. Waiters of a requeue made during the
-    // flight bound the fresh sequence number and stay parked for that newer
-    // attempt.
-    wake_waiters(path_id, taken.seq);
+    // Wake the waiters parked on this attempt (and any discarded follow-up
+    // sequences on GaveUp) after what the attempt's end made of their document,
+    // without waking fresh work booked synchronously by `on_attempt_finished`.
+    wake_waiters(path_id, wake_through);
     pass.inflight -= 1;
     pass.task_done.set();
     current.stage = Progress::Stage::Report;
@@ -254,11 +250,11 @@ async::task<> BackgroundIndex::feed(async::task_group<>& workers,
     auto wait_event = [](async::event& event) -> async::task<> {
         co_await event.wait();
     };
-    while(!pass.aborted && reindexes.pass_left()) {
+    while(!pass.aborted() && reindexes.pass_left()) {
         // Every wait loops back to re-check ALL gates: a pause arriving
         // while parked on capacity (or a capacity loss while parked on the
         // pause) must not let one file slip through on wake-up.
-        while(!pass.aborted) {
+        while(!pass.aborted()) {
             if(pause_depth > 0) {
                 auto waited = co_await async::with_token(wait_event(resume_event), abort_token);
                 if(waited.is_cancelled()) {
@@ -296,17 +292,12 @@ async::task<> BackgroundIndex::feed(async::task_group<>& workers,
             }
             break;
         }
-        if(pass.aborted) {
+        if(pass.aborted()) {
             break;
         }
 
-        // No open-session or hash-freshness shortcut here: the index task
-        // is the single decision point for skipping (it knows the pending
-        // reason; a hash check alone cannot see a file's own edit), and
-        // its finish consumes the taken reindex with newer recordings
-        // honored. A second, reason-blind copy of these checks here is
-        // exactly what once erased ContentChanged state early and let a
-        // stale shard keep serving.
+        // No freshness shortcut here: `run()` is the single decision point for
+        // skipping via `index_holds()`, using the immutable `taken.work`.
         auto taken = reindexes.take_next();
         if(!taken) {
             break;
@@ -377,17 +368,17 @@ void BackgroundIndex::wake_all_waiters() {
 void BackgroundIndex::cancel_scheduled() {
     if(idle_timer) {
         auto timer = std::move(idle_timer);
-        scheduled = false;
         timer->stop();
     }
 }
 
 void BackgroundIndex::abort_pass() {
     pause_gen += 1;
-    one_off = false;
+    if(mode == Mode::Drain) {
+        mode = Mode::Paused;
+    }
     cancel_scheduled();
-    if(current_pass && !current_pass->aborted) {
-        current_pass->aborted = true;
+    if(current_pass && !current_pass->aborted()) {
         current_pass->abort_source.cancel();
         auto units = current_pass->inflight_units;
         for(auto unit: units) {
@@ -395,13 +386,10 @@ void BackgroundIndex::abort_pass() {
         }
     }
     wake_all_waiters();
-    if(idle()) {
-        pass_ended.set();
-    }
+    pass_ended.set();
 }
 
 async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
-    bool scheduled_pass = timer != nullptr;
     if(timer) {
         auto waited = co_await timer->wait();
         if(waited.has_error() || idle_timer != timer) {
@@ -411,32 +399,32 @@ async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
             co_return;
         }
         idle_timer.reset();
-        scheduled = false;
     }
 
-    active = true;
+    PassState pass;
+    current_pass = &pass;
     auto on_cancel = llvm::make_scope_exit([&] {
         current_pass = nullptr;
-        active = false;
-        bool was_one_off = std::exchange(one_off, false);
+        bool drain_ended = mode == Mode::Drain;
+        if(drain_ended) {
+            mode = Mode::Paused;
+        }
         pass_ended.set();
-        if(was_one_off) {
+        if(drain_ended) {
             on_pause_changed.emit();
         }
     });
 
-    bool allowed = scheduled_pass ? pass_allowed() : (leases == 0 && (!manual_pause || one_off));
-    if(allowed) {
+    if(pass_allowed()) {
         auto& index = project.index;
         if(reindexes.queued() == 0) {
             LOG_DEBUG("Background indexing: queue exhausted");
-            // Nothing to index, yet the search index may be owed the full build
-            // a previous session never reached — until it runs, every search
-            // scans the symbol records — or a run of the entries it left
-            // pending, or the start-up scan met a damaged record, which only a
-            // save discards (a damaged database the save discarded queues
-            // every unit, and the save starts their pass).
-            if(index.damaged() || index.search_update_due(index::SearchRebuild::Idle)) {
+            // Nothing to index, yet the search index may be owed an idle
+            // rebuild, the scan may have met a damaged page, or an explicit
+            // drain may still owe persistence of unsaved state.
+            if(!pass.aborted() &&
+               (index.damaged() || index.search_update_due(index::SearchRebuild::Idle) ||
+                (mode == Mode::Drain && project.has_unsaved_state()))) {
                 co_await project.save(index::SearchRebuild::Idle);
             }
         } else {
@@ -449,8 +437,6 @@ async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
             auto total =
                 reindexes.begin_pass([&](Fid id) { return !project.module_name_of(id).empty(); });
             std::size_t dispatched = 0;
-            PassState pass;
-            current_pass = &pass;
 
             // Announce the pass; a progress reporter reads the counts from
             // `progress` and owns the LSP token's begin/report/end handshake. With
@@ -466,9 +452,8 @@ async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
             co_await async::with_task_group([&](async::task_group<>& workers) {
                 return feed(workers, pass, total, dispatched);
             });
-            current_pass = nullptr;
 
-            if(pass.aborted) {
+            if(current.completed < current.total) {
                 current.total = current.completed;
             }
             current.stage = Progress::Stage::End;
@@ -477,7 +462,7 @@ async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
             // No dispatch loop takes from the queue any more.
             reindexes.end_pass();
 
-            if(pass.aborted) {
+            if(pass.aborted()) {
                 co_await project.graph.drain_unreferenced();
             }
 
@@ -487,7 +472,7 @@ async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
                      total - dispatched,
                      total,
                      elapsed.ms());
-            auto rebuild = pass.aborted              ? index::SearchRebuild::Never
+            auto rebuild = pass.aborted()            ? index::SearchRebuild::Never
                            : reindexes.queued() == 0 ? index::SearchRebuild::Idle
                                                      : index::SearchRebuild::Behind;
             co_await project.save(rebuild);
@@ -498,27 +483,27 @@ async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
         }
     }
 
-    // The pass owns the "active" gate through its save: releasing it
-    // before the write await would let a next pass's save overlap this
-    // one's in-flight batch, racing same-key blob writes on the pool.
+    // `current_pass` stays live through persistence so resume or a new request
+    // cannot overlap a second pass's save with this one. Do not check
+    // `pass.aborted()` here: `abort_pass()` already ended the interrupted
+    // drain, so if `mode == Mode::Drain` now it belongs to a fresh
+    // `start_one_off()` requested while this pass was unwinding.
     on_cancel.release();
     current_pass = nullptr;
-    active = false;
-    bool cleared_one_off = false;
-    if(reindexes.queued() == 0 || !pass_allowed()) {
-        cleared_one_off = std::exchange(one_off, false);
-    }
-    pass_ended.set();
-    if(cleared_one_off) {
-        on_pause_changed.emit();
+    bool drain_ended = false;
+    if(mode == Mode::Drain && (reindexes.queued() == 0 || !pass_allowed())) {
+        mode = Mode::Paused;
+        drain_ended = true;
     }
 
-    // Files enqueued or requeued while the pass ran saw their schedule
-    // no-op against `active`; without this kick they would wait for the
-    // next external event — and a content-changed pending file's index
-    // stays skipped for that whole wait.
+    // Schedule follow-up work before waking idle/drain waiters so they never
+    // observe a transient idle gap between consecutive passes.
     if(reindexes.queued() > 0 && pass_allowed()) {
         schedule(/*immediate=*/true);
+    }
+    pass_ended.set();
+    if(drain_ended) {
+        on_pause_changed.emit();
     }
 }
 
@@ -531,19 +516,19 @@ void BackgroundIndex::start(BackgroundOptions options) {
     auto& index = project.index;
     for(auto member: project.members()) {
         if(!index.indexed(member)) {
-            enqueue(member, ReindexReason::DepsOnly);
+            enqueue(member, ReindexKind::Check);
         }
     }
     for(auto unit: index.outdated_units()) {
-        enqueue(unit, ReindexReason::DepsOnly);
+        enqueue(unit, ReindexKind::Check);
     }
     for(auto unit: index.owed_units()) {
-        enqueue(unit, ReindexReason::ContentChanged);
+        enqueue(unit, ReindexKind::Rebuild);
     }
     schedule();
 }
 
-bool BackgroundIndex::enqueue(Fid file, ReindexReason reason, bool diagnostics) {
+bool BackgroundIndex::enqueue(Fid file, ReindexKind kind, bool diagnostics) {
     // The one admission point of the background index: a file the build
     // does not compile as a unit, or a rule's `index = false` keeps out,
     // stays out here, whichever path asked — a cascade reaching a unit the
@@ -557,12 +542,12 @@ bool BackgroundIndex::enqueue(Fid file, ReindexReason reason, bool diagnostics) 
     // skip would finish the fresh sequence number on a result memoized
     // before the change and the file would never re-index.
     project.index.clear_staleness_cache();
-    reindexes.record(file, reason, diagnostics);
+    reindexes.record(file, kind, diagnostics);
     return true;
 }
 
 void BackgroundIndex::index_first(Fid file, bool diagnostics) {
-    if(!enqueue(file, ReindexReason::DepsOnly, diagnostics)) {
+    if(!enqueue(file, ReindexKind::Check, diagnostics)) {
         // No attempt will ever finish for an excluded file: a document
         // waiting on the index hears that now, or waits forever.
         on_attempt_finished.emit(file);
@@ -646,24 +631,31 @@ void BackgroundIndex::index_related_first(Fid file) {
     schedule(/*immediate=*/true);
 }
 
+bool BackgroundIndex::collecting_skipped_diagnostics(Fid file) const {
+    if(!options.skipped_diagnostics) {
+        return false;
+    }
+    auto taken = reindexes.in_flight(file);
+    return taken && (!project.compiled_by_build(file) || taken->work.diagnostics);
+}
+
 void BackgroundIndex::forget(Fid file) {
     reindexes.clear(file);
     wake_waiters(file);
 }
 
 async::task<> BackgroundIndex::await_attempt(Fid file) {
-    if(state == State::Stopped || (hard_paused() && !one_off)) {
+    if(!pass_allowed()) {
         co_return;
     }
-    auto pending = reindexes.peek(file);
-    if(!pending) {
+    auto seq = reindexes.latest_seq(file);
+    if(!seq) {
         co_return;
     }
-    auto seq = pending->seq;
     auto& waits = attempt_waits[file];
-    auto it = ranges::find(waits, seq, &AttemptWait::seq);
+    auto it = ranges::find(waits, *seq, &AttemptWait::seq);
     if(it == waits.end()) {
-        waits.push_back({seq, std::make_shared<async::event>()});
+        waits.push_back({*seq, std::make_shared<async::event>()});
         it = waits.end() - 1;
     }
     // Hold the shared_ptr across the await: the wake moves the event out
@@ -693,20 +685,19 @@ void BackgroundIndex::resume() {
 
 void BackgroundIndex::set_manual_pause(bool paused) {
     if(paused) {
-        if(manual_pause && !one_off) {
+        if(mode == Mode::Paused) {
             return;
         }
-        manual_pause = true;
+        mode = Mode::Paused;
         LOG_INFO("Background indexing paused manually");
         abort_pass();
         on_pause_changed.emit();
         return;
     }
-    if(!manual_pause) {
+    if(mode == Mode::Automatic) {
         return;
     }
-    manual_pause = false;
-    one_off = false;
+    mode = Mode::Automatic;
     LOG_INFO("Background indexing resumed");
     on_pause_changed.emit();
     if(pass_allowed() && (reindexes.queued() > 0 || project.index.damaged() ||
@@ -718,7 +709,7 @@ void BackgroundIndex::set_manual_pause(bool paused) {
 BackgroundIndex::Lease BackgroundIndex::acquire_lease() {
     leases += 1;
     LOG_INFO("Background indexing lease acquired (active leases: {})", leases);
-    if(leases == 1 || one_off || active || scheduled) {
+    if(leases == 1 || mode == Mode::Drain || running() || scheduled()) {
         abort_pass();
     }
     on_pause_changed.emit();
@@ -742,8 +733,8 @@ bool BackgroundIndex::start_one_off() {
         return false;
     }
     bool changed = false;
-    if(manual_pause && !one_off) {
-        one_off = true;
+    if(mode == Mode::Paused) {
+        mode = Mode::Drain;
         changed = true;
     }
     if(changed) {
@@ -756,20 +747,28 @@ bool BackgroundIndex::start_one_off() {
 async::task<> BackgroundIndex::stop() {
     state = State::Stopped;
     pause_gen += 1;
-    one_off = false;
+    bool drain_ended = mode == Mode::Drain;
+    if(drain_ended) {
+        mode = Mode::Paused;
+    }
     cancel_scheduled();
     tasks.cancel();
     co_await tasks.join();
     // Cancelled tasks unwind before their finish bookkeeping; release any
-    // parked feature request rather than stranding it past shutdown.
+    // parked feature request or idle/drain waiter rather than stranding it
+    // past shutdown.
     wake_all_waiters();
+    pass_ended.set();
+    if(drain_ended) {
+        on_pause_changed.emit();
+    }
 }
 
 void BackgroundIndex::schedule(bool immediate) {
-    if(!pass_allowed() || active) {
+    if(!pass_allowed() || running()) {
         return;
     }
-    if(scheduled) {
+    if(scheduled()) {
         // An immediate request colliding with an armed idle timer re-arms
         // it to fire now — dropped, a reader asking for index_first would
         // wait out the full idle window an earlier ordinary schedule
@@ -781,7 +780,6 @@ void BackgroundIndex::schedule(bool immediate) {
     }
     auto timer = std::make_shared<async::timer>(async::timer::create(*project.loop));
     idle_timer = timer;
-    scheduled = true;
 
     // Time is the feature: the idle timeout batches edit storms into one
     // pass. A follow-up pass for work requeued during the pass that just
@@ -801,6 +799,14 @@ async::task<> BackgroundIndex::wait_idle() {
         pass_ended.reset();
         co_await pass_ended.wait();
     }
+}
+
+async::task<bool> BackgroundIndex::wait_drain(std::uint64_t generation) {
+    while(!idle() && pause_gen == generation) {
+        pass_ended.reset();
+        co_await pass_ended.wait();
+    }
+    co_return pause_gen == generation;
 }
 
 }  // namespace clice

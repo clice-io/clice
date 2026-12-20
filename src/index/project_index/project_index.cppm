@@ -22,7 +22,7 @@ namespace clice::index {
 /// deduplicated.
 class IndexReport {
 public:
-    /// TUs owed a ContentChanged reindex: their index is missing,
+    /// TUs owed a Rebuild reindex: their index is missing,
     /// stale or discarded and no in-process event would rebuild it.
     /// The background index takes these before the current attempt
     /// finishes.

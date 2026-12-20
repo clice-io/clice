@@ -64,8 +64,8 @@ ZEST_CASE(OpenRecompilesClosedReindexes) {
     ZASSERT(invalidated(open_id));
     llvm::SmallVector<Fid> reindexed{open_id, closed_id};
     ranges::sort(reindexed);
-    ZASSERT(queued(project, ReindexReason::ContentChanged) == reindexed);
-    ZASSERT(queued(project, ReindexReason::DepsOnly).empty());
+    ZASSERT(queued(project, ReindexKind::Rebuild) == reindexed);
+    ZASSERT(queued(project, ReindexKind::Check).empty());
 
     // Both indexes were built under the old command: they serve until the
     // reindexes merge, which no freshness check filters out — their
@@ -96,9 +96,9 @@ ZEST_CASE(CDBAddedMarksDirty) {
     // it was compiled with, and queue the reindex that builds its shard
     // under the real command once open-file indexing is on.
     ZASSERT(invalidated(file));
-    ZASSERT(queued(project, ReindexReason::ContentChanged) == llvm::SmallVector<Fid>{file});
+    ZASSERT(queued(project, ReindexKind::Rebuild) == llvm::SmallVector<Fid>{file});
     ZASSERT(project.index.indexed(file));
-    ZASSERT(queued(project, ReindexReason::DepsOnly).empty());
+    ZASSERT(queued(project, ReindexKind::Check).empty());
 }
 
 ZEST_CASE(ChangedHostDropsContext) {
@@ -140,7 +140,7 @@ ZEST_CASE(ChangedHostDropsContext) {
     // header has an index of its own. Unrelated headers are untouched.
     ZASSERT(invalidated(open_header));
     ZASSERT(!invalidated(other_header));
-    ZASSERT(queued(project, ReindexReason::ContentChanged) == llvm::SmallVector<Fid>{host});
+    ZASSERT(queued(project, ReindexKind::Rebuild) == llvm::SmallVector<Fid>{host});
 }
 
 };  // ZEST_SUITE(DocumentChanges)

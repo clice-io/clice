@@ -289,7 +289,7 @@ void register_requests(ServedProject& srv,
         IndexResult result;
         llvm::SmallVector<Fid> files;
         for(auto member: members) {
-            if(background.enqueue(member, ReindexReason::DepsOnly)) {
+            if(background.enqueue(member, ReindexKind::Check)) {
                 files.push_back(member);
             }
         }
@@ -300,13 +300,10 @@ void register_requests(ServedProject& srv,
                            "stopped)"});
         }
         // Wait for the whole drain-and-persist lifecycle (including any
-        // requeue or compaction-triggered follow-up passes).
-        co_await background.wait_idle();
-        if(background.pause_generation() != gen) {
+        // requeue or save-triggered follow-up passes); wakes immediately if
+        // interrupted by pause, lease, or stop.
+        if(!co_await background.wait_drain(gen)) {
             co_await async::fail(ipc::Error{"indexing was paused before completion"});
-        }
-        if(srv.project.has_unsaved_state()) {
-            co_await srv.project.save();
         }
         if(srv.project.has_unsaved_state()) {
             co_await async::fail(

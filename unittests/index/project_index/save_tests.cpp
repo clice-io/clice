@@ -727,8 +727,8 @@ ZEST_CASE(SaveCompactsAndRetires) {
     merge(a2.data);
     save();
     ZASSERT(!project.index.shard(header_id));
-    ZASSERT(!fx.queue.pending_reason(project.file_table.intern(Spelling::absolute(a2.tu_path)))
-                 .has_value());
+    ZASSERT(
+        !fx.pending_kind(project.file_table.intern(Spelling::absolute(a2.tu_path))).has_value());
     ZASSERT(!project.database->contains(index::BlobKind::Shard,
                                         IndexInternals::file_key(project.index, header_id)));
 }
@@ -790,8 +790,8 @@ ZEST_CASE(SaveRetiresPinnedShard) {
     // unservable; nothing else in this process would rebuild them (a
     // reverted header even reads fresh by hash), so the retirement must
     // re-enqueue pb itself.
-    ZASSERT(fx.queue.pending_reason(project.file_table.intern(Spelling::absolute(b.tu_path))) ==
-            ReindexReason::ContentChanged);
+    ZASSERT(fx.pending_kind(project.file_table.intern(Spelling::absolute(b.tu_path))) ==
+            ReindexKind::Rebuild);
 }
 
 ZEST_CASE(FailedWriteNotCounted) {
@@ -877,8 +877,8 @@ ZEST_CASE(WriteCorruptionRebuildsDatabase) {
     auto dirty_id = project.file_table.intern(Spelling::absolute(indexed_dirty.tu_path));
     ZASSERT(!project.index.shard(clean_id));
     ZASSERT(!project.index.shard(dirty_id));
-    ZASSERT(fx.queue.pending_reason(clean_id) == ReindexReason::ContentChanged);
-    ZASSERT(fx.queue.pending_reason(dirty_id) == ReindexReason::ContentChanged);
+    ZASSERT(fx.pending_kind(clean_id) == ReindexKind::Rebuild);
+    ZASSERT(fx.pending_kind(dirty_id) == ReindexKind::Rebuild);
     ZASSERT(project.index.last_save_shards() == 0u);
 
     // The next save records the build snapshot in the fresh database.
@@ -941,7 +941,7 @@ ZEST_CASE(MigrationCorruptionRebuildsDatabase) {
     ZASSERT(condemned);
     ZASSERT(project.database != nullptr);
     ZASSERT(!project.index.shard(path_id));
-    ZASSERT(fx.queue.pending_reason(path_id) == ReindexReason::ContentChanged);
+    ZASSERT(fx.pending_kind(path_id) == ReindexKind::Rebuild);
     ZASSERT(project.index.last_save_shards() == 0u);
 
     fx.save();
@@ -1046,8 +1046,7 @@ void a() { Box<A>{}.show(); }
     ZEXPECT(ranges::equal(instantiations->resolutions(), stored));
     ZEXPECT(f.project.index.live_uses(box_id).size() == 1u);
     ZEXPECT(count(*instantiations) == records);
-    ZEXPECT(!f.queue.pending_reason(
-        f.project.file_table.intern(Spelling::absolute(tmp.path("a.cpp")))));
+    ZEXPECT(!f.pending_kind(f.project.file_table.intern(Spelling::absolute(tmp.path("a.cpp")))));
 }
 
 ZEST_CASE(DamagedInstantiationsRebuildAll) {
@@ -1092,8 +1091,7 @@ void a() { Box<A>{}.show(); }
     f.save();
     ZEXPECT(!f.project.index.damaged());
     ZEXPECT(!f.project.database->contains(index::BlobKind::InstantiationShard, box_key));
-    ZEXPECT(
-        f.queue.pending_reason(f.project.file_table.intern(Spelling::absolute(tmp.path("a.cpp")))));
+    ZEXPECT(f.pending_kind(f.project.file_table.intern(Spelling::absolute(tmp.path("a.cpp")))));
 }
 
 };  // ZEST_SUITE(ProjectIndexSave)

@@ -334,12 +334,12 @@ ZEST_CASE(RebuildRequeuesPinnedOwner) {
     merge(a.data);
     merge(b.data);
     auto b_tu = project.file_table.intern(Spelling::absolute(b.tu_path));
-    ZASSERT(!fx.queue.pending_reason(b_tu).has_value());
+    ZASSERT(!fx.pending_kind(b_tu).has_value());
 
     // The header moves to a new content generation and only ga catches up:
     // the rebuilt blob discards gb's variant. With no pending slot left for
     // gb, no in-process event would rebuild its variant — the rebuild itself
-    // must re-enqueue it, and as ContentChanged: a reverted header reads
+    // must re-enqueue it, and as Rebuild: a reverted header reads
     // fresh by hash, which a deps-only slot would skip past.
     tmp.touch("gen.h",
               "#pragma once\n#ifdef MODE\nint gen_mode();\n#endif\n"
@@ -350,10 +350,10 @@ ZEST_CASE(RebuildRequeuesPinnedOwner) {
     auto header_id = project.file_table.intern(Spelling::absolute(tmp.path("gen.h")));
     ZASSERT(project.index.shard(header_id)->variants().size() == std::size_t(1));
 
-    ZASSERT(fx.queue.pending_reason(b_tu) == ReindexReason::ContentChanged);
+    ZASSERT(fx.pending_kind(b_tu) == ReindexKind::Rebuild);
     // ga's own fresh pin is stored: the rebuild must not re-enqueue it.
-    ZASSERT(!fx.queue.pending_reason(project.file_table.intern(Spelling::absolute(a2.tu_path)))
-                 .has_value());
+    ZASSERT(
+        !fx.pending_kind(project.file_table.intern(Spelling::absolute(a2.tu_path))).has_value());
 }
 
 ZEST_CASE(RejectsCorruptSection) {

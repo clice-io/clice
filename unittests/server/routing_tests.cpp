@@ -164,7 +164,10 @@ ZEST_CASE(WaitsForIndex) {
     auto session = open(false);
     auto file = session->path_id;
     list_unit(project.cdb, focus);
-    ZASSERT(project.background_index.enqueue(file, ReindexReason::ContentChanged));
+    project.settings.workers.background_delay_ms = 60'000;
+    project.background_index.pause();
+    project.background_index.start();
+    ZASSERT(project.background_index.enqueue(file, ReindexKind::Rebuild));
     ZEXPECT(route(session) == Route::Empty);
 
     std::optional<Route> picked;

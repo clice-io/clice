@@ -146,12 +146,12 @@ void ServedProject::book_skipped_diagnostics(Fid path_id, bool first) {
         return;
     }
     if(first) {
-        if(background.started() && !background.queue().in_flight(path_id) &&
+        if(background.started() && !background.collecting_skipped_diagnostics(path_id) &&
            !background.failed(path_id)) {
             background.index_first(path_id, /*diagnostics=*/true);
         }
     } else {
-        background.enqueue(path_id, ReindexReason::DepsOnly, /*diagnostics=*/true);
+        background.enqueue(path_id, ReindexKind::Check, /*diagnostics=*/true);
     }
 }
 

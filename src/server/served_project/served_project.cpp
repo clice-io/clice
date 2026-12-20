@@ -589,7 +589,7 @@ void ServedProject::record_saved(Fid path_id) {
     if(!project.rules.parses_every_body()) {
         auto& background = project.background_index;
         for(auto& [open, document]: documents) {
-            if(background.queue().pending_reason(open) && !background.queue().in_flight(open)) {
+            if(background.queue().queued(open)) {
                 background.index_first(open);
             }
         }

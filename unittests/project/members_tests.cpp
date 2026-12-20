@@ -691,7 +691,7 @@ ZEST_CASE(MembersFollowCommands) {
         manifest.tu_version = project.file_table.intern_version(unit, 1);
         project.index.apply_manifest(unit, std::move(manifest));
     }
-    ZASSERT(project.background_index.enqueue(gone, ReindexReason::DepsOnly));
+    ZASSERT(project.background_index.enqueue(gone, ReindexKind::Check));
 
     write_cdb(tmp,
               project.cdb,
@@ -702,10 +702,10 @@ ZEST_CASE(MembersFollowCommands) {
     ZEXPECT(!project.update_members({.removed = {gone}, .changed = {kept}}).commands.empty());
     ZEXPECT(project.commands_epoch == epoch + 1);
     ZEXPECT(!project.index.indexed(gone));
-    ZEXPECT(!f.queue.pending_reason(gone).has_value());
+    ZEXPECT(!f.pending_kind(gone).has_value());
     ZEXPECT(project.index.indexed(kept));
     ZEXPECT(IndexInternals::outdated(project.index, kept));
-    ZEXPECT(f.queue.pending_reason(kept) == ReindexReason::ContentChanged);
+    ZEXPECT(f.pending_kind(kept) == ReindexKind::Rebuild);
 
     auto graph = project.dep_graph.generation();
     ZEXPECT(project.update_members({}).commands.empty());

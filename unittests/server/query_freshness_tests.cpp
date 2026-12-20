@@ -9,6 +9,7 @@ import :project.project;
 import :server.served_project;
 import :unittests.server.served_project_fixture;
 import :unittests.utils.cdb_helper;
+import :unittests.utils.indexer_fixture;
 import :unittests.utils.merge_unit;
 import :unittests.utils.tester;
 import :unittests.utils;
@@ -57,23 +58,23 @@ std::vector<std::string> reference_files(index::SymbolHash hash) {
     return files;
 }
 
-ZEST_CASE(PendingReasonUpgrade) {
+ZEST_CASE(PendingKindUpgrade) {
     auto file = list_unit(project.cdb, "/proj/upgrade.cpp");
     auto& background = project.background_index;
-    ZASSERT(!background.queue().pending_reason(file).has_value());
+    ZASSERT(!pending_kind(project, file).has_value());
 
-    ZASSERT(background.enqueue(file, ReindexReason::DepsOnly));
-    ZASSERT(background.queue().pending_reason(file) == ReindexReason::DepsOnly);
+    ZASSERT(background.enqueue(file, ReindexKind::Check));
+    ZASSERT(pending_kind(project, file) == ReindexKind::Check);
     ZASSERT(background.queue().queued() == 1u);
 
-    // ContentChanged absorbs a queued DepsOnly without a second queue entry.
-    background.enqueue(file, ReindexReason::ContentChanged);
-    ZASSERT(background.queue().pending_reason(file) == ReindexReason::ContentChanged);
+    // Rebuild absorbs a queued Check without a second queue entry.
+    background.enqueue(file, ReindexKind::Rebuild);
+    ZASSERT(pending_kind(project, file) == ReindexKind::Rebuild);
     ZASSERT(background.queue().queued() == 1u);
 
-    // A later deps-only cascade never downgrades it.
-    background.enqueue(file, ReindexReason::DepsOnly);
-    ZASSERT(background.queue().pending_reason(file) == ReindexReason::ContentChanged);
+    // A later Check cascade never downgrades it.
+    background.enqueue(file, ReindexKind::Check);
+    ZASSERT(pending_kind(project, file) == ReindexKind::Rebuild);
 }
 
 ZEST_CASE(GateWithholdsStaleShard) {
@@ -101,7 +102,7 @@ ZEST_CASE(GateWithholdsStaleShard) {
     // Awaiting a reindex for a dependency change only: the disk still
     // holds the text its shard indexed, so the shard keeps serving.
     list_unit(project.cdb, project.file_table.resolve(focus_id));
-    ZASSERT(project.background_index.enqueue(focus_id, ReindexReason::DepsOnly));
+    ZASSERT(project.background_index.enqueue(focus_id, ReindexKind::Check));
     ZASSERT(ranges::contains(reference_files(hash), "main.cpp"));
 
     // Line-based resolution in the file works while its index is current.

@@ -296,7 +296,7 @@ void LSPClient::register_extensions() {
                         }
                         auto& background = project.background_index;
                         for(auto member: project.members()) {
-                            background.enqueue(member, ReindexReason::DepsOnly);
+                            background.enqueue(member, ReindexKind::Check);
                         }
                         background.start_one_off();
                     }

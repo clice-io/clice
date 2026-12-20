@@ -377,7 +377,7 @@ async::task<> Project::save(index::SearchRebuild search) {
 
 void Project::take_report(const index::IndexReport& report) {
     for(auto id: report.reindex()) {
-        background_index.enqueue(id, ReindexReason::ContentChanged);
+        background_index.enqueue(id, ReindexKind::Rebuild);
     }
     if(!report.index_changed().empty()) {
         on_index_changed.emit(report.index_changed());

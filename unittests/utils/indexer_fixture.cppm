@@ -131,17 +131,39 @@ struct IndexerFixture {
                                 [](const auto& entry) { return entry.second.failed; });
     }
 
-    /// Fail the entry's current dispatch: the launch sequence number matches.
-    Decision fail(Fid id, ReindexQueue::Failure failure) {
-        return queue.on_dispatch_failure({id, seq(id)}, failure);
+    /// Take the next pending reindex from the queue as a pass would.
+    std::optional<ReindexQueue::TakenReindex> take() {
+        queue.begin_pass([](Fid) { return false; });
+        auto taken = queue.take_next();
+        queue.end_pass();
+        return taken;
     }
 
-    /// Fail a dispatch launched with an explicit (possibly stale) sequence number.
-    Decision fail_at(Fid id, std::uint64_t seq, ReindexQueue::Failure failure) {
-        return queue.on_dispatch_failure({id, seq}, failure);
+    /// Fail an actual taken dispatch.
+    ReindexQueue::FailureResult fail(const ReindexQueue::TakenReindex& taken,
+                                     ReindexQueue::Failure failure) {
+        return queue.on_dispatch_failure(taken, failure);
     }
 
-    /// Every file `queue` holds a pending reindex for, sorted.
+    /// Pending work of `id`, if any (friend inspection for tests).
+    static std::optional<ReindexQueue::Work> pending_work(const ReindexQueue& queue, Fid id) {
+        auto it = queue.entries.find(id);
+        return it != queue.entries.end() ? it->second.pending : std::nullopt;
+    }
+
+    /// Pending kind of `id`, if any (friend inspection for tests).
+    static std::optional<ReindexKind> pending_kind(const ReindexQueue& queue, Fid id) {
+        if(auto work = pending_work(queue, id)) {
+            return work->kind;
+        }
+        return std::nullopt;
+    }
+
+    std::optional<ReindexKind> pending_kind(Fid id) const {
+        return pending_kind(queue, id);
+    }
+
+    /// Every file `queue` holds a live entry for (pending or in flight), sorted.
     static llvm::SmallVector<Fid> pending_files(const ReindexQueue& queue) {
         auto files = llvm::to_vector(llvm::make_first_range(queue.entries));
         ranges::sort(files);
@@ -149,9 +171,12 @@ struct IndexerFixture {
     }
 
     std::uint64_t seq(Fid id) {
+        return queue.latest_seq(id).value_or(std::numeric_limits<std::uint64_t>::max());
+    }
+
+    std::uint64_t content_seq(Fid id) {
         auto it = queue.entries.find(id);
-        return it == queue.entries.end() ? std::numeric_limits<std::uint64_t>::max()
-                                         : it->second.seq;
+        return it == queue.entries.end() ? 0u : it->second.content_seq;
     }
 
     unsigned requeues(Fid id) {
@@ -163,22 +188,9 @@ struct IndexerFixture {
         queue.entries.find(id)->second.requeues = n;
     }
 
-    /// Consume the queued place as a dispatch would, so a later enqueue
-    /// takes the fresh-place (mid-flight) path.
-    void consume(Fid id) {
-        queue.queued_files.erase(id);
-    }
-
-    /// Complete an attempt for `seq` on the loop, as the index task's tail
-    /// does — waking waiters requires a running loop.
+    /// Wake waiters parked on `id` up through `seq` (called on the running loop).
     void wake_waiters(Fid id, std::uint64_t seq) {
-        auto body = [&]() -> async::task<> {
-            background.wake_waiters(id, seq);
-            co_return;
-        };
-        auto task = body();
-        loop.schedule(task);
-        loop.run();
+        background.wake_waiters(id, seq);
     }
 
     /// Clear the staleness cache: per-pass FileVersion results are
@@ -204,28 +216,20 @@ struct IndexerFixture {
         loop.schedule(task);
         loop.run();
     }
-
-    /// One background pass as a schedulable task, for tests that need to
-    /// interleave other tasks with it.
-    async::task<> pass_task() {
-        return background.run_pass();
-    }
-
-    /// Run one background pass to completion on the fixture's loop.
-    void run_pass() {
-        auto task = pass_task();
-        loop.schedule(task);
-        loop.run();
-    }
 };
 
-/// The files the background index of `project` owes a reindex for
-/// `reason`, sorted.
-inline llvm::SmallVector<Fid> queued(Project& project, ReindexReason reason) {
+/// The pending kind of `file` in `project`'s background queue, if queued.
+inline std::optional<ReindexKind> pending_kind(const Project& project, Fid file) {
+    return IndexerFixture::pending_kind(project.background_index.queue(), file);
+}
+
+/// The files the background index of `project` owes a reindex of `kind`,
+/// sorted.
+inline llvm::SmallVector<Fid> queued(Project& project, ReindexKind kind) {
     auto& queue = project.background_index.queue();
     return ranges::to<llvm::SmallVector<Fid>>(
         views::filter(IndexerFixture::pending_files(queue),
-                      [&](Fid file) { return queue.pending_reason(file) == reason; }));
+                      [&](Fid file) { return IndexerFixture::pending_kind(queue, file) == kind; }));
 }
 
 /// Give the unit an index of its own.

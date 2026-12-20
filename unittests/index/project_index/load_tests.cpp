@@ -478,8 +478,8 @@ ZEST_CASE(DamagedRecordRebuildsAll) {
     f.save();
     ZEXPECT(!f.project.index.damaged());
     ZEXPECT(!f.project.index.indexed(tu_id));
-    ZEXPECT(f.queue.pending_reason(tu_id) == ReindexReason::ContentChanged);
-    ZEXPECT(!f.queue.pending_reason(solo).has_value());
+    ZEXPECT(f.pending_kind(tu_id) == ReindexKind::Rebuild);
+    ZEXPECT(!f.pending_kind(solo).has_value());
     ZEXPECT(!f.project.database->contains(index::BlobKind::Shard, header_key));
 }
 
@@ -825,7 +825,7 @@ ZEST_CASE(CorruptShardCondemnsDatabase) {
     ZASSERT(condemned);
     ZASSERT(f.project.database != nullptr);
     ZASSERT(!f.project.index.indexed(tu_id));
-    ZASSERT(f.queue.pending_reason(tu_id) == ReindexReason::ContentChanged);
+    ZASSERT(f.pending_kind(tu_id) == ReindexKind::Rebuild);
 }
 
 ZEST_CASE(UnreadableHeaderPreserved) {
