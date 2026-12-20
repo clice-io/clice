@@ -137,7 +137,7 @@ For CMake projects in Visual Studio (2019 16.1+), configure in `CMakeSettings.js
 }
 ```
 
-For MSBuild projects (`.vcxproj`), use [catter](https://github.com/clice-io/catter) to generate the compilation database.
+For MSBuild projects (`.vcxproj`), use [Clang Power Tools](https://github.com/Caphyon/clang-power-tools) in Visual Studio or [MsBuildCompileCommandsJson](https://github.com/0xabu/MsBuildCompileCommandsJson) on the command line to export the compilation database.
 
 ### Makefile
 
@@ -171,7 +171,7 @@ Or configure the Xmake VS Code extension to auto-generate:
 
 ### Others
 
-For any other build system, use [catter](https://github.com/clice-io/catter) — a fake-compiler approach that works with any build system.
+For any other build system, use [Bear](https://github.com/rizsotto/Bear) (intercepts compiler calls during the build) or [compiledb](https://github.com/nickdiego/compiledb) (parses verbose build logs) to generate `compile_commands.json`.
 
 ## Pre-build the Index (Optional)
 
