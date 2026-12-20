@@ -1131,8 +1131,15 @@ int run(Pause& pause) {
         std::optional<index::ServerEndpoint> endpoint;
         if(writer.state == index::WriterStatus::State::Server) {
             endpoint = writer.endpoint;
+        } else if(writer.state == index::WriterStatus::State::Held) {
+            LOG_WARN("{}; running command without pausing",
+                     index::held_writer_message(writer, loaded.settings.cache_dir));
         }
         return control::run_with_lease(endpoint, *pause.command);
+    }
+    if(writer.state == index::WriterStatus::State::Held) {
+        LOG_ERROR("{}", index::held_writer_message(writer, loaded.settings.cache_dir));
+        return 2;
     }
     if(writer.state != index::WriterStatus::State::Server) {
         driver::println("No running clice server for this project.");
@@ -1153,6 +1160,10 @@ int run(Resume& resume) {
     }
     auto& [root, loaded] = *read;
     auto writer = index::check_writer(loaded.settings.cache_dir);
+    if(writer.state == index::WriterStatus::State::Held) {
+        LOG_ERROR("{}", index::held_writer_message(writer, loaded.settings.cache_dir));
+        return 2;
+    }
     if(writer.state != index::WriterStatus::State::Server) {
         driver::println("No running clice server for this project.");
         return 0;

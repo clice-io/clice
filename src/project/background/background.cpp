@@ -418,8 +418,11 @@ async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
     auto on_cancel = llvm::make_scope_exit([&] {
         current_pass = nullptr;
         active = false;
-        one_off = false;
+        bool was_one_off = std::exchange(one_off, false);
         pass_ended.set();
+        if(was_one_off) {
+            on_pause_changed.emit();
+        }
     });
 
     bool allowed = scheduled_pass ? pass_allowed() : (leases == 0 && (!manual_pause || one_off));
@@ -501,10 +504,14 @@ async::task<> BackgroundIndex::run_pass(std::shared_ptr<async::timer> timer) {
     on_cancel.release();
     current_pass = nullptr;
     active = false;
+    bool cleared_one_off = false;
     if(reindexes.queued() == 0 || !pass_allowed()) {
-        one_off = false;
+        cleared_one_off = std::exchange(one_off, false);
     }
     pass_ended.set();
+    if(cleared_one_off) {
+        on_pause_changed.emit();
+    }
 
     // Files enqueued or requeued while the pass ran saw their schedule
     // no-op against `active`; without this kick they would wait for the
@@ -734,8 +741,13 @@ bool BackgroundIndex::start_one_off() {
     if(!started() || leases > 0) {
         return false;
     }
-    if(manual_pause) {
+    bool changed = false;
+    if(manual_pause && !one_off) {
         one_off = true;
+        changed = true;
+    }
+    if(changed) {
+        on_pause_changed.emit();
     }
     schedule(/*immediate=*/true);
     return true;

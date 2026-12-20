@@ -73,7 +73,7 @@ test(
         expect(afterOneOff.paused).toBe(true);
         expect(afterOneOff.manual).toBe(true);
         expect(afterOneOff.queued).toBe(0);
-        expect(await s.workspaceSymbols("paused_edit")).toHaveLength(1);
+        await t.show("paused edit", s.workspaceSymbols("paused_edit"));
 
         // Resume via CLI restores automatic indexing.
         const resumed = await t.cli(["index", "resume"]);
@@ -162,7 +162,7 @@ test(
             await waitForExit(holder);
             await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeKill);
             await s.indexed();
-            expect(await s.workspaceSymbols("after_kill")).toHaveLength(1);
+            await t.show("after kill", s.workspaceSymbols("after_kill"));
         } finally {
             holder.stdin.end();
             if (holder.exitCode === null && holder.signalCode === null) {

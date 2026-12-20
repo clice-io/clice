@@ -30,6 +30,9 @@ ServedProject::ServedProject(MasterServer& server, CanonicalPath root) :
     progress_conn = background.on_progress_changed.connect(
         [this] { this->server.index_progress_changed(*this); });
     pause_conn = background.on_pause_changed.connect([this] {
+        if(this->server.shutting_down()) {
+            return;
+        }
         if(started && !broken() && !project.background_index.pass_allowed()) {
             llvm::SmallVector<Fid> switched;
             for(auto& [path_id, document]: documents) {

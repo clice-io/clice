@@ -71,7 +71,7 @@ test("workers.indexing = manual starts paused and one-off reindex stays paused",
     expect(afterReindex.manual).toBe(true);
     expect(afterReindex.running).toBe(false);
     expect(afterReindex.queued).toBe(0);
-    expect(await s.workspaceSymbols("gamma")).toHaveLength(1);
+    await t.show("gamma", s.workspaceSymbols("gamma"));
 
     // Another edit stays queued until resumed via toggle.
     t.disk.edit("other.cpp", { before: "int beta()", insert: "int delta() { return 4; }\n" });
@@ -83,7 +83,7 @@ test("workers.indexing = manual starts paused and one-off reindex stays paused",
     expect(toggled.paused).toBe(false);
     expect(toggled.manual).toBe(false);
     await s.indexed();
-    expect(await s.workspaceSymbols("delta")).toHaveLength(1);
+    await t.show("delta", s.workspaceSymbols("delta"));
 });
 
 test("readonly auto falls back to AST and readonly on does not deadlock when paused", async (t) => {
@@ -93,10 +93,8 @@ test("readonly auto falls back to AST and readonly on does not deadlock when pau
     });
     await autoServer.sync();
     autoServer.open("main.cpp");
-    const hover = await autoServer.hover(t.at("main.cpp", "int |alpha()"));
-    expect(hover).not.toBeNull();
-    const symbols = await autoServer.documentSymbols("main.cpp");
-    expect(symbols.map((symbol) => symbol.name)).toEqual(["alpha"]);
+    await t.show("hover", autoServer.hover(t.at("main.cpp", "int |alpha()")));
+    await t.show("outline", autoServer.documentSymbols("main.cpp"));
     await autoServer.stop();
 
     const onServer = await t.start({

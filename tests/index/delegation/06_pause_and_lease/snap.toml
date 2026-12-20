@@ -10,6 +10,11 @@ exit = 0
 stdout = "Indexed through the running clice server (pid #)."
 exit = 0
 
+["clice index pause and resume control running server and one-off keeps pause"."paused edit"]
+workspace_symbols = [
+    { name = "paused_edit()", kind = "Function", at = "main.cpp │ int ⟦paused_edit⟧() { return 10; }" },
+]
+
 ["clice index pause and resume control running server and one-off keeps pause"."$ clice index resume"]
 stdout = "Resumed background indexing on clice server (pid #)."
 exit = 0
@@ -23,6 +28,11 @@ exit = 42
 ["clice index pause -- holds lease, nests, forwards exit code, and recovers on kill -9"."$ clice index"]
 stderr = "error: request failed: background indexing is paused by an active lease; wait for it to finish"
 exit = 2
+
+["clice index pause -- holds lease, nests, forwards exit code, and recovers on kill -9"."after kill"]
+workspace_symbols = [
+    { name = "after_kill()", kind = "Function", at = "other.cpp │ int ⟦after_kill⟧() { return 99; }" },
+]
 
 ["clice index pause -- runs command directly when no server is running"."$ clice index pause -- node -e \"require(\\\"node:fs\\\").writeFileSync(\\\"ran.txt\\\", \\\"ok\\\")\""]
 exit = 0
