@@ -309,6 +309,11 @@ public:
     /// dropped from its database at its next save.
     void load_choices(ServedProject& project);
 
+    /// `project` stopped serving (or reloads persisted choices on writer
+    /// promotion): its choices leave the table, saved in its database as they
+    /// are.
+    void forget_choices(ServedProject& project);
+
     /// Check again whether the file's choice holds in its project: as an
     /// open document is adopted there, and as the project's build or include
     /// graph changes. True when that flipped.
@@ -551,10 +556,6 @@ private:
     /// Serialize the choices `project` holds into its database's bytes,
     /// for the next save.
     void save_choices(ServedProject& project);
-
-    /// `project` stopped serving: its choices leave the table, saved in its
-    /// database as they are.
-    void forget_choices(ServedProject& project);
 
     /// The generation of the context listings: it advances whenever a
     /// project's context epoch does or the projects served change.

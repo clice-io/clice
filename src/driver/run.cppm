@@ -412,6 +412,12 @@ inline async::task<std::string> writes_index(Project& project, Project::Opened& 
     if(project.index_waits) {
         auto lock = co_await project.wait_for_writer();
         if(!lock) {
+            if(lock.error() == index::WriterLock::Refused::Unopenable) {
+                co_return std::format(
+                    "Cannot open the index writer lock under {}; give clice write access to it, "
+                    "or set `cache_dir` in clice.toml to a directory it can write",
+                    std::string_view(cache_dir));
+            }
             co_return index::held_writer_message({.state = index::WriterStatus::State::Held,
                                                   .holder = index::WriterLock::holder(cache_dir)},
                                                  cache_dir);

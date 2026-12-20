@@ -330,12 +330,14 @@ async::task<> MasterServer::stop() {
             server.hooks.release_all();
             server.stop_step = "stopping the background indexes";
             for(auto& project: server.projects) {
+                co_await project->stop_writer_watch();
                 co_await project->project.stop_feeding();
             }
             // A removed project still shutting down feeds the pool too; one
             // that ends meanwhile leaves the list.
             for(auto weak: std::vector(server.removed_projects)) {
                 if(auto project = weak.lock()) {
+                    co_await project->stop_writer_watch();
                     co_await project->project.stop_feeding();
                 }
             }

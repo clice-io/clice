@@ -34,6 +34,7 @@ import :syntax.dependency_graph;
 import :syntax.scan;
 import :syntax.source_text;
 import :vfs.cache_store;
+import :vfs.file_system;
 import :vfs.file_table;
 import :vfs.path;
 import :worker.pool;
@@ -58,6 +59,11 @@ struct ContextChoices {
     std::string bytes;
 
     bool dirty = false;
+
+    /// Set once the session modified or cleared a choice: reloads and
+    /// promotion keep the session's choices authoritative instead of
+    /// restoring older persisted entries from disk.
+    bool modified = false;
 };
 
 /// An open document, as a change of the project's inputs needs it: the
@@ -111,6 +117,7 @@ struct Project {
                      CanonicalPath root = {},
                      async::event_loop* loop = nullptr,
                      WorkerPool* pool = nullptr);
+    ~Project();
 
     /// The event loop and the worker pool the project builds with; null for
     /// a read-only open.
@@ -167,11 +174,19 @@ struct Project {
     std::optional<CacheStore> store;
 
     /// The store of the PCHs and PCMs, the project's directory in
-    /// `precompiled_dir`, opened by open() for a run that compiles.  Owns
+    /// `precompiled_dir` (or a private temporary directory when opened in
+    /// read-only mode), opened by open() for a run that compiles.  Owns
     /// blob lifecycle (atomic writes, LRU, removal of what goes unused,
     /// crash recovery); validity metadata (deps snapshots) lives in the
     /// index database, written by write_database.
     std::optional<CacheStore> precompiled_store;
+
+    /// Non-empty when `precompiled_store` lives in a process-private
+    /// temporary directory (read-only mode on writer-lock contention, kept
+    /// across promotion so in-flight builds and consumers never cross stores).
+    /// Removed on destruction after mappings close; its entries are never
+    /// persisted over the shared database's PrecompiledRecords.
+    std::string private_precompiled_dir;
 
     /// The cache directory's writer lock, taken by a session that persists
     /// its index and held until the project dies — after `database`, so
@@ -183,6 +198,11 @@ struct Project {
     /// (wait_for_writer) and open it then (open_index): until then the index
     /// takes no build's entries, which opening it would overwrite.
     bool index_waits = false;
+
+    /// Last observed stamp of an unreadable `index.mdb` while serving in
+    /// read-only mode with `database == nullptr`, suppressing repeated open
+    /// retries until the file on disk changes.
+    std::optional<vfs::Stamp> failed_read_only_stamp;
 
     /// Index blob persistence, opened together with the cache store.
     /// Declared right after `store` (both backends borrow it) and before
@@ -290,6 +310,9 @@ struct Project {
     bool precompiled_dirty = false;
 
     void mark_precompiled_dirty() {
+        if(!private_precompiled_dir.empty()) {
+            return;
+        }
         precompiled_dirty = true;
         on_metadata_changed.emit();
     }
@@ -443,16 +466,31 @@ struct Project {
 
     /// The writer lock open() found held elsewhere, once its holder lets it
     /// go — a server restarting saves on the way out — within a bounded
-    /// wait (`CLICE_TEST_WRITER_WAIT_MS` for the tests); nullopt when it
-    /// still holds it then.
-    async::task<std::optional<index::WriterLock>> wait_for_writer();
+    /// wait (`CLICE_TEST_WRITER_WAIT_MS` for the tests); Refused::Held when
+    /// it still holds it then, or Refused::Unopenable when the lock file
+    /// cannot be opened.
+    async::task<std::expected<index::WriterLock, index::WriterLock::Refused>> wait_for_writer();
 
-    /// The index open() left closed (index_waits), as its writer under
-    /// `lock`. What the index remembers of the build joins first — the
-    /// databases of earlier sessions, the provisional members — then the
-    /// saved state loads as open() loads it, completing `opened` as open()
-    /// would have: its members, and why the cache cannot be used. Returns
-    /// what the joined members changed, for the owner to follow.
+    /// Open a project whose writer lock remained held in degraded read-only
+    /// mode: a process-private temporary precompiled store and a read-only
+    /// snapshot of any existing index database (without writing, repairing,
+    /// or deleting anything on disk). Returns what joined saved members
+    /// changed.
+    CDBDiff open_read_only(Opened& opened);
+
+    /// While serving in read-only mode without the writer lock, reload the
+    /// read-only database snapshot if the writer committed newer data,
+    /// replaced/created the database file, or the open snapshot became
+    /// unreadable. Returns whether the visible index state changed.
+    bool refresh_read_only();
+
+    /// The index open() left closed (index_waits), or a read-only session
+    /// promoting once the writer lock comes free, as its writer under `lock`.
+    /// What the index remembers of the build joins first — the databases of
+    /// earlier sessions, the provisional members — then the saved state
+    /// loads as open() loads it, completing `opened` as open() would have:
+    /// its members, and why the cache cannot be used. Returns what the
+    /// joined members changed, for the owner to follow.
     CDBDiff open_index(index::WriterLock lock, Opened& opened);
 
     /// The rules of `configuration` over the settings, and the databases
@@ -1332,7 +1370,7 @@ struct Project {
     /// persistence off for the session. False when the database's header is
     /// of another format or corrupt: a reader must report an unusable cache
     /// instead of an empty index.
-    bool load_saved(bool reconcile, index::IndexReport& report);
+    bool load_saved(bool reconcile, index::IndexReport& report, bool load_metadata = true);
 
     /// Persist what the project's database carries: the index's dirty state
     /// (ProjectIndex::begin_save), then the members, the precompiled

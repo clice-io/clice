@@ -1,9 +1,11 @@
 module clice;
 
+import :index.database;
 import :index.database.writer_lock;
 import :project.discovery;
 import :project.project;
 import :settings.settings;
+import :support.text;
 import :unittests.utils.cdb_helper;
 import :unittests.utils.temp_dir;
 import :unittests.utils;
@@ -149,6 +151,108 @@ ZEST_CASE(SecondWriterWaits) {
     ZASSERT(second.database != nullptr);
     ZEXPECT(!second.database->read_only());
     ZEXPECT(second.writer_lock.has_value());
+}
+
+ZEST_CASE(ReadOnlyAndPromote) {
+    // A second writer finding the lock held opens in read-only mode with a
+    // private temporary precompiled store; session context choice edits
+    // survive promotion and private precompiled records are never marked for
+    // persistence over the shared database.
+    open(project, {.cache = Project::OpenOptions::Cache::Write});
+    ZASSERT(project.writer_lock.has_value());
+    ZASSERT(project.database != nullptr);
+    ContextChoice saved_choice{.host = fid("main.cpp")};
+    project.save_choices({
+        {fid("util.h"), &saved_choice}
+    });
+    ZASSERT(project.database->write(
+        {
+            {.kind = index::BlobKind::ContextChoices,
+             .key = "contexts",
+             .bytes = copy_bytes(project.choices.bytes)                                   },
+            {.kind = index::BlobKind::PrecompiledRecords,
+             .key = "artifacts",
+             .bytes = copy_bytes(R"({"paths":[],"pch_index_format":0,"pch":[],"pcm":[]})")},
+    },
+        {}));
+    // Close the first LMDB handle in this process while keeping writer_lock held.
+    project.database.reset();
+
+    std::string private_dir;
+    {
+        FileTable second_files;
+        Project second{second_files};
+        open(second, {.cache = Project::OpenOptions::Cache::Write});
+        ZEXPECT(second.index_waits);
+        ZEXPECT(!second.precompiled_store.has_value());
+        ZEXPECT(second.database == nullptr);
+
+        Project::Opened opened;
+        second.open_read_only(opened);
+        ZEXPECT(!second.index_waits);
+        ZEXPECT(opened.unwritable.empty());
+        ZEXPECT(!second.private_precompiled_dir.empty());
+        private_dir = second.private_precompiled_dir;
+        ZEXPECT(fs::is_directory(private_dir));
+        ZASSERT(second.precompiled_store.has_value());
+        ZASSERT(second.database != nullptr);
+        ZEXPECT(second.database->read_only());
+        ZEXPECT(!second.writer_lock.has_value());
+        ZEXPECT(!second.saved_choices().empty());
+
+        // Reset choices in-session: promotion must not resurrect the old disk entry.
+        second.save_choices({});
+        ZEXPECT(second.choices.modified);
+        ZEXPECT(second.choices.dirty);
+
+        // Private precompiled products must not dirty the shared PrecompiledRecords blob.
+        second.mark_precompiled_dirty();
+        ZEXPECT(!second.precompiled_dirty);
+
+        // Release first writer lock and promote second to writer.
+        project.writer_lock.reset();
+        auto lock = index::WriterLock::acquire(second.settings.cache_dir);
+        ZASSERT(lock.has_value());
+        Project::Opened promoted;
+        second.open_index(std::move(*lock), promoted);
+        ZEXPECT(promoted.unwritable.empty());
+        ZASSERT(second.database != nullptr);
+        ZEXPECT(!second.database->read_only());
+        ZEXPECT(second.writer_lock.has_value());
+        ZEXPECT(second.private_precompiled_dir == private_dir);
+        ZEXPECT(second.choices.modified);
+        ZEXPECT(second.choices.dirty);
+        ZEXPECT(second.saved_choices().empty());
+        ZEXPECT(!second.precompiled_dirty);
+        // Existing shared PrecompiledRecords blob in index.mdb stays untouched.
+        ZEXPECT(second.database->contains(index::BlobKind::PrecompiledRecords, "artifacts"));
+    }
+    // Destruction removes the private temporary precompiled store directory.
+    ZEXPECT(!fs::exists(private_dir));
+}
+
+ZEST_CASE(ReadOnlyWithoutDatabase) {
+    // When another process holds the writer lock before any index.mdb exists,
+    // read-only open succeeds with no database and a private precompiled store.
+    auto loaded = load_settings(root);
+    ZASSERT(!loaded.broken());
+    ZASSERT(fs::create_directories(loaded.settings.cache_dir));
+    auto held = index::WriterLock::acquire(loaded.settings.cache_dir);
+    ZASSERT(held.has_value());
+
+    FileTable second_files;
+    Project second{second_files};
+    open(second, {.cache = Project::OpenOptions::Cache::Write});
+    ZEXPECT(second.index_waits);
+
+    Project::Opened opened;
+    second.open_read_only(opened);
+    ZEXPECT(!second.index_waits);
+    ZEXPECT(opened.unwritable.empty());
+    ZEXPECT(second.database == nullptr);
+    ZEXPECT(second.precompiled_store.has_value());
+    ZEXPECT(!second.private_precompiled_dir.empty());
+    ZEXPECT(!second.refresh_read_only());
 }
 
 };  // ZEST_SUITE(ProjectOpen)

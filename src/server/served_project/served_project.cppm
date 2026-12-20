@@ -383,6 +383,10 @@ public:
     /// `force`; whether it did.
     bool look_for_database(bool force);
 
+    /// Stop watching for the index writer lock (initial wait or read-only
+    /// promotion watcher) before draining workers at shutdown.
+    async::task<> stop_writer_watch();
+
     /// Quiesce the compiles, then the project's own shutdown: the background
     /// index stops, the final state is persisted and the store closes.
     async::task<> shutdown();
@@ -842,6 +846,17 @@ private:
     /// document needs no decision — builds are pull-driven.
     void decide_compiling(Fid path_id);
 
+    /// Start the services that require the cache directory's writer lock:
+    /// the control listener, background indexing, periodic checkpoints, and
+    /// any pending metadata flush.
+    void start_writer_services();
+
+    /// Re-evaluate open documents after the persisted index snapshot changed
+    /// (read-only refresh, snapshot discard, or promotion to writer): fall
+    /// back to compiling any document whose shard disappeared, re-merge
+    /// other-context shards, and notify the client to re-pull.
+    void refresh_open_documents(bool force_refresh = false);
+
     /// When this project holds its cache directory's writer lock, the
     /// commands that find it taken ask this server to index for them:
     /// listen on a local socket only its user connects to (control::listen)
@@ -860,11 +875,20 @@ private:
     /// The periodic Project::checkpoint().
     async::task<> checkpoint_task();
 
-    /// What open() leaves while another process holds the writer lock: the
-    /// index, opened once the lock comes free (Project::wait_for_writer),
-    /// then serve(). The documents wait meanwhile; a lock still held when
-    /// the wait ends leaves the project unserved (cache_unusable).
+    /// What open() leaves while another process holds the writer lock: wait
+    /// briefly for the lock (Project::wait_for_writer) for fast restart
+    /// handover; if still held, open in degraded read-only mode and watch
+    /// for release (watch_writer_lock_task).
     async::task<> open_index_task();
+
+    /// While serving in read-only mode without the writer lock, poll for
+    /// lock release (promoting to writer via promote_to_writer) and refresh
+    /// the read-only database snapshot whenever the active writer commits.
+    async::task<> watch_writer_lock_task();
+
+    /// Promote a read-only served project to full writer once `lock` is
+    /// acquired.
+    void promote_to_writer(index::WriterLock lock);
 
     /// The project's cache cannot be used, as `why` says: it serves
     /// nothing, and the user is told so.
@@ -1052,6 +1076,10 @@ private:
     /// The project's background tasks (checkpoints, flushes, polls, the
     /// control listener); cancelled and joined in shutdown().
     async::task_group<> bg_tasks;
+
+    /// Writer-lock wait and read-only promotion watcher; cancelled before
+    /// worker drain in MasterServer::stop() so shutdown never promotes.
+    async::task_group<> writer_watch;
 };
 
 template <typename R>

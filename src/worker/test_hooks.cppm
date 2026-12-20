@@ -58,14 +58,20 @@ enum class LoopEvent : std::uint8_t {
     Checkpoint,
     /// The sources loop found a compiler that could not be asked answer.
     CompilersAnswered,
+    /// A read-only server acquired the index writer lock and promoted to writer.
+    WriterPromoted,
+    /// A read-only server reloaded its read-only snapshot of the index database.
+    SnapshotRefreshed,
 };
 
 /// The events' names in the protocol, by LoopEvent.
-constexpr inline std::array<llvm::StringLiteral, 4> loop_event_names = {
+constexpr inline std::array<llvm::StringLiteral, 6> loop_event_names = {
     "databaseChange",
     "diskChange",
     "checkpoint",
     "compilersAnswered",
+    "writerPromoted",
+    "snapshotRefreshed",
 };
 
 std::optional<LoopEvent> parse_loop_event(llvm::StringRef name);

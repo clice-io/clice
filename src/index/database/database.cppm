@@ -266,6 +266,13 @@ public:
     virtual bool read_only() const {
         return false;
     }
+
+    /// Whether a read-only handle's resident snapshot fell behind the file
+    /// on disk — another process committed a newer transaction, or replaced
+    /// the file. False on writable handles.
+    virtual bool snapshot_stale() const {
+        return false;
+    }
 };
 
 /// Which index database a build keeps: its configuration's, or, for a

@@ -302,6 +302,23 @@ public:
         return open_lock.has_value();
     }
 
+    bool snapshot_stale() const override {
+        if(!read_only()) {
+            return false;
+        }
+        MDB_envinfo info;
+        if(mdb_env_info(env, &info) != 0 || info.me_last_txnid != mdb_txn_id(txn)) {
+            return true;
+        }
+        mdb_filehandle_t fd;
+        if(mdb_env_get_fd(env, &fd) != 0) {
+            return false;
+        }
+        auto opened = fs::File::borrow(fd).status();
+        auto on_disk = fs::status(path);
+        return !on_disk || (opened && on_disk->id != opened->id);
+    }
+
     ~LmdbDatabase() override {
         retire_old_snapshot();
         mdb_txn_abort(txn);

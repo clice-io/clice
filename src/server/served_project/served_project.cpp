@@ -301,21 +301,31 @@ void ServedProject::open() {
         // Rules keeping every unit out of the background index leave the
         // index as saved: no indexer refreshes what it withholds.
         project.freshness.options.withhold = project.rules.indexes_any();
-        bg_tasks.spawn(checkpoint_task());
         commands_missing =
             ranges::none_of(opened.members, [&](Fid member) { return project.declared(member); }) &&
             !project.rules.declares_sources() && !project.found_unreadable_database();
         // What the load read the databases and the saved index with.
         server.return_freed_memory();
         if(project.index_waits) {
-            // The documents wait for their compiles until the index is this
-            // project's, or another process keeps it.
+            // The documents wait for their compiles until the initial
+            // handover wait resolves to writer or read-only mode.
             loaded.reset();
-            bg_tasks.spawn(open_index_task());
+            writer_watch.spawn(open_index_task());
             return;
         }
     }
     serve();
+}
+
+void ServedProject::start_writer_services() {
+    if(project.database && !project.database->read_only()) {
+        start_control_listener();
+    }
+    project.background_index.start({.skipped_diagnostics = !project.rules.parses_every_body()});
+    bg_tasks.spawn(checkpoint_task());
+    if(project.choices.dirty || project.precompiled_dirty) {
+        schedule_metadata_flush();
+    }
 }
 
 void ServedProject::serve() {
@@ -324,10 +334,11 @@ void ServedProject::serve() {
         loaded.set();
         return;
     }
-    if(project.database && !project.database->read_only()) {
-        start_control_listener();
+    if(project.writer_lock) {
+        start_writer_services();
+    } else if(project.root.empty()) {
+        project.background_index.start({.skipped_diagnostics = !project.rules.parses_every_body()});
     }
-    project.background_index.start({.skipped_diagnostics = !project.rules.parses_every_body()});
     server.load_choices(*this);
 
     // Documents adopted before the project started — held while its root's
@@ -366,21 +377,19 @@ void ServedProject::serve() {
         bg_tasks.spawn(sources_poll_task());
         server.polling_files = true;
     }
+    if(!project.writer_lock && !server.shutting_down()) {
+        writer_watch.spawn(watch_writer_lock_task());
+    }
 }
 
 async::task<> ServedProject::open_index_task() {
     auto lock = co_await project.wait_for_writer();
-    if(!lock) {
+    if(server.shutting_down()) {
         project.index_waits = false;
-        cache_unusable = true;
-        auto holder = index::WriterLock::holder(project.settings.cache_dir);
-        LOG_GUIDANCE(
-            "Another clice process{} keeps the index in {}: nothing under {} is served until it "
-            "lets go and clice restarts",
-            holder.empty() ? "" : std::format(" ({})", holder),
-            std::string_view(project.settings.cache_dir),
-            project.file_table.display(project.root));
-    } else {
+        loaded.set();
+        co_return;
+    }
+    if(lock) {
         Project::Opened opened;
         auto commands = project.open_index(std::move(*lock), opened);
         if(opened.unwritable.empty()) {
@@ -388,8 +397,115 @@ async::task<> ServedProject::open_index_task() {
         } else {
             refuse_cache(opened.unwritable);
         }
+    } else if(lock.error() == index::WriterLock::Refused::Unopenable) {
+        project.index_waits = false;
+        refuse_cache(std::format(
+            "Cannot open the index writer lock under {}; give clice write access to it, or set "
+            "`cache_dir` in clice.toml to a directory it can write",
+            std::string_view(project.settings.cache_dir)));
+    } else {
+        Project::Opened opened;
+        auto commands = project.open_read_only(opened);
+        if(!opened.unwritable.empty()) {
+            refuse_cache(opened.unwritable);
+        } else {
+            auto holder = index::WriterLock::holder(project.settings.cache_dir);
+            LOG_GUIDANCE(
+                "Another clice process{} holds the index in {}: serving {} in read-only mode "
+                "(background indexing and index writes resume automatically once it exits)",
+                holder.empty() ? "" : std::format(" ({})", holder),
+                std::string_view(project.settings.cache_dir),
+                project.file_table.display(project.root));
+            follow({.commands = std::move(commands)});
+        }
     }
     serve();
+}
+
+void ServedProject::refresh_open_documents(bool force_refresh) {
+    bool refresh = force_refresh;
+    llvm::SmallVector<Fid> changed;
+    for(auto& [path_id, document]: documents) {
+        if(!document.compiles && !query().serving(path_id)) {
+            start_compiling(path_id);
+            if(document.compiles) {
+                changed.push_back(path_id);
+                refresh = true;
+            }
+        } else if(!index_current(path_id)) {
+            changed.push_back(path_id);
+        }
+        if(merge_again(path_id)) {
+            refresh = true;
+        }
+    }
+    auto* client = server.client;
+    if(!client) {
+        return;
+    }
+    if(refresh) {
+        client->refresh_diagnostics();
+        client->refresh();
+    } else if(!changed.empty()) {
+        client->index_changed(changed);
+    }
+}
+
+async::task<> ServedProject::watch_writer_lock_task() {
+    auto interval = chrono::milliseconds(env_integer("CLICE_TEST_WRITER_POLL_MS").value_or(2'000));
+    while(!server.shutting_down() && !broken()) {
+        // No event: a writer lock released or a database committed in another
+        // process tells no one.
+        co_await async::sleep(interval);
+        if(server.shutting_down() || broken()) {
+            co_return;
+        }
+        auto lock = index::WriterLock::acquire(project.settings.cache_dir);
+        if(lock) {
+            promote_to_writer(std::move(*lock));
+            co_return;
+        }
+        if(lock.error() == index::WriterLock::Refused::Held && project.refresh_read_only()) {
+            refresh_open_documents();
+            server.hooks.happened(LoopEvent::SnapshotRefreshed);
+        }
+    }
+}
+
+void ServedProject::promote_to_writer(index::WriterLock lock) {
+    if(server.shutting_down() || broken()) {
+        return;
+    }
+    Project::Opened opened;
+    auto commands = project.open_index(std::move(lock), opened);
+    if(!opened.unwritable.empty()) {
+        refuse_cache(opened.unwritable);
+        if(auto* client = server.client) {
+            for(auto& [path_id, document]: documents) {
+                client->retract(path_id);
+            }
+        }
+        return;
+    }
+    LOG_INFO(
+        "Acquired the index writer lock for {}; background indexing and index persistence are now "
+        "active",
+        project.file_table.display(project.root));
+    if(!project.choices.modified) {
+        server.forget_choices(*this);
+        server.load_choices(*this);
+    }
+    follow({.commands = std::move(commands)});
+    start_writer_services();
+    for(auto& [path_id, document]: documents) {
+        project.background_index.index_related_first(path_id);
+        book_skipped_diagnostics(path_id, true);
+    }
+    refresh_open_documents(/*force_refresh=*/true);
+    if(auto* client = server.client) {
+        client->report_indexing_state();
+    }
+    server.hooks.happened(LoopEvent::WriterPromoted);
 }
 
 void ServedProject::refuse_cache(llvm::StringRef why) {
@@ -401,7 +517,17 @@ void ServedProject::refuse_cache(llvm::StringRef why) {
                      : std::format("nothing under {}", project.file_table.display(project.root)));
 }
 
+async::task<> ServedProject::stop_writer_watch() {
+    writer_watch.cancel();
+    co_await writer_watch.join();
+    if(project.index_waits) {
+        project.index_waits = false;
+        loaded.set();
+    }
+}
+
 async::task<> ServedProject::shutdown() {
+    co_await stop_writer_watch();
     if(endpoint_recorded) {
         index::remove_endpoint(project.settings.cache_dir);
         endpoint_recorded = false;
@@ -601,7 +727,8 @@ void ServedProject::record_saved(Fid path_id) {
 }
 
 void ServedProject::schedule_metadata_flush() {
-    if(metadata_flush_scheduled || server.shutting_down() || project.root.empty()) {
+    if(metadata_flush_scheduled || server.shutting_down() || project.root.empty() ||
+       !project.writer_lock) {
         return;
     }
     metadata_flush_scheduled = true;
