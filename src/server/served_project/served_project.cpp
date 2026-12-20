@@ -30,7 +30,7 @@ ServedProject::ServedProject(MasterServer& server, CanonicalPath root) :
     progress_conn = background.on_progress_changed.connect(
         [this] { this->server.index_progress_changed(*this); });
     pause_conn = background.on_pause_changed.connect([this] {
-        if(!project.background_index.pass_allowed()) {
+        if(started && !broken() && !project.background_index.pass_allowed()) {
             llvm::SmallVector<Fid> switched;
             for(auto& [path_id, document]: documents) {
                 if(!document.compiles && !query().serving(path_id)) {
@@ -192,8 +192,6 @@ void ServedProject::configure(const std::optional<codec::dyn::Value>& init_optio
                                     .root_name = shown,
                                 });
     project.settings = std::move(loaded.settings);
-    project.background_index.set_manual_pause(project.settings.workers.indexing ==
-                                              IndexingMode::Manual);
     configuration = std::move(loaded.configuration);
     settings_files = std::move(loaded.files);
     settings_issues = std::move(loaded.issues);
@@ -202,6 +200,10 @@ void ServedProject::configure(const std::optional<codec::dyn::Value>& init_optio
         if(auto error = use_temporary_cache(project.settings)) {
             refuse_cache(*error);
         }
+    }
+    if(!broken()) {
+        project.background_index.set_manual_pause(project.settings.workers.indexing ==
+                                                  IndexingMode::Manual);
     }
 
     // The files' problems are listed as their diagnostics, with one message;

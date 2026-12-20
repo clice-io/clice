@@ -17,7 +17,7 @@ When compiling a project or running heavy tasks alongside an open editor, you ca
 - `clice index pause` cancels any in-flight background indexing pass on the running server (saving completed work and returning cancelled units to the queue), waits until background indexing is idle, and keeps it paused until resumed. File edits are still tracked in the queue while paused.
 - `clice index pause -- <cmd...>` holds a pause lease on the running server while `<cmd...>` runs with inherited stdio, forwarding signals and the command's exit code. As soon as `<cmd...>` exits (or the wrapper is killed), the server detects the closed control connection and releases the lease automatically, restoring its previous state (resuming automatic indexing, or staying paused if manually paused or another lease is still held). When no server is running for the project, `<cmd...>` runs directly without error.
 - `clice index resume` clears manual pause on the running server and resumes automatic indexing once no pause leases remain.
-- `clice index` connected to a paused server runs a one-off indexing pass over the build, persists the result, and leaves the server in its paused state afterward.
+- `clice index` connected to a manually paused server (with no active pause lease) runs a one-off indexing pass over the build, persists the result, and leaves the server in its paused state afterward. While a pause lease is held, `clice index` fails until the lease ends.
 
 ## Inspecting the index
 

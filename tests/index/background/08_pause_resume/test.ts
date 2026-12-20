@@ -96,7 +96,7 @@ test("readonly auto falls back to AST and readonly on does not deadlock when pau
     const hover = await autoServer.hover(t.at("main.cpp", "int |alpha()"));
     expect(hover).not.toBeNull();
     const symbols = await autoServer.documentSymbols("main.cpp");
-    expect(symbols.length).toBeGreaterThan(0);
+    expect(symbols.map((symbol) => symbol.name)).toEqual(["alpha"]);
     await autoServer.stop();
 
     const onServer = await t.start({

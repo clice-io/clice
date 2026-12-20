@@ -656,6 +656,13 @@ export class Serve extends Client {
         return this.client.indexingStates;
     }
 
+    waitIndexingState(
+        match: (state: IndexingStateParams) => boolean,
+        after = 0,
+    ): Promise<IndexingStateParams> {
+        return this.client.waitIndexingState(match, after);
+    }
+
     private renderDiagnostics(
         file: string,
         diagnostics: readonly Diagnostic[],

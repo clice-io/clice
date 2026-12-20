@@ -1471,28 +1471,33 @@ ZEST_CASE(RandomizedStress) {
 }
 
 ZEST_CASE(DrainUnreferencedCancelsOrphansOnly) {
-    // Background unit loses interest, leaving an orphaned dependency chain
-    // (a(2) -> a(3)) compiling with refcount == 0, while foreground work holds
-    // a(4). drain_unreferenced() cancels and awaits the orphans without
-    // disturbing a(4).
-    async::event dep_started;
+    // Background unit loses interest, leaving an orphaned two-hop dependency
+    // chain (a(2) -> a(3)) compiling with refcount == 0, while foreground work
+    // holds a(4). drain_unreferenced() must iterate to cancel and await both
+    // a(2) and its released dependency a(3) without disturbing a(4).
+    async::event leaf_started;
     async::event fg_started;
     async::event fg_release;
-    bool orphan_cancelled = false;
+    bool leaf_cancelled = false;
     bool fg_cancelled = false;
 
     auto wait_release = [](async::event& e) -> async::task<> {
         co_await e.wait();
     };
 
-    auto orphan_work = Work{.run = [&](Attempt& attempt) -> async::task<Result> {
-        dep_started.set();
+    auto leaf_work = Work{.run = [&](Attempt& attempt) -> async::task<Result> {
+        leaf_started.set();
         auto waited = co_await async::with_token(wait_release(fg_release), attempt.token());
         if(waited.is_cancelled()) {
-            orphan_cancelled = true;
+            leaf_cancelled = true;
             co_return Result::Stale;
         }
         co_return Result::Success;
+    }};
+
+    auto parent_work = Work{.run = [&](Attempt& attempt) -> async::task<Result> {
+        auto dep = co_await attempt.depend(a(3), leaf_work);
+        co_return dep == Result::Success ? Result::Success : Result::Stale;
     }};
 
     auto fg_work = Work{.run = [&](Attempt& attempt) -> async::task<Result> {
@@ -1508,19 +1513,20 @@ ZEST_CASE(DrainUnreferencedCancelsOrphansOnly) {
     Probe orphan_probe, fg_probe;
     execute([&]() -> async::task<> {
         auto driver = [&]() -> async::task<> {
-            co_await dep_started.wait();
+            co_await leaf_started.wait();
             co_await fg_started.wait();
             orphan_probe.source.cancel();
             co_await async::yield();
             co_await graph.drain_unreferenced();
-            ZEXPECT(orphan_cancelled);
+            ZEXPECT(leaf_cancelled);
             ZEXPECT(!graph.is_compiling(a(2)));
+            ZEXPECT(!graph.is_compiling(a(3)));
             ZEXPECT(graph.is_compiling(a(4)));
             ZEXPECT(!fg_cancelled);
             fg_release.set();
         };
 
-        co_await async::when_all(run_join(a(2), orphan_work, orphan_probe),
+        co_await async::when_all(run_join(a(2), parent_work, orphan_probe),
                                  run_join(a(4), fg_work, fg_probe, {.foreground = true}),
                                  driver());
 

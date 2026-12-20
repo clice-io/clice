@@ -230,6 +230,7 @@ export class CliceClient {
     shownMessages: string[] = [];
     /// Every clice/indexingState notification, oldest first.
     indexingStates: IndexingStateParams[] = [];
+    private indexingStateWaiters: ((state: IndexingStateParams) => void)[] = [];
     progressTokens: string[] = [];
     /// Every progress notification, with when it arrived (`performance.now()`).
     progressEvents: { token: string; value: unknown; at: number }[] = [];
@@ -328,6 +329,9 @@ export class CliceClient {
         });
         this.onNotification(IndexingStateNotification, (p) => {
             this.indexingStates.push(p);
+            for (const notify of [...this.indexingStateWaiters]) {
+                notify(p);
+            }
         });
         this.connection.onRequest(proto.WorkDoneProgressCreateRequest.type, async (p) => {
             const token = String(p.token);
@@ -1151,6 +1155,29 @@ export class CliceClient {
 
     indexing(action: IndexingAction, uri?: string): Promise<IndexingResult> {
         return this.sendRequest(IndexingRequest, uri === undefined ? { action } : { action, uri });
+    }
+
+    waitIndexingState(
+        match: (state: IndexingStateParams) => boolean,
+        after = 0,
+    ): Promise<IndexingStateParams> {
+        for (const state of this.indexingStates.slice(after)) {
+            if (match(state)) {
+                return Promise.resolve(state);
+            }
+        }
+        return new Promise((resolve) => {
+            const listener = (state: IndexingStateParams) => {
+                if (this.indexingStates.length > after && match(state)) {
+                    const index = this.indexingStateWaiters.indexOf(listener);
+                    if (index >= 0) {
+                        this.indexingStateWaiters.splice(index, 1);
+                    }
+                    resolve(state);
+                }
+            };
+            this.indexingStateWaiters.push(listener);
+        });
     }
 
     /// clice/internal/poll (test hook): run one tracker tick and apply its

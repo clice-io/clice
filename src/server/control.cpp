@@ -130,9 +130,10 @@ async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint
     async::task_group<> lease_tasks;
 
     auto drop_lease = [&]() -> async::task<> {
-        if(peer) {
-            peer->close();
+        if(!peer) {
+            co_return;
         }
+        peer->close();
         co_await lease_tasks.join();
         peer.reset();
     };
@@ -199,15 +200,16 @@ async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint
 
     async::task_group<> signals;
 #ifdef _WIN32
-    // Console Ctrl+C / Ctrl+Break already reach the child directly; watch them
-    // so this wrapper stays alive until the child finishes before closing the
-    // lease.
+    // Console Ctrl+C already reaches the child directly; watch it so this
+    // wrapper stays alive until the child finishes before closing the lease.
     signals.spawn(forward_signal(SIGINT, spawned->proc, false));
-    signals.spawn(forward_signal(SIGBREAK, spawned->proc, false));
     signals.spawn(forward_signal(SIGTERM, spawned->proc, true));
     signals.spawn(forward_signal(sys::sighup, spawned->proc, true));
 #else
-    signals.spawn(forward_signal(SIGINT, spawned->proc, true));
+    // On a terminal, Ctrl+C is already delivered to the foreground process
+    // group (which the child shares); forward SIGINT only when non-interactive
+    // so a single Ctrl+C never delivers two SIGINTs to the child.
+    signals.spawn(forward_signal(SIGINT, spawned->proc, !sys::is_console(0)));
     signals.spawn(forward_signal(SIGTERM, spawned->proc, true));
     signals.spawn(forward_signal(sys::sighup, spawned->proc, true));
 #endif

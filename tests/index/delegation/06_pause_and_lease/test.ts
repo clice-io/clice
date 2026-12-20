@@ -2,9 +2,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { expect } from "vitest";
-import { cliceExecutable } from "../../../../tools/client/session.ts";
-import { IndexingStateNotification, type IndexingStateParams } from "@clice/tools/protocol";
-import { test, type Serve } from "@clice/tools/testing";
+import { serverEnv } from "@clice/tools/process_gate";
+import { cliceExecutable } from "@clice/tools/session";
+import { test } from "@clice/tools/testing";
 
 function waitForLine(child: ChildProcess): Promise<string> {
     return new Promise((resolve, reject) => {
@@ -35,28 +35,6 @@ function waitForExit(child: ChildProcess): Promise<number | null> {
         child.once("exit", (code) => {
             resolve(code);
         });
-    });
-}
-
-function nextIndexingState(
-    s: Serve,
-    match: (state: IndexingStateParams) => boolean,
-): Promise<IndexingStateParams> {
-    const latest = s.indexingStates().at(-1);
-    if (latest !== undefined && match(latest)) {
-        return Promise.resolve(latest);
-    }
-    return new Promise((resolve) => {
-        const prev = s.indexingStates().length;
-        const onState = (state: IndexingStateParams) => {
-            if (match(state)) {
-                resolve(state);
-            }
-        };
-        s.client.onNotification(IndexingStateNotification, onState);
-        for (const state of s.indexingStates().slice(prev)) {
-            onState(state);
-        }
     });
 }
 
@@ -113,19 +91,26 @@ test(
         await s.indexed();
 
         // Normal exit and non-zero exit code forwarding.
+        const beforeOk = s.indexingStates().length;
         const ok = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(0)"]);
         expect(ok.status).toBe(0);
+        await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeOk);
+
+        const beforeFail = s.indexingStates().length;
         const fail = await t.cli(["index", "pause", "--", "node", "-e", "process.exit(42)"]);
         expect(fail.status).toBe(42);
+        await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeFail);
         expect((await s.indexing("status")).leases).toBe(0);
+
+        const cliEnv = serverEnv();
 
         // Hold a long-lived lease, verify concurrent nesting, then SIGKILL holder.
         const holdScript =
-            'process.stdout.write(String(process.pid) + "\\n"); process.stdin.resume();';
+            'process.stdout.write(String(process.pid) + "\\n"); process.stdin.on("end", () => process.exit(0)); process.stdin.resume();';
         const holder = spawn(
             cliceExecutable(),
             ["index", "pause", "--", process.execPath, "-e", holdScript],
-            { cwd: t.root, stdio: ["pipe", "pipe", "ignore"] },
+            { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "ignore"] },
         );
         let innerPid: number | undefined;
         try {
@@ -145,16 +130,17 @@ test(
             const nested = spawn(
                 cliceExecutable(),
                 ["index", "pause", "--", process.execPath, "-e", nestedScript],
-                { cwd: t.root, stdio: ["pipe", "pipe", "ignore"] },
+                { cwd: t.root, env: cliEnv, stdio: ["pipe", "pipe", "ignore"] },
             );
             try {
                 expect(await waitForLine(nested)).toBe("ready");
                 expect((await s.indexing("status")).leases).toBe(2);
-                const droppedToOne = nextIndexingState(s, (st) => st.leases === 1);
+                const beforeDrop = s.indexingStates().length;
                 nested.stdin.end();
                 expect(await waitForExit(nested)).toBe(0);
-                await droppedToOne;
+                await s.waitIndexingState((st) => st.leases === 1, beforeDrop);
             } finally {
+                nested.stdin.end();
                 if (nested.exitCode === null && nested.signalCode === null) {
                     nested.kill("SIGKILL");
                     await waitForExit(nested);
@@ -171,13 +157,14 @@ test(
             expect((await s.indexing("status")).queued).toBe(1);
 
             // Hard-kill lease holder: server observes EOF, releases lease, and resumes.
-            const released = nextIndexingState(s, (st) => !st.paused && st.leases === 0);
+            const beforeKill = s.indexingStates().length;
             holder.kill("SIGKILL");
             await waitForExit(holder);
-            await released;
+            await s.waitIndexingState((st) => !st.paused && st.leases === 0, beforeKill);
             await s.indexed();
             expect(await s.workspaceSymbols("after_kill")).toHaveLength(1);
         } finally {
+            holder.stdin.end();
             if (holder.exitCode === null && holder.signalCode === null) {
                 holder.kill("SIGKILL");
                 await waitForExit(holder);
@@ -188,6 +175,7 @@ test(
                 } catch {
                     // Already gone.
                 }
+                await t.gone([innerPid]);
             }
         }
     },
