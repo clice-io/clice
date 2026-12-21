@@ -474,7 +474,9 @@ std::optional<Affected> Project::ask_compilers_again(llvm::ArrayRef<OpenFile> op
     return std::move(cascade.affected);
 }
 
-Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open) {
+Affected Project::update_members(CDBDiff commands,
+                                 llvm::ArrayRef<OpenFile> open,
+                                 bool from_snapshot) {
     if(commands.empty()) {
         // With nothing reloaded the graph is the build's: only a file just
         // recorded may join, against it.
@@ -499,20 +501,23 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     // this session or after a restart. Rebuild: a new command can
     // rewrite the index (macros, includes) as thoroughly as an edit.
     Cascade cascade{*this, open};
-    for(auto file: llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
-        if(!is_unit(file)) {
-            if(!is_std_module(file) && !restore_std_module(file)) {
-                index::IndexReport report;
-                index.drop(file, report);
-                take_report(report);
-                background_index.forget(file);
-            } else if(!index_holds(file)) {
+    if(!from_snapshot) {
+        for(auto file:
+            llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
+            if(!is_unit(file)) {
+                if(!is_std_module(file) && !restore_std_module(file)) {
+                    index::IndexReport report;
+                    index.drop(file, report);
+                    take_report(report);
+                    background_index.forget(file);
+                } else if(!index_holds(file)) {
+                    index.mark_outdated(file);
+                    cascade.reindex(file, true);
+                }
+            } else {
                 index.mark_outdated(file);
                 cascade.reindex(file, true);
             }
-        } else {
-            index.mark_outdated(file);
-            cascade.reindex(file, true);
         }
     }
 

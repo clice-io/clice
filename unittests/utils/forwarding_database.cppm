@@ -73,10 +73,6 @@ struct ForwardingDatabase : index::BlobDatabase {
         return real->read_only();
     }
 
-    bool snapshot_stale() const override {
-        return real->snapshot_stale();
-    }
-
     std::unique_ptr<index::BlobDatabase> real;
 };
 

@@ -174,7 +174,7 @@ void LSPClient::register_test_hooks() {
             if(!event) {
                 co_await async::fail(ipc::Error{
                     protocol::ErrorCode::InvalidParams,
-                    R"(a watch names "databaseChange", "diskChange", "checkpoint", "compilersAnswered", "writerPromoted" or "snapshotRefreshed")"});
+                    R"(a watch names "databaseChange", "diskChange", "checkpoint", "compilersAnswered" or "writerPromoted")"});
             }
             co_return to_raw(ext::HoldResult{srv.hooks.watch(*event)});
         });

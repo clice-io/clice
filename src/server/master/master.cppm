@@ -309,9 +309,14 @@ public:
     /// dropped from its database at its next save.
     void load_choices(ServedProject& project);
 
-    /// `project` stopped serving (or reloads persisted choices on writer
-    /// promotion): its choices leave the table, saved in its database as they
-    /// are.
+    /// Merge persisted choices reloaded on writer promotion per-file: files
+    /// edited or reset during this session keep the session's state, while
+    /// all other files adopt the promoted database's choices (including
+    /// removals).
+    void reload_choices(ServedProject& project);
+
+    /// `project` stopped serving: its choices leave the table, saved in its
+    /// database as they are.
     void forget_choices(ServedProject& project);
 
     /// Check again whether the file's choice holds in its project: as an

@@ -383,9 +383,26 @@ public:
     /// `force`; whether it did.
     bool look_for_database(bool force);
 
-    /// Stop watching for the index writer lock (initial wait or read-only
-    /// promotion watcher) before draining workers at shutdown.
+    /// Readiness of the project's cache and index stores.
+    enum class Readiness : std::uint8_t {
+        /// Ready to compile and answer requests (default for unit fixtures).
+        Ready,
+        /// Waiting on the initial writer-lock handover before opening stores.
+        Opening,
+        /// Permanent cache/store failure (broken()).
+        Failed,
+        /// Stopping during shutdown; parked compiles unwind without starting.
+        Stopping,
+    };
+
+    /// Stop the initial writer-lock wait before draining workers at shutdown
+    /// and mark the project Stopping so no parked request starts compiling.
     async::task<> stop_writer_watch();
+
+    /// While serving in foreground-only mode without the writer lock,
+    /// periodically check whether the writer lock came free (promoting to
+    /// writer) and reclaim private-store PCH evictions.
+    void poll_writer_lock();
 
     /// Quiesce the compiles, then the project's own shutdown: the background
     /// index stops, the final state is persisted and the store closes.
@@ -395,8 +412,12 @@ public:
     /// the project starts nothing, and the files under its root answer
     /// every request at once with nothing.
     bool broken() const {
-        return has_error(settings_issues) || cache_unusable;
+        return has_error(settings_issues) || readiness == Readiness::Failed;
     }
+
+    /// Whether the project has an open precompiled store and is neither
+    /// broken nor shutting down — the precondition before any compile/PCH.
+    bool ready_to_compile() const;
 
     /// Whether the project's root holds `path`; the rootless project's
     /// holds none.
@@ -877,14 +898,8 @@ private:
 
     /// What open() leaves while another process holds the writer lock: wait
     /// briefly for the lock (Project::wait_for_writer) for fast restart
-    /// handover; if still held, open in degraded read-only mode and watch
-    /// for release (watch_writer_lock_task).
+    /// handover; if still held, open in degraded read-only mode.
     async::task<> open_index_task();
-
-    /// While serving in read-only mode without the writer lock, poll for
-    /// lock release (promoting to writer via promote_to_writer) and refresh
-    /// the read-only database snapshot whenever the active writer commits.
-    async::task<> watch_writer_lock_task();
 
     /// Promote a read-only served project to full writer once `lock` is
     /// acquired.
@@ -1002,7 +1017,12 @@ private:
     /// or none for a member just recorded): the project follows
     /// (Project::update_members), every open document whose command moved
     /// recompiles, and the documents' owners follow.
-    void commands_changed(CDBDiff delta);
+    void commands_changed(CDBDiff delta, bool from_snapshot = false);
+
+    /// Re-check each open document's selected command and host (e.g. after a
+    /// manifest-only read-only snapshot refresh shifts automatic host ranking)
+    /// and mark any document whose selection changed stale.
+    void recheck_open_commands();
 
     /// What a change of the project's inputs did to the open documents: the
     /// stale ones compile again, the reindexed ones book their skipped-body
@@ -1021,10 +1041,8 @@ private:
     /// whether they compile.
     bool started = false;
 
-    /// The project's cache cannot be used: its directory cannot be written,
-    /// or another process kept the writer lock of its index through the wait
-    /// (open_index_task). The project serves nothing (broken).
-    bool cache_unusable = false;
+    /// Lifecycle readiness of the project's cache/precompiled stores.
+    Readiness readiness = Readiness::Ready;
 
     /// start() found nothing to open the project for: no database and no
     /// document.
@@ -1032,6 +1050,9 @@ private:
 
     /// When look_for_database looks next.
     chrono::steady_clock::time_point next_look;
+
+    /// Next deadline for writer-lock polling while serving without the lock.
+    chrono::steady_clock::time_point next_writer_poll{};
 
     /// The build configuration the project activates (LoadedSettings).
     std::string configuration;
@@ -1077,13 +1098,13 @@ private:
     /// control listener); cancelled and joined in shutdown().
     async::task_group<> bg_tasks;
 
-    /// Writer-lock wait and read-only promotion watcher; cancelled before
-    /// worker drain in MasterServer::stop() so shutdown never promotes.
-    async::task_group<> writer_watch;
+    /// Initial writer-lock wait task; cancelled before worker drain in
+    /// MasterServer::stop() so shutdown never opens or promotes.
+    async::task_group<> opening_task;
 
-    bool writer_watch_stopping = false;
+    bool opening_stopping = false;
 
-    async::event writer_watch_stopped{false};
+    async::event opening_stopped{false};
 };
 
 template <typename R>
@@ -1285,11 +1306,11 @@ async::task<typename protocol::RequestTraits<Params>::Result, ipc::Error>
     // it.
     auto generation = project.graph.generation(ast_node(path_id));
     auto started = chrono::steady_clock::now();
-    if(!loaded.is_set()) {
+    if(readiness == Readiness::Opening) {
         co_await loaded.wait();
     }
     // Refused or shut down while the request waited for the project's index.
-    if(broken() || writer_watch_stopping) {
+    if(!ready_to_compile()) {
         co_return empty_value<Result>();
     }
     Timer resolving;

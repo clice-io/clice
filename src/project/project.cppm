@@ -60,10 +60,10 @@ struct ContextChoices {
 
     bool dirty = false;
 
-    /// Set once the session modified or cleared a choice: reloads and
-    /// promotion keep the session's choices authoritative instead of
-    /// restoring older persisted entries from disk.
-    bool modified = false;
+    /// Files whose context choice was explicitly set or reset by the user in
+    /// this session: promotion merges disk choices per-file so unrelated
+    /// writer changes are adopted while these files keep the session's state.
+    llvm::DenseSet<Fid> edited;
 };
 
 /// An open document, as a change of the project's inputs needs it: the
@@ -198,11 +198,6 @@ struct Project {
     /// (wait_for_writer) and open it then (open_index): until then the index
     /// takes no build's entries, which opening it would overwrite.
     bool index_waits = false;
-
-    /// Last observed stamp of an unreadable `index.mdb` while serving in
-    /// read-only mode with `database == nullptr`, suppressing repeated open
-    /// retries until the file on disk changes.
-    std::optional<vfs::Stamp> failed_read_only_stamp;
 
     /// Index blob persistence, opened together with the cache store.
     /// Declared right after `store` (both backends borrow it) and before
@@ -450,6 +445,11 @@ struct Project {
         /// store does not open, or, for the index's writer, no database
         /// opens or is its own. Empty when it can.
         std::string unwritable;
+
+        /// Why promoting an already-running contended session to writer
+        /// failed transiently: the session keeps foreground serving active and
+        /// retries later instead of marking the cache permanently unusable.
+        std::string promotion_failed;
     };
 
     /// Open the project over its final settings (load_settings), once,
@@ -471,19 +471,11 @@ struct Project {
     /// cannot be opened.
     async::task<std::expected<index::WriterLock, index::WriterLock::Refused>> wait_for_writer();
 
-    /// Open a project whose writer lock remained held in degraded read-only
-    /// mode: a process-private temporary precompiled store and a read-only
-    /// snapshot of any existing index database (without writing, repairing,
-    /// or deleting anything on disk). Returns what joined saved members
-    /// changed.
-    CDBDiff open_read_only(Opened& opened);
-
-    /// While serving in read-only mode without the writer lock, reload the
-    /// read-only database snapshot if the writer committed newer data,
-    /// replaced/created the database file, or the open snapshot became
-    /// unreadable. Returns what newly joined saved members changed when the
-    /// visible index state updated, or nullopt when nothing changed.
-    std::optional<CDBDiff> refresh_read_only();
+    /// Open a project whose writer lock remained held in foreground-only mode:
+    /// a process-private temporary precompiled store and no shared index
+    /// database handle (without reading, writing, repairing, or deleting
+    /// anything in the shared cache).
+    void open_without_index(Opened& opened);
 
     /// The index open() left closed (index_waits), or a read-only session
     /// promoting once the writer lock comes free, as its writer under `lock`.
@@ -659,7 +651,9 @@ struct Project {
     /// merges. The PCMs whose providers or commands changed go stale with
     /// their importers. `open` as files_changed's. The only writer of
     /// commands_epoch.
-    Affected update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open = {});
+    Affected update_members(CDBDiff commands,
+                            llvm::ArrayRef<OpenFile> open = {},
+                            bool from_snapshot = false);
 
     /// Ask again the compilers that could not be asked, once their cooldown
     /// passed (Toolchain::retry_failed): when one has answered, every unit
@@ -700,6 +694,10 @@ struct Project {
     /// Watch the databases registered so far, from their last loads, and
     /// the HEAD and index of the git checkout the project lies in.
     void watch_databases();
+
+    /// Reload an already-registered database if any of its inputs changed on
+    /// disk since its last load, updating its watch baseline when watched.
+    void reload_database_if_changed(SourceID id, CDBDiff& delta);
 
     /// Look at the databases (`force` skips the content gate and the
     /// two-tick debounce, the half-written-file guard): register the ones
@@ -1371,7 +1369,7 @@ struct Project {
     /// persistence off for the session. False when the database's header is
     /// of another format or corrupt: a reader must report an unusable cache
     /// instead of an empty index.
-    bool load_saved(bool reconcile, index::IndexReport& report, bool load_metadata = true);
+    bool load_saved(bool reconcile, index::IndexReport& report);
 
     /// Persist what the project's database carries: the index's dirty state
     /// (ProjectIndex::begin_save), then the members, the precompiled

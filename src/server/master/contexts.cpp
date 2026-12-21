@@ -56,6 +56,45 @@ void MasterServer::load_choices(ServedProject& project) {
     }
 }
 
+void MasterServer::reload_choices(ServedProject& project) {
+    auto& edited = project.project.choices.edited;
+    llvm::SmallVector<Fid> stale;
+    for(auto& [file, entry]: choices) {
+        if(entry.project == &project && !edited.contains(file)) {
+            stale.push_back(file);
+        }
+    }
+    for(auto file: stale) {
+        choices.erase(file);
+    }
+    bool dropped = false;
+    for(auto& [file, saved]: project.project.saved_choices()) {
+        if(edited.contains(file)) {
+            continue;
+        }
+        auto [it, inserted] = choices.try_emplace(file);
+        auto& entry = it->second;
+        if(!inserted && entry.project->project.root.size() >= project.project.root.size()) {
+            dropped = true;
+            continue;
+        }
+        if(!inserted) {
+            LOG_INFO("Both {} and {} saved a context choice for {}; the deeper one stands",
+                     entry.project->project.root,
+                     project.project.root,
+                     files.resolve(file));
+            auto* other = entry.project;
+            entry = {};
+            save_choices(*other);
+        }
+        bool active = project.project.choice_holds(file, saved);
+        entry = {.choice = std::move(saved), .project = &project, .active = active};
+    }
+    if(dropped || !edited.empty()) {
+        save_choices(project);
+    }
+}
+
 bool MasterServer::recheck_choice(Fid path_id) {
     auto it = choices.find(path_id);
     if(it == choices.end()) {
@@ -203,8 +242,10 @@ async::task<ext::SwitchContextResult>
                    .base = params.command_hash.value_or("")},
         .project = target.get(),
     };
+    target->project.choices.edited.insert(path_id);
     save_choices(*target);
     if(previous && previous != target.get()) {
+        previous->project.choices.edited.insert(path_id);
         save_choices(*previous);
     }
     if(document->owner != target.get()) {
@@ -296,6 +337,7 @@ ext::SwitchContextResult MasterServer::reset_context(Fid path_id) {
     }
     auto* project = it->second.project;
     choices.erase(it);
+    project->project.choices.edited.insert(path_id);
     save_choices(*project);
     auto& owner = *document->owner;
     if(auto& to = document_owner(path_id); &to != &owner) {

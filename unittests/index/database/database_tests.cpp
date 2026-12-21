@@ -852,33 +852,6 @@ ZEST_CASE(OpenRemovesStaleCopy) {
     ZEXPECT(!fs::exists(file + "-compact"));
 }
 
-ZEST_CASE(SnapshotStale) {
-    TempDir tmp;
-    std::string file;
-    {
-        auto store = open_store(tmp, "lmdb");
-        file = path::join(index::database_directory(store, {}), "index.mdb");
-        auto db = index::open_database(store, {}).value_or(nullptr);
-        ZASSERT(db != nullptr);
-        ZEXPECT(!db->snapshot_stale());
-        ZASSERT(db->write({blob(index::BlobKind::Header, "header", "v1")}, {}));
-        ZEXPECT(!db->snapshot_stale());
-    }
-    auto store = open_store(tmp, "lmdb", /*read_only=*/true);
-    auto reader = index::open_database(store, {}).value_or(nullptr);
-    ZASSERT(reader != nullptr);
-    ZEXPECT(!reader->snapshot_stale());
-#ifndef _WIN32
-    // Replacing the database file underneath an open POSIX mapping (e.g. a
-    // writer discarding a corrupt file) must still be detected as stale even
-    // though the unlinked mapping's txnid never advances.
-    ZASSERT(fs::remove(file));
-    ZEXPECT(reader->snapshot_stale());
-    ZASSERT(!fs::write_file(file, "replaced"));
-    ZEXPECT(reader->snapshot_stale());
-#endif
-}
-
 #ifndef _WIN32
 ZEST_CASE(NoRoomForLock) {
     // A disk without room for LMDB's lock file turns its first write into

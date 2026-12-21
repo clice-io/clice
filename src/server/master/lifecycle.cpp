@@ -157,7 +157,10 @@ async::task<> MasterServer::poll_task() {
     // A tick's looks run on the event loop: bounded, so a backlog (a
     // checkout making every file of a project due) spreads over ticks instead
     // of stalling requests.
-    constexpr auto interval = chrono::milliseconds(250);
+    auto interval = chrono::milliseconds(250);
+    if(auto poll = env_integer("CLICE_TEST_WRITER_POLL_MS"); poll && *poll > 0) {
+        interval = std::min(interval, chrono::milliseconds(*poll));
+    }
     constexpr auto budget = chrono::milliseconds(2);
     while(true) {
         // Time is the feature: the disk loop's pace.
@@ -176,6 +179,7 @@ async::task<> MasterServer::poll_task() {
             if(project->look_for_database(false)) {
                 hooks.happened(LoopEvent::DatabaseChange);
             }
+            project->poll_writer_lock();
         }
         look_at_settings();
         if(std::exchange(memory_freed, false)) {

@@ -489,6 +489,29 @@ void Project::watch_databases() {
     }
 }
 
+void Project::reload_database_if_changed(SourceID id, CDBDiff& delta) {
+    bool changed = false;
+    for(auto& input: cdb.inputs(id)) {
+        auto seen = file_table.disk.current(input.file);
+        if(!seen || seen->hash != input.hash) {
+            changed = true;
+            break;
+        }
+    }
+    if(!changed) {
+        return;
+    }
+    if(auto it = ranges::find_if(disk_watch.databases,
+                                 [&](const WatchedDatabase& watched) { return watched.id == id; });
+       it != disk_watch.databases.end()) {
+        look_at_database(*this, *it, /*force=*/true, delta);
+        return;
+    }
+    if(auto diff = cdb.reload_and_diff(id)) {
+        delta.append(*diff);
+    }
+}
+
 CDBDiff Project::look_at_databases(bool force, llvm::ArrayRef<Fid> open) {
     discover_databases(open, {});
     CDBDiff delta;

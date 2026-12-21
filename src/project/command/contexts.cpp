@@ -285,7 +285,6 @@ void Project::save_choices(llvm::ArrayRef<std::pair<Fid, const ContextChoice*>> 
     }
     this->choices.bytes = json ? std::move(*json) : std::string();
     this->choices.dirty = true;
-    this->choices.modified = true;
     on_metadata_changed.emit();
 }
 

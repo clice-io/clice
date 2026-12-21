@@ -666,7 +666,7 @@ async::task<index::IndexReport> Project::shrink_database() {
     co_return report;
 }
 
-bool Project::load_saved(bool reconcile, index::IndexReport& report, bool load_metadata_blobs) {
+bool Project::load_saved(bool reconcile, index::IndexReport& report) {
     if(!database) {
         return true;
     }
@@ -677,18 +677,15 @@ bool Project::load_saved(bool reconcile, index::IndexReport& report, bool load_m
     // The precompiled records and context choices are index-independent: they
     // load (and self-validate) beside any index state.
     auto load_metadata = [&] {
-        if(!load_metadata_blobs) {
-            return;
-        }
-        if(auto records = db.read(index::BlobKind::PrecompiledRecords, "artifacts")) {
-            load_precompiled_records(records.buffer->getBuffer());
-        }
-        if(!this->choices.modified) {
-            if(auto choices = db.read(index::BlobKind::ContextChoices, "contexts")) {
-                this->choices.bytes = choices.buffer->getBuffer().str();
-            } else {
-                this->choices.bytes.clear();
+        if(private_precompiled_dir.empty()) {
+            if(auto records = db.read(index::BlobKind::PrecompiledRecords, "artifacts")) {
+                load_precompiled_records(records.buffer->getBuffer());
             }
+        }
+        if(auto choices = db.read(index::BlobKind::ContextChoices, "contexts")) {
+            this->choices.bytes = choices.buffer->getBuffer().str();
+        } else {
+            this->choices.bytes.clear();
         }
     };
 

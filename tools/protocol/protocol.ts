@@ -438,8 +438,7 @@ export type LoopEvent =
     | "diskChange"
     | "checkpoint"
     | "compilersAnswered"
-    | "writerPromoted"
-    | "snapshotRefreshed";
+    | "writerPromoted";
 
 /// clice/internal/watch — TEST-ONLY, present while CLICE_TEST_HOOKS=1.
 /// Watches for the next `event` after it is placed. The reply is a hold id:

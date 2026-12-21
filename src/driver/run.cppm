@@ -422,7 +422,11 @@ inline async::task<std::string> writes_index(Project& project, Project::Opened& 
                                                   .holder = index::WriterLock::holder(cache_dir)},
                                                  cache_dir);
         }
-        project.open_index(std::move(*lock), opened);
+        auto joined = project.open_index(std::move(*lock), opened);
+        if(!joined.empty()) {
+            project.update_members(std::move(joined), {}, /*from_snapshot=*/true);
+            opened.members = project.members();
+        }
     }
     co_return opened.unwritable;
 }
