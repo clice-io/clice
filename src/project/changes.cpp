@@ -489,7 +489,6 @@ Affected Project::update_members(CDBDiff commands,
     // which no delta can tell.
     commands_epoch += 1;
     auto graph = rebuild_dependency_graph();
-    commands.append(graph.provisional);
 
     // The compile command is an input that content-based staleness cannot
     // see. A unit the build stopped compiling — its database still loads but
@@ -501,9 +500,8 @@ Affected Project::update_members(CDBDiff commands,
     // this session or after a restart. Rebuild: a new command can
     // rewrite the index (macros, includes) as thoroughly as an edit.
     Cascade cascade{*this, open};
-    if(!from_snapshot) {
-        for(auto file:
-            llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
+    auto reconcile_delta = [&](const CDBDiff& diff) {
+        for(auto file: llvm::concat<const Fid>(diff.added, diff.changed, diff.removed)) {
             if(!is_unit(file)) {
                 if(!is_std_module(file) && !restore_std_module(file)) {
                     index::IndexReport report;
@@ -519,6 +517,13 @@ Affected Project::update_members(CDBDiff commands,
                 cascade.reindex(file, true);
             }
         }
+    };
+    if(from_snapshot) {
+        reconcile_delta(graph.provisional);
+        commands.append(graph.provisional);
+    } else {
+        commands.append(graph.provisional);
+        reconcile_delta(commands);
     }
 
     // A module name that just gained its first provider: its unresolved-import

@@ -504,6 +504,7 @@ void Project::reload_database_if_changed(SourceID id, CDBDiff& delta) {
     if(auto it = ranges::find_if(disk_watch.databases,
                                  [&](const WatchedDatabase& watched) { return watched.id == id; });
        it != disk_watch.databases.end()) {
+        file_table.disk.look_flags();
         look_at_database(*this, *it, /*force=*/true, delta);
         return;
     }

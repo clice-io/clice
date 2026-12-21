@@ -346,6 +346,7 @@ void ServedProject::serve() {
         return;
     }
     if(broken()) {
+        readiness = Readiness::Failed;
         loaded.set();
         return;
     }
@@ -474,8 +475,8 @@ void ServedProject::refresh_open_documents(bool force_refresh) {
 }
 
 void ServedProject::poll_writer_lock() {
-    if(readiness != Readiness::Ready || server.shutting_down() || project.writer_lock ||
-       project.root.empty() || !started) {
+    if(broken() || readiness != Readiness::Ready || server.shutting_down() || project.writer_lock ||
+       !project.store || !project.precompiled_store || project.root.empty() || !started) {
         return;
     }
     auto now = chrono::steady_clock::now();
@@ -483,16 +484,14 @@ void ServedProject::poll_writer_lock() {
         return;
     }
     next_writer_poll = now + writer_poll_interval();
-    if(project.precompiled_store) {
-        project.forget_evicted_pchs();
-    }
+    project.forget_evicted_pchs();
     if(auto lock = index::WriterLock::acquire(project.settings.cache_dir)) {
         promote_to_writer(std::move(*lock));
     }
 }
 
 void ServedProject::promote_to_writer(index::WriterLock lock) {
-    if(readiness != Readiness::Ready || server.shutting_down()) {
+    if(broken() || readiness != Readiness::Ready || server.shutting_down() || !project.store) {
         return;
     }
     Project::Opened opened;
@@ -507,6 +506,10 @@ void ServedProject::promote_to_writer(index::WriterLock lock) {
         return;
     }
     if(!opened.promotion_failed.empty()) {
+        if(!commands.empty()) {
+            project.watch_databases();
+            commands_changed(std::move(commands), /*from_snapshot=*/true);
+        }
         LOG_WARN("Failed to promote {} to index writer ({}); retrying later",
                  project.file_table.display(project.root),
                  opened.promotion_failed);
@@ -551,7 +554,7 @@ void ServedProject::promote_to_writer(index::WriterLock lock) {
 }
 
 bool ServedProject::ready_to_compile() const {
-    return readiness == Readiness::Ready && !server.shutting_down() &&
+    return !broken() && readiness == Readiness::Ready && !server.shutting_down() &&
            project.precompiled_store.has_value();
 }
 

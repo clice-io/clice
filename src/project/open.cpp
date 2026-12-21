@@ -622,7 +622,7 @@ CDBDiff Project::open_index(index::WriterLock lock, Opened& opened) {
             opened.promotion_failed = std::move(opened.unwritable);
             opened.unwritable.clear();
         }
-        return {};
+        return joined;
     }
     index.stale_units();
     opened.members = members();
