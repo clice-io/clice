@@ -474,7 +474,9 @@ std::optional<Affected> Project::ask_compilers_again(llvm::ArrayRef<OpenFile> op
     return std::move(cascade.affected);
 }
 
-Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open) {
+Affected Project::update_members(CDBDiff commands,
+                                 llvm::ArrayRef<OpenFile> open,
+                                 bool from_snapshot) {
     if(commands.empty()) {
         // With nothing reloaded the graph is the build's: only a file just
         // recorded may join, against it.
@@ -487,7 +489,6 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     // which no delta can tell.
     commands_epoch += 1;
     auto graph = rebuild_dependency_graph();
-    commands.append(graph.provisional);
 
     // The compile command is an input that content-based staleness cannot
     // see. A unit the build stopped compiling — its database still loads but
@@ -499,21 +500,30 @@ Affected Project::update_members(CDBDiff commands, llvm::ArrayRef<OpenFile> open
     // this session or after a restart. Rebuild: a new command can
     // rewrite the index (macros, includes) as thoroughly as an edit.
     Cascade cascade{*this, open};
-    for(auto file: llvm::concat<const Fid>(commands.added, commands.changed, commands.removed)) {
-        if(!is_unit(file)) {
-            if(!is_std_module(file) && !restore_std_module(file)) {
-                index::IndexReport report;
-                index.drop(file, report);
-                take_report(report);
-                background_index.forget(file);
-            } else if(!index_holds(file)) {
+    auto reconcile_delta = [&](const CDBDiff& diff) {
+        for(auto file: llvm::concat<const Fid>(diff.added, diff.changed, diff.removed)) {
+            if(!is_unit(file)) {
+                if(!is_std_module(file) && !restore_std_module(file)) {
+                    index::IndexReport report;
+                    index.drop(file, report);
+                    take_report(report);
+                    background_index.forget(file);
+                } else if(!index_holds(file)) {
+                    index.mark_outdated(file);
+                    cascade.reindex(file, true);
+                }
+            } else {
                 index.mark_outdated(file);
                 cascade.reindex(file, true);
             }
-        } else {
-            index.mark_outdated(file);
-            cascade.reindex(file, true);
         }
+    };
+    if(from_snapshot) {
+        reconcile_delta(graph.provisional);
+        commands.append(graph.provisional);
+    } else {
+        commands.append(graph.provisional);
+        reconcile_delta(commands);
     }
 
     // A module name that just gained its first provider: its unresolved-import

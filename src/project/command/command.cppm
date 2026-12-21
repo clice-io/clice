@@ -71,6 +71,8 @@ struct ContextChoice {
     /// identifies it: a rule's edit changes no choice, and a change of the
     /// command in its database, even of a flag a rule removes, ends it.
     std::string base;
+
+    bool operator==(const ContextChoice&) const = default;
 };
 
 /// A translation unit standing in for a header, with the include chain

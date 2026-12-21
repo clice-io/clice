@@ -285,7 +285,8 @@ void LSPClient::register_extensions() {
                 case Action::Reindex: {
                     for(auto& served: targets) {
                         served->look_for_database(/*force=*/true);
-                        if(served->broken() || served->project.background_index.lease_count() > 0) {
+                        if(served->broken() || !served->project.background_index.started() ||
+                           served->project.background_index.lease_count() > 0) {
                             continue;
                         }
                         auto& project = served->project;

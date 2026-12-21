@@ -469,7 +469,14 @@ bool Project::databases_moved() const {
 
 void Project::watch_databases() {
     for(std::size_t i = 0; i < cdb.source_count(); i += 1) {
-        watch_database(*this, SourceID(i));
+        auto id = SourceID(i);
+        if(ranges::none_of(disk_watch.databases,
+                           [&](const WatchedDatabase& watched) { return watched.id == id; })) {
+            watch_database(*this, id);
+        }
+    }
+    if(!disk_watch.checkout.empty()) {
+        return;
     }
     auto git = git_dir(root);
     if(!git) {
@@ -479,6 +486,30 @@ void Project::watch_databases() {
         disk_watch.checkout.push_back(file_table.disk.watch(
             path::join(*git, name),
             [&disk = file_table.disk, root = root.str()] { disk.expire_under(root); }));
+    }
+}
+
+void Project::reload_database_if_changed(SourceID id, CDBDiff& delta) {
+    bool changed = false;
+    for(auto& input: cdb.inputs(id)) {
+        auto seen = file_table.disk.current(input.file);
+        if(!seen || seen->hash != input.hash) {
+            changed = true;
+            break;
+        }
+    }
+    if(!changed) {
+        return;
+    }
+    if(auto it = ranges::find_if(disk_watch.databases,
+                                 [&](const WatchedDatabase& watched) { return watched.id == id; });
+       it != disk_watch.databases.end()) {
+        file_table.disk.look_flags();
+        look_at_database(*this, *it, /*force=*/true, delta);
+        return;
+    }
+    if(auto diff = cdb.reload_and_diff(id)) {
+        delta.append(*diff);
     }
 }
 

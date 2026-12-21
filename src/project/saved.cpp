@@ -125,6 +125,9 @@ struct Records {
 }  // namespace
 
 void SavedMembers::read(index::BlobDatabase& database) {
+    read_blob.reset();
+    unparsed = false;
+    persisted_bytes.clear();
     auto blob = database.read(index::BlobKind::Members, "cdb");
     if(!blob) {
         return;
@@ -508,7 +511,7 @@ async::task<index::IndexReport> Project::write_database(index::SearchRebuild sea
     // choices flush on whatever save runs next.
     bool carries_precompiled = false;
     bool carries_choices = false;
-    if(precompiled_dirty) {
+    if(precompiled_dirty && private_precompiled_dir.empty()) {
         if(auto bytes = serialize_precompiled_records(); !bytes.empty()) {
             carries_precompiled = true;
             blobs.push_back({index::BlobKind::PrecompiledRecords, "artifacts", copy_bytes(bytes)});
@@ -674,11 +677,15 @@ bool Project::load_saved(bool reconcile, index::IndexReport& report) {
     // The precompiled records and context choices are index-independent: they
     // load (and self-validate) beside any index state.
     auto load_metadata = [&] {
-        if(auto records = db.read(index::BlobKind::PrecompiledRecords, "artifacts")) {
-            load_precompiled_records(records.buffer->getBuffer());
+        if(private_precompiled_dir.empty()) {
+            if(auto records = db.read(index::BlobKind::PrecompiledRecords, "artifacts")) {
+                load_precompiled_records(records.buffer->getBuffer());
+            }
         }
         if(auto choices = db.read(index::BlobKind::ContextChoices, "contexts")) {
             this->choices.bytes = choices.buffer->getBuffer().str();
+        } else {
+            this->choices.bytes.clear();
         }
     };
 
@@ -844,7 +851,7 @@ void Project::load_precompiled_records(llvm::StringRef bytes) {
     // record dropped takes its blob along: nothing else names it. Finding
     // a blob is no use of it: one no session uses goes once unused for
     // CacheStore::max_unused.
-    if(precompiled_store) {
+    if(precompiled_store && private_precompiled_dir.empty()) {
         auto& precompiled = *precompiled_store;
         bool pch_format_ok = data.pch_index_format == index::index_format_version;
         for(auto& entry: data.pch) {

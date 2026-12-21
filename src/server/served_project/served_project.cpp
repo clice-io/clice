@@ -301,33 +301,61 @@ void ServedProject::open() {
         // Rules keeping every unit out of the background index leave the
         // index as saved: no indexer refreshes what it withholds.
         project.freshness.options.withhold = project.rules.indexes_any();
-        bg_tasks.spawn(checkpoint_task());
         commands_missing =
             ranges::none_of(opened.members, [&](Fid member) { return project.declared(member); }) &&
             !project.rules.declares_sources() && !project.found_unreadable_database();
         // What the load read the databases and the saved index with.
         server.return_freed_memory();
         if(project.index_waits) {
-            // The documents wait for their compiles until the index is this
-            // project's, or another process keeps it.
+            // The documents wait for their compiles until the initial
+            // handover wait resolves to writer or read-only mode.
+            readiness = Readiness::Opening;
             loaded.reset();
-            bg_tasks.spawn(open_index_task());
+            opening_task.spawn(open_index_task());
             return;
         }
     }
     serve();
 }
 
-void ServedProject::serve() {
-    started = true;
-    if(broken()) {
-        loaded.set();
-        return;
-    }
+namespace {
+
+chrono::milliseconds writer_poll_interval() {
+    return chrono::milliseconds(env_integer("CLICE_TEST_WRITER_POLL_MS").value_or(2'000));
+}
+
+}  // namespace
+
+void ServedProject::start_writer_services() {
     if(project.database && !project.database->read_only()) {
         start_control_listener();
     }
     project.background_index.start({.skipped_diagnostics = !project.rules.parses_every_body()});
+    bg_tasks.spawn(checkpoint_task());
+    if(project.choices.dirty || project.precompiled_dirty) {
+        schedule_metadata_flush();
+    }
+}
+
+void ServedProject::serve() {
+    bool was_opening = readiness == Readiness::Opening;
+    started = true;
+    if(readiness == Readiness::Stopping || server.shutting_down()) {
+        readiness = Readiness::Stopping;
+        loaded.set();
+        return;
+    }
+    if(broken()) {
+        readiness = Readiness::Failed;
+        loaded.set();
+        return;
+    }
+    readiness = Readiness::Ready;
+    if(project.writer_lock) {
+        start_writer_services();
+    } else if(project.root.empty()) {
+        project.background_index.start({.skipped_diagnostics = !project.rules.parses_every_body()});
+    }
     server.load_choices(*this);
 
     // Documents adopted before the project started — held while its root's
@@ -349,6 +377,10 @@ void ServedProject::serve() {
         decide_compiling(path_id);
     }
     loaded.set();
+    if(was_opening && !documents.empty() && server.client) {
+        server.client->refresh_diagnostics();
+        server.client->refresh();
+    }
 
     if(project.root.empty()) {
         return;
@@ -366,34 +398,169 @@ void ServedProject::serve() {
         bg_tasks.spawn(sources_poll_task());
         server.polling_files = true;
     }
+    if(!project.writer_lock) {
+        next_writer_poll = chrono::steady_clock::now() + writer_poll_interval();
+    }
 }
 
 async::task<> ServedProject::open_index_task() {
     auto lock = co_await project.wait_for_writer();
-    if(!lock) {
+    if(server.shutting_down() || readiness == Readiness::Stopping) {
+        readiness = Readiness::Stopping;
         project.index_waits = false;
-        cache_unusable = true;
-        auto holder = index::WriterLock::holder(project.settings.cache_dir);
-        LOG_GUIDANCE(
-            "Another clice process{} keeps the index in {}: nothing under {} is served until it "
-            "lets go and clice restarts",
-            holder.empty() ? "" : std::format(" ({})", holder),
-            std::string_view(project.settings.cache_dir),
-            project.file_table.display(project.root));
-    } else {
+        loaded.set();
+        co_return;
+    }
+    if(lock) {
         Project::Opened opened;
         auto commands = project.open_index(std::move(*lock), opened);
         if(opened.unwritable.empty()) {
-            follow({.commands = std::move(commands)});
+            if(!commands.empty()) {
+                commands_changed(std::move(commands), /*from_snapshot=*/true);
+            }
         } else {
             refuse_cache(opened.unwritable);
+        }
+    } else if(lock.error() == index::WriterLock::Refused::Unopenable) {
+        project.index_waits = false;
+        refuse_cache(std::format(
+            "Cannot open the index writer lock under {}; give clice write access to it, or set "
+            "`cache_dir` in clice.toml to a directory it can write",
+            std::string_view(project.settings.cache_dir)));
+    } else {
+        Project::Opened opened;
+        project.open_without_index(opened);
+        if(!opened.unwritable.empty()) {
+            refuse_cache(opened.unwritable);
+        } else {
+            auto holder = index::WriterLock::holder(project.settings.cache_dir);
+            LOG_GUIDANCE(
+                "Another clice process{} holds the index in {}: serving open files under {} "
+                "without workspace indexing (full indexing resumes automatically once it exits)",
+                holder.empty() ? "" : std::format(" ({})", holder),
+                std::string_view(project.settings.cache_dir),
+                project.file_table.display(project.root));
         }
     }
     serve();
 }
 
+void ServedProject::refresh_open_documents(bool force_refresh) {
+    bool refresh = force_refresh;
+    llvm::SmallVector<Fid> changed;
+    for(auto& [path_id, document]: documents) {
+        if(!document.compiles && !query().serving(path_id)) {
+            start_compiling(path_id);
+            if(document.compiles) {
+                refresh = true;
+            }
+            changed.push_back(path_id);
+        } else if(!index_current(path_id)) {
+            changed.push_back(path_id);
+        }
+        if(merge_again(path_id)) {
+            refresh = true;
+        }
+    }
+    auto* client = server.client;
+    if(!client) {
+        return;
+    }
+    if(refresh) {
+        client->refresh_diagnostics();
+        client->refresh();
+    } else if(!changed.empty()) {
+        client->index_changed(changed);
+    }
+}
+
+void ServedProject::poll_writer_lock() {
+    if(broken() || readiness != Readiness::Ready || server.shutting_down() || project.writer_lock ||
+       !project.store || !project.precompiled_store || project.root.empty() || !started) {
+        return;
+    }
+    auto now = chrono::steady_clock::now();
+    if(now < next_writer_poll) {
+        return;
+    }
+    next_writer_poll = now + writer_poll_interval();
+    project.forget_evicted_pchs();
+    if(auto lock = index::WriterLock::acquire(project.settings.cache_dir)) {
+        promote_to_writer(std::move(*lock));
+    }
+}
+
+void ServedProject::promote_to_writer(index::WriterLock lock) {
+    if(broken() || readiness != Readiness::Ready || server.shutting_down() || !project.store) {
+        return;
+    }
+    Project::Opened opened;
+    auto commands = project.open_index(std::move(lock), opened);
+    if(!opened.unwritable.empty()) {
+        refuse_cache(opened.unwritable);
+        if(auto* client = server.client) {
+            for(auto& [path_id, document]: documents) {
+                client->retract(path_id);
+            }
+        }
+        return;
+    }
+    if(!opened.promotion_failed.empty()) {
+        if(!commands.empty()) {
+            project.watch_databases();
+            commands_changed(std::move(commands), /*from_snapshot=*/true);
+        }
+        LOG_WARN("Failed to promote {} to index writer ({}); retrying later",
+                 project.file_table.display(project.root),
+                 opened.promotion_failed);
+        next_writer_poll = chrono::steady_clock::now() + writer_poll_interval() * 2;
+        return;
+    }
+    LOG_INFO(
+        "Acquired the index writer lock for {}; background indexing and index persistence are now "
+        "active",
+        project.file_table.display(project.root));
+    project.watch_databases();
+    auto current_choice = [&](Fid id) -> std::optional<ContextChoice> {
+        auto* active = active_choice(id);
+        return active ? std::optional(*active) : std::nullopt;
+    };
+    llvm::SmallVector<std::pair<Fid, std::optional<ContextChoice>>> before_choices;
+    for(auto& [path_id, document]: documents) {
+        before_choices.emplace_back(path_id, current_choice(path_id));
+    }
+    server.reload_choices(*this);
+    for(auto& [path_id, before]: before_choices) {
+        if(before != current_choice(path_id)) {
+            choice_changed(*server.find_session(path_id));
+        }
+    }
+    server.update_owners_later();
+    if(!commands.empty()) {
+        commands_changed(std::move(commands), /*from_snapshot=*/true);
+    } else {
+        recheck_open_commands();
+    }
+    start_writer_services();
+    for(auto& [path_id, document]: documents) {
+        project.background_index.index_related_first(path_id);
+        book_skipped_diagnostics(path_id, true);
+    }
+    refresh_open_documents(/*force_refresh=*/true);
+    if(auto* client = server.client) {
+        client->report_indexing_state();
+    }
+    server.hooks.happened(LoopEvent::WriterPromoted);
+}
+
+bool ServedProject::ready_to_compile() const {
+    return !broken() && readiness == Readiness::Ready && !server.shutting_down() &&
+           project.precompiled_store.has_value();
+}
+
 void ServedProject::refuse_cache(llvm::StringRef why) {
-    cache_unusable = true;
+    readiness = Readiness::Failed;
+    loaded.set();
     LOG_GUIDANCE("{}. Until clice restarts, {} is served",
                  why,
                  project.root.empty()
@@ -401,7 +568,21 @@ void ServedProject::refuse_cache(llvm::StringRef why) {
                      : std::format("nothing under {}", project.file_table.display(project.root)));
 }
 
+async::task<> ServedProject::stop_writer_watch() {
+    readiness = Readiness::Stopping;
+    loaded.set();
+    if(std::exchange(opening_stopping, true)) {
+        co_await opening_stopped.wait();
+        co_return;
+    }
+    opening_task.cancel();
+    co_await opening_task.join();
+    project.index_waits = false;
+    opening_stopped.set();
+}
+
 async::task<> ServedProject::shutdown() {
+    co_await stop_writer_watch();
     if(endpoint_recorded) {
         index::remove_endpoint(project.settings.cache_dir);
         endpoint_recorded = false;
@@ -601,7 +782,8 @@ void ServedProject::record_saved(Fid path_id) {
 }
 
 void ServedProject::schedule_metadata_flush() {
-    if(metadata_flush_scheduled || server.shutting_down() || project.root.empty()) {
+    if(metadata_flush_scheduled || server.shutting_down() || project.root.empty() ||
+       !project.writer_lock) {
         return;
     }
     metadata_flush_scheduled = true;

@@ -1,4 +1,4 @@
-["a second window is refused".changed]
+["a second window serves open files then promotes to writer".changed]
 errors = [
     {
         at = "return s.⟦x⟧;",
@@ -9,10 +9,72 @@ errors = [
     },
 ]
 
-["a second window is refused".guidance]
+["a second window serves open files then promotes to writer".guidance]
 value = [
-    "Another clice process (pid #) keeps the index in ${WS}/.clice: nothing under ${WS} is served until it lets go and clice restarts",
+    "Another clice process (pid #) holds the index in ${WS}/.clice: serving open files under ${WS} without workspace indexing (full indexing resumes automatically once it exits)",
 ]
 
-["a second window is refused".refused]
-diagnostics = []
+["a second window serves open files then promotes to writer".foreground]
+errors = [
+    {
+        at = "return s.⟦x⟧;",
+        severity = "error",
+        message = "no member named 'x' in 'Shared'",
+        source = "clang",
+        code = "err_no_member",
+    },
+]
+
+["a second window serves open files then promotes to writer"."$ clice index"]
+stdout = "Indexed through the running clice server (pid #)."
+exit = 0
+
+["stopping a contended server leaves the writer control endpoint intact"."$ clice index"]
+stdout = "Indexed through the running clice server (pid #)."
+exit = 0
+
+["contended server serves before any index is built and promotes"."promoted symbols"]
+workspace_symbols = [
+    { name = "Shared", kind = "Struct", at = "header.h │ struct ⟦Shared⟧ {" },
+]
+
+["promotion recompiles open header when writer changed its context choice"."$ clice index"]
+stdout = "Indexed through the running clice server (pid #)."
+exit = 0
+
+["promotion recompiles open header when writer changed its context choice"."switched after promotion"]
+errors = [
+    {
+        at = "int only_in_alt() { return ⟦missing_alt_symbol⟧; }",
+        severity = "error",
+        message = "use of undeclared identifier 'missing_alt_symbol'",
+        source = "clang",
+        code = "err_undeclared_var_use",
+    },
+]
+
+["promotion merges independent context edits per file"."$ clice index"]
+stdout = "Indexed through the running clice server (pid #)."
+exit = 0
+
+["promotion merges independent context edits per file"."local header.h kept"]
+errors = [
+    {
+        at = "int err_a() { return ⟦missing_a⟧; }",
+        severity = "error",
+        message = "use of undeclared identifier 'missing_a'",
+        source = "clang",
+        code = "err_undeclared_var_use",
+    },
+]
+
+["promotion merges independent context edits per file"."writer other.h adopted"]
+errors = [
+    {
+        at = "int err_b() { return ⟦missing_b⟧; }",
+        severity = "error",
+        message = "use of undeclared identifier 'missing_b'",
+        source = "clang",
+        code = "err_undeclared_var_use",
+    },
+]

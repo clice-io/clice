@@ -34,8 +34,25 @@ void ServedProject::disk_changed(llvm::ArrayRef<Fid> files) {
     }
 }
 
-void ServedProject::commands_changed(CDBDiff delta) {
-    follow(project.update_members(std::move(delta), open_files()));
+void ServedProject::commands_changed(CDBDiff delta, bool from_snapshot) {
+    follow(project.update_members(std::move(delta), open_files(), from_snapshot));
+}
+
+void ServedProject::recheck_open_commands() {
+    bool refresh = false;
+    for(auto& [path_id, document]: documents) {
+        auto selected = project.select_command(path_id, command_request(path_id));
+        auto& latest = document.latest;
+        if(!latest || latest->command != selected.ref.command || latest->host != selected.host) {
+            inputs_changed(*server.find_session(path_id));
+            refresh = refresh || document.compiles;
+        }
+    }
+    recheck_choices();
+    if(refresh && server.client) {
+        server.client->refresh_diagnostics();
+        server.client->refresh();
+    }
 }
 
 void ServedProject::follow(const Affected& affected) {

@@ -14,6 +14,7 @@ import :support.process;
 import :support.text;
 import :syntax.dependency_graph;
 import :vfs.cache_store;
+import :vfs.file_system;
 import :vfs.file_table;
 import :vfs.path;
 
@@ -24,6 +25,18 @@ Project::Project(FileTable& file_table,
                  async::event_loop* loop,
                  WorkerPool* pool) :
     loop(loop), pool(pool), root(std::move(root)), file_table(file_table) {}
+
+Project::~Project() {
+    // Drop mapped preamble indexes and the store before deleting a private
+    // temporary directory: Windows refuses to remove files that are still mapped.
+    pchs.clear();
+    pcms.clear();
+    precompiled_store.reset();
+    if(!private_precompiled_dir.empty()) {
+        fs::remove_all(private_precompiled_dir);
+        fs::remove(path::parent(private_precompiled_dir));
+    }
+}
 
 namespace {
 
@@ -161,6 +174,20 @@ std::string unreadable_index(index::LoadResult result, std::string_view where) {
     std::unreachable();
 }
 
+std::string check_cache_ownership(const Project& project) {
+    auto& cache_dir = project.settings.cache_dir;
+    CanonicalRef root = project.root;
+    if(!owned_elsewhere(cache_dir, root)) {
+        return {};
+    }
+    return std::format(
+        "Cache directory {} serves the project at {}; set `cache_dir` in the clice.toml of "
+        "{} to a directory of its own",
+        std::string_view(cache_dir),
+        cache_dir_owner(cache_dir),
+        project.file_table.display(root));
+}
+
 /// Open the index database as its writer under `lock`, recording the
 /// project as the cache directory's owner; why it cannot when another
 /// project owns the directory or no database opens, else empty.
@@ -169,17 +196,11 @@ std::string open_writer(Project& project, index::WriterLock lock) {
     // The owner is recorded, and checked again, under the lock: another
     // project may have become the directory's owner since the settings
     // chose it.
-    CanonicalRef root = project.root;
-    auto shown = project.file_table.display(root);
-    if(owned_elsewhere(cache_dir, root)) {
-        return std::format(
-            "Cache directory {} serves the project at {}; set `cache_dir` in the clice.toml of "
-            "{} to a directory of its own",
-            std::string_view(cache_dir),
-            cache_dir_owner(cache_dir),
-            shown);
+    if(auto conflict = check_cache_ownership(project); !conflict.empty()) {
+        return conflict;
     }
-    set_cache_dir_owner(cache_dir, root, shown);
+    CanonicalRef root = project.root;
+    set_cache_dir_owner(cache_dir, root, project.file_table.display(root));
     auto database = index::open_database(*project.store, project.database_key);
     if(!database) {
         return std::move(database.error());
@@ -195,6 +216,15 @@ std::string open_writer(Project& project, index::WriterLock lock) {
 bool names_project(llvm::StringRef name) {
     return name.size() == 32 &&
            ranges::all_of(name, [](char c) { return llvm::isDigit(c) || (c >= 'a' && c <= 'f'); });
+}
+
+void register_precompiled_namespaces(CacheStore& store, const Settings& settings) {
+    store.register_namespace({.name = "pch",
+                              .extension = ".pch",
+                              .aux_extension = ".pch.idx",
+                              .max_bytes = settings.cache.pch_bytes});
+    store.register_namespace(
+        {.name = "pcm", .extension = ".pcm", .max_bytes = settings.cache.pcm_bytes});
 }
 
 /// Open the store of the project's PCHs and PCMs, its directory in
@@ -233,17 +263,86 @@ bool open_precompiled_store(Project& project, bool read_only, Project::Opened& o
             store.error().message());
         return false;
     }
-    store->register_namespace({.name = "pch",
-                               .extension = ".pch",
-                               .aux_extension = ".pch.idx",
-                               .max_bytes = settings.cache.pch_bytes});
-    store->register_namespace(
-        {.name = "pcm", .extension = ".pcm", .max_bytes = settings.cache.pcm_bytes});
+    register_precompiled_namespaces(*store, settings);
     project.precompiled_store.emplace(std::move(*store));
     if(!read_only) {
         LOG_INFO("PCHs and PCMs: {}", project.precompiled_store->base_dir());
     }
     return true;
+}
+
+/// Open a process-private temporary store for PCHs and PCMs when another
+/// process holds the cache directory's writer lock, so this session never
+/// evicts or modifies the writer's shared precompiled cache.
+bool open_private_precompiled_store(Project& project, Project::Opened& opened) {
+    auto temp = temp_root();
+    if(!temp) {
+        opened.unwritable = std::move(temp.error());
+        return false;
+    }
+    auto parent = path::join(*temp, "precompiled");
+    if(auto made = fs::create_directories(parent); !made) {
+        opened.unwritable =
+            std::format("Cannot use {} for PCHs and PCMs: {}", parent, made.error().message());
+        return false;
+    }
+    remove_left_by_exited(parent);
+    static std::uint64_t serial = 0;
+    serial += 1;
+    auto dir = path::join(parent, std::to_string(sys::pid()), std::to_string(serial));
+    auto store = CacheStore::open(dir, cache_format_version, /*read_only=*/false);
+    if(!store) {
+        opened.unwritable =
+            std::format("Cannot use {} for PCHs and PCMs: {}", dir, store.error().message());
+        return false;
+    }
+    register_precompiled_namespaces(*store, project.settings);
+    project.precompiled_store.emplace(std::move(*store));
+    project.private_precompiled_dir = std::move(dir);
+    LOG_INFO("Private PCHs and PCMs: {}", project.precompiled_store->base_dir());
+    return true;
+}
+
+/// Sync databases and provisional members remembered in `db` into `project`
+/// without rebuilding the dependency graph (the caller feeds the returned diff
+/// through update_members so commands_epoch and module-provider invalidation
+/// run through the single normal pipeline).
+CDBDiff sync_saved_members(Project& project, index::BlobDatabase& db) {
+    CDBDiff joined;
+    project.saved_members.read(db);
+    if(!project.rules.declares_sources()) {
+        for(auto& source: nearby_sources(project, project.saved_members.databases(project.index))) {
+            if(auto id = project.cdb.find_source(source)) {
+                project.reload_database_if_changed(*id, joined);
+            } else if(auto same = project.cdb.find_same_file(source)) {
+                project.reload_database_if_changed(*same, joined);
+            } else {
+                if(auto diff = project.cdb.reload_and_diff(project.cdb.add_source(source))) {
+                    joined.append(*diff);
+                }
+            }
+        }
+    } else {
+        for(std::uint32_t i = 0; i < project.cdb.source_count(); i += 1) {
+            project.reload_database_if_changed(SourceID(i), joined);
+        }
+    }
+    bool recorded = false;
+    for(auto& path: project.saved_members.provisional(project.index)) {
+        if(fs::is_file(path)) {
+            recorded = project.record_provisional(project.file_table.intern(path)) || recorded;
+        }
+    }
+    if(recorded) {
+        joined.append(project.refresh_provisional());
+    }
+    return joined;
+}
+
+void find_missing_units(Project& project) {
+    llvm::SmallVector<Fid> units;
+    project.index.for_each_unit([&](Fid tu) { units.push_back(tu); });
+    project.file_table.disk.find_missing(units);
 }
 
 /// Open the cache store and the index database, and for a run compiling the
@@ -280,20 +379,6 @@ void open_store(Project& project, const Project::OpenOptions& options, Project::
         }
         return;
     }
-    // Only a run loading the build's members, or building into the store,
-    // compiles them; opening their store scans all of it, which a run
-    // reading the index alone does not pay for.
-    if((options.load == Project::OpenOptions::Load::Members || options.cache == Cache::Build) &&
-       !open_precompiled_store(project, read_only, opened)) {
-        return;
-    }
-    if(!read_only) {
-        // An earlier clice kept the PCHs and PCMs beside the index; no clice
-        // reads them there any more.
-        for(auto name: {"pch", "pcm"}) {
-            fs::remove_all(path::join(store->base_dir(), name));
-        }
-    }
     project.store.emplace(std::move(*store));
     if(!read_only) {
         LOG_INFO("Cache store: {}", project.store->base_dir());
@@ -301,6 +386,13 @@ void open_store(Project& project, const Project::OpenOptions& options, Project::
 
     auto& key = project.database_key;
     if(options.cache != Cache::Write) {
+        // Only a run loading the build's members, or building into the store,
+        // compiles them; opening their store scans all of it, which a run
+        // reading the index alone does not pay for.
+        if((options.load == Project::OpenOptions::Load::Members || options.cache == Cache::Build) &&
+           !open_precompiled_store(project, read_only, opened)) {
+            return;
+        }
         // No writer lock: a concurrent server or index run keeps owning it,
         // while the persisted versions and precompiled records still seed this
         // run. What it changes stays in memory and exits with it.
@@ -335,6 +427,15 @@ void open_store(Project& project, const Project::OpenOptions& options, Project::
         }
         return;
     }
+    // An earlier clice kept the PCHs and PCMs beside the index; no clice
+    // reads them there any more.
+    for(auto name: {"pch", "pcm"}) {
+        fs::remove_all(path::join(project.store->base_dir(), name));
+    }
+    if(options.load == Project::OpenOptions::Load::Members &&
+       !open_precompiled_store(project, /*read_only=*/false, opened)) {
+        return;
+    }
     opened.unwritable = open_writer(project, std::move(*lock));
 }
 
@@ -366,9 +467,7 @@ void load_saved_state(Project& project, bool reconcile, bool reads, Project::Ope
     }
     // A unit deleted while no server ran keeps its index until a look finds
     // it missing (see FreshnessGate).
-    llvm::SmallVector<Fid> units;
-    project.index.for_each_unit([&](Fid tu) { units.push_back(tu); });
-    project.file_table.disk.find_missing(units);
+    find_missing_units(project);
 }
 
 }  // namespace
@@ -443,6 +542,9 @@ Project::Opened Project::open(const OpenOptions& options) {
         index.clear();
         database.reset();
     }
+    if(!opened.unwritable.empty()) {
+        writer_lock.reset();
+    }
     // Marked before any run writes the index: the instantiations they
     // walked hold no more (ProjectIndex::known_instantiations), whether the
     // background index rebuilds them or not.
@@ -452,7 +554,8 @@ Project::Opened Project::open(const OpenOptions& options) {
     return opened;
 }
 
-async::task<std::optional<index::WriterLock>> Project::wait_for_writer() {
+async::task<std::expected<index::WriterLock, index::WriterLock::Refused>>
+    Project::wait_for_writer() {
     auto wait = chrono::milliseconds(env_integer("CLICE_TEST_WRITER_WAIT_MS").value_or(5'000));
     auto deadline = chrono::steady_clock::now() + wait;
     while(true) {
@@ -462,40 +565,65 @@ async::task<std::optional<index::WriterLock>> Project::wait_for_writer() {
         }
         if(lock.error() != index::WriterLock::Refused::Held ||
            chrono::steady_clock::now() >= deadline) {
-            co_return std::nullopt;
+            co_return std::unexpected(lock.error());
         }
         // No event: a lock let go of in another process tells no one.
         co_await async::sleep(chrono::milliseconds(100));
     }
 }
 
+void Project::open_without_index(Opened& opened) {
+    index_waits = false;
+    if(auto conflict = check_cache_ownership(*this); !conflict.empty()) {
+        opened.unwritable = std::move(conflict);
+        return;
+    }
+    if(!precompiled_store && !open_private_precompiled_store(*this, opened)) {
+        return;
+    }
+    opened.members = members();
+}
+
 CDBDiff Project::open_index(index::WriterLock lock, Opened& opened) {
     index_waits = false;
-    CDBDiff joined;
-    opened.unwritable = open_writer(*this, std::move(lock));
+    // Promotion keeps the session's private precompiled store so in-flight
+    // builds and consumers never cross stores; fast handover opens the shared one.
+    bool promoting = precompiled_store.has_value();
+    if(auto conflict = check_cache_ownership(*this); !conflict.empty()) {
+        opened.unwritable = std::move(conflict);
+        return {};
+    }
+    // Always clear any pre-open miss caches or locally merged shards before
+    // binding the persisted database.
+    index.clear();
+    database.reset();
+    if(!promoting && !open_precompiled_store(*this, /*read_only=*/false, opened)) {
+        return {};
+    }
+    for(auto name: {"pch", "pcm"}) {
+        fs::remove_all(path::join(store->base_dir(), name));
+    }
+    auto writer_error = open_writer(*this, std::move(lock));
     if(!database) {
+        if(promoting) {
+            opened.promotion_failed = std::move(writer_error);
+        } else {
+            opened.unwritable = std::move(writer_error);
+        }
+        return {};
+    }
+    auto joined = sync_saved_members(*this, *database);
+    load_saved_state(*this, true, false, opened);
+    if(!opened.unwritable.empty()) {
+        writer_lock.reset();
+        index.clear();
+        database.reset();
+        if(promoting) {
+            opened.promotion_failed = std::move(opened.unwritable);
+            opened.unwritable.clear();
+        }
         return joined;
     }
-    saved_members.read(*database);
-    if(!rules.declares_sources()) {
-        for(auto& source: nearby_sources(*this, saved_members.databases(index))) {
-            if(!cdb.find_source(source) && !cdb.find_same_file(source)) {
-                if(auto diff = cdb.reload_and_diff(cdb.add_source(source))) {
-                    joined.append(*diff);
-                }
-            }
-        }
-    }
-    bool recorded = false;
-    for(auto& path: saved_members.provisional(index)) {
-        if(fs::is_file(path)) {
-            recorded = record_provisional(file_table.intern(path)) || recorded;
-        }
-    }
-    if(!joined.empty() || recorded) {
-        joined.append(rebuild_dependency_graph().provisional);
-    }
-    load_saved_state(*this, true, false, opened);
     index.stale_units();
     opened.members = members();
     return joined;

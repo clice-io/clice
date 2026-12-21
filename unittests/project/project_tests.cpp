@@ -1,9 +1,11 @@
 module clice;
 
+import :index.database;
 import :index.database.writer_lock;
 import :project.discovery;
 import :project.project;
 import :settings.settings;
+import :support.text;
 import :unittests.utils.cdb_helper;
 import :unittests.utils.temp_dir;
 import :unittests.utils;
@@ -149,6 +151,134 @@ ZEST_CASE(SecondWriterWaits) {
     ZASSERT(second.database != nullptr);
     ZEXPECT(!second.database->read_only());
     ZEXPECT(second.writer_lock.has_value());
+}
+
+ZEST_CASE(ForegroundWithoutIndexAndPromote) {
+    // When another process holds the writer lock, a second Project opens a
+    // private temporary precompiled store without touching index.mdb; pre-open
+    // index misses must not poison promotion, and promotion loads the persisted
+    // database while keeping its private store and never overwriting shared
+    // PrecompiledRecords.
+    open(project, {.cache = Project::OpenOptions::Cache::Write});
+    ZASSERT(project.writer_lock.has_value());
+    ZASSERT(project.database != nullptr);
+    ContextChoice saved_choice{.host = fid("main.cpp")};
+    project.save_choices({
+        {fid("util.h"), &saved_choice}
+    });
+    ZASSERT(project.database->write(
+        {
+            {.kind = index::BlobKind::ContextChoices,
+             .key = "contexts",
+             .bytes = copy_bytes(project.choices.bytes)                                   },
+            {.kind = index::BlobKind::PrecompiledRecords,
+             .key = "artifacts",
+             .bytes = copy_bytes(R"({"paths":[],"pch_index_format":0,"pch":[],"pcm":[]})")},
+    },
+        {}));
+    // Close the first LMDB handle in this process while keeping writer_lock held.
+    project.database.reset();
+
+    std::string private_dir;
+    {
+        FileTable second_files;
+        Project second{second_files};
+        open(second, {.cache = Project::OpenOptions::Cache::Write});
+        ZEXPECT(second.index_waits);
+        ZEXPECT(!second.precompiled_store.has_value());
+        ZEXPECT(second.database == nullptr);
+
+        // Pre-open index lookups may cache misses before any database binds.
+        auto util_fid = second_files.intern(Spelling::absolute(tmp.path("util.h")));
+        ZEXPECT(second.index.shard(util_fid) == nullptr);
+
+        Project::Opened opened;
+        second.open_without_index(opened);
+        ZEXPECT(!second.index_waits);
+        ZEXPECT(opened.unwritable.empty());
+        ZEXPECT(!second.private_precompiled_dir.empty());
+        private_dir = second.private_precompiled_dir;
+        ZEXPECT(fs::is_directory(private_dir));
+        ZASSERT(second.precompiled_store.has_value());
+        ZEXPECT(second.database == nullptr);
+        ZEXPECT(!second.writer_lock.has_value());
+
+        // Private precompiled products must not dirty the shared PrecompiledRecords blob.
+        second.mark_precompiled_dirty();
+        ZEXPECT(!second.precompiled_dirty);
+
+        // Release first writer lock and promote second to writer.
+        project.writer_lock.reset();
+        auto lock = index::WriterLock::acquire(second.settings.cache_dir);
+        ZASSERT(lock.has_value());
+        Project::Opened promoted;
+        second.open_index(std::move(*lock), promoted);
+        ZEXPECT(promoted.unwritable.empty());
+        ZEXPECT(promoted.promotion_failed.empty());
+        ZASSERT(second.database != nullptr);
+        ZEXPECT(!second.database->read_only());
+        ZEXPECT(second.writer_lock.has_value());
+        ZEXPECT(!second.index.damaged());
+        ZEXPECT(second.private_precompiled_dir == private_dir);
+        ZEXPECT(!second.saved_choices().empty());
+        ZEXPECT(!second.precompiled_dirty);
+        // Existing shared PrecompiledRecords blob in index.mdb stays untouched.
+        ZEXPECT(second.database->contains(index::BlobKind::PrecompiledRecords, "artifacts"));
+    }
+    // Destruction removes the private temporary precompiled store directory.
+    ZEXPECT(!fs::exists(private_dir));
+}
+
+ZEST_CASE(ForegroundWithoutDatabase) {
+    // When another process holds the writer lock before any index.mdb exists,
+    // open_without_index succeeds with no database and a private precompiled store.
+    auto loaded = load_settings(root);
+    ZASSERT(!loaded.broken());
+    ZASSERT(fs::create_directories(loaded.settings.cache_dir));
+    auto held = index::WriterLock::acquire(loaded.settings.cache_dir);
+    ZASSERT(held.has_value());
+
+    FileTable second_files;
+    Project second{second_files};
+    open(second, {.cache = Project::OpenOptions::Cache::Write});
+    ZEXPECT(second.index_waits);
+
+    Project::Opened opened;
+    second.open_without_index(opened);
+    ZEXPECT(!second.index_waits);
+    ZEXPECT(opened.unwritable.empty());
+    ZEXPECT(second.database == nullptr);
+    ZEXPECT(second.precompiled_store.has_value());
+    ZEXPECT(!second.private_precompiled_dir.empty());
+}
+
+ZEST_CASE(PromotionClearsRemovedChoices) {
+    // If the writer cleared ContextChoices before exiting, promotion clears
+    // any stale cached choice bytes rather than resurrecting them.
+    open(project, {.cache = Project::OpenOptions::Cache::Write});
+    ZASSERT(project.writer_lock.has_value());
+    ZASSERT(project.database != nullptr);
+    project.database.reset();
+
+    FileTable second_files;
+    Project second{second_files};
+    open(second, {.cache = Project::OpenOptions::Cache::Write});
+    Project::Opened fg;
+    second.open_without_index(fg);
+    ContextChoice stale_choice{.host =
+                                   second_files.intern(Spelling::absolute(tmp.path("main.cpp")))};
+    second.save_choices({
+        {second_files.intern(Spelling::absolute(tmp.path("util.h"))), &stale_choice}
+    });
+    ZEXPECT(!second.saved_choices().empty());
+
+    project.writer_lock.reset();
+    auto lock = index::WriterLock::acquire(second.settings.cache_dir);
+    ZASSERT(lock.has_value());
+    Project::Opened promoted;
+    second.open_index(std::move(*lock), promoted);
+    ZEXPECT(promoted.unwritable.empty());
+    ZEXPECT(second.saved_choices().empty());
 }
 
 };  // ZEST_SUITE(ProjectOpen)
