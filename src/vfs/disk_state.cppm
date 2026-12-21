@@ -95,6 +95,10 @@ public:
     /// nullopt before the first look and while the file is missing.
     std::optional<std::uint64_t> seen_hash(Fid fid) const;
 
+    /// Whether the disk content last read through this fid was valid UTF-8;
+    /// true before the first look and while the file is missing.
+    bool seen_utf8(Fid fid) const;
+
     /// Whether the last look through this fid found the file missing.
     bool seen_missing(Fid fid) const;
 
@@ -247,11 +251,13 @@ private:
     struct Pair {
         Stamp stamp;
         std::uint64_t hash = 0;
+        bool utf8 = true;
     };
 
     struct File {
         /// The content hash, or nullopt when the file was missing.
         std::optional<std::uint64_t> seen;
+        bool seen_utf8 = true;
         std::optional<Pair> pair;
         /// The root whose policy the file follows; no_root for none.
         std::uint32_t root = no_root;

@@ -70,6 +70,8 @@ enum class Tag : std::uint8_t {
     Value,
     UnresolvedMacro,
     CommandLine,
+    MacroDefinition,
+    UnmappedLocation,
 };
 
 bool has_c_linkage(const clang::Decl* decl) {
@@ -318,6 +320,9 @@ std::uint64_t EntityTable::objc_method(const clang::ObjCInterfaceDecl& objc_clas
 }
 
 std::uint64_t EntityTable::entity(const clang::MacroInfo* macro) {
+    if(auto it = macros.find(macro); it != macros.end()) {
+        return it->second;
+    }
     auto definition = macro->getDefinitionLoc();
     Hasher hasher;
     hasher.add(Tag::Macro);
@@ -325,12 +330,31 @@ std::uint64_t EntityTable::entity(const clang::MacroInfo* macro) {
     if(definition.isValid()) {
         auto position = unit.written_at(definition);
         if(!unit.is_builtin_file(position.file)) {
-            add_place(hasher, position);
+            hasher.add(Tag::MacroDefinition);
+            hasher.add(static_cast<std::uint64_t>(macro->isFunctionLike()));
+            hasher.add(static_cast<std::uint64_t>(macro->isVariadic()));
+            hasher.add(static_cast<std::uint64_t>(macro->getNumParams()));
+            for(auto* parameter: macro->params()) {
+                hasher.add(parameter->getName());
+            }
+            auto token_count = static_cast<std::uint64_t>(
+                ranges::count_if(macro->tokens(), [](const clang::Token& token) {
+                    return !token.is(clang::tok::comment);
+                }));
+            hasher.add(token_count);
+            for(auto& token: macro->tokens()) {
+                if(token.is(clang::tok::comment)) {
+                    continue;
+                }
+                hasher.add(unit.identity_spelling(token));
+            }
         } else if(unit.context().getSourceManager().isWrittenInCommandLineFile(definition)) {
             hasher.add(Tag::CommandLine);
         }
     }
-    return hasher.finish();
+    auto result = hasher.finish();
+    macros.try_emplace(macro, result);
+    return result;
 }
 
 std::uint64_t EntityTable::predefined_macro(llvm::StringRef name, bool command_line) {
@@ -1157,8 +1181,15 @@ std::uint64_t EntityTable::macro_history(clang::SourceLocation location) {
             hasher.add(histories.lookup(spelling));
         } else {
             auto position = unit.written_at(spelling);
-            hasher.add(static_cast<std::uint64_t>(
-                unit.is_builtin_file(position.file) ? 0 : source_of(position).offset));
+            if(unit.is_builtin_file(position.file)) {
+                hasher.add(static_cast<std::uint64_t>(0));
+            } else {
+                auto place = identity_place(position);
+                hasher.add(static_cast<std::uint64_t>(place.offset));
+                if(!place.mapped) {
+                    hasher.add(Tag::UnmappedLocation);
+                }
+            }
         }
         if(parent.isMacroID()) {
             hasher.add(histories.lookup(parent));
@@ -1184,16 +1215,19 @@ void EntityTable::add_path(Hasher& hasher, clang::SourceLocation location) {
 }
 
 void EntityTable::add_place(Hasher& hasher, FileOffset position) {
-    auto source = source_of(position);
+    auto place = identity_place(position);
     llvm::SmallString<256> storage;
-    hasher.add(path::portable(source.path, unit.project_root(), storage));
-    hasher.add(static_cast<std::uint64_t>(source.offset));
+    hasher.add(path::portable(place.path, unit.project_root(), storage));
+    hasher.add(static_cast<std::uint64_t>(place.offset));
+    if(!place.mapped) {
+        hasher.add(Tag::UnmappedLocation);
+    }
 }
 
-SourceOffset EntityTable::source_of(FileOffset position) {
-    auto source = unit.source_of(position);
-    assert(source && "an entity spelled in text a header context added");
-    return *source;
+IdentityPlace EntityTable::identity_place(FileOffset position) {
+    auto place = unit.identity_place(position);
+    assert(place && "an entity spelled in text a header context added");
+    return *place;
 }
 
 void EntityTable::add_declaration_name(Hasher& hasher, clang::DeclarationName name) {

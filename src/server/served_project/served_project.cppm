@@ -713,6 +713,10 @@ public:
     /// hierarchy — would lack its entries without a word.
     async::task<> compile_outdated();
 
+    /// Compile the subset of `files` that are open, compiling, and currently
+    /// unserved in their owning project. Returns whether any compile ran.
+    async::task<bool> compile_files(llvm::ArrayRef<Fid> files);
+
     /// query(), also asking the other projects the master serves when it is
     /// taken, each over its own open documents (index::IndexQuery::asking):
     /// what navigation, references, the hierarchies, hover, workspace

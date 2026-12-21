@@ -267,6 +267,50 @@ ZEST_CASE(EvictedPairNotCounted) {
     ZEXPECT(second == Result::Success);
 }
 
+ZEST_CASE(NonUTF8DiskKey) {
+    // A UTF-8 file with non-ASCII text in its preamble keeps the same PCH key
+    // across body-only edits; a non-UTF-8 disk file includes its disk hash and
+    // flips keys once converted to UTF-8 on disk.
+    auto utf8_path = tmp.path("utf8.cpp");
+    tmp.touch("utf8.cpp", "// ©\n#include \"a.h\"\nint x = 1;\n");
+    auto utf8_fid = files.intern(Spelling::absolute(utf8_path));
+    ZASSERT(files.disk.current(utf8_fid).has_value());
+
+    Resolution resolution;
+    resolution.directory = tmp.path(".");
+    resolution.arguments = make_args(utf8_path);
+    Imports imports;
+    SourceText utf8_clean("// ©\n#include \"a.h\"\nint x = 1;\n");
+    SourceText utf8_edited("// ©\n#include \"a.h\"\nint x = 2;\n");
+    auto key_clean =
+        project.preamble_pch(utf8_fid, utf8_clean, std::nullopt, resolution, imports, "", false);
+    auto key_edited =
+        project.preamble_pch(utf8_fid, utf8_edited, std::nullopt, resolution, imports, "", false);
+    ZASSERT(key_clean.request.has_value());
+    ZASSERT(key_edited.request.has_value());
+    ZEXPECT(key_clean.request->pch_key == key_edited.request->pch_key);
+
+    auto gb_path = tmp.path("gb.cpp");
+    std::string gb_disk = "// \xd6\xd0\n#include \"a.h\"\nint x = 1;\n";
+    tmp.touch("gb.cpp", gb_disk);
+    auto gb_fid = files.intern(Spelling::absolute(gb_path));
+    ZASSERT(files.disk.current(gb_fid).has_value());
+
+    Resolution gb_res;
+    gb_res.directory = tmp.path(".");
+    gb_res.arguments = make_args(gb_path);
+    SourceText gb_utf8("// 中\n#include \"a.h\"\nint x = 1;\n");
+    auto key_gb = project.preamble_pch(gb_fid, gb_utf8, std::nullopt, gb_res, imports, "", false);
+    ZASSERT(key_gb.request.has_value());
+
+    tmp.touch("gb.cpp", "// 中\n#include \"a.h\"\nint x = 1;\n");
+    ZASSERT(files.disk.current(gb_fid).has_value());
+    auto key_converted =
+        project.preamble_pch(gb_fid, gb_utf8, std::nullopt, gb_res, imports, "", false);
+    ZASSERT(key_converted.request.has_value());
+    ZEXPECT(key_gb.request->pch_key != key_converted.request->pch_key);
+}
+
 };  // ZEST_SUITE(PCHAcquisition)
 
 }  // namespace

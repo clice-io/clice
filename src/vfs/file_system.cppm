@@ -66,6 +66,7 @@ struct DiskObservation {
     std::uint64_t hash = 0;
     bool paired = false;
     bool reliable = false;
+    bool utf8 = true;
 };
 
 /// A completed observed read: the observation plus the text of the bytes it

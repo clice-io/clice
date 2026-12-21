@@ -234,6 +234,32 @@ async::task<> ServedProject::compile_outdated() {
     }
 }
 
+async::task<bool> ServedProject::compile_files(llvm::ArrayRef<Fid> files) {
+    std::vector<std::pair<std::shared_ptr<ServedProject>, std::shared_ptr<Session>>> owed;
+    for(auto& served: server.projects) {
+        std::optional<index::IndexQuery> reads;
+        for(auto path_id: files) {
+            auto* document = served->find_document(path_id);
+            if(!document || !document->compiles) {
+                continue;
+            }
+            if(!reads) {
+                reads.emplace(served->query());
+            }
+            if(!reads->serving(path_id)) {
+                owed.emplace_back(served, server.find_session(path_id));
+            }
+        }
+    }
+    if(owed.empty()) {
+        co_return false;
+    }
+    for(auto& [served, session]: owed) {
+        co_await served->ensure_compiled(std::move(session), {.ast = false});
+    }
+    co_return true;
+}
+
 index::IndexQuery ServedProject::query_all() const {
     std::vector<index::IndexQuery> others;
     for(auto& other: server.projects) {

@@ -470,9 +470,13 @@ PreamblePCH Project::preamble_pch(Fid path_id,
     if(auto it = pchs.find(base); it != pchs.end()) {
         base_blob = it->second.blob;
     }
-    auto own_path = preamble_uses_macros(text, bound) || preamble_declares(text, bound)
-                        ? llvm::StringRef(path)
-                        : llvm::StringRef();
+    auto disk_hash =
+        !file_table.disk.seen_utf8(path_id) ? file_table.disk.seen_hash(path_id) : std::nullopt;
+    std::string disk_key = disk_hash ? std::format("disk:{:016x}", *disk_hash) : std::string();
+    auto own_path =
+        !disk_key.empty() || preamble_uses_macros(text, bound) || preamble_declares(text, bound)
+            ? llvm::StringRef(path)
+            : llvm::StringRef();
     bool skip_bodies = skips_header_bodies(imports);
     bool modular = imports.modular();
     auto pch_key = cache_key({clang::getClangFullVersion(),
@@ -483,6 +487,7 @@ PreamblePCH Project::preamble_pch(Fid path_id,
                               path::parent(path),
                               own_path,
                               preamble,
+                              disk_key,
                               canonicalize(resolution.arguments),
                               pcm_keys,
                               base_blob});

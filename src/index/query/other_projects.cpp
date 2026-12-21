@@ -1,8 +1,12 @@
 module clice;
 
+import :index.indexing.tu_index;
+import :index.project_index;
 import :index.query;
 import :index.query.site;
+import :index.shard;
 import :semantic.symbol;
+import :vfs.path;
 
 namespace clice::index {
 
@@ -95,6 +99,96 @@ std::vector<Site> IndexQuery::gather(
     }
     dedup_sites(sites);
     return sites;
+}
+
+std::vector<Fid> IndexQuery::unserved_definition_files(const Cursor& cursor) const {
+    auto has_decl_relation = [](const Shard& shard, SymbolHash symbol) {
+        bool found = false;
+        for(auto kind: {RelationKind::Definition, RelationKind::Declaration}) {
+            shard.relations_of(symbol, kind, [&](const Relation&) {
+                found = true;
+                return false;
+            });
+            if(found) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto collect_candidates = [&](const IndexQuery& view,
+                                  SymbolHash symbol,
+                                  Fid anchor,
+                                  llvm::SmallDenseSet<Fid, 8>& out) {
+        for(auto kind: {RelationKind::Definition, RelationKind::Declaration}) {
+            view.for_each_disk_file(symbol, anchor, kind, [&](Fid file) {
+                if(auto* shard = view.index.shard(file);
+                   shard && has_decl_relation(*shard, symbol)) {
+                    out.insert(file);
+                }
+            });
+        }
+        auto scan_tu = [&](const TUIndex& state) {
+            if(!state.loaded()) {
+                return;
+            }
+            for(auto i: state.sections_naming(symbol)) {
+                if(has_decl_relation(state.section_shard(i), symbol)) {
+                    out.insert(
+                        view.files.intern(Spelling::absolute(state.path(state.section_path(i)))));
+                }
+            }
+        };
+        for(auto& buffer: view.open) {
+            if(buffer.index) {
+                scan_tu(*buffer.index);
+            }
+        }
+        view.for_each_overlay([&](const TUIndex& state) {
+            scan_tu(state);
+            return true;
+        });
+    };
+
+    std::vector<Fid> unserved;
+    llvm::SmallDenseSet<Fid, 8> seen_unserved;
+    auto record = [&](const llvm::SmallDenseSet<Fid, 8>& candidates) {
+        for(auto file: candidates) {
+            if(auto* owner = owner_of(file);
+               owner && !owner->serving(file) && seen_unserved.insert(file).second) {
+                unserved.push_back(file);
+            }
+        }
+    };
+    auto anchor = cursor.site.file;
+    for(auto symbol: cursor.symbols) {
+        llvm::SmallDenseSet<Fid, 8> own_files;
+        own_files.insert(anchor);
+        collect_candidates(*this, symbol, anchor, own_files);
+
+        auto targets = asked(symbol, anchor);
+        for(auto& [from, named]: targets) {
+            if(from == this && named == symbol) {
+                record(own_files);
+            } else {
+                llvm::SmallDenseSet<Fid, 8> candidates;
+                collect_candidates(*from, named, anchor, candidates);
+                record(candidates);
+            }
+        }
+
+        for(auto& other: other_projects) {
+            if(ranges::any_of(targets, [&](const Asked& entry) { return entry.query == &other; })) {
+                continue;
+            }
+            llvm::SmallDenseSet<Fid, 8> other_files;
+            collect_candidates(other, symbol, anchor, other_files);
+            if(ranges::any_of(other_files, [&](Fid file) { return own_files.contains(file); })) {
+                record(other_files);
+            }
+        }
+    }
+    return unserved;
 }
 
 }  // namespace clice::index

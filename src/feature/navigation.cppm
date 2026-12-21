@@ -44,8 +44,9 @@ std::vector<Highlight>
                llvm::function_ref<std::optional<SymbolKind>(index::SymbolHash)> kind_of);
 
 /// The definitions go-to-definition lists for a symbol: all of them,
-/// but of a namespace, which each of its blocks defines, the canonical
-/// one.
+/// except a namespace (which each of its blocks defines: the canonical
+/// one) and a macro defined in `anchor` itself (only `anchor`'s own
+/// definitions, not identical definitions in other files).
 std::vector<index::Site> definition_sites(const index::IndexQuery& index,
                                           index::SymbolHash hash,
                                           Fid anchor);

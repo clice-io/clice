@@ -16,6 +16,10 @@ namespace {
 /// and the template wins, matching what an occurrence resolves to.
 /// Whether the file is the fixture, by the path both sides spell natively.
 bool is_fixture(Tester& tester, clang::FileID fid, llvm::StringRef file) {
+    // The command line's `-include` directives are the built-in buffer's.
+    if(tester.unit->is_builtin_file(fid)) {
+        return false;
+    }
     auto expected = TestVFS::path(file);
     std::string actual(tester.unit->file_path(fid));
 #ifdef _WIN32
@@ -287,7 +291,7 @@ public:
     ZEXPECT(entity("1") != entity("2"));
 }
 
-ZEST_CASE(MacroPathDistinct) {
+ZEST_CASE(MacroDefinitionDistinct) {
     add_file("a/x.h", R"cpp(
 #define FOO 1
 )cpp");
@@ -302,6 +306,223 @@ ZEST_CASE(MacroPathDistinct) {
     ZASSERT(compile());
 
     ZEXPECT(macro_entity(*this, "a/x.h", "FOO") != macro_entity(*this, "b/x.h", "FOO"));
+}
+
+ZEST_CASE(MacroDefinedAlike) {
+    // Identical macro definitions in distinct files share one entity;
+    // distinct forms (body, parameter list, variadic, command-line) stay
+    // distinct.
+    add_file("a/defs.h", "#define API 1\n");
+    add_focus("main.cpp", "int x = API;\n");
+    auto compile_including = [](Tester& tester, llvm::StringRef header) {
+        tester.prepare();
+        auto& arguments = tester.params.input.arguments;
+        arguments.insert(arguments.end() - 1, {"-include", TestVFS::path(header)});
+        return tester.try_compile();
+    };
+    ZASSERT(compile_including(*this, "a/defs.h"));
+    auto api = macro_entity(*this, "a/defs.h", "API");
+
+    Tester other;
+    other.add_file("b/defs.h", "#define API 1\n");
+    other.add_focus("main.cpp", "int x = API;\n");
+    ZASSERT(compile_including(other, "b/defs.h"));
+    ZEXPECT(macro_entity(other, "b/defs.h", "API") == api);
+
+    Tester forms;
+    forms.add_focus("main.cpp", R"cpp(
+#define API 1
+#undef API
+#define API 2
+#undef API
+#define API
+#undef API
+#define API()
+#undef API
+#define API(x) x
+#undef API
+#define API(y) y
+#undef API
+#define API(...) __VA_ARGS__
+)cpp");
+    ZASSERT(forms.compile());
+    std::vector<std::uint64_t> defined;
+    for(auto& [fid, directive]: forms.unit->directives()) {
+        for(auto& macro: directive.macros) {
+            if(macro.kind == MacroRef::Def) {
+                defined.push_back(forms.unit->get<EntityTable>().entity(macro.macro));
+            }
+        }
+    }
+    ZASSERT(defined.size() == 7U);
+    ZEXPECT(defined[0] == api);
+    ZEXPECT(api != EntityTable::predefined_macro("API", true));
+    for(std::size_t i = 0; i < defined.size(); i += 1) {
+        for(std::size_t j = i + 1; j < defined.size(); j += 1) {
+            ZEXPECT(defined[i] != defined[j]);
+        }
+    }
+}
+
+ZEST_CASE(MacroNonUTF8Encoding) {
+    // Disk GB18030 bytes vs remapped UTF-8 open focus buffer: macros (including
+    // comments, -C retained comments, non-ASCII string/char literals, escaped
+    // newlines, raw strings) and anonymous entities (unnamed enums, unnamed
+    // records, lambdas, macro-expanded anonymous structs) all match across views.
+    std::string gb18030 =
+        "// \xd6\xd0\xce\xc4\xd7\xa2\xca\xcd\n"
+        "#define SAMPLE_MACRO 42\n"
+        "#define TRAILING 7 // \xd0\xd0\xce\xb2\n"
+        "#define INLINE_COMMENT /* \xd6\xd0\xce\xc4 */ 7\n"
+        "#define GREETING \"\xd6\xd0\xce\xc4\"\n"
+        "#define LETTER '\xd6\xd0'\n"
+        "#define MULTILINE \"\xd6\xd0\\\n\xce\xc4\"\n"
+        "#define RAW R\"(\xd6\xd0\xce\xc4)\"\n"
+        "#define ADD(a, b) ((a) + (b))\n"
+        "#define MAKE_ANON(name) struct { int field; } name\n"
+        "enum { FLAG_A = 1 };\n"
+        "/* \xd6\xd0 */ enum { FLAG_B = 2 };\n"
+        "struct { int x; } anon_var;\n"
+        "MAKE_ANON(macro_anon);\n"
+        "inline auto lam = [](int v) { return v; };\n"
+        "void take_lam(decltype(lam));\n";
+    llvm::StringRef utf8 = R"src(// 中文注释
+#define SAMPLE_MACRO 42
+#define TRAILING 7 // 行尾
+#define INLINE_COMMENT /* 中文 */ 7
+#define GREETING "中文"
+#define LETTER '中'
+#define MULTILINE "中\
+文"
+#define RAW R"(中文)"
+#define ADD(a, b) ((a) + (b))
+#define MAKE_ANON(name) struct { int field; } name
+enum { FLAG_A = 1 };
+/* 中 */ enum { FLAG_B = 2 };
+struct { int x; } anon_var;
+MAKE_ANON(macro_anon);
+inline auto lam = [](int v) { return v; };
+void take_lam(decltype(lam));
+)src";
+    llvm::StringRef main_source = R"cpp(
+#include "legacy.h"
+int x = SAMPLE_MACRO + FLAG_A + FLAG_B + anon_var.x + macro_anon.field;
+)cpp";
+
+    add_file("legacy.h", gb18030);
+    add_focus("main.cpp", main_source);
+    ZASSERT(compile());
+
+    auto compile_open_header = [&](Tester& t, llvm::StringRef text, bool keep_comments = false) {
+        t.add_focus("legacy.h", gb18030);
+        t.prepare();
+        if(keep_comments) {
+            t.params.input.arguments.insert(t.params.input.arguments.end() - 1, "-C");
+        }
+        t.params.input.add_focus(TestVFS::path("legacy.h"), text);
+        return t.try_compile();
+    };
+
+    Tester open;
+    ZASSERT(compile_open_header(open, utf8));
+
+    for(llvm::StringRef name: {"SAMPLE_MACRO",
+                               "TRAILING",
+                               "INLINE_COMMENT",
+                               "GREETING",
+                               "LETTER",
+                               "MULTILINE",
+                               "RAW",
+                               "ADD"}) {
+        ZEXPECT(macro_entity(*this, "legacy.h", name) == macro_entity(open, "legacy.h", name));
+    }
+
+    auto named_entity = [](Tester& t, llvm::StringRef name) -> std::uint64_t {
+        struct Finder : clang::RecursiveASTVisitor<Finder> {
+            llvm::StringRef target;
+            const clang::NamedDecl* found = nullptr;
+
+            explicit Finder(llvm::StringRef target) : target(target) {}
+
+            bool VisitNamedDecl(clang::NamedDecl* d) {
+                if(!found && d->getName() == target) {
+                    found = d;
+                }
+                return !found;
+            }
+        } finder(name);
+        finder.TraverseDecl(t.unit->tu());
+        ZASSERT(finder.found != nullptr);
+        return t.unit->get<EntityTable>().entity(finder.found);
+    };
+
+    for(llvm::StringRef name: {"FLAG_A", "FLAG_B", "x", "field", "take_lam"}) {
+        ZEXPECT(named_entity(*this, name) == named_entity(open, name));
+    }
+
+    // An unsaved edit keeps pre-edit entities mapped to disk while tagging
+    // post-edit anonymous entities as unmapped so they cannot collide with a
+    // disk entity at the same raw byte offset.
+    std::string edited_utf8 = utf8.str();
+    auto flag_b_pos = edited_utf8.find("/* 中 */ enum { FLAG_B = 2 };");
+    ZASSERT(flag_b_pos != std::string::npos);
+    edited_utf8.insert(flag_b_pos, "int inserted = 0;\n");
+    Tester edited;
+    ZASSERT(compile_open_header(edited, edited_utf8));
+    ZEXPECT(named_entity(*this, "FLAG_A") == named_entity(edited, "FLAG_A"));
+    ZEXPECT(named_entity(*this, "FLAG_B") != named_entity(edited, "FLAG_B"));
+    ZEXPECT(named_entity(*this, "field") != named_entity(edited, "field"));
+
+    // Distinct non-ASCII UTF-8 literals stay distinct in normal UTF-8 projects.
+    Tester utf8_a;
+    utf8_a.add_focus("a.cpp", R"(#define LABEL "确定"
+)");
+    ZASSERT(utf8_a.compile());
+
+    Tester utf8_b;
+    utf8_b.add_focus("a.cpp", R"(#define LABEL "取消"
+)");
+    ZASSERT(utf8_b.compile());
+    ZEXPECT(macro_entity(utf8_a, "a.cpp", "LABEL") != macro_entity(utf8_b, "a.cpp", "LABEL"));
+
+    Tester gb_keep;
+    gb_keep.add_file("legacy.h", gb18030);
+    gb_keep.add_focus("main.cpp", main_source);
+    gb_keep.prepare();
+    gb_keep.params.input.arguments.insert(gb_keep.params.input.arguments.end() - 1, "-C");
+    ZASSERT(gb_keep.try_compile());
+
+    Tester utf8_keep;
+    ZASSERT(compile_open_header(utf8_keep, utf8, true));
+
+    for(llvm::StringRef name: {"TRAILING", "INLINE_COMMENT"}) {
+        ZEXPECT(macro_entity(gb_keep, "legacy.h", name) ==
+                macro_entity(utf8_keep, "legacy.h", name));
+        ZEXPECT(macro_entity(gb_keep, "legacy.h", name) == macro_entity(*this, "legacy.h", name));
+    }
+}
+
+ZEST_CASE(MacroAcrossDialects) {
+    // Tokens like `true` and `bool` are identifiers in C11 and keywords in
+    // C++20; a shared header's macro must keep one entity across both.
+    llvm::StringRef header = R"(
+#define DEFAULT_OK true
+#define AS_BOOL(x) ((bool)(x))
+)";
+    add_file("common.h", header);
+    add_focus("main.c", R"(#include "common.h"
+)");
+    ZASSERT(compile("-std=c11"));
+
+    Tester cpp;
+    cpp.add_file("common.h", header);
+    cpp.add_focus("main.cpp", R"(#include "common.h"
+)");
+    ZASSERT(cpp.compile("-std=c++20"));
+
+    ZEXPECT(macro_entity(*this, "common.h", "DEFAULT_OK") ==
+            macro_entity(cpp, "common.h", "DEFAULT_OK"));
+    ZEXPECT(macro_entity(*this, "common.h", "AS_BOOL") == macro_entity(cpp, "common.h", "AS_BOOL"));
 }
 
 ZEST_CASE(NamespaceLambdasDistinct) {

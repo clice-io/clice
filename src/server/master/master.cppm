@@ -237,6 +237,10 @@ public:
         /// with no owner.
         ServedProject* owner = nullptr;
 
+        /// Disk hash when the file on disk differs from the open buffer's
+        /// bytes (e.g. a non-UTF-8 file opened as UTF-8); cleared when equal.
+        std::optional<std::uint64_t> diverged_disk_hash;
+
         llvm::SmallVector<SecondName, 1> second_names;
 
         /// Whether the text of `second`, one of its second names, parted
@@ -555,6 +559,14 @@ private:
     /// request computed on it is void, and its owner lets it go while the
     /// table still holds it.
     void end_session(Document& document);
+
+    /// Track a non-UTF-8 disk file's hash for `document`; when `invalidate` is
+    /// true and the disk file moves across a non-UTF-8 encoding/content
+    /// boundary, drop cached identity-bearing compiles and enable compilation
+    /// while diverged.
+    void sync_disk_encoding(Document& document,
+                            std::optional<std::uint64_t> disk_hash,
+                            bool invalidate);
 
     // contexts.cpp
 
