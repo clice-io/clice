@@ -333,6 +333,9 @@ ext::SwitchContextResult MasterServer::reset_context(Fid path_id) {
     }
     auto it = choices.find(path_id);
     if(it == choices.end()) {
+        if(!document->owner->project.writer_lock) {
+            document->owner->project.choices.edited.insert(path_id);
+        }
         return {.success = true};
     }
     auto* project = it->second.project;

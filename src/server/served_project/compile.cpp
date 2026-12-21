@@ -349,7 +349,7 @@ async::task<bool> ServedProject::ensure_compiled(std::shared_ptr<Session> sessio
               session->generation,
               current(path_id));
 
-    if(readiness == Readiness::Opening) {
+    if(!loaded.is_set()) {
         co_await loaded.wait();
     }
     // Refused or shut down while the compile waited for the project's index.

@@ -1306,7 +1306,7 @@ async::task<typename protocol::RequestTraits<Params>::Result, ipc::Error>
     // it.
     auto generation = project.graph.generation(ast_node(path_id));
     auto started = chrono::steady_clock::now();
-    if(readiness == Readiness::Opening) {
+    if(!loaded.is_set()) {
         co_await loaded.wait();
     }
     // Refused or shut down while the request waited for the project's index.
