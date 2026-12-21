@@ -217,7 +217,7 @@ bool ServedProject::merge_again(Fid file) const {
     return before != (merged ? merged->additions : 0);
 }
 
-async::task<bool> ServedProject::compile_outdated() {
+async::task<> ServedProject::compile_outdated() {
     // Listed first: a compile suspends, and documents and projects come and
     // go meanwhile.
     std::vector<std::pair<std::shared_ptr<ServedProject>, std::shared_ptr<Session>>> owed;
@@ -225,6 +225,31 @@ async::task<bool> ServedProject::compile_outdated() {
         auto reads = served->query();
         for(auto& [path_id, document]: served->documents) {
             if(document.compiles && !reads.serving(path_id)) {
+                owed.emplace_back(served, server.find_session(path_id));
+            }
+        }
+    }
+    for(auto& [served, session]: owed) {
+        co_await served->ensure_compiled(std::move(session), {.ast = false});
+    }
+}
+
+async::task<bool> ServedProject::compile_files(llvm::ArrayRef<Fid> files) {
+    if(files.empty()) {
+        co_return false;
+    }
+    std::vector<std::pair<std::shared_ptr<ServedProject>, std::shared_ptr<Session>>> owed;
+    for(auto& served: server.projects) {
+        std::optional<index::IndexQuery> reads;
+        for(auto path_id: files) {
+            auto* document = served->find_document(path_id);
+            if(!document || !document->compiles) {
+                continue;
+            }
+            if(!reads) {
+                reads.emplace(served->query());
+            }
+            if(!reads->serving(path_id)) {
                 owed.emplace_back(served, server.find_session(path_id));
             }
         }

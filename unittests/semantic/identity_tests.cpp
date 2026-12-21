@@ -365,9 +365,10 @@ ZEST_CASE(MacroDefinedAlike) {
 }
 
 ZEST_CASE(MacroNonUtf8Encoding) {
-    // Disk GB18030 bytes vs editor UTF-8 buffer bytes: non-ASCII comments
-    // before or inside a definition, and non-ASCII string/char literals in
-    // the body, still hash to the same macro entity.
+    // Disk GB18030 bytes vs remapped UTF-8 open focus buffer: macros (including
+    // comments, -C retained comments, non-ASCII string/char literals, escaped
+    // newlines, raw strings) and anonymous entities (unnamed enums, unnamed
+    // records, lambdas, macro-expanded anonymous structs) all match across views.
     std::string gb18030 =
         "// \xd6\xd0\xce\xc4\xd7\xa2\xca\xcd\n"
         "#define SAMPLE_MACRO 42\n"
@@ -375,54 +376,115 @@ ZEST_CASE(MacroNonUtf8Encoding) {
         "#define INLINE_COMMENT /* \xd6\xd0\xce\xc4 */ 7\n"
         "#define GREETING \"\xd6\xd0\xce\xc4\"\n"
         "#define LETTER '\xd6\xd0'\n"
+        "#define MULTILINE \"\xd6\xd0\\\n\xce\xc4\"\n"
+        "#define RAW R\"(\xd6\xd0\xce\xc4)\"\n"
         "#define ADD(a, b) ((a) + (b))\n"
-        "#define VER \"1.0\"\n";
-    llvm::StringRef utf8 = R"(// 中文注释
+        "#define MAKE_ANON(name) struct { int field; } name\n"
+        "enum { FLAG_A = 1 };\n"
+        "/* \xd6\xd0 */ enum { FLAG_B = 2 };\n"
+        "struct { int x; } anon_var;\n"
+        "MAKE_ANON(macro_anon);\n"
+        "inline auto lam = [](int v) { return v; };\n"
+        "void take_lam(decltype(lam));\n";
+    llvm::StringRef utf8 = R"src(// 中文注释
 #define SAMPLE_MACRO 42
 #define TRAILING 7 // 行尾
 #define INLINE_COMMENT /* 中文 */ 7
 #define GREETING "中文"
 #define LETTER '中'
+#define MULTILINE "中\
+文"
+#define RAW R"(中文)"
 #define ADD(a, b) ((a) + (b))
-#define VER "1.0"
-)";
+#define MAKE_ANON(name) struct { int field; } name
+enum { FLAG_A = 1 };
+/* 中 */ enum { FLAG_B = 2 };
+struct { int x; } anon_var;
+MAKE_ANON(macro_anon);
+inline auto lam = [](int v) { return v; };
+void take_lam(decltype(lam));
+)src";
     llvm::StringRef main_source = R"cpp(
 #include "legacy.h"
-int x = SAMPLE_MACRO;
+int x = SAMPLE_MACRO + FLAG_A + FLAG_B + anon_var.x + macro_anon.field;
 )cpp";
 
     add_file("legacy.h", gb18030);
     add_focus("main.cpp", main_source);
     ZASSERT(compile());
 
-    Tester open;
-    open.add_file("legacy.h", utf8);
-    open.add_focus("main.cpp", main_source);
-    ZASSERT(open.compile());
+    // Compile legacy.h as an open UTF-8 buffer remapped over the GB18030 disk file.
+    auto compile_open_header = [&](Tester& t, bool keep_comments = false) {
+        t.add_focus("legacy.h", gb18030);
+        t.prepare();
+        if(keep_comments) {
+            t.params.input.arguments.insert(t.params.input.arguments.end() - 1, "-C");
+        }
+        t.params.input.add_focus(TestVFS::path("legacy.h"), utf8);
+        return t.try_compile();
+    };
 
-    for(llvm::StringRef name:
-        {"SAMPLE_MACRO", "TRAILING", "INLINE_COMMENT", "GREETING", "LETTER", "ADD", "VER"}) {
+    Tester open;
+    ZASSERT(compile_open_header(open));
+
+    for(llvm::StringRef name: {"SAMPLE_MACRO",
+                               "TRAILING",
+                               "INLINE_COMMENT",
+                               "GREETING",
+                               "LETTER",
+                               "MULTILINE",
+                               "RAW",
+                               "ADD"}) {
         ZEXPECT(macro_entity(*this, "legacy.h", name) == macro_entity(open, "legacy.h", name));
     }
 
-    Tester other_ver;
-    other_ver.add_file("legacy.h", R"(#define VER "2.0"
-)");
-    other_ver.add_focus("main.cpp", R"(#include "legacy.h"
-)");
-    ZASSERT(other_ver.compile());
-    ZEXPECT(macro_entity(*this, "legacy.h", "VER") != macro_entity(other_ver, "legacy.h", "VER"));
+    // Anonymous enums, anonymous records, macro-expanded anonymous records,
+    // and lambda-typed functions also match across disk GB18030 and open UTF-8.
+    auto named_entity = [](Tester& t, llvm::StringRef name) -> std::uint64_t {
+        struct Finder : clang::RecursiveASTVisitor<Finder> {
+            llvm::StringRef target;
+            const clang::NamedDecl* found = nullptr;
 
-    // Retained comments (-C) must not diverge across encodings either.
+            explicit Finder(llvm::StringRef target) : target(target) {}
+
+            bool VisitNamedDecl(clang::NamedDecl* d) {
+                if(!found && d->getName() == target) {
+                    found = d;
+                }
+                return !found;
+            }
+        } finder(name);
+        finder.TraverseDecl(t.unit->tu());
+        ZASSERT(finder.found != nullptr);
+        return t.unit->get<EntityTable>().entity(finder.found);
+    };
+
+    for(llvm::StringRef name: {"FLAG_A", "FLAG_B", "x", "field", "take_lam"}) {
+        ZEXPECT(named_entity(*this, name) == named_entity(open, name));
+    }
+
+    // Distinct non-ASCII UTF-8 literals stay distinct in normal UTF-8 projects.
+    Tester utf8_a;
+    utf8_a.add_focus("a.cpp", R"(#define LABEL "确定"
+)");
+    ZASSERT(utf8_a.compile());
+
+    Tester utf8_b;
+    utf8_b.add_focus("a.cpp", R"(#define LABEL "取消"
+)");
+    ZASSERT(utf8_b.compile());
+    ZEXPECT(macro_entity(utf8_a, "a.cpp", "LABEL") != macro_entity(utf8_b, "a.cpp", "LABEL"));
+
+    // Retained comments (-C) do not diverge across encodings either.
     Tester gb_keep;
     gb_keep.add_file("legacy.h", gb18030);
     gb_keep.add_focus("main.cpp", main_source);
-    ZASSERT(gb_keep.compile("-C"));
+    gb_keep.prepare();
+    gb_keep.params.input.arguments.insert(gb_keep.params.input.arguments.end() - 1, "-C");
+    ZASSERT(gb_keep.try_compile());
 
     Tester utf8_keep;
-    utf8_keep.add_file("legacy.h", utf8);
-    utf8_keep.add_focus("main.cpp", main_source);
-    ZASSERT(utf8_keep.compile("-C"));
+    ZASSERT(compile_open_header(utf8_keep, true));
 
     for(llvm::StringRef name: {"TRAILING", "INLINE_COMMENT"}) {
         ZEXPECT(macro_entity(gb_keep, "legacy.h", name) ==

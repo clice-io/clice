@@ -685,10 +685,12 @@ public:
     /// Compile the open documents, any project's, edited since their last
     /// compile: no index describes such a buffer meanwhile (IndexQuery::
     /// serving), so an answer reading every file — references, a
-    /// hierarchy, or a definition living in an uncompiled open header —
-    /// would lack its entries without a word. Returns whether any document
-    /// was compiled.
-    async::task<bool> compile_outdated();
+    /// hierarchy — would lack its entries without a word.
+    async::task<> compile_outdated();
+
+    /// Compile the subset of `files` that are open, compiling, and currently
+    /// unserved in their owning project. Returns whether any compile ran.
+    async::task<bool> compile_files(llvm::ArrayRef<Fid> files);
 
     /// query(), also asking the other projects the master serves when it is
     /// taken, each over its own open documents (index::IndexQuery::asking):

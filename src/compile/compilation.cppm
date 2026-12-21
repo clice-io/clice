@@ -4,6 +4,7 @@ import :compile.diagnostic;
 import :compile.directive;
 import :compile.tokens;
 import :support.prelude;
+import :syntax.encoding_map;
 import :syntax.header_context;
 import :syntax.lexical_scan;
 import :syntax.position;
@@ -320,6 +321,18 @@ struct SourceOffset {
     std::uint32_t offset = 0;
 };
 
+/// Where a place lies for symbol-identity hashing: `source_of(position)`, with
+/// the focus file's UTF-8 offset mapped back to its disk offset when the open
+/// buffer is a transcoded view of a non-UTF-8 file (`mapped == false` when the
+/// offset falls inside an opaque span or past the mapped prefix).
+struct IdentityPlace {
+    llvm::StringRef path;
+
+    std::uint32_t offset = 0;
+
+    bool mapped = true;
+};
+
 /// Where the user sees a name (CompilationUnit::seen_name).
 struct SeenName {
     clang::SourceRange range;
@@ -540,6 +553,10 @@ public:
     /// of a range do.
     auto source_of(FileOffset position) -> std::optional<SourceOffset>;
 
+    /// `source_of(position)` translated into disk-equivalent identity
+    /// coordinates when the focus file carries an EncodingMap.
+    auto identity_place(FileOffset position) -> std::optional<IdentityPlace>;
+
     /// Whether the location lies in a system header as the files including
     /// it see it: clang enters a header compiled as the focus file as the
     /// user's own, and it is a system header when the search directory of
@@ -613,6 +630,11 @@ public:
     /// in a file, `token_length` measures the physical span instead — the
     /// two differ exactly when the token needs such cleaning.
     auto token_spelling(clang::SourceLocation location) -> std::string;
+
+    /// `token_spelling(token.getLocation())`, reconstructing the corresponding
+    /// disk token spelling when the token lies in a transcoded focus file and
+    /// overlaps an EncodingMap span.
+    auto identity_spelling(const clang::Token& token) -> std::string;
 
     /// The token after the one at `location`, lexed raw, comments skipped:
     /// after where it is written, or after the invocation for the last
@@ -783,6 +805,8 @@ private:
 
     const SynthesizedOrigin* origin(clang::FileID fid);
 
+    const EncodingMap* focus_encoding_map();
+
     /// Whether the request synthesized the file (a header context's
     /// fragment, see CompilationInput::add_synthesized): no file on disk
     /// carries its bytes, so nothing may depend on it.
@@ -917,6 +941,10 @@ private:
     std::vector<const clang::Decl*> collected_instantiations;
 
     std::unique_ptr<tidy::ClangTidyChecker> checker;
+
+    bool encoding_checked = false;
+
+    std::optional<EncodingMap> encoding_map;
 };
 
 /// The file a compile serves: the one the user opened, a header compiled

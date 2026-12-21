@@ -549,6 +549,12 @@ public:
                Fid anchor,
                llvm::function_ref<std::vector<Site>(const IndexQuery&, SymbolHash)> ask) const;
 
+    /// Open files across this view and `other_projects` that are currently
+    /// unserved (their open buffer has no matching session or disk shard yet)
+    /// and appear as defining or declaring candidates for `cursor.symbols` in
+    /// disk shards or suppressed live overlays.
+    std::vector<Fid> unserved_definition_files(const Cursor& cursor) const;
+
 private:
     /// The open buffer of `file`; null for a closed file.
     const OpenBuffer* buffer_of(Fid file) const;

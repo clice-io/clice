@@ -89,7 +89,7 @@ private:
     std::uint64_t macro_history(clang::SourceLocation location);
     void add_path(Hasher& hasher, clang::SourceLocation location);
     void add_place(Hasher& hasher, FileOffset position);
-    SourceOffset source_of(FileOffset position);
+    IdentityPlace identity_place(FileOffset position);
     void add_declaration_name(Hasher& hasher, clang::DeclarationName name);
     void add_type(Hasher& hasher, clang::QualType type);
     void add_expr(Hasher& hasher, const clang::Expr* expr);

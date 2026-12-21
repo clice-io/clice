@@ -394,6 +394,50 @@ auto CompilationUnit::source_of(FileOffset position) -> std::optional<SourceOffs
                         .offset = run->source_offset + (offset - run->offset)};
 }
 
+const EncodingMap* CompilationUnit::focus_encoding_map() {
+    if(!encoding_checked) {
+        encoding_checked = true;
+        bool remapped = !params.input.focus.empty() || params.kind == CompilationKind::Preamble;
+        auto focus_fid = focus_file().file();
+        if(remapped && focus_fid.isValid() && !origin(focus_fid) && params.input.vfs) {
+            auto utf8 = focus_file().content();
+            bool non_ascii = ranges::any_of(utf8, [](char ch) {
+                return static_cast<unsigned char>(ch) >= 0x80;
+            });
+            if(non_ascii) {
+                auto disk_path = !params.input.focus.empty() ? llvm::StringRef(params.input.focus)
+                                                             : file_path(focus_fid);
+                if(auto disk = params.input.vfs->getBufferForFile(disk_path);
+                   disk && (*disk)->getBuffer() != focus_file().text().bytes()) {
+                    encoding_map = EncodingMap::build(vfs::without_bom((*disk)->getBuffer()), utf8);
+                }
+            }
+        }
+    }
+    return encoding_map ? &*encoding_map : nullptr;
+}
+
+auto CompilationUnit::identity_place(FileOffset position) -> std::optional<IdentityPlace> {
+    auto [fid, offset] = position;
+    if(origin(fid)) {
+        auto source = source_of(position);
+        if(!source) {
+            return std::nullopt;
+        }
+        return IdentityPlace{.path = source->path, .offset = source->offset, .mapped = true};
+    }
+    auto path = file_path(fid);
+    if(focus_file().contains(fid)) {
+        if(auto* map = focus_encoding_map()) {
+            if(auto mapped = map->disk_offset(offset)) {
+                return IdentityPlace{.path = path, .offset = *mapped, .mapped = true};
+            }
+            return IdentityPlace{.path = path, .offset = offset, .mapped = false};
+        }
+    }
+    return IdentityPlace{.path = path, .offset = offset, .mapped = true};
+}
+
 bool CompilationUnit::in_system_header(clang::SourceLocation location) {
     auto& SM = this->SM();
     if(!lang_options().IsHeaderFile ||
@@ -703,6 +747,55 @@ auto CompilationUnit::token_spelling(clang::SourceLocation location) -> std::str
                                      SM(),
                                      instance->getLangOpts())
         .str();
+}
+
+auto CompilationUnit::identity_spelling(const clang::Token& token) -> std::string {
+    auto location = token.getLocation();
+    auto* map = focus_encoding_map();
+    if(!map || location.isInvalid()) {
+        return token_spelling(location);
+    }
+    auto spelling_loc = SM().getSpellingLoc(location);
+    auto position = written_at(spelling_loc);
+    if(!focus_file().contains(position.file) || origin(position.file)) {
+        return token_spelling(location);
+    }
+    auto length = token_length(spelling_loc);
+    auto disk = map->disk_slice(position.offset, position.offset + length, focus_file().content());
+    if(!disk) {
+        return token_spelling(location);
+    }
+    clang::Lexer lexer(clang::SourceLocation(),
+                       lang_options(),
+                       disk->data(),
+                       disk->data(),
+                       disk->data() + disk->size());
+    clang::Token lexed;
+    lexer.LexFromRawLexer(lexed);
+    if(lexed.is(clang::tok::eof) || lexed.getLength() != disk->size()) {
+        return token_spelling(location);
+    }
+    bool kind_matches = lexed.getKind() == token.getKind() ||
+                        (token.isAnyIdentifier() && lexed.is(clang::tok::raw_identifier));
+    if(!kind_matches) {
+        return token_spelling(location);
+    }
+    if(!lexed.needsCleaning()) {
+        return std::move(*disk);
+    }
+    std::string cleaned;
+    cleaned.reserve(disk->size());
+    const char* ptr = disk->data();
+    const char* end = ptr + disk->size();
+    while(ptr < end) {
+        auto [ch, size] = clang::Lexer::getCharAndSizeNoWarn(ptr, lang_options());
+        if(size == 0) {
+            break;
+        }
+        cleaned.push_back(ch);
+        ptr += size;
+    }
+    return cleaned;
 }
 
 auto CompilationUnit::next_token(clang::SourceLocation location) -> std::optional<clang::Token> {

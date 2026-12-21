@@ -237,6 +237,10 @@ public:
         /// with no owner.
         ServedProject* owner = nullptr;
 
+        /// Disk hash when the file on disk differs from the open buffer's
+        /// bytes (e.g. a non-UTF-8 file opened as UTF-8); cleared when equal.
+        std::optional<std::uint64_t> diverged_disk_hash;
+
         llvm::SmallVector<SecondName, 1> second_names;
 
         /// Whether the text of `second`, one of its second names, parted
@@ -278,6 +282,13 @@ public:
     /// over; then a look at the file's disk content, which the editor no
     /// longer shows in place of the file.
     void close_document(Fid path_id, llvm::StringRef name);
+
+    /// Track disk hash divergence for `document`; when `invalidate` is true
+    /// and the observed disk hash moved across an encoding/content boundary
+    /// while diverged, drop cached identity-bearing compiles.
+    void sync_disk_encoding(Document& document,
+                            std::optional<std::uint64_t> disk_hash,
+                            bool invalidate);
 
     /// didSave: whatever crashed on the document runs again on its next
     /// request; a look at the file's disk content, which every project

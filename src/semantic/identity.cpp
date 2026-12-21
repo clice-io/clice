@@ -71,18 +71,8 @@ enum class Tag : std::uint8_t {
     UnresolvedMacro,
     CommandLine,
     MacroDefinition,
+    UnmappedLocation,
 };
-
-bool is_non_ascii_literal(clang::tok::TokenKind kind, llvm::StringRef spelling) {
-    bool text_literal = clang::tok::isStringLiteral(kind) ||
-                        ranges::contains(std::array{clang::tok::char_constant,
-                                                    clang::tok::wide_char_constant,
-                                                    clang::tok::utf8_char_constant,
-                                                    clang::tok::utf16_char_constant,
-                                                    clang::tok::utf32_char_constant},
-                                         kind);
-    return text_literal && ranges::any_of(spelling, [](unsigned char c) { return c >= 0x80; });
-}
 
 bool has_c_linkage(const clang::Decl* decl) {
     if(auto* function = llvm::dyn_cast<clang::FunctionDecl>(decl)) {
@@ -356,19 +346,7 @@ std::uint64_t EntityTable::entity(const clang::MacroInfo* macro) {
                 if(token.is(clang::tok::comment)) {
                     continue;
                 }
-                auto spelling = unit.token_spelling(token.getLocation());
-                // LIMITATION: raw bytes of a non-ASCII literal differ between a
-                // non-UTF-8 disk file and the editor's UTF-8 buffer, so both
-                // views hash its token kind alone (prefixed by an empty string,
-                // which no real token spells). Two conditional definitions of
-                // the same macro that differ only in their non-ASCII literal
-                // text therefore share one entity.
-                if(is_non_ascii_literal(token.getKind(), spelling)) {
-                    hasher.add(llvm::StringRef());
-                    hasher.add(static_cast<std::uint64_t>(token.getKind()));
-                } else {
-                    hasher.add(spelling);
-                }
+                hasher.add(unit.identity_spelling(token));
             }
         } else if(unit.context().getSourceManager().isWrittenInCommandLineFile(definition)) {
             hasher.add(Tag::CommandLine);
@@ -1203,8 +1181,15 @@ std::uint64_t EntityTable::macro_history(clang::SourceLocation location) {
             hasher.add(histories.lookup(spelling));
         } else {
             auto position = unit.written_at(spelling);
-            hasher.add(static_cast<std::uint64_t>(
-                unit.is_builtin_file(position.file) ? 0 : source_of(position).offset));
+            if(unit.is_builtin_file(position.file)) {
+                hasher.add(static_cast<std::uint64_t>(0));
+            } else {
+                auto place = identity_place(position);
+                hasher.add(static_cast<std::uint64_t>(place.offset));
+                if(!place.mapped) {
+                    hasher.add(Tag::UnmappedLocation);
+                }
+            }
         }
         if(parent.isMacroID()) {
             hasher.add(histories.lookup(parent));
@@ -1230,16 +1215,19 @@ void EntityTable::add_path(Hasher& hasher, clang::SourceLocation location) {
 }
 
 void EntityTable::add_place(Hasher& hasher, FileOffset position) {
-    auto source = source_of(position);
+    auto place = identity_place(position);
     llvm::SmallString<256> storage;
-    hasher.add(path::portable(source.path, unit.project_root(), storage));
-    hasher.add(static_cast<std::uint64_t>(source.offset));
+    hasher.add(path::portable(place.path, unit.project_root(), storage));
+    hasher.add(static_cast<std::uint64_t>(place.offset));
+    if(!place.mapped) {
+        hasher.add(Tag::UnmappedLocation);
+    }
 }
 
-SourceOffset EntityTable::source_of(FileOffset position) {
-    auto source = unit.source_of(position);
-    assert(source && "an entity spelled in text a header context added");
-    return *source;
+IdentityPlace EntityTable::identity_place(FileOffset position) {
+    auto place = unit.identity_place(position);
+    assert(place && "an entity spelled in text a header context added");
+    return *place;
 }
 
 void EntityTable::add_declaration_name(Hasher& hasher, clang::DeclarationName name) {

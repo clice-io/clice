@@ -310,6 +310,33 @@ ZEST_CASE(MacroPrefersAnchorFile) {
     }
 }
 
+ZEST_CASE(UnservedDefinitionCandidates) {
+    add_file("header.h", R"(
+        int target_fn();
+    )");
+    add_file("other.h", R"(
+        int unrelated_fn();
+    )");
+    add_focus("main.cpp", R"(
+        #include "header.h"
+        #include "other.h"
+        int run() { return §(use)target_fn(); }
+    )");
+    index_workspace();
+    auto other_id = project.file_table.intern(Spelling::absolute(TestVFS::path("other.h")));
+
+    // Open both headers with diverged (uncompiled) buffers: only header.h is a
+    // candidate for target_fn, never the unrelated dirty header other.h.
+    fx.open(project.file_table.resolve(header_id), "// diverged\nint target_fn();\n", 1);
+    fx.open(project.file_table.resolve(other_id), "// dirty\nint unrelated_fn();\n", 1);
+
+    auto cursor = query().symbol_at(focus_id, point("use"));
+    ZASSERT(cursor);
+    auto candidates = query().unserved_definition_files(*cursor);
+    ZASSERT(candidates.size() == 1U);
+    ZEXPECT(candidates.front() == header_id);
+}
+
 };  // ZEST_SUITE(IndexQuery)
 
 }  // namespace

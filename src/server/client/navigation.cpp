@@ -85,16 +85,25 @@ void LSPClient::register_navigation() {
                 return feature::to_locations(feature::definition(project.query_all(), *cursor),
                                              encoding);
             };
+            auto compile_definition_candidates = [&]() -> async::task<std::optional<GateStop>> {
+                auto cursor = project.cursor_at(path_id, position);
+                if(!cursor) {
+                    co_return std::nullopt;
+                }
+                auto candidates = project.query_all().unserved_definition_files(*cursor);
+                if(candidates.empty() || !co_await project.compile_files(candidates)) {
+                    co_return std::nullopt;
+                }
+                if(session && !ticket.fresh()) {
+                    co_return GateStop{content_modified()};
+                }
+                co_return std::nullopt;
+            };
+            if(auto stop = co_await compile_definition_candidates()) {
+                co_return co_await stop_reply(std::move(*stop));
+            }
             if(auto result = index_definition(); !result.empty()) {
                 co_return to_raw(result);
-            }
-            if(project.cursor_at(path_id, position) && co_await project.compile_outdated()) {
-                if(session && !ticket.fresh()) {
-                    co_return co_await stop_reply(GateStop{content_modified()});
-                }
-                if(auto result = index_definition(); !result.empty()) {
-                    co_return to_raw(result);
-                }
             }
 
             // A closed file has no worker to ask: the index's answer is the
@@ -150,6 +159,9 @@ void LSPClient::register_navigation() {
             // completed — a failed compile leaves the latest one non-current
             // and the caches stale.
             if(project.current(path_id)) {
+                if(auto stop = co_await compile_definition_candidates()) {
+                    co_return co_await stop_reply(std::move(*stop));
+                }
                 if(auto retry = index_definition(); !retry.empty()) {
                     co_return to_raw(retry);
                 }

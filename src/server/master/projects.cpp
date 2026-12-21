@@ -235,6 +235,11 @@ void MasterServer::discover_around(Fid path_id) {
 
 std::size_t MasterServer::apply_disk_changes() {
     auto changed = files.disk.take_changes();
+    for(auto file: changed) {
+        if(auto* document = find_document(file)) {
+            sync_disk_encoding(*document, files.disk.seen_hash(file), true);
+        }
+    }
     for(auto& project: projects) {
         project->disk_changed(changed);
     }
