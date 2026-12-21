@@ -364,7 +364,7 @@ ZEST_CASE(MacroDefinedAlike) {
     }
 }
 
-ZEST_CASE(MacroNonUtf8Encoding) {
+ZEST_CASE(MacroNonUTF8Encoding) {
     // Disk GB18030 bytes vs remapped UTF-8 open focus buffer: macros (including
     // comments, -C retained comments, non-ASCII string/char literals, escaped
     // newlines, raw strings) and anonymous entities (unnamed enums, unnamed
@@ -413,19 +413,18 @@ int x = SAMPLE_MACRO + FLAG_A + FLAG_B + anon_var.x + macro_anon.field;
     add_focus("main.cpp", main_source);
     ZASSERT(compile());
 
-    // Compile legacy.h as an open UTF-8 buffer remapped over the GB18030 disk file.
-    auto compile_open_header = [&](Tester& t, bool keep_comments = false) {
+    auto compile_open_header = [&](Tester& t, llvm::StringRef text, bool keep_comments = false) {
         t.add_focus("legacy.h", gb18030);
         t.prepare();
         if(keep_comments) {
             t.params.input.arguments.insert(t.params.input.arguments.end() - 1, "-C");
         }
-        t.params.input.add_focus(TestVFS::path("legacy.h"), utf8);
+        t.params.input.add_focus(TestVFS::path("legacy.h"), text);
         return t.try_compile();
     };
 
     Tester open;
-    ZASSERT(compile_open_header(open));
+    ZASSERT(compile_open_header(open, utf8));
 
     for(llvm::StringRef name: {"SAMPLE_MACRO",
                                "TRAILING",
@@ -438,8 +437,6 @@ int x = SAMPLE_MACRO + FLAG_A + FLAG_B + anon_var.x + macro_anon.field;
         ZEXPECT(macro_entity(*this, "legacy.h", name) == macro_entity(open, "legacy.h", name));
     }
 
-    // Anonymous enums, anonymous records, macro-expanded anonymous records,
-    // and lambda-typed functions also match across disk GB18030 and open UTF-8.
     auto named_entity = [](Tester& t, llvm::StringRef name) -> std::uint64_t {
         struct Finder : clang::RecursiveASTVisitor<Finder> {
             llvm::StringRef target;
@@ -463,6 +460,19 @@ int x = SAMPLE_MACRO + FLAG_A + FLAG_B + anon_var.x + macro_anon.field;
         ZEXPECT(named_entity(*this, name) == named_entity(open, name));
     }
 
+    // An unsaved edit keeps pre-edit entities mapped to disk while tagging
+    // post-edit anonymous entities as unmapped so they cannot collide with a
+    // disk entity at the same raw byte offset.
+    std::string edited_utf8 = utf8.str();
+    auto flag_b_pos = edited_utf8.find("/* 中 */ enum { FLAG_B = 2 };");
+    ZASSERT(flag_b_pos != std::string::npos);
+    edited_utf8.insert(flag_b_pos, "int inserted = 0;\n");
+    Tester edited;
+    ZASSERT(compile_open_header(edited, edited_utf8));
+    ZEXPECT(named_entity(*this, "FLAG_A") == named_entity(edited, "FLAG_A"));
+    ZEXPECT(named_entity(*this, "FLAG_B") != named_entity(edited, "FLAG_B"));
+    ZEXPECT(named_entity(*this, "field") != named_entity(edited, "field"));
+
     // Distinct non-ASCII UTF-8 literals stay distinct in normal UTF-8 projects.
     Tester utf8_a;
     utf8_a.add_focus("a.cpp", R"(#define LABEL "确定"
@@ -475,7 +485,6 @@ int x = SAMPLE_MACRO + FLAG_A + FLAG_B + anon_var.x + macro_anon.field;
     ZASSERT(utf8_b.compile());
     ZEXPECT(macro_entity(utf8_a, "a.cpp", "LABEL") != macro_entity(utf8_b, "a.cpp", "LABEL"));
 
-    // Retained comments (-C) do not diverge across encodings either.
     Tester gb_keep;
     gb_keep.add_file("legacy.h", gb18030);
     gb_keep.add_focus("main.cpp", main_source);
@@ -484,7 +493,7 @@ int x = SAMPLE_MACRO + FLAG_A + FLAG_B + anon_var.x + macro_anon.field;
     ZASSERT(gb_keep.try_compile());
 
     Tester utf8_keep;
-    ZASSERT(compile_open_header(utf8_keep, true));
+    ZASSERT(compile_open_header(utf8_keep, utf8, true));
 
     for(llvm::StringRef name: {"TRAILING", "INLINE_COMMENT"}) {
         ZEXPECT(macro_entity(gb_keep, "legacy.h", name) ==

@@ -27,14 +27,13 @@ struct EncodingSpan {
 };
 
 /// Sparse UTF-8-to-disk correspondence for a transcoded open focus buffer.
-/// Ordinary UTF-8 files and disk compiles carry no map, keeping full indexing
-/// at O(1) with zero overhead.
 ///
 /// The correspondence is inferred structurally by lockstep prefix alignment at
 /// ASCII control/delimiter bytes (< 0x30), which never appear as lead or trail
 /// bytes in GB18030, GBK, Shift-JIS, Big5, EUC-KR, EUC-JP, or 8-bit legacy
-/// encodings. Prefix alignment stops at the first mismatch so preamble builds
-/// and unsaved body edits still map the unchanged prefix.
+/// encodings. Prefix alignment stops at the first mismatch or U+FFFD lossy
+/// replacement character so preamble builds and unsaved body edits still map
+/// the unchanged prefix consistently.
 struct EncodingMap {
     /// Non-overlapping spans sorted by `begin`, covering bytes within
     /// [0, mapped_end).
@@ -43,15 +42,10 @@ struct EncodingMap {
     /// Exclusive byte bound of the UTF-8 buffer prefix aligned with disk.
     std::uint32_t mapped_end = 0;
 
-    bool empty() const {
-        return spans.empty();
-    }
-
     /// Build a prefix correspondence between BOM-free `disk_text` and BOM-free
     /// `utf8_text` when `disk_text` is not valid UTF-8 and aligns structurally
     /// with `utf8_text`. Returns nullopt when `disk_text` is already valid
-    /// UTF-8, `utf8_text` contains U+FFFD replacement characters, or no span
-    /// maps before the first mismatch.
+    /// UTF-8 or no span maps before the first mismatch or U+FFFD character.
     static std::optional<EncodingMap> build(llvm::StringRef disk_text, llvm::StringRef utf8_text);
 
     /// Disk byte offset corresponding to a UTF-8 declaration/location offset

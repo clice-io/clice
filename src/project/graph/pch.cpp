@@ -470,13 +470,9 @@ PreamblePCH Project::preamble_pch(Fid path_id,
     if(auto it = pchs.find(base); it != pchs.end()) {
         base_blob = it->second.blob;
     }
-    auto disk_hash = file_table.disk.seen_hash(path_id);
-    bool preamble_non_ascii = ranges::any_of(text.take_front(bound), [](char ch) {
-        return static_cast<unsigned char>(ch) >= 0x80;
-    });
-    std::string disk_key = preamble_non_ascii && disk_hash && *disk_hash != source.hash()
-                               ? std::format("disk:{:016x}", *disk_hash)
-                               : std::string();
+    auto disk_hash =
+        !file_table.disk.seen_utf8(path_id) ? file_table.disk.seen_hash(path_id) : std::nullopt;
+    std::string disk_key = disk_hash ? std::format("disk:{:016x}", *disk_hash) : std::string();
     auto own_path =
         !disk_key.empty() || preamble_uses_macros(text, bound) || preamble_declares(text, bound)
             ? llvm::StringRef(path)

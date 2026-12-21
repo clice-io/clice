@@ -12,6 +12,11 @@ std::optional<std::uint64_t> DiskState::seen_hash(Fid fid) const {
     return it != files.end() ? it->second.seen : std::nullopt;
 }
 
+bool DiskState::seen_utf8(Fid fid) const {
+    auto it = files.find(fid);
+    return it == files.end() || it->second.seen_utf8;
+}
+
 bool DiskState::seen_missing(Fid fid) const {
     auto it = files.find(fid);
     return it != files.end() && !it->second.seen;
@@ -31,8 +36,10 @@ void DiskState::saw_missing(Fid fid) {
 
 void DiskState::observe(Fid fid, const DiskObservation& obs) {
     saw(fid, obs.hash, obs.reliable);
+    auto& file = files[fid];
+    file.seen_utf8 = obs.utf8;
     if(obs.reliable) {
-        files[fid].pair = Pair{.stamp = obs.stamp, .hash = obs.hash};
+        file.pair = Pair{.stamp = obs.stamp, .hash = obs.hash, .utf8 = obs.utf8};
     }
 }
 
@@ -63,7 +70,11 @@ std::optional<DiskObservation> DiskState::current(Fid fid) {
 std::optional<DiskObservation> DiskState::observe_for(Fid fid, const fs::Status& status) {
     auto stamp = Stamp::of(status);
     if(auto hash = cached_hash(fid, stamp)) {
-        return DiskObservation{.stamp = stamp, .hash = *hash, .paired = true, .reliable = true};
+        return DiskObservation{.stamp = stamp,
+                               .hash = *hash,
+                               .paired = true,
+                               .reliable = true,
+                               .utf8 = seen_utf8(fid)};
     }
     return read(fid);
 }
@@ -84,9 +95,10 @@ std::optional<std::uint64_t> DiskState::cached_hash(Fid fid, const Stamp& stamp)
     if(it == files.end() || !it->second.pair || it->second.pair->stamp != stamp) {
         return std::nullopt;
     }
-    auto hash = it->second.pair->hash;
-    saw(fid, hash, true);
-    return hash;
+    auto pair = *it->second.pair;
+    saw(fid, pair.hash, true);
+    files[fid].seen_utf8 = pair.utf8;
+    return pair.hash;
 }
 
 void DiskState::end_turn() {
@@ -303,6 +315,7 @@ void DiskState::saw(Fid fid, std::optional<std::uint64_t> hash, bool stable) {
     file.looked = now();
     if(!hash) {
         file.pair.reset();
+        file.seen_utf8 = true;
     }
     if(turn_open) {
         turn_looks.insert_or_assign(fid,

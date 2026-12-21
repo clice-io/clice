@@ -404,7 +404,7 @@ const EncodingMap* CompilationUnit::focus_encoding_map() {
             bool non_ascii = ranges::any_of(utf8, [](char ch) {
                 return static_cast<unsigned char>(ch) >= 0x80;
             });
-            if(non_ascii) {
+            if(non_ascii || params.kind == CompilationKind::Preamble) {
                 auto disk_path = !params.input.focus.empty() ? llvm::StringRef(params.input.focus)
                                                              : file_path(focus_fid);
                 if(auto disk = params.input.vfs->getBufferForFile(disk_path);
@@ -418,24 +418,19 @@ const EncodingMap* CompilationUnit::focus_encoding_map() {
 }
 
 auto CompilationUnit::identity_place(FileOffset position) -> std::optional<IdentityPlace> {
-    auto [fid, offset] = position;
-    if(origin(fid)) {
-        auto source = source_of(position);
-        if(!source) {
-            return std::nullopt;
-        }
-        return IdentityPlace{.path = source->path, .offset = source->offset, .mapped = true};
+    auto source = source_of(position);
+    if(!source) {
+        return std::nullopt;
     }
-    auto path = file_path(fid);
-    if(focus_file().contains(fid)) {
+    if(!origin(position.file) && focus_file().contains(position.file)) {
         if(auto* map = focus_encoding_map()) {
-            if(auto mapped = map->disk_offset(offset)) {
-                return IdentityPlace{.path = path, .offset = *mapped, .mapped = true};
+            if(auto mapped = map->disk_offset(source->offset)) {
+                return IdentityPlace{.path = source->path, .offset = *mapped, .mapped = true};
             }
-            return IdentityPlace{.path = path, .offset = offset, .mapped = false};
+            return IdentityPlace{.path = source->path, .offset = source->offset, .mapped = false};
         }
     }
-    return IdentityPlace{.path = path, .offset = offset, .mapped = true};
+    return IdentityPlace{.path = source->path, .offset = source->offset, .mapped = true};
 }
 
 bool CompilationUnit::in_system_header(clang::SourceLocation location) {
@@ -756,8 +751,8 @@ auto CompilationUnit::identity_spelling(const clang::Token& token) -> std::strin
         return token_spelling(location);
     }
     auto spelling_loc = SM().getSpellingLoc(location);
-    auto position = written_at(spelling_loc);
-    if(!focus_file().contains(position.file) || origin(position.file)) {
+    auto position = decompose(spelling_loc);
+    if(!focus_file().contains(position.file)) {
         return token_spelling(location);
     }
     auto length = token_length(spelling_loc);

@@ -139,19 +139,27 @@ std::vector<Fid> IndexQuery::unserved_definition_files(const Cursor& cursor) con
                 }
             }
         };
-        llvm::SmallPtrSet<const TUIndex*, 4> seen_preambles;
         for(auto& buffer: view.open) {
             if(buffer.index) {
                 scan_tu(*buffer.index);
             }
-            if(buffer.preamble && seen_preambles.insert(buffer.preamble.get()).second) {
-                scan_tu(*buffer.preamble);
-            }
         }
+        view.for_each_overlay([&](const TUIndex& state) {
+            scan_tu(state);
+            return true;
+        });
     };
 
     std::vector<Fid> unserved;
     llvm::SmallDenseSet<Fid, 8> seen_unserved;
+    auto record = [&](const llvm::SmallDenseSet<Fid, 8>& candidates) {
+        for(auto file: candidates) {
+            if(auto* owner = owner_of(file);
+               owner && !owner->serving(file) && seen_unserved.insert(file).second) {
+                unserved.push_back(file);
+            }
+        }
+    };
     auto anchor = cursor.site.file;
     for(auto symbol: cursor.symbols) {
         llvm::SmallDenseSet<Fid, 8> own_files;
@@ -159,6 +167,16 @@ std::vector<Fid> IndexQuery::unserved_definition_files(const Cursor& cursor) con
         collect_candidates(*this, symbol, anchor, own_files);
 
         auto targets = asked(symbol, anchor);
+        for(auto& [from, named]: targets) {
+            if(from == this && named == symbol) {
+                record(own_files);
+            } else {
+                llvm::SmallDenseSet<Fid, 8> candidates;
+                collect_candidates(*from, named, anchor, candidates);
+                record(candidates);
+            }
+        }
+
         for(auto& other: other_projects) {
             if(ranges::any_of(targets, [&](const Asked& entry) { return entry.query == &other; })) {
                 continue;
@@ -166,22 +184,7 @@ std::vector<Fid> IndexQuery::unserved_definition_files(const Cursor& cursor) con
             llvm::SmallDenseSet<Fid, 8> other_files;
             collect_candidates(other, symbol, anchor, other_files);
             if(ranges::any_of(other_files, [&](Fid file) { return own_files.contains(file); })) {
-                targets.push_back({&other, symbol});
-            }
-        }
-
-        for(auto& [from, named]: targets) {
-            llvm::SmallDenseSet<Fid, 8> candidates;
-            if(from == this && named == symbol) {
-                candidates = own_files;
-            } else {
-                collect_candidates(*from, named, anchor, candidates);
-            }
-            for(auto file: candidates) {
-                if(auto* owner = owner_of(file);
-                   owner && !owner->serving(file) && seen_unserved.insert(file).second) {
-                    unserved.push_back(file);
-                }
+                record(other_files);
             }
         }
     }

@@ -24,10 +24,6 @@ std::optional<EncodingMap> EncodingMap::build(llvm::StringRef disk_text,
     if(simdjson::validate_utf8(disk_text.data(), disk_text.size())) {
         return std::nullopt;
     }
-    // U+FFFD indicates lossy decoding; do not pair lossy text with disk bytes.
-    if(utf8_text.contains("\xEF\xBF\xBD")) {
-        return std::nullopt;
-    }
 
     EncodingMap map;
     std::size_t d = 0;
@@ -49,12 +45,12 @@ std::optional<EncodingMap> EncodingMap::build(llvm::StringRef disk_text,
         auto utf8_seg = utf8_text.slice(u, u_end);
         if(!has_non_ascii(utf8_seg)) {
             if(disk_seg != utf8_seg) {
-                map.mapped_end = static_cast<std::uint32_t>(u);
                 break;
             }
         } else {
-            if(!has_non_ascii(disk_seg)) {
-                map.mapped_end = static_cast<std::uint32_t>(u);
+            // Stop at U+FFFD rather than rejecting the whole file so preamble
+            // and full-file builds agree on the valid prefix before it.
+            if(!has_non_ascii(disk_seg) || utf8_seg.contains("\xEF\xBF\xBD")) {
                 break;
             }
             std::size_t prefix_len = 0;
@@ -64,7 +60,6 @@ std::optional<EncodingMap> EncodingMap::build(llvm::StringRef disk_text,
             }
             if(disk_seg.size() < prefix_len ||
                disk_seg.take_front(prefix_len) != utf8_seg.take_front(prefix_len)) {
-                map.mapped_end = static_cast<std::uint32_t>(u);
                 break;
             }
 
@@ -77,7 +72,6 @@ std::optional<EncodingMap> EncodingMap::build(llvm::StringRef disk_text,
                 if(disk_seg.size() <= prefix_len + suffix_len ||
                    disk_seg.take_back(suffix_len) != utf8_seg.take_back(suffix_len) ||
                    !has_non_ascii(disk_seg.slice(prefix_len, disk_seg.size() - suffix_len))) {
-                    map.mapped_end = static_cast<std::uint32_t>(u);
                     break;
                 }
             }
@@ -122,7 +116,7 @@ std::optional<EncodingMap> EncodingMap::build(llvm::StringRef disk_text,
 }
 
 std::optional<std::uint32_t> EncodingMap::disk_offset(std::uint32_t offset) const {
-    if(spans.empty() || offset >= mapped_end) {
+    if(offset >= mapped_end) {
         return std::nullopt;
     }
     auto it = ranges::upper_bound(spans, offset, {}, &EncodingSpan::end);
@@ -145,7 +139,7 @@ std::optional<std::uint32_t> EncodingMap::disk_offset(std::uint32_t offset) cons
 std::optional<std::string> EncodingMap::disk_slice(std::uint32_t begin,
                                                    std::uint32_t end,
                                                    llvm::StringRef utf8_text) const {
-    if(spans.empty() || begin >= end || end > mapped_end || end > utf8_text.size()) {
+    if(begin >= end || end > mapped_end || end > utf8_text.size()) {
         return std::nullopt;
     }
     auto it = ranges::upper_bound(spans, begin, {}, &EncodingSpan::end);

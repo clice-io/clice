@@ -283,13 +283,6 @@ public:
     /// longer shows in place of the file.
     void close_document(Fid path_id, llvm::StringRef name);
 
-    /// Track disk hash divergence for `document`; when `invalidate` is true
-    /// and the observed disk hash moved across an encoding/content boundary
-    /// while diverged, drop cached identity-bearing compiles.
-    void sync_disk_encoding(Document& document,
-                            std::optional<std::uint64_t> disk_hash,
-                            bool invalidate);
-
     /// didSave: whatever crashed on the document runs again on its next
     /// request; a look at the file's disk content, which every project
     /// knowing the file cascades if it changed. A save is also when users
@@ -556,6 +549,14 @@ private:
     /// request computed on it is void, and its owner lets it go while the
     /// table still holds it.
     void end_session(Document& document);
+
+    /// Track a non-UTF-8 disk file's hash for `document`; when `invalidate` is
+    /// true and the disk file moves across a non-UTF-8 encoding/content
+    /// boundary, drop cached identity-bearing compiles and enable compilation
+    /// while diverged.
+    void sync_disk_encoding(Document& document,
+                            std::optional<std::uint64_t> disk_hash,
+                            bool invalidate);
 
     // contexts.cpp
 

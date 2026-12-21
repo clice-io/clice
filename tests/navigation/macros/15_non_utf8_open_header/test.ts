@@ -63,7 +63,6 @@ test(async (t) => {
     s.open("consumer.cpp");
     s.open("alt.cpp");
 
-    // 1. Header closed: disk GB18030 index answers macros and anonymous decls.
     await t.show("closed", {
         sample: s.definition(t.marker("sample")),
         add: s.definition(t.marker("add")),
@@ -78,8 +77,6 @@ test(async (t) => {
     const closedTrailing = await s.definition(t.marker("trailing"));
     const closedGreeting = await s.definition(t.marker("greeting"));
 
-    // 2. Header opened as UTF-8 buffer without a prior pull request on it:
-    // definition compiles the candidate open header on demand instead of empty.
     s.open("legacy.h", { text: LEGACY_UTF8, pull: false });
     await t.show("open before compile", {
         sample: s.definition(t.marker("sample")),
@@ -92,8 +89,6 @@ test(async (t) => {
         func: s.definition(t.marker("func")),
     });
 
-    // 3. Header open and compiled: hover, definition, and references work both
-    // from the consumer and from the open header itself.
     expect(await s.errors("legacy.h")).toEqual([]);
     const openTrailing = s.definition(t.marker("trailing"));
     const openGreeting = s.definition(t.marker("greeting"));
@@ -116,7 +111,6 @@ test(async (t) => {
     expect(closedTrailing).toEqual(await openTrailing);
     expect(closedGreeting).toEqual(await openGreeting);
 
-    // 4. Closing the header restores the disk index and inactive branches.
     s.close("legacy.h");
     await t.show("reclosed", {
         sample: s.definition(t.marker("sample")),
@@ -124,12 +118,11 @@ test(async (t) => {
         alt_branch: s.definition(t.marker("alt_branch")),
     });
 
-    // 5. Converting the header to UTF-8 and saving invalidates the old
-    // GB18030 identity mapping so navigation stays intact.
     s.open("legacy.h", { text: LEGACY_UTF8 });
     expect(await s.errors("legacy.h")).toEqual([]);
     s.save("legacy.h");
     await s.indexed();
+    expect(await s.errors("legacy.h")).toEqual([]);
     await t.show("saved as utf8", {
         sample: s.definition(t.marker("sample")),
         greeting: s.definition(t.marker("greeting")),

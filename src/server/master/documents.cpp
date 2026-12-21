@@ -214,14 +214,17 @@ void MasterServer::close_document(Fid path_id, llvm::StringRef name) {
 void MasterServer::sync_disk_encoding(Document& document,
                                       std::optional<std::uint64_t> disk_hash,
                                       bool invalidate) {
-    auto next =
-        disk_hash && *disk_hash != document.session->source->hash() ? disk_hash : std::nullopt;
+    auto path_id = document.session->path_id;
+    auto next = disk_hash && !files.disk.seen_utf8(path_id) ? disk_hash : std::nullopt;
     if(document.diverged_disk_hash == next) {
         return;
     }
     document.diverged_disk_hash = next;
     if(invalidate && document.owner) {
         document.owner->choice_changed(*document.session);
+        if(next) {
+            document.owner->start_compiling(path_id);
+        }
     }
 }
 
@@ -232,7 +235,6 @@ void MasterServer::save_document(Fid path_id) {
         if(document->session->follow_bom(observed->hash)) {
             document->owner->edited(*document->session);
         }
-        sync_disk_encoding(*document, observed->hash, true);
     }
     // The user's retry: whatever crashed on the saved document runs again
     // on its next request.
@@ -247,6 +249,9 @@ void MasterServer::save_document(Fid path_id) {
     }
     files.disk.look(closures);
     apply_disk_changes();
+    if(document) {
+        sync_disk_encoding(*document, files.disk.seen_hash(path_id), true);
+    }
     // After the changes: a file the graph did not know has had its
     // includers rescanned, so a host that includes it is in sight.
     owner_of(path_id).record_saved(path_id);

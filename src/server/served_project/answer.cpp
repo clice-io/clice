@@ -235,9 +235,6 @@ async::task<> ServedProject::compile_outdated() {
 }
 
 async::task<bool> ServedProject::compile_files(llvm::ArrayRef<Fid> files) {
-    if(files.empty()) {
-        co_return false;
-    }
     std::vector<std::pair<std::shared_ptr<ServedProject>, std::shared_ptr<Session>>> owed;
     for(auto& served: server.projects) {
         std::optional<index::IndexQuery> reads;

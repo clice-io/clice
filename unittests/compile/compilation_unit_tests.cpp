@@ -996,6 +996,57 @@ int value = VALUE;
     ZEXPECT(!plain.unit->focus_file().parsed_by_pch(definitions[0]->getDefinitionLoc()));
 }
 
+ZEST_CASE(IdentityPlaceAndSpelling) {
+    std::string disk =
+        "// \xd6\xd0\xce\xc4\n"
+        "#define MSG \"\xd6\xd0\\\n\xce\xc4\"\n"
+        "enum { BEFORE = 1 };\n"
+        "int tail = 0;\n";
+    llvm::StringRef utf8 = R"src(// 中文
+#define MSG "中\
+文"
+enum { BEFORE = 1 };
+int tail = 0;
+)src";
+    llvm::StringRef edited_utf8 = R"src(// 中文
+#define MSG "中\
+文"
+enum { BEFORE = 1 };
+int edited = 1;
+enum { AFTER = 2 };
+)src";
+
+    add_focus("legacy.h", disk);
+    prepare();
+    params.input.add_focus(TestVFS::path("legacy.h"), utf8);
+    ZASSERT(try_compile());
+
+    auto before_offset = static_cast<std::uint32_t>(utf8.find("enum { BEFORE"));
+    auto before_disk = static_cast<std::uint32_t>(disk.find("enum { BEFORE"));
+    auto place = unit->identity_place({unit->focus_file().file(), before_offset});
+    ZASSERT(place.has_value());
+    ZEXPECT(place->mapped);
+    ZEXPECT(place->offset == before_disk);
+
+    auto defs = unit->macro_definitions("MSG");
+    ZASSERT(defs.size() == 1U);
+    ZASSERT(defs[0]->tokens().size() == 1U);
+    ZEXPECT(unit->identity_spelling(defs[0]->tokens().front()) == "\"\xd6\xd0\xce\xc4\"");
+
+    Tester edited;
+    edited.add_focus("legacy.h", disk);
+    edited.prepare();
+    edited.params.input.add_focus(TestVFS::path("legacy.h"), edited_utf8);
+    ZASSERT(edited.try_compile());
+
+    auto after_offset = static_cast<std::uint32_t>(edited_utf8.find("enum { AFTER"));
+    auto after_place =
+        edited.unit->identity_place({edited.unit->focus_file().file(), after_offset});
+    ZASSERT(after_place.has_value());
+    ZEXPECT(!after_place->mapped);
+    ZEXPECT(after_place->offset == after_offset);
+}
+
 };  // ZEST_SUITE(CompilationUnit)
 
 }  // namespace
