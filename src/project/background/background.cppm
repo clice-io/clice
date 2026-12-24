@@ -23,10 +23,11 @@ enum class ReindexKind : std::uint8_t {
     /// current data (or if skipped-body diagnostics were requested). Does not
     /// outdate an in-flight dispatch or reset the lost-run retry budget.
     Check,
-    /// Enter compilation without the outer `index_holds()` shortcut (used for
-    /// content/command/module-provider changes and discarded variants). A new
-    /// Rebuild recording outdates an older in-flight dispatch, resets the
-    /// lost-run retry budget, and dominates Check when merged.
+    /// Supersede an in-flight compile under the old command. The command
+    /// may change back before dispatch, so still check the manifest then.
+    Command,
+    /// Compile even if the manifest holds, e.g. to restore a discarded
+    /// variant or pick up a different module provider.
     Rebuild,
 };
 
@@ -38,8 +39,8 @@ enum class ReindexKind : std::uint8_t {
 /// - Every live entry has `pending`, `dispatched`, or both.
 /// - `pending` holds only work not yet taken; `dispatched` is immutable once
 ///   taken and never modified by later recordings.
-/// - Every external `record()` allocates a globally increasing sequence; only
-///   `Rebuild` advances `content_seq` and resets the lost-run retry budget.
+/// - Every external `record()` allocates a globally increasing sequence.
+///   Both `Command` and `Rebuild` advance `content_seq` and reset the retry budget.
 /// - Restoring a failed dispatch merges its `Work` into `pending` with a fresh
 ///   sequence while preserving `content_seq` and the retry budget.
 /// - Physical positions in `order` are deduplicated by `queued_files` so a
@@ -50,6 +51,11 @@ public:
     struct Work {
         ReindexKind kind = ReindexKind::Check;
         bool diagnostics = false;
+
+        void merge(Work other) {
+            kind = std::max(kind, other.kind);
+            diagnostics = diagnostics || other.diagnostics;
+        }
     };
 
     struct TakenReindex {
@@ -76,7 +82,7 @@ public:
         /// The dispatch no longer matches the entry (file removed or recreated
         /// mid-flight); nothing on the current entry was touched.
         Dropped,
-        /// A newer Rebuild recording overtook the dispatch; the newer pending
+        /// A command change or rebuild overtook the dispatch. The pending
         /// work and fresh budget survive untouched.
         Outdated,
         /// The file's run crashed, or its requeue budget is spent; the
@@ -108,8 +114,7 @@ public:
 
     /// Record (or merge into) pending work for `id`, queueing a physical slot
     /// unless `id` already holds an unconsumed one. Leaves any in-flight
-    /// `dispatched` snapshot untouched. `Rebuild` advances `content_seq` and
-    /// resets the lost-run retry budget.
+    /// `dispatched` snapshot untouched.
     void record(Fid id, Work work);
 
     void record(Fid id, ReindexKind kind, bool diagnostics = false) {
@@ -181,7 +186,7 @@ public:
     FinishOutcome finish(const TakenReindex& taken, bool preserve_diagnostics = false);
 
     /// True if `taken` no longer names the entry's active dispatch (cleared or
-    /// recreated) or a newer `Rebuild` recording overtook it. A `Check`
+    /// recreated) or a command change or rebuild overtook it. A `Check`
     /// recording does NOT outdate an in-flight dispatch.
     bool outdated(const TakenReindex& taken) const;
 
@@ -210,7 +215,7 @@ private:
 
         std::uint64_t latest_seq = 0;
 
-        /// Sequence number of the newest external `Rebuild` recording.
+        /// Sequence number of the newest command change or rebuild.
         /// `outdated()` compares against this, not `latest_seq`: a `Check`
         /// recording or retry bumps `latest_seq` without discarding an
         /// in-flight run.
@@ -334,7 +339,7 @@ public:
     async::task<> stop();
 
     /// Book a reindex of the file. A file booked twice keeps a single queue
-    /// entry; `Rebuild` dominates `Check` and `diagnostics` combines with OR.
+    /// entry. The strongest kind wins and `diagnostics` combines with OR.
     /// False for a file the build does not compile as a unit, or one a rule
     /// keeps out of the index: nothing is booked and no attempt will ever
     /// finish.

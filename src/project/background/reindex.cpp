@@ -10,19 +10,22 @@ void ReindexQueue::record(Fid id, Work work) {
     auto& entry = it->second;
     entry.latest_seq = seq;
 
-    if(work.kind == ReindexKind::Rebuild) {
+    if(work.kind != ReindexKind::Check) {
         entry.content_seq = seq;
         entry.requeues = 0;
+        // The discarded compile may already be supplying diagnostics
+        // to a document opened while it was in flight.
+        if(work.kind == ReindexKind::Command && entry.dispatched) {
+            work.kind = ReindexKind::Rebuild;
+            work.diagnostics = work.diagnostics || entry.dispatched->work.diagnostics;
+        }
     }
 
     if(!entry.pending) {
         entry.pending = work;
         pending_count += 1;
     } else {
-        if(work.kind == ReindexKind::Rebuild) {
-            entry.pending->kind = ReindexKind::Rebuild;
-        }
-        entry.pending->diagnostics = entry.pending->diagnostics || work.diagnostics;
+        entry.pending->merge(work);
     }
 
     if(queued_files.insert(id).second) {
@@ -136,7 +139,7 @@ ReindexQueue::FailureResult ReindexQueue::on_dispatch_failure(const TakenReindex
     auto& entry = it->second;
     entry.dispatched.reset();
 
-    // A newer Rebuild recording already superseded this dispatch: preserve
+    // A command change or rebuild already superseded this dispatch: preserve
     // the newer pending work and its fresh retry budget untouched.
     if(entry.content_seq > taken.seq) {
         return {.decision = FailureDecision::Outdated, .wake_through = taken.seq};
@@ -167,10 +170,7 @@ ReindexQueue::FailureResult ReindexQueue::on_dispatch_failure(const TakenReindex
         entry.pending = taken.work;
         pending_count += 1;
     } else {
-        if(taken.work.kind == ReindexKind::Rebuild) {
-            entry.pending->kind = ReindexKind::Rebuild;
-        }
-        entry.pending->diagnostics = entry.pending->diagnostics || taken.work.diagnostics;
+        entry.pending->merge(taken.work);
     }
     if(queued_files.insert(taken.id).second) {
         order.push_back(taken.id);
