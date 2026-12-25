@@ -857,6 +857,10 @@ namespace named { int value; }
 using named::value;
 using mark_qualified_a = decltype(named::value);
 using mark_qualified_b = decltype(value);
+namespace var_templates { template<class T> constexpr int flag = 1; }
+using var_templates::flag;
+template<class T> void mark_var_template_a() requires (var_templates::flag<T> > 0);
+template<class T> void mark_var_template_b() requires (flag<T> > 0);
 template<class... T> void mark_fold_a() requires ((sizeof(T) > 0) && ...);
 class A;
 void operator&&(A, A);
@@ -870,7 +874,8 @@ static_assert(Wrapped<42>::value == 42);
     MarkedExpressions markers;
     ZASSERT(markers.TraverseDecl(unit->tu()));
     Fidelity fidelity{unit->context()};
-    for(auto name: {"nttp", "param", "type", "typedef", "qualified", "fold", "parens"}) {
+    for(auto name:
+        {"nttp", "param", "type", "typedef", "qualified", "var_template", "fold", "parens"}) {
         auto* lhs = markers.expressions.lookup(std::format("mark_{}_a", name));
         auto* rhs = markers.expressions.lookup(std::format("mark_{}_b", name));
         ZASSERT((lhs && rhs));

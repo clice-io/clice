@@ -126,7 +126,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/rhash-1.4.6-hb9d3cd8_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.5.7-hb78ec9c_6.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2025.11.12-hbd8a1cb_0.conda
-      - conda: https://dl.clice.io/linux-64/xclang-23.1.6.2-hb0f4dca_0.conda
+      - conda: https://dl.clice.io/linux-64/xclang-23.1.8.1-hb0f4dca_0.conda
       linux-aarch64:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/bzip2-1.0.8-h4777abc_9.conda
@@ -167,7 +167,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/rhash-1.4.6-h86ecc28_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/zstd-1.5.7-h85ac4a6_6.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.2.25-hbd8a1cb_0.conda
-      - conda: https://dl.clice.io/linux-aarch64/xclang-23.1.6.2-he8cfe8b_0.conda
+      - conda: https://dl.clice.io/linux-aarch64/xclang-23.1.8.1-he8cfe8b_0.conda
       osx-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.2.25-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/bzip2-1.0.8-h500dc9f_9.conda
@@ -203,7 +203,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/openssl-3.6.2-hc881268_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/rhash-1.4.6-h6e16a3a_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-h3eecb57_6.conda
-      - conda: https://dl.clice.io/osx-64/xclang-23.1.6.2-h0dc7051_0.conda
+      - conda: https://dl.clice.io/osx-64/xclang-23.1.8.1-h0dc7051_0.conda
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2025.11.12-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/bzip2-1.0.8-hd037594_8.conda
@@ -239,7 +239,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/openssl-3.6.0-h5503f6c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/rhash-1.4.6-h5505292_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-hbf9d68e_6.conda
-      - conda: https://dl.clice.io/osx-arm64/xclang-23.1.6.2-h60d57d3_0.conda
+      - conda: https://dl.clice.io/osx-arm64/xclang-23.1.8.1-h60d57d3_0.conda
       win-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2025.11.12-h4c7d964_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/bzip2-1.0.8-h0ad9c76_8.conda
@@ -267,7 +267,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/vc14_runtime-14.44.35208-h818238b_33.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/vcomp14-14.44.35208-h818238b_33.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/zstd-1.5.7-h534d264_6.conda
-      - conda: https://dl.clice.io/win-64/xclang-23.1.6.2-h9490d1a_0.conda
+      - conda: https://dl.clice.io/win-64/xclang-23.1.8.1-h9490d1a_0.conda
       win-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.7.22-h4c7d964_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-arm64/bzip2-1.0.8-h50b96f5_10.conda
@@ -293,7 +293,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-arm64/vc14_runtime-14.51.36247-hc70ed48_41.conda
       - conda: https://conda.anaconda.org/conda-forge/win-arm64/vcomp14-14.51.36247-hc70ed48_41.conda
       - conda: https://conda.anaconda.org/conda-forge/win-arm64/zstd-1.5.7-h6f9f45c_7.conda
-      - conda: https://dl.clice.io/win-arm64/xclang-23.1.6.2-h5667933_0.conda
+      - conda: https://dl.clice.io/win-arm64/xclang-23.1.8.1-h5667933_0.conda
   editor:
     channels:
     - url: https://conda.anaconda.org/conda-forge/
@@ -365,7 +365,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/nodejs-26.3.0-hf3170e9_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/openssl-3.6.3-hc881268_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-h3eecb57_6.conda
-      - conda: https://dl.clice.io/osx-64/xclang-23.1.6.2-h0dc7051_0.conda
+      - conda: https://dl.clice.io/osx-64/xclang-23.1.8.1-h0dc7051_0.conda
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.5.20-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/c-ares-1.34.6-hc919400_0.conda
@@ -383,7 +383,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/nodejs-26.3.0-h7039424_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/openssl-3.6.3-hd24854e_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-hbf9d68e_6.conda
-      - conda: https://dl.clice.io/osx-arm64/xclang-23.1.6.2-h60d57d3_0.conda
+      - conda: https://dl.clice.io/osx-arm64/xclang-23.1.8.1-h60d57d3_0.conda
       win-64:
       - conda: https://conda.anaconda.org/conda-forge/win-64/nodejs-26.13.0-h80d1838_1.conda
   format:
@@ -671,7 +671,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/libstdcxx-devel_linux-64-15.2.0-hd446a21_120.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/sysroot_linux-64-2.28-h4ee821c_9.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2025c-hc9c84f9_1.conda
-      - conda: https://dl.clice.io/linux-64/xclang-23.1.6.2-hb0f4dca_0.conda
+      - conda: https://dl.clice.io/linux-64/xclang-23.1.8.1-hb0f4dca_0.conda
       linux-aarch64:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/bzip2-1.0.8-h4777abc_9.conda
@@ -713,7 +713,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/rhash-1.4.6-he30d5cf_2.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/zstd-1.5.7-h85ac4a6_6.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.2.25-hbd8a1cb_0.conda
-      - conda: https://dl.clice.io/linux-aarch64/xclang-23.1.6.2-he8cfe8b_0.conda
+      - conda: https://dl.clice.io/linux-aarch64/xclang-23.1.8.1-he8cfe8b_0.conda
       osx-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.2.25-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/bzip2-1.0.8-h500dc9f_9.conda
@@ -750,7 +750,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/openssl-3.6.2-hc881268_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/rhash-1.4.6-ha1e9b39_2.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-h3eecb57_6.conda
-      - conda: https://dl.clice.io/osx-64/xclang-23.1.6.2-h0dc7051_0.conda
+      - conda: https://dl.clice.io/osx-64/xclang-23.1.8.1-h0dc7051_0.conda
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.2.25-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/bzip2-1.0.8-hd037594_9.conda
@@ -787,7 +787,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/openssl-3.6.2-hd24854e_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/rhash-1.4.6-h84a0fba_2.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-hbf9d68e_6.conda
-      - conda: https://dl.clice.io/osx-arm64/xclang-23.1.6.2-h60d57d3_0.conda
+      - conda: https://dl.clice.io/osx-arm64/xclang-23.1.8.1-h60d57d3_0.conda
       win-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.2.25-h4c7d964_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/bzip2-1.0.8-h0ad9c76_9.conda
@@ -906,7 +906,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/libstdcxx-devel_linux-64-15.3.0-hb2c5482_107.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/sysroot_linux-64-2.28-h4ee821c_9.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026c-h151e31d_0.conda
-      - conda: https://dl.clice.io/linux-64/xclang-23.1.6.2-hb0f4dca_0.conda
+      - conda: https://dl.clice.io/linux-64/xclang-23.1.8.1-hb0f4dca_0.conda
       win-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/cuda-cccl_win-64-13.3.5.0.6-h57928b3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/cuda-crt-dev_win-64-13.5.37-h57928b3_0.conda
@@ -8132,45 +8132,45 @@ packages:
     - zstd >=1.5.7,<1.6.0a0
   size: 358498
   timestamp: 1786599614682
-- conda: https://dl.clice.io/linux-64/xclang-23.1.6.2-hb0f4dca_0.conda
-  sha256: 762ae2deb03a4bb711cea28c6a08396865f91f23d7dc5798e0a97d81d37d0365
-  md5: aa86e3e040c39d1d21226ab1ca653986
+- conda: https://dl.clice.io/linux-64/xclang-23.1.8.1-hb0f4dca_0.conda
+  sha256: 41246a81538d4fa4f2da15ce99756604c3b0d0c3b9efe05eb3c42ac46087977c
+  md5: 56533a989e78e7699ead5a7056a8b266
   channel: https://conda.clice.io/
   license: Apache-2.0 WITH LLVM-exception AND LGPL-2.1-or-later AND GPL-2.0-only WITH Linux-syscall-note AND MPL-2.0 AND ZPL-2.1 AND MIT AND Zlib AND BSD-3-Clause
-  size: 109564243
-  timestamp: 1796137304488
-- conda: https://dl.clice.io/linux-aarch64/xclang-23.1.6.2-he8cfe8b_0.conda
-  sha256: b4f69ab458346d25efe507c8770f2886cfcd383c55cfc9a77e59c536fdc7a074
-  md5: 0ae9059bfe568bcbeb79fac1ff4fb169
+  size: 109583315
+  timestamp: 1798059122716
+- conda: https://dl.clice.io/linux-aarch64/xclang-23.1.8.1-he8cfe8b_0.conda
+  sha256: f24f685c571b339563e396d258f31878237fa7a8fd69dc98cc905e31d8d837c0
+  md5: 08bd53f388575787ced01c37de819172
   channel: https://conda.clice.io/
   license: Apache-2.0 WITH LLVM-exception AND LGPL-2.1-or-later AND GPL-2.0-only WITH Linux-syscall-note AND MPL-2.0 AND ZPL-2.1 AND MIT AND Zlib AND BSD-3-Clause
-  size: 105895476
-  timestamp: 1796137303729
-- conda: https://dl.clice.io/osx-64/xclang-23.1.6.2-h0dc7051_0.conda
-  sha256: 537556e07966ecb0c5de95a0538b731623b3d32bb86bf2b5cb5a4914f81028db
-  md5: ff9b7667aefee8bb4e0fa4b8bd08ecda
+  size: 105899970
+  timestamp: 1798059119814
+- conda: https://dl.clice.io/osx-64/xclang-23.1.8.1-h0dc7051_0.conda
+  sha256: 3da127e2e85f9920a8d06fa547bd3bdd2be6ce08652ec2257e57386d1a2867d6
+  md5: 0c2b472f5e4b6e320020360d84e6d737
   channel: https://conda.clice.io/
   license: Apache-2.0 WITH LLVM-exception AND LGPL-2.1-or-later AND GPL-2.0-only WITH Linux-syscall-note AND MPL-2.0 AND ZPL-2.1 AND MIT AND Zlib AND BSD-3-Clause
-  size: 106657819
-  timestamp: 1796137305922
-- conda: https://dl.clice.io/osx-arm64/xclang-23.1.6.2-h60d57d3_0.conda
-  sha256: 7b2c4c7739b3cb6ac1c9af157cec7479de17c2d3db7023bbcc835316bfb848d9
-  md5: be129f8b2ed8c93705ac2fa50dd07540
+  size: 106657010
+  timestamp: 1798059120026
+- conda: https://dl.clice.io/osx-arm64/xclang-23.1.8.1-h60d57d3_0.conda
+  sha256: b738a17c9207b031ac2f4e7e9be66a58e6d283959bcd87cda773de1a12e665b7
+  md5: a584ae8da2480edf97ba48fae1f5391d
   channel: https://conda.clice.io/
   license: Apache-2.0 WITH LLVM-exception AND LGPL-2.1-or-later AND GPL-2.0-only WITH Linux-syscall-note AND MPL-2.0 AND ZPL-2.1 AND MIT AND Zlib AND BSD-3-Clause
-  size: 102317138
-  timestamp: 1796137305742
-- conda: https://dl.clice.io/win-64/xclang-23.1.6.2-h9490d1a_0.conda
-  sha256: a9453ad52c327d064dc7cd5aa87f451c2f5714dc51c5eac98fc2e87b4ae4bfd7
-  md5: fac9608d4a70f646aca46aabd5a4f0bc
+  size: 102331115
+  timestamp: 1798059123190
+- conda: https://dl.clice.io/win-64/xclang-23.1.8.1-h9490d1a_0.conda
+  sha256: 99c42b6ad5c77a04f24b356eb125f10a5c3c85d391f600bf0cd56d581a4ad923
+  md5: 2221b89a393db790e0f5151f1c17cffd
   channel: https://conda.clice.io/
   license: Apache-2.0 WITH LLVM-exception AND LGPL-2.1-or-later AND GPL-2.0-only WITH Linux-syscall-note AND MPL-2.0 AND ZPL-2.1 AND MIT AND Zlib AND BSD-3-Clause
-  size: 109534394
-  timestamp: 1796137315665
-- conda: https://dl.clice.io/win-arm64/xclang-23.1.6.2-h5667933_0.conda
-  sha256: eea812f46a2f991ad016bbe5afdab1bd30206f33b161ffe1ef8c751345187da8
-  md5: 3f4057afbd94f1a6409fa3edbc5357dd
+  size: 109541190
+  timestamp: 1798059122120
+- conda: https://dl.clice.io/win-arm64/xclang-23.1.8.1-h5667933_0.conda
+  sha256: 68ff125ea09724b364baca8e72eca92c0cfb9a50e4c5b059ce512b85eea6d5a8
+  md5: a28a5296ea8785e50e5abc0582de160a
   channel: https://conda.clice.io/
   license: Apache-2.0 WITH LLVM-exception AND LGPL-2.1-or-later AND GPL-2.0-only WITH Linux-syscall-note AND MPL-2.0 AND ZPL-2.1 AND MIT AND Zlib AND BSD-3-Clause
-  size: 105051065
-  timestamp: 1796137306338
+  size: 105082490
+  timestamp: 1798059120265

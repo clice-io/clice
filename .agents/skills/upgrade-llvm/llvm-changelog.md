@@ -2,6 +2,16 @@
 
 Breaking changes encountered during each LLVM upgrade, with upstream commit references.
 
+## LLVM 23.1.6 → 23.1.8
+
+A point release (xclang 23.1.8.1, stepping through 23.1.7.1): no API clice uses broke, and clang's option table did not change (`options.ts` reported 0 new or changed options). xclang 23.1.7.1 dropped patches 0002 and 0003 (replaced by 0021's `CodeCompletionHook` in #1191). The regenerated `modules/` changed `_LIBCPP_VERSION` from `230106` to `230108` across all ten configurations (plus a reorder of `NULL` and `WCHAR_MAX` in the two musl `libc.macros.h` files), with no symbols added or dropped. `index_format_version` bumped from 66 to 67.
+
+### AST
+
+| Change                                                                                                                                                                                                 | Commit       | PR                                                          | Impact on clice                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------ | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `StmtProfiler::VisitOverloadExpr` profiles dependent variable templates found through using-declarations by the underlying `VarTemplateDecl` (`OverloadExpr::getAsSingleDecl()` added in `ExprCXX.h`). | `b2cb921038` | [#249391](https://github.com/llvm/llvm-project/pull/249391) | Mirrored in `src/semantic/expr_hash.cpp`, with a regression pair in `unittests/semantic/expr_hash_tests.cpp` (`EquivalencePairs`); the bit-for-bit fidelity test against `Stmt::Profile` stays green. |
+
 ## xclang 23.1.6.1 → 23.1.6.2
 
 The same LLVM 23.1.6 with xclang's patch 0021: `CodeCompleteConsumer::getHook()` and `CodeCompletionHook` (clang/include/clang/Sema/SemaCodeCompletion.h), an entry of the hook for each of `SemaCodeCompletion`'s, `ExpectedArgumentType` handing over a call's overloads before Sema merges their parameter types, and `CodeCompleteDesignator`'s `{` location. Clang's option table and `StmtProfile.cpp` did not change, and the regenerated `modules/` gained `CodeCompletionHook` alone. The completion builder (`src/feature/code_completion/compile.cpp`) is the hook: it no longer uses patches 0002 (an unresolved member base still reported) and 0003 (`CodeCompletionContext::getBaseExpr`), which xclang drops next.

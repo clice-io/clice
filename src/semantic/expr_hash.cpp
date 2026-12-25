@@ -904,10 +904,11 @@ void ExprHasher::VisitCXXPseudoDestructorExpr(const CXXPseudoDestructorExpr* nod
 
 void ExprHasher::VisitOverloadExpr(const OverloadExpr* node) {
     VisitExpr(node);
-    bool describing_dependent_var_template =
-        node->getNumDecls() == 1 && isa<VarTemplateDecl>(*node->decls_begin());
-    if(describing_dependent_var_template) {
-        visit_decl(*node->decls_begin());
+    const NamedDecl* single = node->getAsSingleDecl();
+    const auto* var_template =
+        single ? dyn_cast<VarTemplateDecl>(single->getUnderlyingDecl()) : nullptr;
+    if(var_template) {
+        visit_decl(var_template);
     } else {
         leaves.add_nested_name_specifier(node->getQualifier());
         leaves.add_name(node->getName(), /*treat_as_decl=*/true);
