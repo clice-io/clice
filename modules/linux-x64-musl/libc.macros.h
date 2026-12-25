@@ -27,6 +27,7 @@
 #define LONG_MAX __LONG_MAX
 #define LLONG_MAX  0x7fffffffffffffffLL
 #define ULLONG_MAX (2ULL*LLONG_MAX+1)
+#define NULL nullptr
 #define LC_CTYPE    0
 #define LC_NUMERIC  1
 #define LC_TIME     2
@@ -56,11 +57,10 @@
 #define INT64_MAX  (0x7fffffffffffffff)
 #define UINT32_MAX (0xffffffffu)
 #define UINT64_MAX (0xffffffffffffffffu)
+#define WCHAR_MAX (0x7fffffff+L'\0')
 #define UINT8_C(c)  c
 #define INT64_C(c) c ## L
 #define UINT64_C(c) c ## UL
 #define stdout (stdout)
 #define stderr (stderr)
-#define NULL nullptr
-#define WCHAR_MAX (0x7fffffff+L'\0')
 #define _mm256_extract_epi64(X, N)   ((long long)__builtin_ia32_vec_ext_v4di((__v4di)(__m256i)(X), (int)(N)))
