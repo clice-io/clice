@@ -53,6 +53,29 @@ ZEST_CASE(RebuildAbsorbsQueued) {
     ZEXPECT(IndexerFixture::pending_kind(queue, Fid{1}) == ReindexKind::Rebuild);
 }
 
+ZEST_CASE(CommandSupersedesDispatch) {
+    queue.record(Fid{1}, ReindexKind::Command);
+    auto first = take();
+    ZASSERT(first);
+    queue.record(Fid{1}, ReindexKind::Command);
+    queue.record(Fid{1}, ReindexKind::Check);
+    ZEXPECT(queue.outdated(*first));
+    ZEXPECT(queue.on_dispatch_failure(*first, Failure::Lost).decision == Decision::Outdated);
+    ZEXPECT(IndexerFixture::pending_kind(queue, Fid{1}) == ReindexKind::Rebuild);
+}
+
+ZEST_CASE(CommandKeepsRebuild) {
+    queue.record(Fid{1}, ReindexKind::Rebuild);
+    queue.record(Fid{1}, ReindexKind::Command);
+    auto first = take();
+    ZASSERT(first);
+    ZEXPECT(first->work.kind == ReindexKind::Rebuild);
+    queue.record(Fid{1}, ReindexKind::Command);
+    ZEXPECT(queue.outdated(*first));
+    ZEXPECT(queue.finish(*first) == Finish::Superseded);
+    ZEXPECT(IndexerFixture::pending_kind(queue, Fid{1}) == ReindexKind::Rebuild);
+}
+
 ZEST_CASE(DispatchedAndPendingCoexist) {
     queue.record(Fid{1}, ReindexKind::Rebuild);
     auto taken = take();

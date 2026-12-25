@@ -36,17 +36,14 @@ struct Cascade {
         }
     }
 
-    /// Queue the file's background index again: `content` when its own
-    /// content changed, else only a dependency's.
-    void reindex(Fid file, bool content) {
-        if(content) {
+    void reindex(Fid file, ReindexKind kind) {
+        if(kind != ReindexKind::Check) {
             if(auto it = project.unit_history.find(file); it != project.unit_history.end()) {
                 it->second.named_oom = false;
             }
         }
         auto& background = project.background_index;
         background.forget_skipped_diagnostics(file);
-        auto kind = content ? ReindexKind::Rebuild : ReindexKind::Check;
         if(background.enqueue(file, kind) && opened(file) &&
            !ranges::contains(affected.reindexed, file)) {
             affected.reindexed.push_back(file);
@@ -58,7 +55,7 @@ struct Cascade {
     void mark_dependent(Fid file) {
         project.index.mark_outdated(file);
         mark_stale(file);
-        reindex(file, false);
+        reindex(file, ReindexKind::Check);
     }
 
     /// Every unit whose compile or build depends on the file — the single
@@ -105,7 +102,7 @@ struct Cascade {
             mark_stale(importer);
             if(project.is_unit(importer) || project.is_std_module(importer)) {
                 project.index.mark_outdated(importer);
-                reindex(importer, true);
+                reindex(importer, ReindexKind::Rebuild);
             }
         };
         for(auto module: project.module_nodes(file)) {
@@ -141,11 +138,11 @@ struct Cascade {
             }
             auto file = id.file();
             if(id.kind == NodeKind::Unit) {
-                reindex(file, true);
+                reindex(file, ReindexKind::Rebuild);
             } else if(id.kind == NodeKind::AST) {
                 if(opened(file)) {
                     mark_stale(file);
-                    reindex(file, true);
+                    reindex(file, ReindexKind::Rebuild);
                 }
             } else {
                 // A dirtied module unit: its importers are in this same list.
@@ -338,7 +335,7 @@ Affected Project::files_changed(llvm::ArrayRef<Fid> files, llvm::ArrayRef<OpenFi
         cascade.content_changed(file);
         // A unit of its own reads the file as well.
         index.mark_outdated(file);
-        cascade.reindex(file, true);
+        cascade.reindex(file, ReindexKind::Rebuild);
     }
     return std::move(cascade.affected);
 }
@@ -467,7 +464,7 @@ std::optional<Affected> Project::ask_compilers_again(llvm::ArrayRef<OpenFile> op
         if(index.indexed_command(unit) != command_identity(unit)) {
             cascade.invalidate_module(unit);
             index.mark_outdated(unit);
-            cascade.reindex(unit, true);
+            cascade.reindex(unit, ReindexKind::Rebuild);
         }
     }
     background_index.schedule();
@@ -496,9 +493,7 @@ Affected Project::update_members(CDBDiff commands,
     // the index and nothing is owed, unlike a file that vanished from disk,
     // whose shard stays behind (queries withhold it). A unit whose command
     // changed keeps its index serving until the reindex merges; its manifest
-    // names the old command, so no freshness check skips the reindex, in
-    // this session or after a restart. Rebuild: a new command can
-    // rewrite the index (macros, includes) as thoroughly as an edit.
+    // names the command to check against the one in effect at dispatch.
     Cascade cascade{*this, open};
     auto reconcile_delta = [&](const CDBDiff& diff) {
         for(auto file: llvm::concat<const Fid>(diff.added, diff.changed, diff.removed)) {
@@ -510,11 +505,15 @@ Affected Project::update_members(CDBDiff commands,
                     background_index.forget(file);
                 } else if(!index_holds(file)) {
                     index.mark_outdated(file);
-                    cascade.reindex(file, true);
+                    cascade.reindex(file, ReindexKind::Rebuild);
                 }
             } else {
                 index.mark_outdated(file);
-                cascade.reindex(file, true);
+                // The importing command's database can select a different
+                // module build even when the command itself is identical.
+                bool rebuild = index.indexed_command(file) == 0 || background_index.failed(file) ||
+                               dep_graph.reaches_import(file);
+                cascade.reindex(file, rebuild ? ReindexKind::Rebuild : ReindexKind::Command);
             }
         }
     };
@@ -539,7 +538,7 @@ Affected Project::update_members(CDBDiff commands,
     for(auto replaced: graph.replaced) {
         cascade.invalidate_module(replaced, /*force_reindex=*/!is_std_module(replaced));
         if(is_std_module(replaced) && !index_holds(replaced)) {
-            cascade.reindex(replaced, true);
+            cascade.reindex(replaced, ReindexKind::Rebuild);
         }
     }
 
