@@ -20,6 +20,9 @@ struct Item {
     protocol::CompletionItem item;
 
     const clang::NamedDecl* documented = nullptr;
+
+    /// The item turns a `.` member access into `->`.
+    bool dot_to_arrow = false;
 };
 
 /// One completion a compile answers, as each of Sema's replies reads it:
@@ -108,9 +111,12 @@ struct Candidate {
     /// asks for the candidate.
     float relevance = 1.0F;
 
-    /// Edits elsewhere in the text accepting also makes: the `.` of a
-    /// member access through a pointer turned into `->`, an `import`.
+    /// Edits elsewhere in the text accepting also makes: a non-contiguous
+    /// `.` turned into `->`, an `import`.
     std::vector<TextReplacement> edits;
+
+    /// The candidate turns a `.` member access into `->`.
+    bool dot_to_arrow = false;
 
     /// The symbol whose header accepting must include (ScopeCandidate::symbol).
     std::uint64_t include = 0;
@@ -119,6 +125,40 @@ struct Candidate {
     /// initializer's in a constructor's.
     std::optional<std::uint32_t> order;
 };
+
+/// The text edit a completion item carries.
+using CompletionEdit = std::variant<protocol::TextEdit, protocol::InsertReplaceEdit>;
+
+/// Distinguishes a `.` member from a `->` member of the same name across
+/// overload bundles, ranking preselection, deduplication and template
+/// instantiation intersection.
+inline std::string item_key(bool dot_to_arrow, llvm::StringRef label) {
+    return dot_to_arrow ? ("->" + label).str() : label.str();
+}
+
+inline std::string& edit_text(CompletionEdit& edit) {
+    if(auto* plain = std::get_if<protocol::TextEdit>(&edit)) {
+        return plain->new_text;
+    }
+    return std::get<protocol::InsertReplaceEdit>(edit).new_text;
+}
+
+inline std::uint32_t edit_start_line(const CompletionEdit& edit) {
+    if(const auto* plain = std::get_if<protocol::TextEdit>(&edit)) {
+        return plain->range.start.line;
+    }
+    return std::get<protocol::InsertReplaceEdit>(edit).insert.start.line;
+}
+
+inline void extend_edit_start(CompletionEdit& edit, protocol::Position start) {
+    if(auto* plain = std::get_if<protocol::TextEdit>(&edit)) {
+        plain->range.start = start;
+    } else {
+        auto& split = std::get<protocol::InsertReplaceEdit>(edit);
+        split.insert.start = start;
+        split.replace.start = start;
+    }
+}
 
 /// The label details of an item standing for `count` overloads of a name.
 protocol::CompletionItemLabelDetails bundle_details(std::size_t count);
@@ -190,6 +230,7 @@ private:
         protocol::CompletionItem item;
         int priority = 0;
         const clang::NamedDecl* documented = nullptr;
+        bool dot_to_arrow = false;
     };
 
     /// The overloads of one name, as the item of the first one stands for
@@ -202,6 +243,7 @@ private:
         std::string bundled_insert;
         bool bundled_snippet = false;
         const clang::NamedDecl* documented = nullptr;
+        bool dot_to_arrow = false;
     };
 
     /// A declaration matched, rendered once all are known if the list
@@ -212,9 +254,10 @@ private:
         float score;
     };
 
-    using Edit = std::variant<protocol::TextEdit, protocol::InsertReplaceEdit>;
-
-    Reply(Completing& completing, clang::CodeCompletionContext& context, Prefix prefix, Edit edit);
+    Reply(Completing& completing,
+          clang::CodeCompletionContext& context,
+          Prefix prefix,
+          CompletionEdit edit);
 
     bool member_access() const;
 
@@ -249,7 +292,9 @@ private:
 
     std::optional<float> match(llvm::StringRef filter);
 
-    protocol::CompletionItem item_of(const Candidate& candidate, float score);
+    protocol::CompletionItem item_of(const Candidate& candidate,
+                                     float score,
+                                     std::string* folded_prefix = nullptr);
 
     void add_item(const Candidate& candidate);
 
@@ -310,7 +355,7 @@ private:
     FuzzyMatcher matcher;
 
     /// What every item replaces, its text left to each.
-    Edit edit;
+    CompletionEdit edit;
 
     Follows follows;
 

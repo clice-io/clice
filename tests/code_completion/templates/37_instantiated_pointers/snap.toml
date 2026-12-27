@@ -1,91 +1,27 @@
 [default.temporary.completion]
 items = [
-    { label = "take() &&", kind = "Method", detail = "void", insert = "take()" },
-    { label = "template", kind = "Keyword", insert = "template" },
-    {
-        label = "reset()",
-        kind = "Method",
-        detail = "void",
-        insert = "reset()",
-        edits = [
-            { at = "Handle<T>{}⟦.⟧;", text = "->" },
-        ],
-    },
-    {
-        label = "x",
-        kind = "Field",
-        detail = "int",
-        insert = "x",
-        edits = [
-            { at = "Handle<T>{}⟦.⟧;", text = "->" },
-        ],
-    },
-    {
-        label = "y",
-        kind = "Field",
-        detail = "int",
-        insert = "y",
-        edits = [
-            { at = "Handle<T>{}⟦.⟧;", text = "->" },
-        ],
-    },
+    { label = "take() &&", kind = "Method", detail = "void", insert = "take()", replace = "Handle<T>{}.⟦⟧;" },
+    { label = "reset()", kind = "Method", detail = "void", insert = "->reset()", replace = "Handle<T>{}⟦.⟧;" },
+    { label = "x", kind = "Field", detail = "int", insert = "->x", replace = "Handle<T>{}⟦.⟧;" },
+    { label = "y", kind = "Field", detail = "int", insert = "->y", replace = "Handle<T>{}⟦.⟧;" },
+    { label = "template", kind = "Keyword", insert = "template", replace = "Handle<T>{}.⟦⟧;" },
 ]
 
 [default.uninstantiated.completion]
 items = [
-    {
-        label = "reset()",
-        kind = "Method",
-        detail = "void",
-        insert = "reset()",
-        edits = [
-            { at = "table[key]⟦.⟧;", text = "->" },
-        ],
-    },
-    {
-        label = "x",
-        kind = "Field",
-        detail = "int",
-        insert = "x",
-        edits = [
-            { at = "table[key]⟦.⟧;", text = "->" },
-        ],
-    },
-    {
-        label = "y",
-        kind = "Field",
-        detail = "int",
-        insert = "y",
-        edits = [
-            { at = "table[key]⟦.⟧;", text = "->" },
-        ],
-    },
+    { label = "reset()", kind = "Method", detail = "void", insert = "->reset()", replace = "table[key]⟦.⟧;" },
+    { label = "x", kind = "Field", detail = "int", insert = "->x", replace = "table[key]⟦.⟧;" },
+    { label = "y", kind = "Field", detail = "int", insert = "->y", replace = "table[key]⟦.⟧;" },
 ]
 
 [default.two_pointers.completion]
 items = [
-    {
-        label = "x",
-        kind = "Field",
-        detail = "int",
-        insert = "x",
-        edits = [
-            { at = "value⟦.⟧; @+0", text = "->" },
-        ],
-    },
+    { label = "x", kind = "Field", detail = "int", insert = "->x", replace = "value⟦.⟧; @+0" },
 ]
 
 [default.pointer_and_owner.completion]
 items = [
-    {
-        label = "x",
-        kind = "Field",
-        detail = "int",
-        insert = "x",
-        edits = [
-            { at = "value⟦.⟧; @+0", text = "->" },
-        ],
-    },
+    { label = "x", kind = "Field", detail = "int", insert = "->x", replace = "value⟦.⟧; @+0" },
 ]
 
 [default.pointer_and_object.completion]
@@ -93,66 +29,18 @@ items = []
 
 [default.own_and_reached.completion]
 items = [
-    {
-        label = "reset()",
-        kind = "Method",
-        detail = "void",
-        insert = "reset()",
-        edits = [
-            { at = "value⟦.⟧; @+0", text = "->" },
-        ],
-    },
-    {
-        label = "x",
-        kind = "Field",
-        detail = "int",
-        insert = "x",
-        edits = [
-            { at = "value⟦.⟧; @+0", text = "->" },
-        ],
-    },
-    {
-        label = "y",
-        kind = "Field",
-        detail = "int",
-        insert = "y",
-        edits = [
-            { at = "value⟦.⟧; @+0", text = "->" },
-        ],
-    },
+    { label = "reset()", kind = "Method", detail = "void", insert = "->reset()", replace = "value⟦.⟧; @+0" },
+    { label = "x", kind = "Field", detail = "int", insert = "->x", replace = "value⟦.⟧; @+0" },
+    { label = "y", kind = "Field", detail = "int", insert = "->y", replace = "value⟦.⟧; @+0" },
 ]
 
 [default.both_ways.completion]
 items = [
-    { label = "reset()", kind = "Method", detail = "void", insert = "reset()" },
-    { label = "template", kind = "Keyword", insert = "template" },
-    {
-        label = "reset()",
-        kind = "Method",
-        detail = "void",
-        insert = "reset()",
-        edits = [
-            { at = "value⟦.⟧; @+0", text = "->" },
-        ],
-    },
-    {
-        label = "x",
-        kind = "Field",
-        detail = "int",
-        insert = "x",
-        edits = [
-            { at = "value⟦.⟧; @+0", text = "->" },
-        ],
-    },
-    {
-        label = "y",
-        kind = "Field",
-        detail = "int",
-        insert = "y",
-        edits = [
-            { at = "value⟦.⟧; @+0", text = "->" },
-        ],
-    },
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()", replace = "value.⟦⟧; @+0" },
+    { label = "reset()", kind = "Method", detail = "void", insert = "->reset()", replace = "value⟦.⟧; @+0" },
+    { label = "x", kind = "Field", detail = "int", insert = "->x", replace = "value⟦.⟧; @+0" },
+    { label = "y", kind = "Field", detail = "int", insert = "->y", replace = "value⟦.⟧; @+0" },
+    { label = "template", kind = "Keyword", insert = "template", replace = "value.⟦⟧; @+0" },
 ]
 
 [default.pointer.completion]
@@ -161,53 +49,60 @@ items = [
         label = "reset()",
         kind = "Method",
         detail = "void",
-        insert = "reset()",
-        edits = [
-            { at = "auto offset = [](auto p) { return p⟦.⟧; };", text = "->" },
-        ],
+        insert = "->reset()",
+        replace = "auto offset = [](auto p) { return p⟦.⟧; };",
     },
     {
         label = "x",
         kind = "Field",
         detail = "int",
-        insert = "x",
-        edits = [
-            { at = "auto offset = [](auto p) { return p⟦.⟧; };", text = "->" },
-        ],
+        insert = "->x",
+        replace = "auto offset = [](auto p) { return p⟦.⟧; };",
     },
     {
         label = "y",
         kind = "Field",
         detail = "int",
-        insert = "y",
-        edits = [
-            { at = "auto offset = [](auto p) { return p⟦.⟧; };", text = "->" },
-        ],
+        insert = "->y",
+        replace = "auto offset = [](auto p) { return p⟦.⟧; };",
     },
 ]
 
 [default.owner.completion]
 items = [
-    { label = "reset()", kind = "Method", detail = "void", insert = "reset()" },
-    { label = "get() const", kind = "Method", detail = "Pixel *", insert = "get()" },
-    { label = "template", kind = "Keyword", insert = "template" },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        replace = "auto shade = [](auto p) { return p.⟦⟧; };",
+    },
+    {
+        label = "get() const",
+        kind = "Method",
+        detail = "Pixel *",
+        insert = "get()",
+        replace = "auto shade = [](auto p) { return p.⟦⟧; };",
+    },
     {
         label = "color",
         kind = "Field",
         detail = "int",
-        insert = "color",
-        edits = [
-            { at = "auto shade = [](auto p) { return p⟦.⟧; };", text = "->" },
-        ],
+        insert = "->color",
+        replace = "auto shade = [](auto p) { return p⟦.⟧; };",
     },
     {
         label = "x",
         kind = "Field",
         detail = "int",
-        insert = "x",
-        edits = [
-            { at = "auto shade = [](auto p) { return p⟦.⟧; };", text = "->" },
-        ],
+        insert = "->x",
+        replace = "auto shade = [](auto p) { return p⟦.⟧; };",
+    },
+    {
+        label = "template",
+        kind = "Keyword",
+        insert = "template",
+        replace = "auto shade = [](auto p) { return p.⟦⟧; };",
     },
 ]
 
@@ -217,44 +112,29 @@ items = [
         label = "reset()",
         kind = "Method",
         detail = "void",
-        insert = "reset()",
-        edits = [
-            {
-                at = "auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p⟦.⟧; });",
-                text = "->",
-            },
-        ],
+        insert = "->reset()",
+        replace = "auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p⟦.⟧; });",
     },
     {
         label = "x",
         kind = "Field",
         detail = "int",
-        insert = "x",
-        edits = [
-            {
-                at = "auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p⟦.⟧; });",
-                text = "->",
-            },
-        ],
+        insert = "->x",
+        replace = "auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p⟦.⟧; });",
     },
     {
         label = "y",
         kind = "Field",
         detail = "int",
-        insert = "y",
-        edits = [
-            {
-                at = "auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p⟦.⟧; });",
-                text = "->",
-            },
-        ],
+        insert = "->y",
+        replace = "auto pipe = points | map([](Point& p) { return &p; }) | map([](auto p) { return p⟦.⟧; });",
     },
 ]
 
 [configured.temporary.completion]
 items = [
-    { label = "take() &&", kind = "Method", detail = "void", insert = "take()" },
-    { label = "template", kind = "Keyword", insert = "template" },
+    { label = "take() &&", kind = "Method", detail = "void", insert = "take()", replace = "Handle<T>{}.⟦⟧;" },
+    { label = "template", kind = "Keyword", insert = "template", replace = "Handle<T>{}.⟦⟧;" },
 ]
 
 [configured.uninstantiated.completion]
@@ -274,8 +154,8 @@ items = []
 
 [configured.both_ways.completion]
 items = [
-    { label = "reset()", kind = "Method", detail = "void", insert = "reset()" },
-    { label = "template", kind = "Keyword", insert = "template" },
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()", replace = "value.⟦⟧; @+0" },
+    { label = "template", kind = "Keyword", insert = "template", replace = "value.⟦⟧; @+0" },
 ]
 
 [configured.pointer.completion]
@@ -283,9 +163,26 @@ items = []
 
 [configured.owner.completion]
 items = [
-    { label = "reset()", kind = "Method", detail = "void", insert = "reset()" },
-    { label = "get() const", kind = "Method", detail = "Pixel *", insert = "get()" },
-    { label = "template", kind = "Keyword", insert = "template" },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        replace = "auto shade = [](auto p) { return p.⟦⟧; };",
+    },
+    {
+        label = "get() const",
+        kind = "Method",
+        detail = "Pixel *",
+        insert = "get()",
+        replace = "auto shade = [](auto p) { return p.⟦⟧; };",
+    },
+    {
+        label = "template",
+        kind = "Keyword",
+        insert = "template",
+        replace = "auto shade = [](auto p) { return p.⟦⟧; };",
+    },
 ]
 
 [configured.pipeline.completion]

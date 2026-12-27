@@ -1,0 +1,347 @@
+[answers.empty.completion]
+items = [
+    {
+        label = "overloaded(…) +1 overload",
+        kind = "Method",
+        insert = "->overloaded($0)",
+        snippet = true,
+        filter = ".overloaded",
+        replace = "target⟦.⟧;",
+    },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "->reset()",
+        filter = ".reset",
+        replace = "target⟦.⟧;",
+    },
+    {
+        label = "set(int x)",
+        kind = "Method",
+        detail = "void",
+        insert = "->set(${1:int x})",
+        snippet = true,
+        filter = ".set",
+        replace = "target⟦.⟧;",
+    },
+    { label = "count", kind = "Field", detail = "int", insert = "->count", filter = ".count", replace = "target⟦.⟧;" },
+    { label = "value", kind = "Field", detail = "int", insert = "->value", filter = ".value", replace = "target⟦.⟧;" },
+    {
+        label = "shared",
+        kind = "Variable",
+        detail = "int",
+        insert = "->shared",
+        filter = ".shared",
+        replace = "target⟦.⟧;",
+    },
+]
+
+[answers.prefix.completion]
+items = [
+    {
+        label = "value",
+        kind = "Field",
+        detail = "int",
+        insert = "->value",
+        filter = ".value",
+        replace = "target⟦.va⟧;",
+    },
+]
+
+[answers.mid_word.completion]
+items = [
+    {
+        label = "value",
+        kind = "Field",
+        detail = "int",
+        insert = "->value",
+        filter = ".value",
+        replace = "target⟦.value⟧;",
+        insert_range = "target⟦.v⟧alue;",
+    },
+]
+
+[answers.snippet.completion]
+items = [
+    {
+        label = "set(int x)",
+        kind = "Method",
+        detail = "void",
+        insert = "->set(${1:int x})",
+        snippet = true,
+        filter = ".set",
+        replace = "target⟦.se⟧;",
+    },
+]
+
+[answers.overloaded.completion]
+items = [
+    {
+        label = "overloaded(…) +1 overload",
+        kind = "Method",
+        insert = "->overloaded($0)",
+        snippet = true,
+        filter = ".overloaded",
+        replace = "target⟦.ov⟧;",
+    },
+]
+
+[answers.spaced.completion]
+items = [
+    {
+        label = "overloaded(…) +1 overload",
+        kind = "Method",
+        insert = "overloaded($0)",
+        snippet = true,
+        replace = "target. ⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧ ;", text = "->" },
+        ],
+    },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        replace = "target. ⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧ ;", text = "->" },
+        ],
+    },
+    {
+        label = "set(int x)",
+        kind = "Method",
+        detail = "void",
+        insert = "set(${1:int x})",
+        snippet = true,
+        replace = "target. ⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧ ;", text = "->" },
+        ],
+    },
+    {
+        label = "count",
+        kind = "Field",
+        detail = "int",
+        insert = "count",
+        replace = "target. ⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧ ;", text = "->" },
+        ],
+    },
+    {
+        label = "value",
+        kind = "Field",
+        detail = "int",
+        insert = "value",
+        replace = "target. ⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧ ;", text = "->" },
+        ],
+    },
+    {
+        label = "shared",
+        kind = "Variable",
+        detail = "int",
+        insert = "shared",
+        replace = "target. ⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧ ;", text = "->" },
+        ],
+    },
+]
+
+[answers.multiline.completion]
+items = [
+    {
+        label = "overloaded(…) +1 overload",
+        kind = "Method",
+        insert = "overloaded($0)",
+        snippet = true,
+        replace = "⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧", text = "->" },
+        ],
+    },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        replace = "⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧", text = "->" },
+        ],
+    },
+    {
+        label = "set(int x)",
+        kind = "Method",
+        detail = "void",
+        insert = "set(${1:int x})",
+        snippet = true,
+        replace = "⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧", text = "->" },
+        ],
+    },
+    {
+        label = "count",
+        kind = "Field",
+        detail = "int",
+        insert = "count",
+        replace = "⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧", text = "->" },
+        ],
+    },
+    {
+        label = "value",
+        kind = "Field",
+        detail = "int",
+        insert = "value",
+        replace = "⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧", text = "->" },
+        ],
+    },
+    {
+        label = "shared",
+        kind = "Variable",
+        detail = "int",
+        insert = "shared",
+        replace = "⟦⟧;",
+        edits = [
+            { at = "target⟦.⟧", text = "->" },
+        ],
+    },
+]
+
+[answers.mixed_all.completion]
+items = [
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()", replace = "smart.⟦⟧;" },
+    { label = "get() const", kind = "Method", detail = "Target *", insert = "get()", replace = "smart.⟦⟧;" },
+    {
+        label = "overloaded(…) +1 overload",
+        kind = "Method",
+        insert = "->overloaded($0)",
+        snippet = true,
+        filter = ".overloaded",
+        replace = "smart⟦.⟧;",
+    },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "->reset()",
+        filter = ".reset",
+        replace = "smart⟦.⟧;",
+    },
+    {
+        label = "set(int x)",
+        kind = "Method",
+        detail = "void",
+        insert = "->set(${1:int x})",
+        snippet = true,
+        filter = ".set",
+        replace = "smart⟦.⟧;",
+    },
+    { label = "count", kind = "Field", detail = "int", insert = "->count", filter = ".count", replace = "smart⟦.⟧;" },
+    { label = "value", kind = "Field", detail = "int", insert = "->value", filter = ".value", replace = "smart⟦.⟧;" },
+    { label = "tag", kind = "Variable", detail = "int", insert = "tag", replace = "smart.⟦⟧;" },
+    {
+        label = "shared",
+        kind = "Variable",
+        detail = "int",
+        insert = "->shared",
+        filter = ".shared",
+        replace = "smart⟦.⟧;",
+    },
+]
+
+[answers.mixed_same_name.completion]
+items = [
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()", replace = "smart.⟦re⟧;" },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "->reset()",
+        filter = ".reset",
+        replace = "smart⟦.re⟧;",
+    },
+]
+
+[answers.expected_type.completion]
+items = [
+    {
+        label = "count",
+        kind = "Field",
+        detail = "int",
+        insert = "->count",
+        filter = ".count",
+        replace = "int picked = smart⟦.⟧;",
+    },
+    {
+        label = "value",
+        kind = "Field",
+        detail = "int",
+        insert = "->value",
+        filter = ".value",
+        replace = "int picked = smart⟦.⟧;",
+    },
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()", replace = "int picked = smart.⟦⟧;" },
+    {
+        label = "get() const",
+        kind = "Method",
+        detail = "Target *",
+        insert = "get()",
+        replace = "int picked = smart.⟦⟧;",
+    },
+    {
+        label = "overloaded(…) +1 overload",
+        kind = "Method",
+        insert = "->overloaded($0)",
+        snippet = true,
+        filter = ".overloaded",
+        replace = "int picked = smart⟦.⟧;",
+    },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "->reset()",
+        filter = ".reset",
+        replace = "int picked = smart⟦.⟧;",
+    },
+    {
+        label = "set(int x)",
+        kind = "Method",
+        detail = "void",
+        insert = "->set(${1:int x})",
+        snippet = true,
+        filter = ".set",
+        replace = "int picked = smart⟦.⟧;",
+    },
+    { label = "tag", kind = "Variable", detail = "int", insert = "tag", replace = "int picked = smart.⟦⟧;" },
+    {
+        label = "shared",
+        kind = "Variable",
+        detail = "int",
+        insert = "->shared",
+        filter = ".shared",
+        replace = "int picked = smart⟦.⟧;",
+    },
+]
+
+[answers.template_overloaded.completion]
+items = [
+    {
+        label = "overloaded(…) +2 overloads",
+        kind = "Method",
+        insert = "->overloaded($0)",
+        snippet = true,
+        filter = ".overloaded",
+        replace = "ptr⟦.ov⟧;",
+    },
+]

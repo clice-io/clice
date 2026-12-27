@@ -792,7 +792,7 @@ auto Reply::open(Completing& completing, clang::CodeCompletionContext& context)
     if(!typed || !whole) {
         return std::nullopt;
     }
-    Edit edit = protocol::TextEdit{.range = *whole};
+    CompletionEdit edit = protocol::TextEdit{.range = *whole};
     if(completing.client.insert_replace && prefix.whole != prefix.typed) {
         edit = protocol::InsertReplaceEdit{.insert = *typed, .replace = *whole};
     }
@@ -802,7 +802,7 @@ auto Reply::open(Completing& completing, clang::CodeCompletionContext& context)
 Reply::Reply(Completing& completing,
              clang::CodeCompletionContext& context,
              Prefix prefix,
-             Edit edit) :
+             CompletionEdit edit) :
     completing(completing), sema(completing.unit.sema()), context(context), prefix(prefix),
     matcher(prefix.spelling), edit(std::move(edit)) {
     auto text = completing.text;
@@ -953,7 +953,9 @@ std::optional<float> Reply::match(llvm::StringRef filter) {
     return matcher.match(filter);
 }
 
-protocol::CompletionItem Reply::item_of(const Candidate& candidate, float score) {
+protocol::CompletionItem Reply::item_of(const Candidate& candidate,
+                                        float score,
+                                        std::string* folded_prefix) {
     protocol::CompletionItem item{
         .label = candidate.label,
     };
@@ -964,7 +966,7 @@ protocol::CompletionItem Reply::item_of(const Candidate& candidate, float score)
         item.insert_text_mode = protocol::InsertTextMode::AdjustIndentation;
     }
     item.text_edit = edit;
-    std::visit([&](auto& replaced) { replaced.new_text = std::move(text); }, *item.text_edit);
+    auto start_line = edit_start_line(*item.text_edit);
     if(candidate.snippet) {
         item.insert_text_format = protocol::InsertTextFormat::Snippet;
     }
@@ -976,12 +978,38 @@ protocol::CompletionItem Reply::item_of(const Candidate& candidate, float score)
         auto map = completing.unit.focus_file().positions();
         std::vector<protocol::TextEdit> edits;
         for(const auto& replacement: candidate.edits) {
+            // A replacement ending right where the completed name starts
+            // (`.` → `->` without intervening whitespace) folds into the
+            // main edit so clients do not split an adjacent additional edit.
+            if(replacement.range.begin < replacement.range.end &&
+               replacement.range.end == prefix.typed.begin) {
+                if(auto start = map.position(replacement.range.begin, completing.encoding);
+                   start && start->line == start_line) {
+                    extend_edit_start(*item.text_edit, *start);
+                    text =
+                        (candidate.snippet ? escape_snippet(replacement.text) : replacement.text) +
+                        text;
+                    auto replaced_source =
+                        completing.text.slice(replacement.range.begin, replacement.range.end);
+                    llvm::StringRef base_filter = candidate.filter.empty()
+                                                      ? llvm::StringRef(candidate.label)
+                                                      : llvm::StringRef(candidate.filter);
+                    item.filter_text = (replaced_source + base_filter).str();
+                    if(folded_prefix) {
+                        *folded_prefix = replacement.text;
+                    }
+                    continue;
+                }
+            }
             if(auto range = map.range(replacement.range, completing.encoding)) {
                 edits.push_back({.range = *range, .new_text = replacement.text});
             }
         }
-        item.additional_text_edits = std::move(edits);
+        if(!edits.empty()) {
+            item.additional_text_edits = std::move(edits);
+        }
     }
+    edit_text(*item.text_edit) = std::move(text);
     if(candidate.include != 0) {
         item.data = protocol::LSPAny(std::format("{}", candidate.include));
         completing.includes_pending = true;
@@ -1019,14 +1047,23 @@ void Reply::add_item(const Candidate& candidate) {
         auto [it, inserted] = bundles.try_emplace(candidate.bundle);
         auto& overloads = it->second;
         if(inserted) {
+            std::string folded_prefix;
+            auto item = item_of(candidate, score, &folded_prefix);
+            auto bundled_insert = candidate.bundled_insert;
+            if(!folded_prefix.empty() && !bundled_insert.empty()) {
+                bundled_insert =
+                    (candidate.bundled_snippet ? escape_snippet(folded_prefix) : folded_prefix) +
+                    bundled_insert;
+            }
             overloads = Bundle{
-                .item = item_of(candidate, score),
+                .item = std::move(item),
                 .score = score,
                 .count = 1,
                 .priority = priority,
-                .bundled_insert = candidate.bundled_insert,
+                .bundled_insert = std::move(bundled_insert),
                 .bundled_snippet = candidate.bundled_snippet,
                 .documented = candidate.documented,
+                .dot_to_arrow = candidate.dot_to_arrow,
             };
         } else {
             overloads.count += 1;
@@ -1042,6 +1079,7 @@ void Reply::add_item(const Candidate& candidate) {
         .item = item_of(candidate, score),
         .priority = priority,
         .documented = candidate.documented,
+        .dot_to_arrow = candidate.dot_to_arrow,
     });
 }
 
@@ -1052,9 +1090,13 @@ void Reply::add_candidates(llvm::MutableArrayRef<clang::CodeCompletionResult> ca
         switch(candidate.Kind) {
             case clang::CodeCompletionResult::RK_Keyword:
                 if(allowed(candidate.Keyword)) {
+                    float relevance = priority_weight(candidate.Priority);
+                    if(member_access()) {
+                        relevance *= 0.5F;
+                    }
                     add_item({.label = candidate.Keyword,
                               .kind = protocol::CompletionItemKind::Keyword,
-                              .relevance = priority_weight(candidate.Priority)});
+                              .relevance = relevance});
                 }
                 break;
 
@@ -1434,7 +1476,8 @@ void Reply::add_declaration(clang::CodeCompletionResult& candidate, float releva
         }
     }
     if(!item.edits.empty()) {
-        item.relevance *= 0.5F;
+        item.dot_to_arrow = true;
+        item.relevance *= 0.85F;
     }
 
     if(auto* field = llvm::dyn_cast<clang::FieldDecl>(declaration)) {
@@ -1447,7 +1490,7 @@ void Reply::add_declaration(clang::CodeCompletionResult& candidate, float releva
                        kind == protocol::CompletionItemKind::Method ||
                        kind == protocol::CompletionItemKind::Constructor;
     if(completing.options.bundle_overloads && is_callable && !method) {
-        item.bundle = item.label;
+        item.bundle = item_key(item.dot_to_arrow, item.label);
     }
 
     if(std::holds_alternative<NoLimit>(completing.options.limit)) {
@@ -1691,19 +1734,21 @@ void Reply::render_kept() {
     if(completing.options.bundle_overloads) {
         for(auto& entry: items) {
             if(entry.item.kind != protocol::CompletionItemKind::Snippet) {
-                auto [it, inserted] = displacing.try_emplace(entry.item.label, entry.priority);
+                auto key = item_key(entry.dot_to_arrow, entry.item.label);
+                auto [it, inserted] = displacing.try_emplace(key, entry.priority);
                 it->second = std::max(it->second, entry.priority);
             }
         }
     }
     llvm::StringMap<std::pair<float, std::optional<std::uint32_t>>> best;
     for(auto& each: pending) {
-        if(auto it = displacing.find(each.item.label);
+        auto key = item_key(each.item.dot_to_arrow, each.item.label);
+        if(auto it = displacing.find(key);
            it != displacing.end() &&
            it->second >= dedup_priority(each.item.kind, each.item.macro)) {
             continue;
         }
-        auto [it, inserted] = best.try_emplace(each.item.label, each.score, each.item.order);
+        auto [it, inserted] = best.try_emplace(key, each.score, each.item.order);
         if(!inserted && each.score > it->second.first) {
             it->second = {each.score, std::nullopt};
         }
@@ -1721,7 +1766,7 @@ void Reply::render_kept() {
         kept.insert(label);
     }
     for(auto& each: pending) {
-        if(kept.contains(each.item.label)) {
+        if(kept.contains(item_key(each.item.dot_to_arrow, each.item.label))) {
             render(each.candidate, std::move(each.item));
         }
     }
@@ -1734,11 +1779,7 @@ auto Reply::finish() -> std::vector<Item> {
         if(overloads.count > 1) {
             overloads.item.label_details = bundle_details(overloads.count);
             if(!overloads.bundled_insert.empty()) {
-                std::visit(
-                    [&](auto& replaced) {
-                        replaced.new_text = std::move(overloads.bundled_insert);
-                    },
-                    *overloads.item.text_edit);
+                edit_text(*overloads.item.text_edit) = std::move(overloads.bundled_insert);
                 if(overloads.bundled_snippet) {
                     overloads.item.insert_text_format = protocol::InsertTextFormat::Snippet;
                 }
@@ -1748,6 +1789,7 @@ auto Reply::finish() -> std::vector<Item> {
             .item = std::move(overloads.item),
             .priority = overloads.priority,
             .documented = overloads.documented,
+            .dot_to_arrow = overloads.dot_to_arrow,
         });
     }
 
@@ -1765,7 +1807,9 @@ auto Reply::finish() -> std::vector<Item> {
                 deduped.push_back(std::move(entry));
                 continue;
             }
-            auto [it, inserted] = label_index.try_emplace(entry.item.label, deduped.size());
+            auto [it, inserted] =
+                label_index.try_emplace(item_key(entry.dot_to_arrow, entry.item.label),
+                                        deduped.size());
             if(inserted) {
                 deduped.push_back(std::move(entry));
             } else if(entry.priority > deduped[it->second].priority) {
@@ -1775,10 +1819,16 @@ auto Reply::finish() -> std::vector<Item> {
         items.swap(deduped);
     }
 
-    return items | views::transform([](Listed& entry) {
-               return Item{.item = std::move(entry.item), .documented = entry.documented};
-           }) |
-           ranges::to<std::vector>();
+    std::vector<Item> result;
+    result.reserve(items.size());
+    for(auto& entry: items) {
+        result.push_back({
+            .item = std::move(entry.item),
+            .documented = entry.documented,
+            .dot_to_arrow = entry.dot_to_arrow,
+        });
+    }
+    return result;
 }
 
 }  // namespace clice::feature
