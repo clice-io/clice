@@ -69,7 +69,7 @@ std::pair<Check, llvm::StringRef> pair_state(Project& project, llvm::StringRef p
     }
     // load_index() found the blob unreadable earlier; republish the pair
     // rather than serving a PCH with no index forever.
-    if(entry.index_path.empty()) {
+    if(entry.index_path.empty() || !fs::exists(entry.index_path)) {
         return {Check::ProductGone, "the last one's index cannot be read"};
     }
     if(entry.whole_file && !entry.index_verified) {
