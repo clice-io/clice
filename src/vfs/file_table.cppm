@@ -21,6 +21,10 @@ struct ReportedInput {
     std::string path;
     std::uint64_t hash = 0;
 
+    /// Non-empty when the compile reached `path` through a physical
+    /// symlink/alias spelling (`accessed != path`).
+    std::string accessed;
+
     /// A place a failed lookup looked: the build saw no file there.
     bool absent = false;
 };
@@ -34,10 +38,13 @@ struct ReportedInput {
 /// bytes: `absent` distinguishes "the file was absent" — a place a failed
 /// lookup looked, or a file gone by the capture — (appearing is the
 /// change) from "the bytes could not be hashed" (stale until a rebuild's
-/// capture converges).
+/// capture converges). When `alias` is valid, the build reached `file`
+/// through that physical symlink/alias path and freshness requires it to
+/// still resolve to `file`.
 struct Input {
     Fid file;
     VersionID version;
+    SpellingID alias;
     bool absent = false;
 
     friend bool operator==(const Input&, const Input&) = default;
@@ -60,27 +67,34 @@ using Inputs = llvm::SmallVector<Input>;
 struct FileTable {
     llvm::BumpPtrAllocator allocator;
     llvm::SmallVector<llvm::StringRef> spellings;
-    llvm::StringMap<Fid> ids;
+    llvm::StringMap<Fid> canonical_ids;
+    llvm::SmallVector<llvm::StringRef> aliases;
+    llvm::StringMap<SpellingID> alias_ids;
+    llvm::DenseMap<SpellingID, Fid> alias_targets;
+
+    /// The file a path names and the spelling it was reached by: canonical
+    /// paths encode `Fid` directly with zero alias-table entries; symlink and
+    /// unnormalized spellings receive a compact alias `SpellingID`.
+    std::pair<Fid, SpellingID> intern_spelling(const Spelling& path);
+
+    /// Like intern_spelling(), but re-resolves an already-known alias against
+    /// disk (used on compilation database reload so retargeted source symlinks
+    /// rebind). Canonical paths still hit the table with zero syscalls.
+    std::pair<Fid, SpellingID> rebind_spelling(const Spelling& path);
 
     /// The file a path names: every spelling of it — through symlinks,
     /// `.`/`..` segments, and on Windows case variants, junctions and
     /// subst drives — interns to the fid of its identity, which is also
-    /// what resolve() gives back. The worker names the files its compiles
-    /// read by the same identity, so both sides of the boundary name one
-    /// file by one fid. A spelling stays bound to the file it first
-    /// resolved to: one that must follow a retargeted symlink (a database
-    /// path) is resolved by its caller.
+    /// what resolve() gives back.
     Fid intern(const Spelling& path);
 
-    /// Intern a path an include lookup reached its file by: the build
-    /// reaches the file so (spelling), unless a database entry names it or
-    /// an earlier lookup reached it otherwise.
-    Fid intern_spelled(const Spelling& path);
+    /// Intern a non-canonical spelling into the alias table without probing
+    /// the disk (used when reloading persisted alias dependencies).
+    SpellingID intern_alias(const Spelling& path);
 
-    /// Intern the path a database entry names its file by: the build
-    /// compiles the file under that name (spelling), whatever lookups
-    /// reached it by. A reload names it anew.
-    Fid intern_entry(const Spelling& path);
+    /// Intern a persisted canonical path directly by identity without
+    /// re-resolving it through today's symlinks.
+    Fid intern_identity(const Spelling& canonical_path);
 
     /// An identity names its own file.
     Fid intern(CanonicalRef identity);
@@ -93,11 +107,20 @@ struct FileTable {
     /// Look up a path without interning it.
     std::optional<Fid> find(const Spelling& path) const;
 
-    /// The path the build reaches a file by, intern_entry's or
-    /// intern_spelled's, else its identity: a rendered command names its
-    /// input so, and a quoted include searches from this path's directory,
-    /// as clang's does from the name it opened the includer under.
+    /// Look up the SpellingID of a path already interned in the table without
+    /// touching disk; invalid when unseen.
+    SpellingID find_spelling(const Spelling& path) const;
+
+    /// The path named by `id`.
+    Spelling spelling(SpellingID id) const;
+
+    /// A default file-level spelling for `fid` (for file-level rules and UI
+    /// when no compilation context spelling is in hand): an alias seen for
+    /// `fid` while it still resolves to `fid`, else its canonical identity.
     Spelling spelling(Fid fid) const;
+
+    /// The `SpellingID` form of `spelling(Fid)`.
+    SpellingID default_spelling(Fid fid) const;
 
     /// The path a user knows a file by: the one its open document was
     /// opened under, else a path in a workspace folder — its identity under
@@ -144,11 +167,9 @@ struct FileTable {
 
     llvm::DenseMap<Fid, std::string> shown;
 
-    /// spelling() where it is not the identity.
-    llvm::DenseMap<Fid, std::string> spelled;
-
-    /// The files a database entry names (intern_entry).
-    llvm::DenseSet<Fid> entry_named;
+    /// Default alias for file-level rules and display when a file was reached
+    /// through a symlink; compilation paths carry their own SpellingID.
+    llvm::DenseMap<Fid, SpellingID> default_alias;
 
     /// A workspace folder spell_root recorded: its identity, the spelling
     /// it was opened under, `..` folded, and the one files under it show
@@ -165,7 +186,12 @@ struct FileTable {
 
     /// What the disk held at each file's last look, and the changes those
     /// looks saw.
-    vfs::DiskState disk{spellings};
+    vfs::DiskState disk{
+        spellings,
+        aliases,
+        [this](SpellingID alias) { return resolve_alias(alias); },
+        [this](SpellingID alias) { clear_alias(alias); },
+    };
 
     /// A content version of a file: `content_hash` names the bytes (for
     /// build products, the bytes the build consumed — reported by the
@@ -201,10 +227,22 @@ struct FileTable {
     /// Whether the disk still holds a version's bytes, looked at once per
     /// turn.
     vfs::DiskState::CheckResult check_version(VersionID vid);
+
+    /// Whether a physical alias still resolves to `expected`, returning the
+    /// currently observed canonical target (invalid if missing).
+    Fid check_alias(SpellingID alias, Fid expected);
+
+private:
+    Fid resolve_alias(SpellingID alias);
+
+    void clear_alias(SpellingID alias);
 };
 
-/// The file `fid` as rules see it.
+/// The file `fid` as rules see it (file-level default spelling).
 RulePath rule_path(const FileTable& files, Fid fid);
+
+/// The file `fid` as rules see it under a specific compilation spelling.
+RulePath rule_path(const FileTable& files, Fid fid, SpellingID spelling);
 
 /// Whether every consumed version still matches the disk, any text of
 /// `any_text` aside (not its absence); see FileTable::check_version and Input

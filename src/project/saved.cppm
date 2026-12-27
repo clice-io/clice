@@ -18,8 +18,17 @@ public:
     /// The index of the file's path, added at its first use.
     std::uint32_t add(Fid file);
 
-    /// The file at `at`; nullopt past the table or for an empty path.
+    /// The index of a non-canonical spelling's portable path, added at its
+    /// first use.
+    std::uint32_t add_spelling(SpellingID spelling);
+
+    /// The file at `at` (persisted canonical identity); nullopt past the table
+    /// or for an empty path.
     std::optional<Fid> file(std::uint32_t at) const;
+
+    /// The non-canonical alias at `at`; invalid past the table or for an empty
+    /// path.
+    SpellingID alias(std::uint32_t at) const;
 
 private:
     const index::ProjectIndex& index;

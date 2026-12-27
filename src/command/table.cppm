@@ -84,13 +84,15 @@ enum class CommandSource : std::uint8_t {
 };
 
 /// A resolved command selection for one file: the final (rules-applied)
-/// command plus the language the toolchain layer queries with. For a header
-/// borrowing a host command, `input` is the host's.
+/// command plus the language the toolchain layer queries with, and the
+/// spelling the compile names its input by. For a header borrowing a host
+/// command, `language` is the host's.
 struct CommandRef {
     Fid file;
     CommandID command = invalid_command;
     InputKind language;
     CommandSource source = CommandSource::Fallback;
+    SpellingID spelling;
 };
 
 struct RenderOptions {
@@ -203,10 +205,13 @@ public:
     /// the project root taken by their portable names so a moved checkout keeps it. The CDB diff
     /// identity, the index snapshot command identity, and — computed over a rules-applied command —
     /// the pin identity of clice/switchContext.
-    std::uint64_t command_hash(CommandID id);
+    /// When `input_spelling` is non-empty (a non-canonical alias), its portable
+    /// form is folded in so distinct entry spellings of one file get distinct
+    /// hashes while canonical entries keep their base hash.
+    std::uint64_t command_hash(CommandID id, llvm::StringRef input_spelling = {});
 
     /// command_hash formatted as the persistent/protocol form (16 hex chars).
-    std::string command_hash_hex(CommandID id);
+    std::string command_hash_hex(CommandID id, llvm::StringRef input_spelling = {});
 
     /// Driver-level render (no toolchain query), naming the input `path`:
     /// the base of the command clang's own driver reads in place of a

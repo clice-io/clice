@@ -343,13 +343,16 @@ PCHRequest Project::declared_pch_request(const CommandRef& unit) {
                        .hidden = std::move(rendered.hidden),
                        .whole_file = true},
         };
+        auto sp =
+            command.spelling.valid() ? command.spelling : file_table.default_spelling(command.file);
+        auto spelled = file_table.spelling(sp);
         auto& params = request.params;
         request.pch_key = cache_key({clang::getClangFullVersion(),
                                      pch_build_rule(false, false),
                                      body_rules_key(rules),
                                      database_key.str(),
                                      params.directory,
-                                     params.file,
+                                     llvm::StringRef(spelled),
                                      canonicalize(params.arguments)});
         return request;
     };
@@ -473,9 +476,12 @@ PreamblePCH Project::preamble_pch(Fid path_id,
     auto disk_hash =
         !file_table.disk.seen_utf8(path_id) ? file_table.disk.seen_hash(path_id) : std::nullopt;
     std::string disk_key = disk_hash ? std::format("disk:{:016x}", *disk_hash) : std::string();
+    auto sp = resolution.ref.spelling.valid() ? resolution.ref.spelling
+                                              : file_table.default_spelling(path_id);
+    auto spelled = file_table.spelling(sp);
     auto own_path =
         !disk_key.empty() || preamble_uses_macros(text, bound) || preamble_declares(text, bound)
-            ? llvm::StringRef(path)
+            ? llvm::StringRef(spelled)
             : llvm::StringRef();
     bool skip_bodies = skips_header_bodies(imports);
     bool modular = imports.modular();
@@ -484,7 +490,7 @@ PreamblePCH Project::preamble_pch(Fid path_id,
                               body_rules_key(rules),
                               database_key.str(),
                               resolution.directory,
-                              path::parent(path),
+                              path::parent(spelled),
                               own_path,
                               preamble,
                               disk_key,

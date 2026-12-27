@@ -34,6 +34,9 @@ struct CompilationEntry {
     /// Fid of the source file (shared FileTable).
     Fid file;
 
+    /// The spelling this database entry names the source file by.
+    SpellingID spelling;
+
     CommandID command = invalid_command;
 
     SourceID source;
@@ -209,6 +212,7 @@ private:
     void sort_entries();
 
     std::optional<CompilationEntry> append_test_command(Fid file,
+                                                        SpellingID spelling,
                                                         std::optional<CommandID> normalized);
 
 private:

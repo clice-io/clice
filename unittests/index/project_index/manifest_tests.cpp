@@ -131,20 +131,28 @@ ZEST_CASE(ManifestNodeCodesRejected) {
     auto decodes = [&] {
         return index::deserialize_manifest(as_chars(index::encode(layout))).has_value();
     };
-    layout.nodes = {7, 1, 5 << 3};
+    layout.nodes = {7, 1, 5 << 4};
     ZASSERT(decodes());
-    layout.nodes = {7, 0, 5 << 3};
+    layout.nodes = {7, 0, 5 << 4};
     ZEXPECT(!decodes());
-    layout.nodes = {7, 1, (5 << 3) | 1};
+    layout.nodes = {7, 1, (5 << 4) | 1};
     ZEXPECT(!decodes());
-    layout.nodes = {7, 3, 5 << 3};
+    layout.nodes = {7, 3, 5 << 4};
     ZEXPECT(!decodes());
     // Macro braces follow their flag, and are never zero.
-    layout.nodes = {7, 1, (5 << 3) | 4, 3};
+    layout.nodes = {7, 1, (5 << 4) | 4, 3};
     ZASSERT(decodes());
-    layout.nodes = {7, 1, (5 << 3) | 4, 0};
+    layout.nodes = {7, 1, (5 << 4) | 4, 0};
     ZEXPECT(!decodes());
-    layout.nodes = {7, 1, (5 << 3) | 4};
+    layout.nodes = {7, 1, (5 << 4) | 4};
+    ZEXPECT(!decodes());
+    // Spelled path index follows bit 3 and must be in range of spelled_paths.
+    layout.spelled_paths = {"virtual/public.h"};
+    layout.nodes = {7, 1, (5 << 4) | 8, 0};
+    ZASSERT(decodes());
+    layout.nodes = {7, 1, (5 << 4) | 8, 1};
+    ZEXPECT(!decodes());
+    layout.nodes = {7, 1, (5 << 4) | 8};
     ZEXPECT(!decodes());
 }
 

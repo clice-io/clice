@@ -1,0 +1,14 @@
+["in-place vfs overlay update refreshes definition across edits reopen and restart".before]
+definition = ["lib1.h │ inline int ⟦get⟧() {"]
+
+["in-place vfs overlay update refreshes definition across edits reopen and restart".after_poll]
+definition = ["lib2.h │ inline int ⟦get⟧() {"]
+
+["in-place vfs overlay update refreshes definition across edits reopen and restart".after_edit]
+definition = ["lib2.h │ inline int ⟦get⟧() {"]
+
+["in-place vfs overlay update refreshes definition across edits reopen and restart".after_reopen]
+definition = ["lib2.h │ inline int ⟦get⟧() {"]
+
+["in-place vfs overlay update refreshes definition across edits reopen and restart".after_restart]
+definition = ["lib1.h │ inline int ⟦get⟧() {"]

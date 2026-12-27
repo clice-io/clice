@@ -54,10 +54,11 @@ struct TUIndexBlobOf {
     std::int64_t built_at = 0;
 
     /// The include tree (IncludeTree's persisted vectors): the path table,
-    /// the consumed-content hash per path, and every include edge of the
-    /// parse.
+    /// the consumed-content hash per path, sparse non-canonical spellings,
+    /// and every include edge of the parse.
     Seq<Seq<char>> paths;
     Seq<std::uint64_t> content_hashes;
+    Seq<Seq<char>> spelled_paths;
     Seq<IncludeNode> nodes;
 
     /// The lines naming a file the parse does not enter (IncludeTree::links),
@@ -107,6 +108,16 @@ struct TUIndexBlobOf {
     /// The places the parse's failed lookups looked that held no file
     /// (CompilationUnit::absent).
     Seq<Seq<char>> absent;
+
+    /// Consumed `-ivfsoverlay` YAML files: canonical path and consumed hash
+    /// (0 when the overlay file was absent).
+    Seq<Seq<char>> overlay_paths;
+    Seq<std::uint64_t> overlay_hashes;
+
+    /// Physical symlink/alias paths opened during the parse paired with the
+    /// canonical target each resolved to.
+    Seq<Seq<char>> alias_paths;
+    Seq<Seq<char>> alias_targets;
 };
 
 using TUIndexBlob = TUIndexBlobOf<codec::blob::Owned>;

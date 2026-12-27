@@ -242,12 +242,19 @@ void MasterServer::save_document(Fid path_id) {
         document->owner->retry_after_save(*document->session);
     }
     llvm::SmallVector<Fid> closures{path_id};
+    llvm::SmallVector<SpellingID> alias_closures;
     for(auto& project: projects) {
         for(auto& open: project->open_files()) {
             closures.append(open.read);
+            for(auto& [alias, target]: open.aliases) {
+                alias_closures.push_back(alias);
+            }
         }
     }
     files.disk.look(closures);
+    if(!alias_closures.empty()) {
+        files.disk.look_aliases(alias_closures);
+    }
     apply_disk_changes();
     if(document) {
         sync_disk_encoding(*document, files.disk.seen_hash(path_id), true);

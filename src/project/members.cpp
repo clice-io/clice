@@ -159,7 +159,8 @@ llvm::SmallVector<CompilationEntry, 2> Project::entries(Fid file) const {
 llvm::SmallVector<Candidate, 2> Project::candidates(Fid file) {
     llvm::SmallVector<Candidate, 2> result;
     for(auto& entry: entries(file)) {
-        result.push_back({.base = entry.command, .source = CommandSource::Database});
+        result.push_back(
+            {.base = entry.command, .source = CommandSource::Database, .spelling = entry.spelling});
     }
     if(result.empty()) {
         if(auto it = external_std_modules.find(file); it != external_std_modules.end()) {
@@ -208,21 +209,29 @@ CommandID Project::fallback_command(CanonicalRef path) {
     return *written_commands.intern(Spelling(path.parent()), arguments);
 }
 
-Edits Project::rule_edits(Fid file, const Candidate& candidate) const {
+Edits Project::rule_edits(Fid file, const Candidate& candidate, SpellingID file_spelling) const {
     if(is_std_module(file)) {
         return {};
     }
     llvm::SmallVector<RulePath, 3> paths;
     for(auto from: candidate.rules_from) {
-        paths.push_back(rule_path(file_table, from));
+        auto sp = from == candidate.rules_from.front() ? candidate.spelling : SpellingID{};
+        paths.push_back(rule_path(file_table, from, sp));
     }
-    paths.push_back(rule_path(file_table, file));
+    auto own_sp =
+        file_spelling.valid()
+            ? file_spelling
+            : (candidate.source == CommandSource::Database ? candidate.spelling : SpellingID{});
+    paths.push_back(rule_path(file_table, file, own_sp));
     return rules.edits(paths);
 }
 
-CommandRef Project::apply_rules(Fid file, const Candidate& candidate, ExtraArgs extra) {
-    auto applied =
-        edited_commands.apply(candidate.base, rule_edits(file, candidate).options(extra));
+CommandRef Project::apply_rules(Fid file,
+                                const Candidate& candidate,
+                                ExtraArgs extra,
+                                SpellingID file_spelling) {
+    auto applied = edited_commands.apply(candidate.base,
+                                         rule_edits(file, candidate, file_spelling).options(extra));
     // A header borrowing a command compiles as that command's unit does — a
     // `.h` as C++, not as a header job — and so does a file in its host; a
     // source in its own language, which borrowing only ever matches or
@@ -231,7 +240,12 @@ CommandRef Project::apply_rules(Fid file, const Candidate& candidate, ExtraArgs 
     bool foreign = candidate.from().valid() &&
                    (candidate.source != CommandSource::Borrowed || is_header_path(path));
     auto language_path = foreign ? file_table.resolve(candidate.from()) : path;
-    return {file, applied, commands.input_kind(applied, language_path), candidate.source};
+    auto sp = file_spelling.valid()
+                  ? file_spelling
+                  : (candidate.source == CommandSource::Database && candidate.spelling.valid()
+                         ? candidate.spelling
+                         : file_table.default_spelling(file));
+    return {file, applied, commands.input_kind(applied, language_path), candidate.source, sp};
 }
 
 std::vector<Fid> Project::members() {
@@ -270,7 +284,8 @@ llvm::SmallVector<CommandRef> Project::scan_commands(llvm::ArrayRef<Fid> members
             bool seen = ranges::any_of(llvm::ArrayRef(result).drop_front(first),
                                        [&](const CommandRef& other) {
                                            return other.command == unit.command &&
-                                                  other.language.value == unit.language.value;
+                                                  other.language.value == unit.language.value &&
+                                                  other.spelling == unit.spelling;
                                        });
             if(!seen) {
                 result.push_back(unit);

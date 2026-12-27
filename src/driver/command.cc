@@ -238,7 +238,8 @@ struct ShownCommand {
 ShownCommand shown_command(Project& project,
                            const CommandRef& ref,
                            const RenderOptions& opts = {}) {
-    auto path = project.file_table.spelling(ref.file);
+    auto sp = ref.spelling.valid() ? ref.spelling : project.file_table.default_spelling(ref.file);
+    auto path = project.file_table.spelling(sp);
     auto resolution = project.toolchain.resolve(ref.command, ref.language);
     if(resolution && resolution->query_failure.empty()) {
         // The resolution is cached: rendering resolves it the same.
@@ -352,8 +353,10 @@ int run(Command& opts) {
     }
     llvm::SmallVector<CommandRef> refs;
     for(auto& entry: entries) {
-        refs.push_back(
-            project.apply_rules(file, {.base = entry.command, .source = CommandSource::Database}));
+        refs.push_back(project.apply_rules(file,
+                                           {.base = entry.command,
+                                            .source = CommandSource::Database,
+                                            .spelling = entry.spelling}));
     }
     project.toolchain.warm(refs);
     assert(ranges::size(entries) == ranges::size(refs));
@@ -451,8 +454,9 @@ int convert_command(Project& project, llvm::ArrayRef<std::string> command, bool 
         LOG_ERROR("Not a compile command: {}", join_command(command));
         return 2;
     }
-    auto ref = project.apply_rules(entry->file,
-                                   {.base = entry->command, .source = CommandSource::Database});
+    auto ref = project.apply_rules(
+        entry->file,
+        {.base = entry->command, .source = CommandSource::Database, .spelling = entry->spelling});
     project.toolchain.warm(ref);
     auto rendered = shown_command(project, ref, {.shadowed_dirs = false});
     if(json) {
@@ -501,8 +505,9 @@ int convert_database(Project& project, const Spelling& path) {
     llvm::DenseMap<std::uint32_t, CommandRef> refs;
     std::vector<CommandRef> all;
     for(auto& entry: cdb.entries()) {
-        auto ref = project.apply_rules(entry.file,
-                                       {.base = entry.command, .source = CommandSource::Database});
+        auto ref = project.apply_rules(
+            entry.file,
+            {.base = entry.command, .source = CommandSource::Database, .spelling = entry.spelling});
         refs.try_emplace(entry.ordinal, ref);
         all.push_back(ref);
     }
@@ -529,7 +534,9 @@ int convert_database(Project& project, const Spelling& path) {
             // A database written inside Cygwin or MSYS2 converts to the
             // Windows paths clice read it as.
             entry.directory = project.commands.get(ref->second.command).directory;
-            entry.file = files.resolve(ref->second.file).str();
+            auto sp = ref->second.spelling.valid() ? ref->second.spelling
+                                                   : files.default_spelling(ref->second.file);
+            entry.file = files.spelling(sp).str();
         }
         // The command of one clice does not compile, another language's
         // source, is left as it is too.

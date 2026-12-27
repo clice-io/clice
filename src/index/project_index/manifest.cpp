@@ -35,8 +35,11 @@ std::optional<std::vector<VersionID>> version_set_of(const Seq& bytes,
 
 }  // namespace
 
-std::vector<std::byte> serialize_manifest(const TUManifest& manifest,
-                                          llvm::ArrayRef<std::uint32_t> versions) {
+std::vector<std::byte>
+    serialize_manifest(const TUManifest& manifest,
+                       llvm::ArrayRef<std::uint32_t> versions,
+                       llvm::ArrayRef<std::string> spelled_paths,
+                       llvm::ArrayRef<std::pair<std::string, std::string>> aliases) {
     TUManifestBlob blob;
     blob.format_version = index_format_version;
     blob.built_at = manifest.built_at;
@@ -58,13 +61,17 @@ std::vector<std::byte> serialize_manifest(const TUManifest& manifest,
         bool delta = sibling && node.line >= previous->line;
         auto line = delta ? node.line - previous->line : node.line;
         bool braces = node.macro_braces != 0;
+        bool spelled = node.spelled != 0;
         write_varint(blob.nodes,
-                     (std::uint64_t(line) << 3) | (braces ? 4 : 0) | (node.skipped ? 2 : 0) |
-                         (delta ? 1 : 0));
+                     (std::uint64_t(line) << 4) | (spelled ? 8 : 0) | (braces ? 4 : 0) |
+                         (node.skipped ? 2 : 0) | (delta ? 1 : 0));
         // Zigzag: a macro that closes more than it opens counts down.
         if(braces) {
             auto value = std::int64_t(node.macro_braces);
             write_varint(blob.nodes, (std::uint64_t(value) << 1) ^ std::uint64_t(value >> 63));
+        }
+        if(spelled) {
+            write_varint(blob.nodes, node.spelled - 1);
         }
         previous = &node;
     }
@@ -92,6 +99,12 @@ std::vector<std::byte> serialize_manifest(const TUManifest& manifest,
     for(auto& use: manifest.instantiations) {
         blob.instantiation_files.push_back(use.file.raw);
         blob.instantiation_uses.push_back(use.use);
+    }
+
+    blob.spelled_paths.assign(spelled_paths.begin(), spelled_paths.end());
+    for(auto& [alias, target]: aliases) {
+        blob.alias_paths.push_back(alias);
+        blob.alias_targets.push_back(target);
     }
 
     return encode(blob);
@@ -134,6 +147,7 @@ std::optional<PersistedManifest> deserialize_manifest(llvm::StringRef data) {
     llvm::ArrayRef<std::uint8_t> nodes(root.nodes);
     std::uint32_t pos = 0;
     manifest.nodes.reserve(root.node_count);
+    auto spelled_count = root.spelled_paths.size();
     for(std::uint32_t i = 0; i < root.node_count; i += 1) {
         auto read_version = read_varint(nodes, pos);
         auto read_parent = read_version ? read_varint(nodes, pos) : std::nullopt;
@@ -154,7 +168,7 @@ std::optional<PersistedManifest> deserialize_manifest(llvm::StringRef data) {
            (parent == 0 && !previous) || (delta && parent != 0)) {
             return std::nullopt;
         }
-        auto line = (code >> 3) + (delta ? previous->line : 0);
+        auto line = (code >> 4) + (delta ? previous->line : 0);
         if(line > id_max) {
             return std::nullopt;
         }
@@ -170,6 +184,14 @@ std::optional<PersistedManifest> deserialize_manifest(llvm::StringRef data) {
                 return std::nullopt;
             }
         }
+        std::uint32_t spelled = 0;
+        if((code & 8) != 0) {
+            auto idx = read_varint(nodes, pos);
+            if(!idx || *idx >= spelled_count) {
+                return std::nullopt;
+            }
+            spelled = static_cast<std::uint32_t>(*idx) + 1;
+        }
         manifest.nodes.push_back({
             .file = static_cast<std::uint32_t>(version),
             .parent = parent == 0   ? previous->parent
@@ -178,6 +200,7 @@ std::optional<PersistedManifest> deserialize_manifest(llvm::StringRef data) {
             .line = static_cast<std::uint32_t>(line),
             .skipped = (code & 2) != 0,
             .macro_braces = static_cast<std::int32_t>(braces),
+            .spelled = spelled,
         });
     }
     if(pos != nodes.size()) {
@@ -236,6 +259,19 @@ std::optional<PersistedManifest> deserialize_manifest(llvm::StringRef data) {
             .file = VersionID{root.instantiation_files[i]},
             .use = root.instantiation_uses[i],
         });
+    }
+
+    if(root.alias_paths.size() != root.alias_targets.size()) {
+        return std::nullopt;
+    }
+    persisted.spelled_paths.reserve(root.spelled_paths.size());
+    for(auto& path: root.spelled_paths) {
+        persisted.spelled_paths.emplace_back(llvm::StringRef(path).str());
+    }
+    persisted.aliases.reserve(root.alias_paths.size());
+    for(std::uint32_t i = 0; i < root.alias_paths.size(); i += 1) {
+        persisted.aliases.emplace_back(llvm::StringRef(root.alias_paths[i]).str(),
+                                       llvm::StringRef(root.alias_targets[i]).str());
     }
 
     bool in_table = true;

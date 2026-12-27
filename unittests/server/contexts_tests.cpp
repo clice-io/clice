@@ -106,7 +106,8 @@ ZEST_CASE(MovedCommandRecompiles) {
     auto compiled = [&](Fid file) {
         auto resolution = project.resolve_command(file, served.command_request(file));
         fx.entry(file).latest =
-            std::make_shared<DocumentCompile>(DocumentCompile{.command = resolution.ref.command});
+            std::make_shared<DocumentCompile>(DocumentCompile{.command = resolution.ref.command,
+                                                              .spelling = resolution.ref.spelling});
         return resolution.ref.source;
     };
     ZASSERT(compiled(lonely) == CommandSource::Borrowed);
@@ -139,8 +140,11 @@ ZEST_CASE(MovedHostRecompiles) {
     auto header = fx.open(tmp.path("lib/frag.h"), "Ctx use();\n")->path_id;
     auto before = project.select_command(header, {.open = true});
     ZASSERT(before.ref.source == CommandSource::Borrowed);
-    fx.entry(header).latest = std::make_shared<DocumentCompile>(
-        DocumentCompile{.host = before.host, .command = before.ref.command});
+    fx.entry(header).latest = std::make_shared<DocumentCompile>(DocumentCompile{
+        .host = before.host,
+        .command = before.ref.command,
+        .spelling = before.ref.spelling,
+    });
 
     tmp.touch("lib/new.cpp", "struct Ctx {};\n#include \"frag.h\"\n");
     auto member = fx.intern(tmp.path("lib/new.cpp"));

@@ -25,6 +25,19 @@ struct Flag {
     bool look();
 };
 
+/// One observed target change of a watched physical symlink/alias path:
+/// `spelling` resolved to `old_target` at the previous look and now resolves
+/// to `new_target` (invalid when the link or its target is missing).
+struct AliasChange {
+    SpellingID spelling;
+
+    Fid old_target;
+
+    Fid new_target;
+
+    friend bool operator==(const AliasChange&, const AliasChange&) = default;
+};
+
 /// What the master knows of the files on disk: per file, what the last
 /// look through its fid found, and the changes those looks saw. A look is
 /// a status of the file and, unless an earlier read confirms that
@@ -85,8 +98,14 @@ public:
     const static Policy workspace_policy;
     const static Policy package_policy;
 
-    /// `paths` names each fid's file, indexed by its raw value.
-    explicit DiskState(const llvm::SmallVectorImpl<llvm::StringRef>& paths) : paths(paths) {}
+    /// `paths` names each fid's canonical file, indexed by its raw value;
+    /// `alias_paths` names each non-canonical alias SpellingID's path.
+    explicit DiskState(const llvm::SmallVectorImpl<llvm::StringRef>& paths,
+                       const llvm::SmallVectorImpl<llvm::StringRef>& alias_paths,
+                       std::function<Fid(SpellingID)> resolve_alias_fn = {},
+                       std::function<void(SpellingID)> clear_alias_fn = {}) :
+        paths(paths), alias_paths(alias_paths), resolve_alias_fn(std::move(resolve_alias_fn)),
+        clear_alias_fn(std::move(clear_alias_fn)) {}
 
     DiskState(const DiskState&) = delete;
     DiskState& operator=(const DiskState&) = delete;
@@ -104,6 +123,10 @@ public:
 
     /// The changed files, in first-change order, emptying the queue.
     llvm::SmallVector<Fid> take_changes();
+
+    /// The retargeted or vanished watched aliases, in first-change order,
+    /// emptying the queue.
+    llvm::SmallVector<AliasChange> take_alias_changes();
 
     /// Invoked when the change queue goes from empty to non-empty; the
     /// owner schedules applying them. Unset (batch tools, tests) leaves the
@@ -185,6 +208,15 @@ public:
     /// empty.
     bool present(Fid fid);
 
+    /// Whether the physical alias `alias` still resolves to `expected`,
+    /// returning the currently observed canonical target (invalid if missing).
+    /// Checked in one stat via fs::FileID unless the target's FileID moved.
+    Fid check_alias(SpellingID alias, Fid expected);
+
+    /// A build resolved `alias` to `target`: start polling it from this
+    /// baseline without trusting it before the first real look.
+    void consumed_alias(SpellingID alias, Fid target);
+
     /// Files under the directory `dir` (an identity) follow `policy`, the
     /// deepest root deciding; files under none follow workspace_policy.
     void add_root(llvm::StringRef dir, Policy policy);
@@ -210,6 +242,9 @@ public:
 
     /// Look at these files now, due or not, under any policy.
     void look(llvm::ArrayRef<Fid> fids);
+
+    /// Look at these watched aliases now, due or not, under any policy.
+    void look_aliases(llvm::ArrayRef<SpellingID> ids);
 
     /// Record which of these files are missing now, a status each: a file
     /// that is there is left as it was, unread.
@@ -272,6 +307,21 @@ private:
         Clock::time_point queued = Clock::time_point::max();
     };
 
+    struct Alias {
+        /// Canonical target as last observed; invalid when missing.
+        Fid target;
+
+        /// Followed fs::FileID of the target at the last look; nullopt when
+        /// missing or not yet stat'd.
+        std::optional<fs::FileID> target_id;
+
+        std::uint32_t root = no_root;
+        Clock::duration interval{};
+        Clock::time_point due;
+        std::optional<Clock::time_point> looked;
+        Clock::time_point queued = Clock::time_point::max();
+    };
+
     constexpr static std::uint32_t no_root = ~0u;
 
     struct Root {
@@ -281,7 +331,7 @@ private:
 
     struct Due {
         Clock::time_point at;
-        Fid fid;
+        SpellingID id;
     };
 
     /// What a turn's look at a file found.
@@ -295,6 +345,10 @@ private:
 
     llvm::StringRef path(Fid fid) const {
         return paths[fid.raw];
+    }
+
+    llvm::StringRef alias_path(SpellingID alias) const {
+        return alias_paths[alias.alias_index()];
     }
 
     /// Record a look's finding: a first look is no change — nothing was
@@ -319,11 +373,19 @@ private:
     /// Report a trusted finding a look contradicts.
     void verify(Fid fid, const Look& found);
 
+    void verify_alias(SpellingID alias, Fid found);
+
     const Policy& policy(const File& file) const {
         return file.root == no_root ? workspace_policy : roots[file.root].policy;
     }
 
+    const Policy& policy(const Alias& alias) const {
+        return alias.root == no_root ? workspace_policy : roots[alias.root].policy;
+    }
+
     std::uint32_t root_of(llvm::StringRef path) const;
+
+    std::uint32_t alias_root_of(SpellingID alias, Fid target) const;
 
     /// Make the file due at `at`, queueing it.
     void schedule(Fid fid, File& file, Clock::time_point at);
@@ -331,8 +393,19 @@ private:
     /// Bring the file up at `at`, unless an earlier entry already will.
     void enqueue(Fid fid, File& file, Clock::time_point at);
 
+    void schedule_alias(SpellingID alias, Alias& entry, Clock::time_point at);
+
+    void enqueue_alias(SpellingID alias, Alias& entry, Clock::time_point at);
+
     /// A background look at a file.
     void look_at(Fid fid, StatusBatch& statuses);
+
+    /// A look at a watched physical alias.
+    Fid look_alias(SpellingID alias);
+
+    std::optional<Fid> trusted_alias(SpellingID alias);
+
+    void record_alias_change(SpellingID alias, Fid old_target, Fid new_target);
 
     struct Watch {
         Flag flag;
@@ -341,15 +414,27 @@ private:
 
     const llvm::SmallVectorImpl<llvm::StringRef>& paths;
 
+    const llvm::SmallVectorImpl<llvm::StringRef>& alias_paths;
+
+    std::function<Fid(SpellingID)> resolve_alias_fn;
+
+    std::function<void(SpellingID)> clear_alias_fn;
+
     /// No entry before the first look.
     /// FIXME: and none leaves: a place no compile looks up any more, or a
     /// removed project's file, is still looked at by tick() until a restart.
     llvm::DenseMap<Fid, File> files;
 
+    llvm::DenseMap<SpellingID, Alias> aliases;
+
     llvm::SmallVector<Fid> changes;
     llvm::DenseSet<Fid> changed;
 
+    llvm::SmallVector<AliasChange> alias_changes;
+    llvm::DenseMap<std::pair<SpellingID, Fid>, std::size_t> alias_changed_idx;
+
     llvm::DenseMap<Fid, Look> turn_looks;
+    llvm::DenseMap<SpellingID, Fid> turn_aliases;
     StatusBatch turn_statuses;
     bool turn_open = false;
 

@@ -66,10 +66,26 @@ public:
 
     std::uint64_t content_hash(std::uint32_t id) const;
 
+    std::uint32_t spelled_path_count() const;
+
+    llvm::StringRef spelled_path(std::uint32_t i) const;
+
     /// The places the parse's failed lookups looked that held no file.
     std::uint32_t absent_count() const;
 
     llvm::StringRef absent(std::uint32_t i) const;
+
+    std::uint32_t overlay_count() const;
+
+    llvm::StringRef overlay_path(std::uint32_t i) const;
+
+    std::uint64_t overlay_hash(std::uint32_t i) const;
+
+    std::uint32_t alias_count() const;
+
+    llvm::StringRef alias_path(std::uint32_t i) const;
+
+    llvm::StringRef alias_target(std::uint32_t i) const;
 
     /// A line naming a file the parse does not enter (IncludeTree::Link),
     /// its file a path id of this TU index.

@@ -60,12 +60,19 @@ TUIndex TUIndex::from_bytes(llvm::StringRef data) {
     // A parent names another node or the root; consumers index their
     // per-node tables with it unchecked.
     auto& nodes = root.nodes;
+    auto spelled_count = root.spelled_paths.size();
     for(std::uint32_t i = 0; i < nodes.size(); i += 1) {
         IncludeNode node = nodes[i];
-        if(node.file >= count || (node.parent != no_node && node.parent >= nodes.size())) {
+        if(node.file >= count || (node.parent != no_node && node.parent >= nodes.size()) ||
+           node.spelled > spelled_count) {
             LOG_DEBUG("Rejecting TU index: include node past the path or node table");
             return {};
         }
+    }
+    if(root.overlay_paths.size() != root.overlay_hashes.size() ||
+       root.alias_paths.size() != root.alias_targets.size()) {
+        LOG_DEBUG("Rejecting TU index: malformed overlay or alias columns");
+        return {};
     }
     auto links = root.link_files.size();
     if(root.link_lines.size() != links || root.link_columns.size() != links ||
@@ -178,12 +185,44 @@ llvm::StringRef TUIndex::path(std::uint32_t id) const {
     return llvm::StringRef(view_of(data).paths[id]);
 }
 
+std::uint32_t TUIndex::spelled_path_count() const {
+    return loaded() ? static_cast<std::uint32_t>(view_of(data).spelled_paths.size()) : 0;
+}
+
+llvm::StringRef TUIndex::spelled_path(std::uint32_t i) const {
+    return llvm::StringRef(view_of(data).spelled_paths[i]);
+}
+
 std::uint32_t TUIndex::absent_count() const {
     return loaded() ? static_cast<std::uint32_t>(view_of(data).absent.size()) : 0;
 }
 
 llvm::StringRef TUIndex::absent(std::uint32_t i) const {
     return llvm::StringRef(view_of(data).absent[i]);
+}
+
+std::uint32_t TUIndex::overlay_count() const {
+    return loaded() ? static_cast<std::uint32_t>(view_of(data).overlay_paths.size()) : 0;
+}
+
+llvm::StringRef TUIndex::overlay_path(std::uint32_t i) const {
+    return llvm::StringRef(view_of(data).overlay_paths[i]);
+}
+
+std::uint64_t TUIndex::overlay_hash(std::uint32_t i) const {
+    return view_of(data).overlay_hashes[i];
+}
+
+std::uint32_t TUIndex::alias_count() const {
+    return loaded() ? static_cast<std::uint32_t>(view_of(data).alias_paths.size()) : 0;
+}
+
+llvm::StringRef TUIndex::alias_path(std::uint32_t i) const {
+    return llvm::StringRef(view_of(data).alias_paths[i]);
+}
+
+llvm::StringRef TUIndex::alias_target(std::uint32_t i) const {
+    return llvm::StringRef(view_of(data).alias_targets[i]);
 }
 
 std::uint64_t TUIndex::content_hash(std::uint32_t id) const {

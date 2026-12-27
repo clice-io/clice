@@ -272,7 +272,7 @@ void IndexQuery::for_each_overlay(llvm::function_ref<bool(const TUIndex&)> visit
     llvm::SmallPtrSet<const TUIndex*, 4> seen;
     for(auto& buffer: open) {
         auto* state = buffer.preamble.get();
-        if(state && seen.insert(state).second && !visit(*state)) {
+        if(state && buffer.preamble_current && seen.insert(state).second && !visit(*state)) {
             return;
         }
     }

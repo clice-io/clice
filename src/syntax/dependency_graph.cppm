@@ -28,11 +28,13 @@ struct IncludeEdge {
 
 /// How the scan reached a file: the scan group whose command resolves its
 /// includes, the search directory it was found in (`#include_next`
-/// resumes after it), and whether it is a unit of the build rather than
-/// an included file.
+/// resumes after it), the spelling it was reached under (for relative quoted
+/// includes), and whether it is a unit of the build rather than an included
+/// file.
 struct ScanContext {
     std::uint32_t group;
     std::optional<unsigned> found_dir_idx;
+    SpellingID spelling;
     bool unit = false;
 };
 
@@ -99,6 +101,9 @@ public:
     /// file's text: it stays out of the include edges, as no cut of the
     /// unit's text reproduces it.
     void add_forced_include(Fid unit, Fid header);
+
+    /// Erase every forced-include edge recorded for `unit`.
+    void clear_forced_includes(Fid unit);
 
     /// The units whose commands force `header` in.
     llvm::ArrayRef<Fid> get_forcing_units(Fid header) const;

@@ -234,12 +234,16 @@ async::task<> lint_one(BatchRun& run,
     auto& project = run.project;
     auto path_id = job.file;
     auto file = rule_path(project.file_table, path_id);
+    bool lintable = project.rules.lintable(file);
     // A TU outside the lint set is here for the index only.
     UnitRequest request;
     request.index = with_index && project.rules.indexable(file);
     bool failed = false;
-    if(project.rules.lintable(file)) {
-        auto resolution = tidy::resolve_tidy_params(project.file_table.spelling(path_id));
+    auto resolve_tidy = [&](const ContextChoice* choice) -> std::optional<tidy::TidyParams> {
+        auto ref = project.select_command(path_id, {.choice = choice}).ref;
+        auto sp =
+            ref.spelling.valid() ? ref.spelling : project.file_table.default_spelling(path_id);
+        auto resolution = tidy::resolve_tidy_params(project.file_table.spelling(sp));
         // Checked under a configuration it does not have, the unit would
         // report what was not asked for and miss what was.
         if(!resolution.error.empty()) {
@@ -247,23 +251,30 @@ async::task<> lint_one(BatchRun& run,
                 LOG_ERROR("{}", resolution.error);
             }
             failed = true;
-        } else {
-            if(!warnings_as_errors.empty()) {
-                auto& list = resolution.params.warnings_as_errors;
-                if(!list.empty()) {
-                    list += ',';
-                }
-                list += warnings_as_errors;
-            }
-            request.tidy = std::move(resolution.params);
+            return std::nullopt;
         }
+        if(!warnings_as_errors.empty()) {
+            auto& list = resolution.params.warnings_as_errors;
+            if(!list.empty()) {
+                list += ',';
+            }
+            list += warnings_as_errors;
+        }
+        return std::move(resolution.params);
+    };
+    if(lintable) {
+        request.tidy = resolve_tidy(nullptr);
     }
     if(request.tidy || request.index) {
         failed = co_await lint_compile(run, path_id, request, std::nullopt, pass) || failed;
     }
-    if(request.tidy) {
+    if(lintable) {
         request.index = false;
         for(auto& [index, choice]: job.entries) {
+            request.tidy = resolve_tidy(&choice);
+            if(!request.tidy) {
+                continue;
+            }
             request.entry = std::move(choice);
             failed = co_await lint_compile(run, path_id, request, index, pass) || failed;
         }
@@ -369,7 +380,7 @@ async::task<> lint_batch(BatchRun& run,
         }
         llvm::StringSet<> commands;
         for(auto [i, candidate]: views::enumerate(project.candidates(member))) {
-            auto base = project.commands.command_hash_hex(candidate.base);
+            auto base = project.command_hash_hex(candidate.base, candidate.spelling);
             if(commands.insert(base).second && commands.size() > 1) {
                 job.entries.push_back({.index = static_cast<std::uint32_t>(i + 1),
                                        .choice = ContextChoice{.base = std::move(base)}});

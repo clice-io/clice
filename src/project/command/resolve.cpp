@@ -103,9 +103,7 @@ struct Tiers {
         bool chosen = choice && choice->host == host;
         // The host search ranks only hosts with a command fitting the header.
         auto offered = project.candidates(file, host);
-        auto picked =
-            chosen ? project.chosen_candidate(offered, choice->base).value_or(offered.front())
-                   : offered.front();
+        auto picked = search.candidate ? *search.candidate : offered.front();
         auto candidate = picked.passed_on(host, CommandSource::Host);
         selection.host = host;
         // Until the host's include tree the search waits on is taken, the
@@ -128,8 +126,11 @@ struct Tiers {
             } else {
                 // What the header compiles under is the host's command
                 // whatever a run adds.
-                auto command = project.apply_rules(file, candidate).command;
-                auto key = SelfContainmentKey{file, project.commands.command_hash(command)};
+                auto header_sp = !entry.spellings.empty() ? entry.spellings.back() : SpellingID{};
+                auto command = project.apply_rules(file, candidate, {}, header_sp);
+                auto key =
+                    SelfContainmentKey{file,
+                                       project.command_hash(command.command, command.spelling)};
                 selection.self_containment = key;
                 selection.self_contained = request.self_contained
                                                ? request.self_contained
@@ -163,10 +164,16 @@ struct Tiers {
         }
         auto candidates = project.candidates(file);
         auto* choice = host_choice() ? nullptr : request.choice;
-        if(!choice) {
-            return candidates.front();
+        if(choice) {
+            return project.chosen_candidate(candidates, choice->base).value_or(candidates.front());
         }
-        return project.chosen_candidate(candidates, choice->base).value_or(candidates.front());
+        if(request.preferred_spelling.valid()) {
+            if(auto it = ranges::find(candidates, request.preferred_spelling, &Candidate::spelling);
+               it != candidates.end()) {
+                return *it;
+            }
+        }
+        return candidates.front();
     }
 
     /// 3. The host that ranks first for the file, a header without a
@@ -202,7 +209,7 @@ struct Tiers {
 std::optional<Candidate> Project::chosen_candidate(llvm::ArrayRef<Candidate> candidates,
                                                    llvm::StringRef base) {
     auto it = ranges::find_if(candidates, [&](const Candidate& candidate) {
-        return commands.command_hash_hex(candidate.base) == base;
+        return command_hash_hex(candidate.base, candidate.spelling) == base;
     });
     return it != candidates.end() ? std::optional(*it) : std::nullopt;
 }
@@ -226,13 +233,17 @@ SelectedCommand Project::select_command(Fid path_id, const CommandRequest& reque
         }
     }
     selection.candidate = *candidate;
-    selection.ref = apply_rules(path_id, *candidate, request.extra);
+    auto file_sp = selection.entry && !selection.entry->spellings.empty()
+                       ? selection.entry->spellings.back()
+                       : SpellingID{};
+    selection.ref = apply_rules(path_id, *candidate, request.extra, file_sp);
     return selection;
 }
 
 Rendered Project::render(const CommandRef& ref, const RenderOptions& options) {
     Rendered result{.directory = commands.get(ref.command).directory};
-    auto rendered = toolchain.render(ref, file_table.spelling(ref.file), options);
+    auto sp = ref.spelling.valid() ? ref.spelling : file_table.default_spelling(ref.file);
+    auto rendered = toolchain.render(ref, file_table.spelling(sp), options);
     result.arguments.assign(rendered.argv.begin(), rendered.argv.end());
     result.hidden = std::move(rendered.hidden);
     // The builtin command names a compiler no build chose: clang's own
@@ -267,7 +278,8 @@ Resolution Project::resolve_command(Fid path_id, const CommandRequest& request) 
     // context's text does — a change of one may take the header elsewhere.
     if(auto& entry = resolution.entry) {
         if(resolution.in_context) {
-            auto command = apply_rules(path_id, resolution.candidate);
+            auto header_sp = !entry->spellings.empty() ? entry->spellings.back() : SpellingID{};
+            auto command = apply_rules(path_id, resolution.candidate, {}, header_sp);
             auto context = synthesize(path_id, *entry, command);
             if(context.result.synthesized) {
                 resolution.synthesized = std::move(context.result.synthesized);
@@ -277,11 +289,19 @@ Resolution Project::resolve_command(Fid path_id, const CommandRequest& request) 
             }
         }
         if(!resolution.synthesized) {
-            for(auto chained: entry->chain) {
+            for(std::size_t i = 0; i < entry->chain.size(); i += 1) {
+                auto chained = entry->chain[i];
                 if(chained == path_id) {
                     continue;
                 }
                 if(auto input = current_input(file_table, chained)) {
+                    if(i < entry->spellings.size() && entry->spellings[i].is_alias()) {
+                        auto raw = file_table.spelling(entry->spellings[i]);
+                        if(fs::exists(raw) && CanonicalPath(raw) == file_table.resolve(chained)) {
+                            input->alias = entry->spellings[i];
+                            file_table.disk.consumed_alias(input->alias, chained);
+                        }
+                    }
                     resolution.inputs.push_back(*input);
                 }
             }
@@ -404,11 +424,13 @@ std::optional<CommandRef> Project::pch_writer(Fid file,
             if(active) {
                 auto applied = edited_commands.apply(
                     writer.command,
-                    rule_edits(file, selection.candidate).options(request.extra));
+                    rule_edits(file, selection.candidate, selection.ref.spelling)
+                        .options(request.extra));
                 return CommandRef{writer.file,
                                   applied,
                                   commands.input_kind(applied, file_table.resolve(writer.file)),
-                                  CommandSource::Database};
+                                  CommandSource::Database,
+                                  writer.spelling};
             }
         }
     }

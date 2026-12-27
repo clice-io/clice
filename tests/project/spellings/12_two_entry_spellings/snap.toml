@@ -1,0 +1,44 @@
+["two entry spellings keep distinct contexts".link_hover.hover]
+markdown = '''
+**variable** `VARIANT`
+
+```cpp
+constexpr int VARIANT = 2
+```
+**Value:** `2`
+'''
+range = "return ⟦VARIANT⟧ + COMMON;"
+
+["two entry spellings keep distinct contexts".link_def]
+definition = ["link/macros.h │ constexpr int ⟦VARIANT⟧ = 2;"]
+
+["two entry spellings keep distinct contexts".contexts]
+contexts = [
+    { label = "real/a.cc", description = "${WS}", host = "link/a.cc" },
+    { label = "link/a.cc", description = "${WS}", host = "link/a.cc" },
+]
+
+["two entry spellings keep distinct contexts".real_hover.hover]
+markdown = '''
+**variable** `VARIANT`
+
+```cpp
+constexpr int VARIANT = 1
+```
+**Value:** `1`
+'''
+range = "return ⟦VARIANT⟧ + COMMON;"
+
+["two entry spellings keep distinct contexts".real_def]
+definition = ["real/macros.h │ constexpr int ⟦VARIANT⟧ = 1;"]
+
+["symlinked header synthesizes with reached spelling".header_hover.hover]
+markdown = '''
+**variable** `SIBLING`
+
+```cpp
+constexpr int SIBLING = 99
+```
+**Value:** `99 (0x63)`
+'''
+range = "return c.v + ⟦SIBLING⟧;"

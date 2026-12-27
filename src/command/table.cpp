@@ -280,24 +280,33 @@ void CommandTable::render_identity(CommandID id, std::string& out) {
     }
 }
 
-std::uint64_t CommandTable::command_hash(CommandID id) {
+std::uint64_t CommandTable::command_hash(CommandID id, llvm::StringRef input_spelling) {
     auto [it, inserted] = command_hashes.try_emplace(static_cast<std::uint32_t>(id), 0);
-    if(!inserted) {
+    if(inserted) {
+        std::string buf;
+        buf += identity_salt;
+        buf += '\0';
+        render_identity(id, buf);
+        llvm::SmallString<256> storage;
+        buf += path::portable(get(id).directory, root, storage);
+        it->second = llvm::xxh3_64bits(buf);
+    }
+    if(input_spelling.empty()) {
         return it->second;
     }
-
-    std::string buf;
-    buf += identity_salt;
-    buf += '\0';
-    render_identity(id, buf);
     llvm::SmallString<256> storage;
-    buf += path::portable(get(id).directory, root, storage);
-    it->second = llvm::xxh3_64bits(buf);
-    return it->second;
+    auto portable = path::portable(input_spelling, root, storage);
+    std::string buf;
+    buf.reserve(sizeof(std::uint64_t) + 1 + portable.size());
+    auto base = it->second;
+    buf.append(reinterpret_cast<const char*>(&base), sizeof(base));
+    buf += '\0';
+    buf += portable;
+    return llvm::xxh3_64bits(buf);
 }
 
-std::string CommandTable::command_hash_hex(CommandID id) {
-    return std::format("{:016x}", command_hash(id));
+std::string CommandTable::command_hash_hex(CommandID id, llvm::StringRef input_spelling) {
+    return std::format("{:016x}", command_hash(id, input_spelling));
 }
 
 llvm::StringRef CommandTable::forced_language(CommandID id) const {

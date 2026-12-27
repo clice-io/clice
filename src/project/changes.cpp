@@ -343,6 +343,65 @@ Affected Project::files_changed(llvm::ArrayRef<Fid> files, llvm::ArrayRef<OpenFi
     return std::move(cascade.affected);
 }
 
+Affected Project::aliases_changed(llvm::ArrayRef<vfs::AliasChange> aliases,
+                                  llvm::ArrayRef<OpenFile> open) {
+    if(aliases.empty()) {
+        return {};
+    }
+    toolchain.clear_search_configs();
+    hosting.borrowable.search_dirs.reset();
+    Cascade cascade{*this, open};
+    llvm::DenseSet<Fid> rescanned;
+    for(auto& change: aliases) {
+        llvm::SmallVector<Fid> affected_units;
+        auto add = [&](Fid file) {
+            if(!ranges::contains(affected_units, file)) {
+                affected_units.push_back(file);
+            }
+        };
+        for(auto& doc: open) {
+            if(ranges::any_of(doc.aliases, [&](const auto& pair) {
+                   return pair.first == change.spelling && pair.second == change.old_target;
+               })) {
+                cascade.mark_stale(doc.file);
+            }
+        }
+        index.for_each_alias_user(change.spelling, change.old_target, add);
+        for(auto& [module, entry]: pcms) {
+            auto uses = [&](const Inputs& inputs) {
+                return ranges::any_of(inputs, [&](const Input& input) {
+                    return input.alias == change.spelling && input.file == change.old_target;
+                });
+            };
+            if(uses(entry.inputs) || (entry.failure && uses(entry.failure->inputs))) {
+                add(module.file());
+            }
+        }
+        if(change.old_target.valid()) {
+            // Collect readers before rescanning clears reverse_includes[old_target].
+            for(auto reader: dep_graph.find_readers(change.old_target)) {
+                add(reader);
+            }
+            auto includers =
+                ranges::to<llvm::SmallVector<Fid>>(dep_graph.get_includers(change.old_target));
+            auto forcing =
+                ranges::to<llvm::SmallVector<Fid>>(dep_graph.get_forcing_units(change.old_target));
+            for(auto includer: includers) {
+                if(rescanned.insert(includer).second) {
+                    cascade.rescan(includer);
+                }
+            }
+            for(auto unit: forcing) {
+                if(rescanned.insert(unit).second) {
+                    cascade.rescan(unit);
+                }
+            }
+        }
+        cascade.mark_readers(affected_units);
+    }
+    return std::move(cascade.affected);
+}
+
 Project::Rebuilt Project::rebuild_dependency_graph() {
     llvm::StringMap<llvm::SmallVector<Fid, 2>> providers;
     for(auto& entry: dep_graph.modules()) {

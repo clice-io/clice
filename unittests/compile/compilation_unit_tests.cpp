@@ -1047,6 +1047,74 @@ enum { AFTER = 2 };
     ZEXPECT(after_place->offset == after_offset);
 }
 
+ZEST_CASE(DepsCaptureSymlinkAliasAndVfsOverlay) {
+    TempDir tmp;
+    tmp.touch("lib1.h", "inline int get() { return 1; }\n");
+    tmp.mkdir("virtual");
+    ZASSERT(!fs::create_symlink(tmp.path("lib1.h"), tmp.path("virtual/public.h")));
+    tmp.touch("overlay_real.h", "inline int from_overlay() { return 42; }\n");
+    auto slash = [](std::string p) {
+        path::to_slash(p);
+        return p;
+    };
+    std::string overlay_yaml = std::format(
+        R"({{
+  "version": 0,
+  "roots": [
+    {{
+      "name": "{}",
+      "type": "directory",
+      "contents": [
+        {{
+          "name": "virt_overlay.h",
+          "type": "file",
+          "external-contents": "{}"
+        }}
+      ]
+    }}
+  ]
+}}
+)",
+        slash(tmp.path("vdir")),
+        slash(tmp.path("overlay_real.h")));
+    tmp.touch("overlay.yaml", overlay_yaml);
+    tmp.touch(
+        "main.cpp",
+        "#include \"public.h\"\n#include \"virt_overlay.h\"\nint main() { return get() + from_overlay(); }\n");
+
+    prepare();
+    params.input.vfs = llvm::makeIntrusiveRefCnt<vfs::View>();
+    params.input.directory = tmp.root;
+    params.input.arguments = {"clang++",
+                              "-std=c++20",
+                              "-I",
+                              tmp.path("virtual"),
+                              "-I",
+                              tmp.path("vdir"),
+                              "-ivfsoverlay",
+                              tmp.path("overlay.yaml"),
+                              "-fsyntax-only",
+                              tmp.path("main.cpp")};
+    ZASSERT(try_compile());
+
+    auto deps = unit->deps();
+    auto lib1_canon = CanonicalPath(Spelling::absolute(tmp.path("lib1.h"))).str();
+    auto link_spelled = Spelling::absolute(tmp.path("virtual/public.h")).str();
+    auto overlay_canon = CanonicalPath(Spelling::absolute(tmp.path("overlay.yaml"))).str();
+    auto overlay_real_canon = CanonicalPath(Spelling::absolute(tmp.path("overlay_real.h"))).str();
+
+    ZEXPECT(ranges::any_of(deps, [&](const ReportedInput& dep) {
+        return dep.path == lib1_canon && dep.accessed == link_spelled && dep.hash != 0;
+    }));
+    ZEXPECT(ranges::any_of(deps, [&](const ReportedInput& dep) {
+        return dep.path == overlay_canon && !dep.absent &&
+               dep.hash == vfs::content_hash(overlay_yaml);
+    }));
+    ZEXPECT(ranges::any_of(deps, [&](const ReportedInput& dep) {
+        return dep.path == overlay_real_canon && dep.accessed.empty() && dep.hash != 0;
+    }));
+}
+
 };  // ZEST_SUITE(CompilationUnit)
 
 }  // namespace

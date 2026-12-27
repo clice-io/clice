@@ -134,7 +134,7 @@ ZEST_CASE(SymlinkShownAsSpelled) {
     auto link = tmp.path("link/a.h");
 
     FileTable pool;
-    auto fid = pool.intern_spelled(Spelling::absolute(link));
+    auto fid = pool.intern_spelling(Spelling::absolute(link)).first;
     ZASSERT(pool.intern(real) == fid);
     ZASSERT(pool.resolve(fid) == real);
     ZASSERT(pool.display(fid) == llvm::StringRef(real));
@@ -164,19 +164,19 @@ ZEST_CASE(LinkedInFromOutside) {
 
     FileTable pool;
     pool.spell_root(Spelling::absolute(tmp.path("ws")));
-    auto app = pool.intern_spelled(Spelling::absolute(tmp.path("ws/shared/build/../app.c")));
-    auto own = pool.intern_spelled(Spelling::absolute(tmp.path("exec/main.c")));
+    auto app = pool.intern_spelling(Spelling::absolute(tmp.path("ws/shared/build/../app.c"))).first;
+    auto own = pool.intern_spelling(Spelling::absolute(tmp.path("exec/main.c"))).first;
     ZEXPECT(pool.display(app) == tmp.path("ws/shared/app.c"));
     ZEXPECT(pool.display(own) == tmp.path("ws/main.c"));
 
     // `..` right after the link climbs out of its target, not out of the
     // folder: the folded text would name another file.
     tmp.touch("lib.c", "");
-    auto beside = pool.intern_spelled(Spelling::absolute(tmp.path("ws/shared/../lib.c")));
+    auto beside = pool.intern_spelling(Spelling::absolute(tmp.path("ws/shared/../lib.c"))).first;
     ZEXPECT(pool.display(beside) == pool.resolve(beside).str());
 
     FileTable outside;
-    auto alone = outside.intern_spelled(Spelling::absolute(tmp.path("ws/shared/app.c")));
+    auto alone = outside.intern_spelling(Spelling::absolute(tmp.path("ws/shared/app.c"))).first;
     ZEXPECT(outside.display(alone) == outside.resolve(alone).str());
 }
 
@@ -374,14 +374,15 @@ ZEST_CASE(LookupSpellingNotShown) {
     auto spelled = Spelling::absolute(tmp.path("build/../include/lib.h"));
 
     FileTable pool;
-    auto fid = pool.intern_spelled(spelled);
+    auto [fid, sp] = pool.intern_spelling(spelled);
+    ZASSERT(pool.spelling(sp).str() == spelled.str());
     ZASSERT(pool.spelling(fid).str() == spelled.str());
     ZASSERT(pool.display(fid) == pool.resolve(fid).str());
 }
 
-ZEST_CASE(EntrySpellingWins) {
-    // A database entry's name for a file holds over the lookups that
-    // reached it, whichever came first, until a reload names it anew.
+ZEST_CASE(PerOccurrenceSpellings) {
+    // Distinct spellings of one file keep distinct SpellingIDs while sharing
+    // one canonical Fid; canonical paths take zero alias-table entries.
     TempDir tmp;
     tmp.touch("include/lib.h", "");
     tmp.mkdir("build");
@@ -390,17 +391,47 @@ ZEST_CASE(EntrySpellingWins) {
     auto entry = Spelling::absolute(tmp.path("build/../include/lib.h"));
 
     FileTable pool;
-    auto fid = pool.intern_spelled(looked_up);
-    ZEXPECT(pool.spelling(fid).str() == looked_up.str());
-    ZEXPECT(pool.intern_entry(entry) == fid);
-    ZEXPECT(pool.spelling(fid).str() == entry.str());
-    pool.intern_spelled(looked_up);
-    ZEXPECT(pool.spelling(fid).str() == entry.str());
+    auto [fid1, sp1] = pool.intern_spelling(looked_up);
+    auto [fid2, sp2] = pool.intern_spelling(entry);
+    auto [fid3, sp3] = pool.intern_spelling(Spelling(pool.resolve(fid1)));
+    ZEXPECT(fid1 == fid2);
+    ZEXPECT(fid1 == fid3);
+    ZEXPECT(sp1 != sp2);
+    ZEXPECT(sp1.is_alias());
+    ZEXPECT(sp2.is_alias());
+    ZEXPECT(!sp3.is_alias());
+    ZEXPECT(pool.spelling(sp1).str() == looked_up.str());
+    ZEXPECT(pool.spelling(sp2).str() == entry.str());
+    ZEXPECT(pool.spelling(sp3).str() == pool.resolve(fid1).str());
+}
 
-    pool.intern_entry(Spelling(pool.resolve(fid)));
-    ZEXPECT(pool.spelling(fid).str() == pool.resolve(fid).str());
-    pool.intern_spelled(looked_up);
-    ZEXPECT(pool.spelling(fid).str() == pool.resolve(fid).str());
+ZEST_CASE(AliasDeletedAndRecreatedNotShadowed) {
+    TempDir tmp;
+    tmp.touch("lib1.h", "int a = 1;\n");
+    tmp.touch("lib2.h", "int a = 2;\n");
+    tmp.mkdir("virtual");
+    ZASSERT(!fs::create_symlink(tmp.path("lib1.h"), tmp.path("virtual/public.h")));
+
+    FileTable pool;
+    auto link = Spelling::absolute(tmp.path("virtual/public.h"));
+    auto lib1 = pool.intern(Spelling::absolute(tmp.path("lib1.h")));
+    auto lib2 = pool.intern(Spelling::absolute(tmp.path("lib2.h")));
+    auto [resolved1, sp] = pool.intern_spelling(link);
+    ZASSERT(resolved1 == lib1);
+    ZASSERT(sp.is_alias());
+    pool.disk.consumed_alias(sp, lib1);
+
+    // Delete the symlink, let DiskState observe removal, and intern while absent.
+    ZASSERT(fs::remove(tmp.path("virtual/public.h")));
+    pool.disk.look_aliases({sp});
+    auto missing_fid = pool.intern(link);
+    ZEXPECT(missing_fid != lib1);
+
+    // Recreate pointing at lib2.h: alias must not be shadowed by missing_fid.
+    ZASSERT(!fs::create_symlink(tmp.path("lib2.h"), tmp.path("virtual/public.h")));
+    auto [resolved2, sp2] = pool.intern_spelling(link);
+    ZEXPECT(sp2 == sp);
+    ZEXPECT(resolved2 == lib2);
 }
 
 ZEST_CASE(RootDotDotFolded) {

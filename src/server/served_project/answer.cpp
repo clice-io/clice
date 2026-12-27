@@ -187,7 +187,8 @@ std::vector<index::OpenBuffer> ServedProject::open_buffers() const {
             .current = current(path_id),
             .preamble =
                 preamble ? std::shared_ptr<index::TUIndex>(preamble, &preamble->index) : nullptr,
-            .preamble_current = preamble && preamble->matches(session.text()),
+            .preamble_current =
+                preamble && !compiled->preamble_stale && preamble->matches(session.text()),
             .merged = merged ? merged->shard : nullptr,
         });
     }
@@ -306,8 +307,9 @@ llvm::SmallVector<std::pair<std::string, Fid>, 2>
 std::vector<feature::DocumentLink> ServedProject::preamble_links(const Session& session) const {
     auto* document = find_document(session.path_id);
     auto preamble = document->latest ? document->latest->preamble_index : nullptr;
-    return preamble && preamble->matches(session.text()) ? preamble->links
-                                                         : std::vector<feature::DocumentLink>{};
+    return preamble && !document->latest->preamble_stale && preamble->matches(session.text())
+               ? preamble->links
+               : std::vector<feature::DocumentLink>{};
 }
 
 async::task<std::vector<feature::DocumentLink>, ipc::Error>
