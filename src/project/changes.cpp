@@ -349,6 +349,7 @@ Affected Project::aliases_changed(llvm::ArrayRef<vfs::AliasChange> aliases,
         return {};
     }
     toolchain.clear_search_configs();
+    hosting.borrowable.search_dirs.reset();
     Cascade cascade{*this, open};
     llvm::DenseSet<Fid> rescanned;
     for(auto& change: aliases) {
@@ -377,15 +378,16 @@ Affected Project::aliases_changed(llvm::ArrayRef<vfs::AliasChange> aliases,
             }
         }
         if(change.old_target.valid()) {
+            // Collect readers before rescanning clears reverse_includes[old_target].
+            for(auto reader: dep_graph.find_readers(change.old_target)) {
+                add(reader);
+            }
             auto includers =
                 ranges::to<llvm::SmallVector<Fid>>(dep_graph.get_includers(change.old_target));
             for(auto includer: includers) {
                 if(rescanned.insert(includer).second) {
                     cascade.rescan(includer);
                 }
-            }
-            for(auto reader: dep_graph.find_readers(change.old_target)) {
-                add(reader);
             }
         }
         cascade.mark_readers(affected_units);

@@ -233,6 +233,9 @@ clang::driver::types::ID language_of(const CommandRef& command);
 struct HostSearch {
     std::optional<Host> host;
 
+    /// The host's candidate whose include tree matched (or is missing).
+    std::optional<Candidate> candidate;
+
     /// The place among the ones the host's compile enters the header at.
     std::uint32_t occurrence = 0;
 

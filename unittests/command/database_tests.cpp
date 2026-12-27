@@ -680,6 +680,16 @@ ZEST_CASE(EntrySpellingPreservedAndDiffed) {
     ZEXPECT(diff->added.empty());
     ZEXPECT(diff->removed.empty());
     ZEXPECT(diff->changed == llvm::SmallVector<Fid>{fid});
+
+    // Retargeting the source symlink and reloading rebinds the entry to the new Fid.
+    tmp.touch("real2/a.cc", "int x = 2;\n");
+    ZASSERT(fs::remove(tmp.path("link")));
+    ZASSERT(!fs::create_directory_symlink(tmp.path("real2"), tmp.path("link")));
+    auto rebind = cdb.reload_and_diff(src);
+    ZASSERT(rebind);
+    auto fid2 = id_of(cdb, tmp, "real2/a.cc");
+    ZEXPECT(rebind->removed == llvm::SmallVector<Fid>{fid});
+    ZEXPECT(rebind->added == llvm::SmallVector<Fid>{fid2});
 };
 
 };  // ZEST_SUITE(ReloadDiff)

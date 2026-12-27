@@ -221,15 +221,20 @@ std::vector<ListedContext> Project::list_contexts(Fid file) {
         // preprocessor state. One whose tree no run took yet is listed
         // once.
         auto offered = candidates(file, host);
-        auto commands = applied(*this, file, host, offered);
         for(std::size_t i = 0; i < offered.size(); i += 1) {
-            auto occurrences = count_occurrences(host, offered[i], file).value_or(1);
+            auto chains = include_chains(tree_request(host, offered[i]), file);
+            auto occurrences = chains ? static_cast<std::uint32_t>(chains->size()) : 1u;
             if(occurrences == 0) {
                 continue;
             }
-            if(self_contained({file, this->commands.command_hash(commands[i])}, true)
+            SpellingID header_sp = (chains && !chains->empty() && !(*chains)[0].spellings.empty())
+                                       ? (*chains)[0].spellings.back()
+                                       : SpellingID{};
+            auto cmd =
+                apply_rules(file, offered[i].passed_on(host, CommandSource::Host), {}, header_sp);
+            if(self_contained({file, command_hash(cmd.command, cmd.spelling)}, true)
                    .value_or(false) &&
-               !seen_commands.insert(this->commands.command_hash_hex(commands[i])).second) {
+               !seen_commands.insert(command_hash_hex(cmd.command, cmd.spelling)).second) {
                 continue;
             }
             if(occurrences == 1) {

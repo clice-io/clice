@@ -98,10 +98,12 @@ std::optional<HostSearch> enter_at(Project& project,
     auto request = project.tree_request(host, candidate);
     auto chains = project.include_chains(request, header);
     if(!chains) {
-        return HostSearch{.missing = std::move(request)};
+        return HostSearch{.candidate = candidate, .missing = std::move(request)};
     }
     if(occurrence < chains->size()) {
-        return HostSearch{.host = std::move((*chains)[occurrence]), .occurrence = occurrence};
+        return HostSearch{.host = std::move((*chains)[occurrence]),
+                          .candidate = candidate,
+                          .occurrence = occurrence};
     }
     return std::nullopt;
 }

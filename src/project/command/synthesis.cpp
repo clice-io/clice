@@ -116,8 +116,15 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
                            .line = host.lines[i],
                            .macro_braces = host.macro_braces[i]});
         files.disk.observe(chain[i], observed->obs);
-        inputs.push_back(
-            {.file = chain[i], .version = files.intern_version(chain[i], observed->obs.hash)});
+        SpellingID sp = (i < host.spellings.size() && host.spellings[i].is_alias())
+                            ? host.spellings[i]
+                            : SpellingID{};
+        if(sp.is_alias()) {
+            files.disk.consumed_alias(sp, chain[i]);
+        }
+        inputs.push_back({.file = chain[i],
+                          .version = files.intern_version(chain[i], observed->obs.hash),
+                          .alias = sp});
     }
 
     // Snapshot the header itself for other occurrences along the chain:

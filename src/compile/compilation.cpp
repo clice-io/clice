@@ -900,8 +900,12 @@ CompilationStatus CompilationUnit::run() {
     auto outputs = llvm::makeIntrusiveRefCnt<llvm::vfs::OnDiskOutputBackend>();
     outputs->Settings.RemoveOnSignal = false;
     instance->setOutputManager(std::move(outputs));
-    if(auto* view = vfs::find_view(params.input.vfs.get())) {
-        auto dir = Spelling::absolute(params.input.directory);
+    if(auto* view = vfs::find_view(params.input.vfs.get());
+       view && !instance->getHeaderSearchOpts().VFSOverlayFiles.empty()) {
+        llvm::StringRef wd = instance->getFileSystemOpts().WorkingDir;
+        auto dir = !wd.empty()                       ? Spelling::absolute(wd)
+                   : !params.input.directory.empty() ? Spelling::absolute(params.input.directory)
+                                                     : Spelling::cwd();
         for(auto& overlay: instance->getHeaderSearchOpts().VFSOverlayFiles) {
             view->watch_content(Spelling(overlay, dir));
         }

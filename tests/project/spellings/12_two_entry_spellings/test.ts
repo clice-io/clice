@@ -38,9 +38,11 @@ test("symlinked header synthesizes with reached spelling", async (t) => {
 
     const s = await t.start();
     await s.indexed();
-    // Opening the canonical header still resolves relative #include "sibling.h"
-    // beside hdr_virtual/pub.h, where the host reached it.
+    // Opening the canonical header forces synthesis (HostCtx comes from
+    // hdr_host.cc) and must compile under hdr_virtual/pub.h so relative
+    // #include "sibling.h" picks hdr_virtual/sibling.h (99) over
+    // hdr_real/sibling.h (1).
     s.open("hdr_real/pub.h");
     expect(await s.errors("hdr_real/pub.h")).toEqual([]);
-    await t.show("header_hover", s.hover(t.at("hdr_real/pub.h", "return |SIBLING")));
+    await t.show("header_hover", s.hover(t.at("hdr_real/pub.h", "c.v + |SIBLING")));
 });

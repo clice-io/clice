@@ -103,26 +103,7 @@ struct Tiers {
         bool chosen = choice && choice->host == host;
         // The host search ranks only hosts with a command fitting the header.
         auto offered = project.candidates(file, host);
-        auto picked = [&]() -> Candidate {
-            if(chosen && !choice->base.empty()) {
-                return project.chosen_candidate(offered, choice->base).value_or(offered.front());
-            }
-            if(search.missing) {
-                for(auto& cand: offered) {
-                    if(project.tree_request(host, cand).key == search.missing->key) {
-                        return cand;
-                    }
-                }
-            } else if(search.host && !search.host->spellings.empty()) {
-                auto host_sp = search.host->spellings.front();
-                for(auto& cand: offered) {
-                    if(cand.spelling == host_sp) {
-                        return cand;
-                    }
-                }
-            }
-            return offered.front();
-        }();
+        auto picked = search.candidate ? *search.candidate : offered.front();
         auto candidate = picked.passed_on(host, CommandSource::Host);
         selection.host = host;
         // Until the host's include tree the search waits on is taken, the
@@ -308,11 +289,16 @@ Resolution Project::resolve_command(Fid path_id, const CommandRequest& request) 
             }
         }
         if(!resolution.synthesized) {
-            for(auto chained: entry->chain) {
+            for(std::size_t i = 0; i < entry->chain.size(); i += 1) {
+                auto chained = entry->chain[i];
                 if(chained == path_id) {
                     continue;
                 }
                 if(auto input = current_input(file_table, chained)) {
+                    if(i < entry->spellings.size() && entry->spellings[i].is_alias()) {
+                        input->alias = entry->spellings[i];
+                        file_table.disk.consumed_alias(input->alias, chained);
+                    }
                     resolution.inputs.push_back(*input);
                 }
             }

@@ -205,15 +205,20 @@ std::optional<llvm::SmallVector<Host>> Project::include_chains(const TreeRequest
     // The manifest holds the tree of the command the index was built under.
     if(index.indexed_command(host) == command_identity(request)) {
         if(auto manifest = index.manifest(host)) {
-            if(auto found = tree_chains(*this,
-                                        host,
-                                        host_spelling,
-                                        header,
-                                        manifest->tu_version,
-                                        manifest->nodes,
-                                        manifest->absent,
-                                        manifest->aliases)) {
-                return found;
+            bool imports_fresh = ranges::all_of(manifest->imports, [&](VersionID vid) {
+                return file_table.check_version(vid) == vfs::DiskState::CheckResult::Fresh;
+            });
+            if(imports_fresh) {
+                if(auto found = tree_chains(*this,
+                                            host,
+                                            host_spelling,
+                                            header,
+                                            manifest->tu_version,
+                                            manifest->nodes,
+                                            manifest->absent,
+                                            manifest->aliases)) {
+                    return found;
+                }
             }
         }
     }

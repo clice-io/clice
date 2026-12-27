@@ -519,11 +519,11 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
         // skipped, as the server and inspect skip it.
         bool c_family = is_c_family_file(file_ref);
 
-        // LIMITATION: source-file entry symlinks bind when compile_commands.json
-        // loads or reloads; retargeting a source symlink without reloading the
-        // database keeps its bound Fid until reload.
+        // Source-file entry symlinks rebind whenever compile_commands.json
+        // reloads; retargeting one without reloading keeps its bound Fid until
+        // reload.
         auto file = spelled(file_ref, known->second.base, normalizer.mounts);
-        auto [path_id, spelling_id] = file_table.intern_spelling(file);
+        auto [path_id, spelling_id] = file_table.rebind_spelling(file);
 
         kotatsu::string_list_ref tokens = command ? Normalizer::split(*command, posix, views, args)
                                                   : kotatsu::string_list_ref(args);
@@ -609,11 +609,9 @@ llvm::DenseMap<Fid, llvm::SmallVector<std::string, 1>>
     CompilationDatabase::command_hash_snapshot() {
     llvm::DenseMap<Fid, llvm::SmallVector<std::string, 1>> snapshot;
     for(auto& entry: entry_list) {
-        llvm::StringRef input_spelling = entry.spelling.is_alias()
-                                             ? llvm::StringRef(file_table.spelling(entry.spelling))
-                                             : llvm::StringRef();
+        Spelling sp = entry.spelling.is_alias() ? file_table.spelling(entry.spelling) : Spelling{};
         snapshot[entry.file].push_back(
-            command_table.command_hash_hex(entry.command, input_spelling));
+            command_table.command_hash_hex(entry.command, llvm::StringRef(sp)));
     }
     return snapshot;
 }

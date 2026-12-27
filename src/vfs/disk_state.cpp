@@ -37,6 +37,14 @@ llvm::SmallVector<AliasChange> DiskState::take_alias_changes() {
 /// invalidated, the file's index entries withheld) and then as a change.
 void DiskState::saw_missing(Fid fid) {
     saw(fid, std::nullopt, true);
+    if(!aliases.empty()) {
+        auto at = now();
+        for(auto& [alias, entry]: aliases) {
+            if(entry.target == fid) {
+                schedule_alias(alias, entry, at);
+            }
+        }
+    }
 }
 
 void DiskState::observe(Fid fid, const DiskObservation& obs) {
@@ -530,7 +538,13 @@ void DiskState::verify_alias(SpellingID alias, Fid found) {
         }
         return;
     }
-    if(entry.target_id == status->id) {
+    bool target_missing = false;
+    if(entry.target.valid()) {
+        if(auto fit = files.find(entry.target); fit != files.end() && !fit->second.seen) {
+            target_missing = true;
+        }
+    }
+    if(!target_missing && status->links <= 1 && entry.target_id == status->id) {
         return;
     }
     auto actual = CanonicalPath(Spelling::absolute(p));
@@ -623,7 +637,14 @@ Fid DiskState::look_alias(SpellingID alias) {
     std::optional<fs::FileID> new_id;
     if(status) {
         new_id = status->id;
-        if(!first && entry.target.valid() && entry.target_id == new_id) {
+        bool target_missing = false;
+        if(entry.target.valid()) {
+            if(auto fit = files.find(entry.target); fit != files.end() && !fit->second.seen) {
+                target_missing = true;
+            }
+        }
+        if(!first && entry.target.valid() && !target_missing && status->links <= 1 &&
+           entry.target_id == new_id) {
             resolved = entry.target;
         } else if(resolve_alias_fn) {
             resolved = resolve_alias_fn(alias);

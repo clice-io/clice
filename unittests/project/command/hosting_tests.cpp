@@ -1226,6 +1226,36 @@ ZEST_CASE(FailedContextRemembered) {
     ZEXPECT(context.result.synthesized != nullptr);
 };
 
+ZEST_CASE(SameSpellingSecondEntryHostsHeader) {
+    /// Two entries for one canonical host with different flags where only the
+    /// second includes `feature.h`: header resolution must pick the second
+    /// entry's command, not fall back to the first entry with the same spelling.
+    TreeProject p;
+    auto main = p.write("main.cpp", "#if MODE == 1\n#include \"feature.h\"\n#endif\n");
+    auto feature = p.write("feature.h", "int feat();\n");
+    write_cdb(p.tmp,
+              p.project.cdb,
+              build_cdb_json({
+                  {p.tmp.root, p.tmp.path("main.cpp"), {"-DMODE=0"}},
+                  {p.tmp.root, p.tmp.path("main.cpp"), {"-DMODE=1"}},
+    }));
+    p.project.commands_epoch += 1;
+    p.project.dep_graph.set_includes(main, 0, {{feature}});
+    p.project.dep_graph.build_reverse_map();
+
+    auto offered = p.project.candidates(feature, main);
+    ZASSERT(offered.size() == 2u);
+    auto req0 = p.project.tree_request(main, offered[0]);
+    auto req1 = p.project.tree_request(main, offered[1]);
+    p.project.take_tree_in_process(req0);
+    p.project.take_tree_in_process(req1);
+
+    auto selected = p.project.select_command(feature);
+    ZEXPECT(selected.ref.source == CommandSource::Host);
+    ZEXPECT(selected.host == main);
+    ZEXPECT(selected.candidate.base == offered[1].base);
+};
+
 };  // ZEST_SUITE(Hosting)
 
 }  // namespace

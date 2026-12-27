@@ -295,6 +295,9 @@ auto CompilationUnit::file_spelled_path(clang::FileID fid) -> std::string {
     }
     llvm::SmallString<128> reached(entry->getName());
     SM().getFileManager().makeAbsolutePath(reached);
+    if(!path::is_absolute(reached.str())) {
+        return file_path(fid).str();
+    }
     return Spelling::absolute(reached).str();
 }
 
@@ -304,22 +307,23 @@ std::vector<ReportedInput> CompilationUnit::vfs_overlays() {
         return result;
     }
     auto* view = vfs::find_view(params.input.vfs.get());
-    auto dir = Spelling::absolute(params.input.directory);
+    llvm::StringRef wd = instance->getFileSystemOpts().WorkingDir;
+    auto dir = !wd.empty()                       ? Spelling::absolute(wd)
+               : !params.input.directory.empty() ? Spelling::absolute(params.input.directory)
+                                                 : Spelling::cwd();
     llvm::StringSet<> seen;
     for(auto& overlay: instance->getHeaderSearchOpts().VFSOverlayFiles) {
         auto spelled = Spelling(overlay, dir);
         auto canonical = CanonicalPath(spelled);
         std::string key = canonical.str();
-        std::string accessed =
-            llvm::StringRef(spelled) != llvm::StringRef(canonical) ? spelled.str() : std::string();
-        if(!seen.insert(key + '\0' + accessed).second) {
+        if(!seen.insert(key).second) {
             continue;
         }
         if(auto hash = view ? view->watched_hash(spelled) : std::nullopt) {
+            result.push_back({.path = std::move(key), .hash = *hash});
+        } else if(auto buf = instance->getVirtualFileSystem().getBufferForFile(spelled)) {
             result.push_back(
-                {.path = std::move(key), .hash = *hash, .accessed = std::move(accessed)});
-        } else if(fs::exists(spelled)) {
-            result.push_back({.path = std::move(key), .hash = 0, .accessed = std::move(accessed)});
+                {.path = std::move(key), .hash = vfs::content_hash((*buf)->getBuffer())});
         } else {
             result.push_back({.path = std::move(key), .absent = true});
         }
@@ -343,9 +347,22 @@ std::vector<std::pair<std::string, std::string>> CompilationUnit::physical_alias
     // `__has_include` opens no file (status-only) so vfs::View::open never
     // sees it; inspect its FileEntryRef directly.
     auto& fm = SM().getFileManager();
-    auto& vfs = fm.getVirtualFileSystem();
-    bool check_redirect = llvm::isa<llvm::vfs::RedirectingFileSystem>(vfs) ||
-                          llvm::isa<llvm::vfs::OverlayFileSystem>(vfs);
+    auto try_record = [&](llvm::StringRef raw, llvm::StringRef canonical) {
+        if(raw.empty()) {
+            return;
+        }
+        llvm::SmallString<128> abs(raw);
+        fm.makeAbsolutePath(abs);
+        if(!path::is_absolute(abs.str())) {
+            return;
+        }
+        auto spelled = Spelling::absolute(abs);
+        if(llvm::StringRef(spelled) != canonical &&
+           llvm::StringRef(spelled.folded()) != canonical && fs::exists(spelled) &&
+           llvm::StringRef(CanonicalPath(spelled)) == canonical) {
+            result.emplace_back(spelled.str(), canonical.str());
+        }
+    };
     for(auto& [fid, directive]: directives()) {
         for(auto& has_include: directive.has_includes) {
             if(!has_include.file || origin(*has_include.file)) {
@@ -355,18 +372,8 @@ std::vector<std::pair<std::string, std::string>> CompilationUnit::physical_alias
             if(canonical.empty() || canonical == focus) {
                 continue;
             }
-            llvm::SmallString<128> physical(has_include.file->getName());
-            fm.makeAbsolutePath(physical);
-            if(check_redirect) {
-                llvm::SmallString<128> redirected;
-                if(!vfs.getRealPath(physical, redirected)) {
-                    physical = redirected;
-                }
-            }
-            auto spelled = Spelling::absolute(physical);
-            if(llvm::StringRef(spelled) != canonical && fs::exists(spelled)) {
-                result.emplace_back(spelled.str(), canonical.str());
-            }
+            try_record(has_include.file->getName(), canonical);
+            try_record(has_include.file->getFileEntry().tryGetRealPathName(), canonical);
         }
     }
     ranges::sort(result);

@@ -327,9 +327,46 @@ public:
         }
         // A file a check found was looked at, not read: it counts by what
         // the disk holds as the scan started.
+        auto main_path =
+            omit_main && getter.scanned ? input_path(files, *getter.scanned) : std::string();
         for(auto file: found) {
-            if(auto path = input_path(files, file); seen.insert(path).second) {
-                result.deps.push_back({.path = std::move(path)});
+            auto path = input_path(files, file);
+            if(path == main_path) {
+                continue;
+            }
+            std::string accessed;
+            auto try_name = [&](llvm::StringRef raw) {
+                if(raw.empty() || !accessed.empty()) {
+                    return;
+                }
+                llvm::SmallString<128> abs(raw);
+                files.makeAbsolutePath(abs);
+                if(!path::is_absolute(abs.str())) {
+                    return;
+                }
+                auto spelled = Spelling::absolute(abs);
+                if(llvm::StringRef(spelled) != path && llvm::StringRef(spelled.folded()) != path &&
+                   fs::exists(spelled) && llvm::StringRef(CanonicalPath(spelled)) == path) {
+                    accessed = spelled.str();
+                }
+            };
+            try_name(file.getName());
+            try_name(file.getFileEntry().tryGetRealPathName());
+            if(seen.insert(path).second) {
+                result.deps.push_back({.path = std::move(path), .accessed = std::move(accessed)});
+            } else if(!accessed.empty()) {
+                auto existing = ranges::find_if(result.deps, [&](const ReportedInput& dep) {
+                    return !dep.absent && dep.path == path;
+                });
+                if(existing != result.deps.end() && existing->accessed.empty()) {
+                    existing->accessed = std::move(accessed);
+                } else if(ranges::none_of(result.deps, [&](const ReportedInput& dep) {
+                              return !dep.absent && dep.path == path && dep.accessed == accessed;
+                          })) {
+                    std::uint64_t hash = existing != result.deps.end() ? existing->hash : 0;
+                    result.deps.push_back(
+                        {.path = std::move(path), .hash = hash, .accessed = std::move(accessed)});
+                }
             }
         }
         for(auto& place: absent_places(absent)) {
@@ -391,10 +428,16 @@ void scan_with_preprocessor(
 
     auto instance = std::make_unique<clang::CompilerInstance>(std::move(invocation));
     auto* view = vfs::find_view(vfs.get());
-    auto base_dir = Spelling::absolute(directory);
-    if(view) {
-        for(auto& overlay: instance->getHeaderSearchOpts().VFSOverlayFiles) {
-            view->watch_content(Spelling(overlay, base_dir));
+    Spelling base_dir;
+    if(!instance->getHeaderSearchOpts().VFSOverlayFiles.empty()) {
+        llvm::StringRef wd = instance->getFileSystemOpts().WorkingDir;
+        base_dir = !wd.empty()          ? Spelling::absolute(wd)
+                   : !directory.empty() ? Spelling::absolute(directory)
+                                        : Spelling::cwd();
+        if(view) {
+            for(auto& overlay: instance->getHeaderSearchOpts().VFSOverlayFiles) {
+                view->watch_content(Spelling(overlay, base_dir));
+            }
         }
     }
     instance->createDiagnostics(new clang::IgnoringDiagConsumer(), true);
@@ -437,34 +480,43 @@ void scan_with_preprocessor(
     auto main_path = directives.scanned
                          ? input_path(instance->getFileManager(), *directives.scanned)
                          : std::string();
+    llvm::StringSet<> seen_overlays;
     for(auto& overlay: instance->getHeaderSearchOpts().VFSOverlayFiles) {
         auto spelled = Spelling(overlay, base_dir);
         auto canonical = CanonicalPath(spelled);
-        std::string accessed =
-            llvm::StringRef(spelled) != llvm::StringRef(canonical) ? spelled.str() : std::string();
+        std::string key = canonical.str();
+        if(!seen_overlays.insert(key).second) {
+            continue;
+        }
         if(auto hash = view ? view->watched_hash(spelled) : std::nullopt) {
+            result.deps.push_back({.path = std::move(key), .hash = *hash});
+        } else if(auto buf = instance->getVirtualFileSystem().getBufferForFile(spelled)) {
             result.deps.push_back(
-                {.path = canonical.str(), .hash = *hash, .accessed = std::move(accessed)});
-        } else if(fs::exists(spelled)) {
-            result.deps.push_back(
-                {.path = canonical.str(), .hash = 0, .accessed = std::move(accessed)});
+                {.path = std::move(key), .hash = vfs::content_hash((*buf)->getBuffer())});
         } else {
-            result.deps.push_back({.path = canonical.str(), .absent = true});
+            result.deps.push_back({.path = std::move(key), .absent = true});
         }
     }
+    auto attach_alias = [&](llvm::StringRef accessed, llvm::StringRef canonical) {
+        if(canonical.empty() || canonical == main_path) {
+            return;
+        }
+        auto existing = ranges::find_if(result.deps, [&](const ReportedInput& dep) {
+            return !dep.absent && dep.path == canonical;
+        });
+        if(existing != result.deps.end() && existing->accessed.empty()) {
+            existing->accessed = accessed.str();
+        } else if(ranges::none_of(result.deps, [&](const ReportedInput& dep) {
+                      return !dep.absent && dep.path == canonical && dep.accessed == accessed;
+                  })) {
+            std::uint64_t hash = existing != result.deps.end() ? existing->hash : 0;
+            result.deps.push_back(
+                {.path = canonical.str(), .hash = hash, .accessed = accessed.str()});
+        }
+    };
     if(view) {
         for(auto& entry: view->opened_aliases()) {
-            if(entry.second == main_path) {
-                continue;
-            }
-            auto it = ranges::find_if(result.deps, [&](const ReportedInput& dep) {
-                return !dep.absent && dep.path == entry.second && dep.accessed.empty();
-            });
-            if(it != result.deps.end()) {
-                it->accessed = entry.first().str();
-            } else {
-                result.deps.push_back({.path = entry.second, .accessed = entry.first().str()});
-            }
+            attach_alias(entry.first(), entry.second);
         }
     }
 

@@ -405,6 +405,35 @@ ZEST_CASE(PerOccurrenceSpellings) {
     ZEXPECT(pool.spelling(sp3).str() == pool.resolve(fid1).str());
 }
 
+ZEST_CASE(AliasDeletedAndRecreatedNotShadowed) {
+    TempDir tmp;
+    tmp.touch("lib1.h", "int a = 1;\n");
+    tmp.touch("lib2.h", "int a = 2;\n");
+    tmp.mkdir("virtual");
+    ZASSERT(!fs::create_symlink(tmp.path("lib1.h"), tmp.path("virtual/public.h")));
+
+    FileTable pool;
+    auto link = Spelling::absolute(tmp.path("virtual/public.h"));
+    auto lib1 = pool.intern(Spelling::absolute(tmp.path("lib1.h")));
+    auto lib2 = pool.intern(Spelling::absolute(tmp.path("lib2.h")));
+    auto [resolved1, sp] = pool.intern_spelling(link);
+    ZASSERT(resolved1 == lib1);
+    ZASSERT(sp.is_alias());
+    pool.disk.consumed_alias(sp, lib1);
+
+    // Delete the symlink, let DiskState observe removal, and intern while absent.
+    ZASSERT(fs::remove(tmp.path("virtual/public.h")));
+    pool.disk.look_aliases({sp});
+    auto missing_fid = pool.intern(link);
+    ZEXPECT(missing_fid != lib1);
+
+    // Recreate pointing at lib2.h: alias must not be shadowed by missing_fid.
+    ZASSERT(!fs::create_symlink(tmp.path("lib2.h"), tmp.path("virtual/public.h")));
+    auto [resolved2, sp2] = pool.intern_spelling(link);
+    ZEXPECT(sp2 == sp);
+    ZEXPECT(resolved2 == lib2);
+}
+
 ZEST_CASE(RootDotDotFolded) {
     // `--workspace ..` run in the build directory names its parent.
     TempDir tmp;

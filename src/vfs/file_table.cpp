@@ -28,9 +28,6 @@ std::pair<Fid, SpellingID> FileTable::intern_spelling(const Spelling& path) {
     // LIMITATION: ordinary regular files or non-symlink directories replaced
     // by symlinks mid-session stay on their original canonical fid until
     // restart, preserving zero overhead for non-symlink projects.
-    if(auto it = canonical_ids.find(path); it != canonical_ids.end()) {
-        return {it->second, SpellingID::canonical(it->second)};
-    }
     if(auto it = alias_ids.find(path); it != alias_ids.end()) {
         auto sp = it->second;
         if(auto target = alias_targets.find(sp); target != alias_targets.end()) {
@@ -38,6 +35,9 @@ std::pair<Fid, SpellingID> FileTable::intern_spelling(const Spelling& path) {
         }
         auto fid = resolve_alias(sp);
         return {fid, sp};
+    }
+    if(auto it = canonical_ids.find(path); it != canonical_ids.end()) {
+        return {it->second, SpellingID::canonical(it->second)};
     }
     CanonicalPath identity(path);
     auto fid = intern(CanonicalRef(identity));
@@ -48,6 +48,14 @@ std::pair<Fid, SpellingID> FileTable::intern_spelling(const Spelling& path) {
     alias_targets.insert_or_assign(sp, fid);
     default_alias.try_emplace(fid, sp);
     return {fid, sp};
+}
+
+std::pair<Fid, SpellingID> FileTable::rebind_spelling(const Spelling& path) {
+    if(auto it = alias_ids.find(path); it != alias_ids.end()) {
+        auto sp = it->second;
+        return {resolve_alias(sp), sp};
+    }
+    return intern_spelling(path);
 }
 
 Fid FileTable::intern(const Spelling& path) {
@@ -81,13 +89,13 @@ Fid FileTable::intern(CanonicalRef identity) {
 }
 
 std::optional<Fid> FileTable::find(const Spelling& path) const {
-    if(auto it = canonical_ids.find(path); it != canonical_ids.end()) {
-        return it->second;
-    }
     if(auto it = alias_ids.find(path); it != alias_ids.end()) {
         if(auto target = alias_targets.find(it->second); target != alias_targets.end()) {
             return target->second;
         }
+    }
+    if(auto it = canonical_ids.find(path); it != canonical_ids.end()) {
+        return it->second;
     }
     if(auto it = canonical_ids.find(CanonicalPath(path)); it != canonical_ids.end()) {
         return it->second;
@@ -96,11 +104,11 @@ std::optional<Fid> FileTable::find(const Spelling& path) const {
 }
 
 SpellingID FileTable::find_spelling(const Spelling& path) const {
-    if(auto it = canonical_ids.find(path); it != canonical_ids.end()) {
-        return SpellingID::canonical(it->second);
-    }
     if(auto it = alias_ids.find(path); it != alias_ids.end()) {
         return it->second;
+    }
+    if(auto it = canonical_ids.find(path); it != canonical_ids.end()) {
+        return SpellingID::canonical(it->second);
     }
     return {};
 }
@@ -137,9 +145,15 @@ RulePath rule_path(const FileTable& files, Fid fid, SpellingID sp) {
 
 Fid FileTable::resolve_alias(SpellingID alias) {
     assert(alias.is_alias());
-    auto fid = intern(CanonicalPath(Spelling::absolute(aliases[alias.alias_index()])));
-    alias_targets.insert_or_assign(alias, fid);
-    default_alias.try_emplace(fid, alias);
+    auto raw = aliases[alias.alias_index()];
+    CanonicalPath identity(Spelling::absolute(raw));
+    auto fid = intern(CanonicalRef(identity));
+    if(llvm::StringRef(identity) != raw || fs::exists(raw)) {
+        alias_targets.insert_or_assign(alias, fid);
+        default_alias.try_emplace(fid, alias);
+    } else {
+        alias_targets.erase(alias);
+    }
     return fid;
 }
 
@@ -290,9 +304,6 @@ Inputs intern_inputs(FileTable& files,
             // else names them, the dep stays version-less and reads as
             // changed until the rebuild's capture retries.
             hash = files.disk.unchanged_hash(dep.file, *status, baseline_before_ns);
-            if(hash == 0 && dep.alias.valid()) {
-                hash = files.disk.seen_hash(dep.file).value_or(0);
-            }
             if(hash == 0) {
                 continue;
             }

@@ -77,6 +77,11 @@ struct FileTable {
     /// unnormalized spellings receive a compact alias `SpellingID`.
     std::pair<Fid, SpellingID> intern_spelling(const Spelling& path);
 
+    /// Like intern_spelling(), but re-resolves an already-known alias against
+    /// disk (used on compilation database reload so retargeted source symlinks
+    /// rebind). Canonical paths still hit the table with zero syscalls.
+    std::pair<Fid, SpellingID> rebind_spelling(const Spelling& path);
+
     /// The file a path names: every spelling of it — through symlinks,
     /// `.`/`..` segments, and on Windows case variants, junctions and
     /// subst drives — interns to the fid of its identity, which is also

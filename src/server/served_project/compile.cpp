@@ -1020,6 +1020,7 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     next->host = resolution.host;
     next->command = resolution.ref.command;
     next->spelling = resolution.ref.spelling;
+    next->preamble_stale = !still_current;
     next->inactive_regions = std::move(reply.inactive_regions);
     // The AST and the file index commit together — that pairing is what lets
     // navigation trust the index after ensure_compiled. A compile that
@@ -1166,6 +1167,7 @@ void ServedProject::adopt_pch(const Ticket& ticket,
     update_latest(path_id, [&](DocumentCompile& compiled) {
         compiled.pch_key = built.preamble ? built.preamble : built.base;
         compiled.pch_failed = false;
+        compiled.preamble_stale = false;
         compiled.base_pch_key = built.base;
         compiled.preamble_index = std::move(preamble);
     });
