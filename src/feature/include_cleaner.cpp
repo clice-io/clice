@@ -283,19 +283,22 @@ IncludeLineEdits include_line_edits(llvm::StringRef content,
         visible_end -= 1;
     }
     LocalSourceRange diag_range{hash_offset, visible_end};
-    LocalSourceRange remove_range{line_start, logical_end};
+    bool own_line = begins_line(content, hash_offset);
+    LocalSourceRange remove_range = own_line ? LocalSourceRange{line_start, logical_end}
+                                             : LocalSourceRange{hash_offset, visible_end};
 
     TextReplacement keep_edit;
     if(content.slice(hash_offset, visible_end).contains('\n')) {
         // Multi-line spliced `#include`: a trailing `// IWYU pragma: keep`
         // would sit on a later line than `#`, so wrap the directive in a
         // keep block.
-        std::string wrapped = "// IWYU pragma: begin_keep\n";
+        std::string wrapped =
+            own_line ? "// IWYU pragma: begin_keep\n" : "\n// IWYU pragma: begin_keep\n";
         wrapped += content.slice(remove_range.begin, remove_range.end);
         if(!wrapped.ends_with('\n')) {
             wrapped += '\n';
         }
-        wrapped += "// IWYU pragma: end_keep\n";
+        wrapped += own_line ? "// IWYU pragma: end_keep\n" : "// IWYU pragma: end_keep";
         keep_edit = {remove_range, std::move(wrapped)};
     } else {
         // Insert before an existing trailing `//` comment so `parseIWYUPragma`

@@ -72,6 +72,15 @@ std::pair<Check, llvm::StringRef> pair_state(Project& project, llvm::StringRef p
     if(entry.index_path.empty()) {
         return {Check::ProductGone, "the last one's index cannot be read"};
     }
+    if(entry.whole_file && !entry.index_verified) {
+        if(!worker::read_preamble_include_data(entry.index_path)) {
+            LOG_WARN("Dropping the PCH {}, whose index does not read", pch_key);
+            project.precompiled_store->invalidate("pch", entry.blob);
+            entry.index_path.clear();
+            return {Check::ProductGone, "the last one's index cannot be read"};
+        }
+        entry.index_verified = true;
+    }
     if(!entry.base.empty()) {
         auto* base = project.built_pch(entry.base);
         if(!base || base->blob != entry.base_blob) {
@@ -281,7 +290,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     entry.base = request.base;
     entry.base_blob = std::move(base_blob);
     entry.index_path = index_path.value_or("");
-    entry.index_verified = loaded != nullptr;
+    entry.index_verified = aux_valid;
     // Replace the previous blob's mapping (same key, rebuilt content);
     // in-flight holders of the old shared_ptr stay valid. Handed to a parse
     // still waiting for it: with none, nothing would ever take it.

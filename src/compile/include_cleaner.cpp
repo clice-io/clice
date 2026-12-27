@@ -160,11 +160,23 @@ public:
     IncludeCleanerRecorder(CompilationUnit& unit,
                            clang::Preprocessor& pp,
                            bool record_focus_file,
-                           bool live_macros) :
+                           bool live_macros,
+                           std::uint32_t initial_keep_blocks,
+                           std::uint32_t initial_export_blocks) :
         unit(unit), pp(pp), sm(pp.getSourceManager()), header_info(pp.getHeaderSearchInfo()),
         lang(pp.getLangOpts().CPlusPlus ? clang::tooling::stdlib::Lang::CXX
                                         : clang::tooling::stdlib::Lang::C),
-        record_focus_file(record_focus_file), live_macros(live_macros) {}
+        record_focus_file(record_focus_file), live_macros(live_macros) {
+        if(record_focus_file) {
+            for(std::uint32_t i = 0; i < initial_keep_blocks; i += 1) {
+                keep_stack.push_back({.seen_at_line = 0, .block = true});
+            }
+            for(std::uint32_t i = 0; i < initial_export_blocks; i += 1) {
+                export_stack.push_back(
+                    {.seen_at_line = 0, .seen_at_file = sm.getMainFileID(), .block = true});
+            }
+        }
+    }
 
     ~IncludeCleanerRecorder() {
         detach();
@@ -229,9 +241,25 @@ public:
             body_out.pragmas = std::move(pragmas);
             body_out.keep_lines = std::move(focus_keep_lines);
         } else {
+            std::uint32_t open_keep = 0;
+            std::uint32_t open_export = 0;
+            if(record_focus_file) {
+                for(const auto& entry: keep_stack) {
+                    if(entry.block) {
+                        open_keep += 1;
+                    }
+                }
+                for(const auto& entry: export_stack) {
+                    if(entry.block && entry.seen_at_file == sm.getMainFileID()) {
+                        open_export += 1;
+                    }
+                }
+            }
             preamble_out.includes = std::move(includes);
             preamble_out.macro_refs = std::move(recorded_macro_refs);
             preamble_out.pragmas = std::move(pragmas);
+            preamble_out.open_keep_blocks = open_keep;
+            preamble_out.open_export_blocks = open_export;
         }
     }
 
@@ -669,9 +697,15 @@ void IncludeCleanerRecorderDeleter::operator()(IncludeCleanerRecorder* recorder)
 IncludeCleanerRecorderPtr attach_include_recorder(CompilationUnit& unit,
                                                   clang::Preprocessor& pp,
                                                   bool record_focus_file,
-                                                  bool live_macros) {
-    IncludeCleanerRecorderPtr recorder(
-        new IncludeCleanerRecorder(unit, pp, record_focus_file, live_macros));
+                                                  bool live_macros,
+                                                  std::uint32_t initial_keep_blocks,
+                                                  std::uint32_t initial_export_blocks) {
+    IncludeCleanerRecorderPtr recorder(new IncludeCleanerRecorder(unit,
+                                                                  pp,
+                                                                  record_focus_file,
+                                                                  live_macros,
+                                                                  initial_keep_blocks,
+                                                                  initial_export_blocks));
     recorder->attach();
     return recorder;
 }

@@ -994,7 +994,9 @@ CompilationStatus CompilationUnit::run() {
             include_recorder = attach_include_recorder(*this,
                                                        instance->getPreprocessor(),
                                                        /*record_focus_file=*/true,
-                                                       /*live_macros=*/true);
+                                                       /*live_macros=*/true,
+                                                       params.preamble_keep_blocks,
+                                                       params.preamble_export_blocks);
         }
     }
     handle_system_header_pragmas(instance->getPreprocessor());

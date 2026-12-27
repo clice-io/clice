@@ -283,6 +283,11 @@ struct CompilationParams {
     /// PrecompiledHeader builds always record their share.
     bool record_include_cleaner = false;
 
+    /// Open focus-file `begin_keep` / `begin_exports` block counts carried
+    /// across `preamble_bound` from the consumed preamble PCH.
+    std::uint32_t preamble_keep_blocks = 0;
+    std::uint32_t preamble_export_blocks = 0;
+
     /// Set to stop the compile, an old one a newer request replaces.
     std::shared_ptr<std::atomic_bool> stop = std::make_shared<std::atomic_bool>(false);
 };

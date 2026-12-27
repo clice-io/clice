@@ -84,9 +84,15 @@ struct PreambleIncludeData {
     std::vector<RecordedInclude> includes;
     std::vector<RecordedMacroRef> macro_refs;
     RecordedPragmas pragmas;
+    /// Open focus-file `begin_keep` / `begin_exports` block depths left at
+    /// `preamble_bound` so the body parse keeps subsequent `#include`s until
+    /// the matching `end_keep` / `end_exports`.
+    std::uint32_t open_keep_blocks = 0;
+    std::uint32_t open_export_blocks = 0;
 
     bool empty() const {
-        return includes.empty() && macro_refs.empty() && pragmas.empty();
+        return includes.empty() && macro_refs.empty() && pragmas.empty() && open_keep_blocks == 0 &&
+               open_export_blocks == 0;
     }
 };
 
@@ -131,7 +137,9 @@ using IncludeCleanerRecorderPtr =
 IncludeCleanerRecorderPtr attach_include_recorder(CompilationUnit& unit,
                                                   clang::Preprocessor& pp,
                                                   bool record_focus_file,
-                                                  bool live_macros);
+                                                  bool live_macros,
+                                                  std::uint32_t initial_keep_blocks = 0,
+                                                  std::uint32_t initial_export_blocks = 0);
 
 /// Finalize the recorder after the parse finishes, transferring sorted
 /// results onto `preamble_out` or `body_out`.

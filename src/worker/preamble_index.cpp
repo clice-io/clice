@@ -58,6 +58,8 @@ struct PreambleIncludeDataOf {
     Seq<ExporterListOf<Seq>> std_iwyu_export_by;
     Seq<Seq<char>> non_self_contained;
     Seq<Seq<char>> should_keep;
+    std::uint32_t open_keep_blocks = 0;
+    std::uint32_t open_export_blocks = 0;
 };
 
 /// The state before the TU index in a `.pch.idx`.
@@ -114,6 +116,8 @@ OwnedIncludeData pack_include_data(const PreambleIncludeData& data) {
     }
     out.non_self_contained = data.pragmas.non_self_contained;
     out.should_keep = data.pragmas.should_keep;
+    out.open_keep_blocks = data.open_keep_blocks;
+    out.open_export_blocks = data.open_export_blocks;
     return out;
 }
 
@@ -178,6 +182,8 @@ PreambleIncludeData unpack_include_data(const View& view) {
     for(std::uint32_t i = 0; i < view.should_keep.size(); i += 1) {
         out.pragmas.should_keep.emplace_back(llvm::StringRef(view.should_keep[i]));
     }
+    out.open_keep_blocks = view.open_keep_blocks;
+    out.open_export_blocks = view.open_export_blocks;
     return out;
 }
 

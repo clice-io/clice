@@ -894,6 +894,119 @@ ZEST_CASE(TidyAndIncludeCleanerNoUAF) {
     ZEXPECT(results.unused[0].header == "\"unused.h\"");
 }
 
+ZEST_CASE(RemovePreservesLeadingBlockComment) {
+    TempDir dir;
+    dir.touch("unused.h", "#pragma once\nint unused_fn();\n");
+
+    std::string text =
+        "/* explanation\n"
+        " */ #include \"unused.h\"\n"
+        "int x = 0;\n";
+    dir.touch("main.cpp", text);
+    auto main_path = dir.path("main.cpp");
+
+    auto compile_text = [&](llvm::StringRef src) {
+        CompilationParams cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = base_args(dir.root, main_path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .record_include_cleaner = true,
+        };
+        cp.input.add_focus(main_path, src);
+        auto unit = compile(std::move(cp));
+        ZASSERT(unit->completed());
+        ZASSERT(collect_errors(*unit).empty());
+        return unit;
+    };
+
+    auto unit = compile_text(text);
+    clang::include_cleaner::PragmaIncludes empty;
+    auto results = feature::analyze_includes(*unit, {.unused = true}, nullptr, empty);
+    ZASSERT(results.unused.size() == 1u);
+
+    auto after_remove = apply_edits(text,
+                                    {
+                                        {results.unused[0].remove_range, ""}
+    });
+    ZEXPECT(after_remove == "/* explanation\n */ \nint x = 0;\n");
+    compile_text(after_remove);
+}
+
+ZEST_CASE(OpenIWYUBlocksCrossPreambleBoundary) {
+    TempDir dir;
+    dir.touch("first.h", "#pragma once\nint first_sym();\n");
+    dir.touch("second.h", "#pragma once\nint second_sym();\n");
+    dir.touch("after.h", "#pragma once\nint after_sym();\n");
+
+    for(auto [begin_pragma, end_pragma]: std::array<std::pair<llvm::StringRef, llvm::StringRef>, 2>{
+            {{"// IWYU pragma: begin_keep", "// IWYU pragma: end_keep"},
+             {"// IWYU pragma: begin_exports", "// IWYU pragma: end_exports"}}
+    }) {
+        std::string code = begin_pragma.str() +
+                           "\n"
+                           "#include \"first.h\"\n"
+                           "int boundary = 0;\n"
+                           "#include \"second.h\"\n" +
+                           end_pragma.str() +
+                           "\n"
+                           "#include \"after.h\"\n";
+        dir.touch("main.cpp", code);
+        auto main_path = dir.path("main.cpp");
+        auto bound = preamble_bound(code);
+        auto pch_path = dir.path("block.pch");
+        auto idx_path = dir.path("block.pch.idx");
+
+        {
+            CompilationParams pch_cp{
+                .kind = CompilationKind::Preamble,
+                .input = {.arguments = base_args(dir.root, main_path),
+                          .directory = std::string(dir.root),
+                          .project_root = std::string(dir.root)},
+                .output_file = pch_path,
+            };
+            pch_cp.input.add_remapped_file(main_path, code, bound);
+            auto pch_unit = compile(std::move(pch_cp));
+            ZASSERT(pch_unit->has_output());
+            auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
+                                                      {},
+                                                      {},
+                                                      {},
+                                                      {},
+                                                      "[]",
+                                                      pch_unit->preamble_include_data());
+            ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
+        }
+
+        auto read_data = worker::read_preamble_include_data(idx_path);
+        ZASSERT(read_data.has_value());
+
+        CompilationParams content_cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = base_args(dir.root, main_path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root),
+                      .pch = {pch_path, bound}},
+            .record_include_cleaner = true,
+            .preamble_keep_blocks = read_data->open_keep_blocks,
+            .preamble_export_blocks = read_data->open_export_blocks,
+        };
+        content_cp.input.add_focus(main_path, code);
+        auto unit = compile(std::move(content_cp));
+        ZASSERT(unit->completed());
+
+        clang::include_cleaner::PragmaIncludes pragmas;
+        inject_pragmas(pragmas,
+                       read_data->pragmas,
+                       unit->preprocessor().getFileManager(),
+                       clang::tooling::stdlib::Lang::CXX);
+
+        auto results = feature::analyze_includes(*unit, {.unused = true}, &*read_data, pragmas);
+        ZASSERT(results.unused.size() == 1u);
+        ZEXPECT(results.unused[0].header == "\"after.h\"");
+    }
+}
+
 };  // ZEST_SUITE(IncludeCleaner)
 
 }  // namespace

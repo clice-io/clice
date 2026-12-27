@@ -313,7 +313,7 @@ tests/diagnostics/include_cleaner/01_unused_and_missing
 
 IWYU pragma 注释控制保留哪些头文件，以及由哪些公开头文件提供符号
 
-支持 `// IWYU pragma: keep`、`begin_keep`/`end_keep`、`always_keep`、`private, include` 和 `export`，跨预编译 Preamble 以及在 Preamble 中引用的宏也同样生效。
+支持 `// IWYU pragma: keep`、`begin_keep`/`end_keep`、`always_keep`、`private, include` 和 `export`，提供 `#ifdef` 检查中所引用宏的头文件也会被保留。
 
 ```case
 tests/diagnostics/include_cleaner/02_pragmas
