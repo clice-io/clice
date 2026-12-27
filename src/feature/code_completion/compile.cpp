@@ -18,22 +18,22 @@ namespace clice::feature {
 
 namespace {
 
-/// Make `item`, one overload of a name, stand for all `count` of them: a
+/// Make `entry`, one overload of a name, stand for all `count` of them: a
 /// call it inserts takes its parentheses, with the cursor between them for a
 /// client taking snippets, in place of its own arguments.
-void bundle(protocol::CompletionItem& item, std::size_t count, bool snippets) {
+void bundle(Item& entry, std::size_t count, bool snippets) {
+    auto& item = entry.item;
     item.label_details = bundle_details(count);
     if(!snippets) {
         return;
     }
-    std::visit(
-        [&](auto& edit) {
-            if(llvm::StringRef(edit.new_text).starts_with(item.label + "(")) {
-                edit.new_text = escape_snippet(item.label) + "($0)";
-                item.insert_text_format = protocol::InsertTextFormat::Snippet;
-            }
-        },
-        *item.text_edit);
+    llvm::StringRef prefix = entry.dot_to_arrow && !item.additional_text_edits ? "->" : "";
+    auto& new_text = edit_text(*item.text_edit);
+    llvm::StringRef text = new_text;
+    if(text.consume_front(prefix) && text.starts_with(item.label + "(")) {
+        new_text = prefix.str() + escape_snippet(item.label) + "($0)";
+        item.insert_text_format = protocol::InsertTextFormat::Snippet;
+    }
 }
 
 /// The function template `context` is in, through the lambdas and local
@@ -911,15 +911,8 @@ private:
         auto every = options;
         every.limit = NoLimit::Unlimited;
         every.bundle_overloads = false;
-        // A member `->` reaches carries the edit writing the `->` over the
-        // `.`: one instantiation's pointer and another's class share none of
-        // their names.
-        auto access_of = [](const protocol::CompletionItem& item) -> std::string {
-            return item.additional_text_edits ? "->" : ".";
-        };
-        auto name_of = [&](const protocol::CompletionItem& item) {
-            return access_of(item) + (item.filter_text ? *item.filter_text : item.label);
-        };
+        // One instantiation's pointer and another's class share none of their
+        // names: distinguish `.` and `->` access on the same name.
         std::vector<Item> items;
         std::set<std::pair<std::string, std::string>> listed;
         llvm::StringMap<std::size_t> having;
@@ -930,11 +923,11 @@ private:
             }
             llvm::StringSet<> names;
             for(auto& entry: offered) {
-                names.insert(name_of(entry.item));
+                auto key = item_key(entry.dot_to_arrow, entry.item.label);
+                names.insert(key);
                 auto& details = entry.item.label_details;
                 auto overload = details && details->detail ? *details->detail : std::string();
-                if(listed.emplace(access_of(entry.item) + entry.item.label, std::move(overload))
-                       .second) {
+                if(listed.emplace(std::move(key), std::move(overload)).second) {
                     items.push_back(std::move(entry));
                 }
             }
@@ -948,14 +941,14 @@ private:
         std::vector<std::size_t> overloads;
         for(auto& entry: items) {
             auto& item = entry.item;
-            if(having.lookup(name_of(item)) != calls.size()) {
+            auto key = item_key(entry.dot_to_arrow, item.label);
+            if(having.lookup(key) != calls.size()) {
                 continue;
             }
             using enum protocol::CompletionItemKind;
             if(options.bundle_overloads &&
                (item.kind == Function || item.kind == Method || item.kind == Constructor)) {
-                auto [it, inserted] =
-                    bundles.try_emplace(access_of(item) + item.label, output.size());
+                auto [it, inserted] = bundles.try_emplace(key, output.size());
                 if(!inserted) {
                     overloads[it->second] += 1;
                     output[it->second].item.sort_text =
@@ -968,7 +961,7 @@ private:
         }
         for(auto&& [entry, count]: views::zip(output, overloads)) {
             if(count > 1) {
-                bundle(entry.item, count, completing.client.snippets);
+                bundle(entry, count, completing.client.snippets);
             }
         }
         return true;
@@ -1143,21 +1136,21 @@ auto code_complete(CompilationParams params,
     // its header lexed again for the comment: in a large file that is some
     // 20 ms of a completion, 40 to 70 with nothing typed, and part of why it
     // trails clangd's. A lazy completionItem/resolve would spare it.
-    for(auto& [item, decl]: items) {
-        if(!decl) {
+    for(auto& entry: items) {
+        if(!entry.documented) {
             continue;
         }
         // A reply of the whole buffer's compile is of its declarations.
         auto* owner = whole_buffer.unit();
-        if(!owner || &owner->context() != &decl->getASTContext()) {
+        if(!owner || &owner->context() != &entry.documented->getASTContext()) {
             owner = unit.get();
         }
-        auto doc = feature::documentation(*owner, decl, documentation);
+        auto doc = feature::documentation(*owner, entry.documented, documentation);
         if(doc.empty()) {
             continue;
         }
         auto shown = present(doc);
-        item.documentation = protocol::MarkupContent{
+        entry.item.documentation = protocol::MarkupContent{
             .kind =
                 client.markdown ? protocol::MarkupKind::Markdown : protocol::MarkupKind::PlainText,
             .value = client.markdown ? shown.as_markdown() : shown.as_plain_text(),
@@ -1170,8 +1163,11 @@ auto code_complete(CompilationParams params,
              compile_ms,
              documenting.precise_ms());
 
-    auto listed = items | views::transform([](Item& entry) { return std::move(entry.item); }) |
-                  ranges::to<std::vector>();
+    std::vector<protocol::CompletionItem> listed;
+    listed.reserve(items.size());
+    for(auto& entry: items) {
+        listed.push_back(std::move(entry.item));
+    }
     Completion completion{
         .list = {.is_incomplete = cut || more_names, .items = std::move(listed)},
     };

@@ -4,26 +4,24 @@ items = [
         label = "value",
         kind = "Field",
         detail = "int",
-        insert = "value",
-        edits = [
-            { at = "return node⟦.⟧;", text = "->" },
-        ],
+        insert = "->value",
+        filter = ".value",
+        replace = "return node⟦.⟧;",
     },
     {
         label = "next",
         kind = "Field",
         detail = "Node *",
-        insert = "next",
-        edits = [
-            { at = "return node⟦.⟧;", text = "->" },
-        ],
+        insert = "->next",
+        filter = ".next",
+        replace = "return node⟦.⟧;",
     },
 ]
 
 [default.arrow_on_class.completion]
 items = [
-    { label = "value", kind = "Field", detail = "int", insert = "value" },
-    { label = "next", kind = "Field", detail = "Node *", insert = "next" },
+    { label = "value", kind = "Field", detail = "int", insert = "value", replace = "return handle->⟦⟧;" },
+    { label = "next", kind = "Field", detail = "Node *", insert = "next", replace = "return handle->⟦⟧;" },
 ]
 
 [configured.pointer.completion]
@@ -31,6 +29,6 @@ items = []
 
 [configured.arrow_on_class.completion]
 items = [
-    { label = "value", kind = "Field", detail = "int", insert = "value" },
-    { label = "next", kind = "Field", detail = "Node *", insert = "next" },
+    { label = "value", kind = "Field", detail = "int", insert = "value", replace = "return handle->⟦⟧;" },
+    { label = "next", kind = "Field", detail = "Node *", insert = "next", replace = "return handle->⟦⟧;" },
 ]
