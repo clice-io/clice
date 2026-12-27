@@ -20,6 +20,11 @@ struct IncludeTree {
     /// built from, never a later disk state.
     std::vector<std::uint64_t> content_hashes;
 
+    /// Sparse non-canonical compiler spellings referenced by
+    /// `IncludeNode::spelled` (1-based); empty when every file was reached
+    /// canonically.
+    std::vector<std::string> spelled_paths;
+
     /// Every include edge of the parse. Besides backing `path_id` lookups,
     /// these are the TU's include dependencies for shard freshness checks,
     /// so it keeps every edge even when no index entry ends up in the

@@ -389,24 +389,30 @@ void scan_with_preprocessor(
         return;
     }
 
-    // An engaged content remaps the scanned file to it, even when empty,
-    // through an overlay VFS.
+    auto instance = std::make_unique<clang::CompilerInstance>(std::move(invocation));
+    auto* view = vfs::find_view(vfs.get());
+    auto base_dir = Spelling::absolute(directory);
+    if(view) {
+        for(auto& overlay: instance->getHeaderSearchOpts().VFSOverlayFiles) {
+            view->watch_content(Spelling(overlay, base_dir));
+        }
+    }
+    instance->createDiagnostics(new clang::IgnoringDiagConsumer(), true);
+    instance->getDiagnostics().setSuppressAllDiagnostics(true);
+    instance->createVirtualFileSystem(vfs, nullptr);
+    // An engaged content remaps the scanned file on top of any -ivfsoverlay.
     if(content.has_value()) {
-        auto& inputs = invocation->getFrontendOpts().Inputs;
+        auto& inputs = instance->getFrontendOpts().Inputs;
         if(!inputs.empty()) {
             auto input = inputs[0].getFile();
-            auto overlay = llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(vfs);
+            auto overlay = llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(
+                instance->getVirtualFileSystemPtr());
             auto mem_fs = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
             mem_fs->addFile(input, 0, llvm::MemoryBuffer::getMemBufferCopy(*content, input));
             overlay->pushOverlay(std::move(mem_fs));
-            vfs = std::move(overlay);
+            instance->setVirtualFileSystem(std::move(overlay));
         }
     }
-
-    auto instance = std::make_unique<clang::CompilerInstance>(std::move(invocation));
-    instance->setVirtualFileSystem(std::move(vfs));
-    instance->createDiagnostics(new clang::IgnoringDiagConsumer(), true);
-    instance->getDiagnostics().setSuppressAllDiagnostics(true);
     instance->createFileManager();
 
     auto getter = std::make_unique<DirectivesGetter>(instance.get(), cache);
@@ -425,6 +431,42 @@ void scan_with_preprocessor(
     directives.scanned = sources.getFileEntryRefForID(sources.getMainFileID());
 
     body(*instance, *action, directives);
+
+    // Record consumed -ivfsoverlay files and physical symlink aliases so
+    // cached import scans invalidate when either moves.
+    auto main_path = directives.scanned
+                         ? input_path(instance->getFileManager(), *directives.scanned)
+                         : std::string();
+    for(auto& overlay: instance->getHeaderSearchOpts().VFSOverlayFiles) {
+        auto spelled = Spelling(overlay, base_dir);
+        auto canonical = CanonicalPath(spelled);
+        std::string accessed =
+            llvm::StringRef(spelled) != llvm::StringRef(canonical) ? spelled.str() : std::string();
+        if(auto hash = view ? view->watched_hash(spelled) : std::nullopt) {
+            result.deps.push_back(
+                {.path = canonical.str(), .hash = *hash, .accessed = std::move(accessed)});
+        } else if(fs::exists(spelled)) {
+            result.deps.push_back(
+                {.path = canonical.str(), .hash = 0, .accessed = std::move(accessed)});
+        } else {
+            result.deps.push_back({.path = canonical.str(), .absent = true});
+        }
+    }
+    if(view) {
+        for(auto& entry: view->opened_aliases()) {
+            if(entry.second == main_path) {
+                continue;
+            }
+            auto it = ranges::find_if(result.deps, [&](const ReportedInput& dep) {
+                return !dep.absent && dep.path == entry.second && dep.accessed.empty();
+            });
+            if(it != result.deps.end()) {
+                it->accessed = entry.first().str();
+            } else {
+                result.deps.push_back({.path = entry.second, .accessed = entry.first().str()});
+            }
+        }
+    }
 
     auto& pp = instance->getPreprocessor();
     if(pp.isInNamedModule()) {
@@ -497,8 +539,10 @@ std::string input_path(clang::FileManager& files, clang::FileEntryRef entry) {
     llvm::SmallString<128> spelled(entry.getName());
     files.makeAbsolutePath(spelled);
     // An -ivfsoverlay can name a file by a path only the overlay knows;
-    // the file read is the one it redirects to.
-    if(auto& vfs = files.getVirtualFileSystem(); llvm::isa<llvm::vfs::RedirectingFileSystem>(vfs)) {
+    // the file read is the one it redirects to (typically wrapped inside an
+    // OverlayFileSystem by createVFSFromCompilerInvocation).
+    if(auto& vfs = files.getVirtualFileSystem(); llvm::isa<llvm::vfs::RedirectingFileSystem>(vfs) ||
+                                                 llvm::isa<llvm::vfs::OverlayFileSystem>(vfs)) {
         llvm::SmallString<128> redirected;
         if(!vfs.getRealPath(spelled, redirected)) {
             spelled = redirected;

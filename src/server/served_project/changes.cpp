@@ -16,13 +16,17 @@ llvm::SmallVector<OpenFile> ServedProject::open_files() const {
         each_input(path_id, [&](const Inputs& inputs) {
             for(auto& input: inputs) {
                 file.read.push_back(input.file);
+                if(input.alias.is_alias()) {
+                    file.aliases.emplace_back(input.alias, input.file);
+                }
             }
         });
     }
     return open;
 }
 
-void ServedProject::disk_changed(llvm::ArrayRef<Fid> files) {
+void ServedProject::disk_changed(llvm::ArrayRef<Fid> files,
+                                 llvm::ArrayRef<vfs::AliasChange> aliases) {
     if(broken()) {
         return;
     }
@@ -31,6 +35,9 @@ void ServedProject::disk_changed(llvm::ArrayRef<Fid> files) {
         views::filter(files, [&](Fid file) { return project.knows(file, open); }));
     if(!known.empty()) {
         follow(project.files_changed(known, open));
+    }
+    if(!aliases.empty()) {
+        follow(project.aliases_changed(aliases, open));
     }
 }
 
@@ -43,7 +50,8 @@ void ServedProject::recheck_open_commands() {
     for(auto& [path_id, document]: documents) {
         auto selected = project.select_command(path_id, command_request(path_id));
         auto& latest = document.latest;
-        if(!latest || latest->command != selected.ref.command || latest->host != selected.host) {
+        if(!latest || latest->command != selected.ref.command ||
+           latest->spelling != selected.ref.spelling || latest->host != selected.host) {
             inputs_changed(*server.find_session(path_id));
             refresh = refresh || document.compiles;
         }
@@ -77,7 +85,7 @@ void ServedProject::follow(const Affected& affected) {
             auto selected = project.select_command(path_id, command_request(path_id));
             auto& latest = document.latest;
             if(!latest || latest->command != selected.ref.command ||
-               latest->host != selected.host) {
+               latest->spelling != selected.ref.spelling || latest->host != selected.host) {
                 mark_stale(path_id);
             }
         }

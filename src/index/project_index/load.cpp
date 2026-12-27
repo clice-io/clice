@@ -72,7 +72,14 @@ llvm::SmallVector<Fid> ProjectIndex::stale_units() {
                 changed.push_back(hash);
             }
         }
-        if(!appeared && changed.empty()) {
+        llvm::SmallVector<llvm::StringRef> moved_aliases;
+        for(auto& alias: record.aliases) {
+            auto sp = files.intern_alias(local(alias));
+            if(files.check_alias(sp, file) != file) {
+                moved_aliases.push_back(alias);
+            }
+        }
+        if(!appeared && changed.empty() && moved_aliases.empty()) {
             return true;
         }
         auto* found = read(dependent_records, key, decode_dependents);
@@ -87,6 +94,11 @@ llvm::SmallVector<Fid> ProjectIndex::stale_units() {
                 if(ranges::contains(changed, hash)) {
                     stale |= units;
                 }
+            }
+        }
+        for(auto& [alias, units]: found->aliases) {
+            if(ranges::contains(moved_aliases, llvm::StringRef(alias))) {
+                stale |= units;
             }
         }
         return true;

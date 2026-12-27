@@ -36,6 +36,11 @@ struct SavedInput {
     std::uint64_t hash;
 
     bool missing;
+
+    /// Index into the blob's paths table when reached via a physical symlink
+    /// alias; absent for canonical accesses.
+    KANNOTATE(&accessed, presence = optional)
+    std::optional<std::uint32_t> accessed;
 };
 
 struct SavedPCH {
@@ -744,11 +749,27 @@ std::uint32_t PathTable::add(Fid file) {
     return it->second;
 }
 
+std::uint32_t PathTable::add_spelling(SpellingID spelling) {
+    auto path = index.portable(files.spelling(spelling));
+    auto [it, inserted] = indices.try_emplace(path, static_cast<std::uint32_t>(paths.size()));
+    if(inserted) {
+        paths.push_back(path);
+    }
+    return it->second;
+}
+
 std::optional<Fid> PathTable::file(std::uint32_t at) const {
     if(at >= paths.size() || paths[at].empty()) {
         return std::nullopt;
     }
-    return files.intern(index.local(paths[at]));
+    return files.intern_identity(index.local(paths[at]));
+}
+
+SpellingID PathTable::alias(std::uint32_t at) const {
+    if(at >= paths.size() || paths[at].empty()) {
+        return {};
+    }
+    return files.intern_alias(index.local(paths[at]));
 }
 
 std::string Project::serialize_precompiled_records() {
@@ -763,7 +784,11 @@ std::string Project::serialize_precompiled_records() {
     auto dump_deps = [&](const Inputs& snap, std::vector<SavedInput>& out) {
         for(auto& dep: snap) {
             auto hash = dep.version.valid() ? file_table.version(dep.version).content_hash : 0;
-            out.push_back({table.add(dep.file), hash, dep.absent});
+            std::optional<std::uint32_t> accessed;
+            if(dep.alias.is_alias()) {
+                accessed = table.add_spelling(dep.alias);
+            }
+            out.push_back({table.add(dep.file), hash, dep.absent, accessed});
         }
     };
 
@@ -840,6 +865,9 @@ void Project::load_precompiled_records(llvm::StringRef bytes) {
             auto& input = inputs.emplace_back();
             input.file = *dep_file;
             input.absent = dep.missing;
+            if(dep.accessed) {
+                input.alias = table.alias(*dep.accessed);
+            }
             if(dep.hash != 0) {
                 input.version = file_table.intern_version(input.file, dep.hash);
             }

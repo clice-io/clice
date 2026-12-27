@@ -1,0 +1,20 @@
+["retargeted header symlink updates definition across edits reopen and restart".before]
+definition = ["lib1.h │ inline int ⟦get⟧() {"]
+
+["retargeted header symlink updates definition across edits reopen and restart".after_poll]
+definition = ["lib2.h │ inline int ⟦get⟧() {"]
+
+["retargeted header symlink updates definition across edits reopen and restart".after_edit]
+definition = ["lib2.h │ inline int ⟦get⟧() {"]
+
+["retargeted header symlink updates definition across edits reopen and restart".after_reopen]
+definition = ["lib2.h │ inline int ⟦get⟧() {"]
+
+["retargeted header symlink updates definition across edits reopen and restart".after_restart_equal_bytes]
+definition = ["lib3.h │ inline int ⟦get⟧() {"]
+
+["retargeted directory symlink updates definition".dir1]
+definition = ["dir1/public.h │ inline int ⟦get⟧() {"]
+
+["retargeted directory symlink updates definition".dir2]
+definition = ["dir2/public.h │ inline int ⟦get⟧() {"]

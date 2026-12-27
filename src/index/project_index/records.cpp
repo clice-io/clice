@@ -130,6 +130,29 @@ void remove_unit(KeyedUnits& sets, std::uint64_t key, std::uint32_t unit) {
     }
 }
 
+void add_unit(NamedUnits& sets, llvm::StringRef key, std::uint32_t unit) {
+    auto it = ranges::lower_bound(sets, key, {}, [](const auto& entry) {
+        return llvm::StringRef(entry.first);
+    });
+    if(it == sets.end() || it->first != key) {
+        it = sets.emplace(it, key.str(), Bitmap());
+    }
+    it->second.add(unit);
+}
+
+void remove_unit(NamedUnits& sets, llvm::StringRef key, std::uint32_t unit) {
+    auto it = ranges::lower_bound(sets, key, {}, [](const auto& entry) {
+        return llvm::StringRef(entry.first);
+    });
+    if(it == sets.end() || it->first != key) {
+        return;
+    }
+    it->second.remove(unit);
+    if(it->second.isEmpty()) {
+        sets.erase(it);
+    }
+}
+
 std::vector<std::byte> encode_record(const Header& header) {
     HeaderBlob blob;
     blob.format_version = index_format_version;
@@ -187,6 +210,7 @@ std::vector<std::byte> encode_record(const FileRecord& file) {
     blob.stored = file.stored;
     blob.run = file.run;
     blob.command = file.command;
+    blob.aliases = file.aliases;
     return encode(blob);
 }
 
@@ -196,6 +220,15 @@ std::optional<FileRecord> decode_file(llvm::StringRef data) {
        (root->generation == 0) != root->stored.empty()) {
         return std::nullopt;
     }
+    std::vector<std::string> aliases;
+    aliases.reserve(root->aliases.size());
+    for(auto& alias: root->aliases) {
+        llvm::StringRef name(alias);
+        if(!aliases.empty() && name <= aliases.back()) {
+            return std::nullopt;
+        }
+        aliases.push_back(name.str());
+    }
     return FileRecord{
         .path = root->path,
         .absent = root->absent,
@@ -204,6 +237,7 @@ std::optional<FileRecord> decode_file(llvm::StringRef data) {
         .stored = {root->stored.begin(),   root->stored.end()  },
         .run = root->run,
         .command = root->command,
+        .aliases = std::move(aliases),
     };
 }
 
@@ -228,6 +262,9 @@ std::vector<std::byte> encode_record(const Dependents& dependents) {
         blob.version_hashes.push_back(version.content_hash);
         blob.version_ids.push_back(version.id);
         blob.version_manifests.push_back(version.manifests);
+    }
+    for(auto& [key, units]: dependents.aliases) {
+        blob.aliases.push_back({.key = key, .units = file_set(units)});
     }
     return encode(blob);
 }
@@ -283,6 +320,15 @@ std::optional<Dependents> decode_dependents(llvm::StringRef data) {
             .id = root->version_ids[i],
             .manifests = root->version_manifests[i],
         });
+    }
+    for(auto& set: root->aliases) {
+        auto units = file_set_of(set.units);
+        llvm::StringRef key(set.key);
+        if(!units || units->isEmpty() ||
+           (!dependents.aliases.empty() && key <= dependents.aliases.back().first)) {
+            return std::nullopt;
+        }
+        dependents.aliases.emplace_back(key.str(), std::move(*units));
     }
     return dependents;
 }

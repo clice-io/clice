@@ -284,6 +284,96 @@ auto CompilationUnit::file_path(clang::FileID fid) -> llvm::StringRef {
     return entry_path(*entry);
 }
 
+auto CompilationUnit::file_spelled_path(clang::FileID fid) -> std::string {
+    assert(fid.isValid() && "file_spelled_path: invalid fid");
+    if(auto* found = origin(fid)) {
+        return found->source;
+    }
+    auto entry = SM().getFileEntryRefForID(fid);
+    if(!entry) {
+        return {};
+    }
+    llvm::SmallString<128> reached(entry->getName());
+    SM().getFileManager().makeAbsolutePath(reached);
+    return Spelling::absolute(reached).str();
+}
+
+std::vector<ReportedInput> CompilationUnit::vfs_overlays() {
+    std::vector<ReportedInput> result;
+    if(!instance || instance->getHeaderSearchOpts().VFSOverlayFiles.empty()) {
+        return result;
+    }
+    auto* view = vfs::find_view(params.input.vfs.get());
+    auto dir = Spelling::absolute(params.input.directory);
+    llvm::StringSet<> seen;
+    for(auto& overlay: instance->getHeaderSearchOpts().VFSOverlayFiles) {
+        auto spelled = Spelling(overlay, dir);
+        auto canonical = CanonicalPath(spelled);
+        std::string key = canonical.str();
+        std::string accessed =
+            llvm::StringRef(spelled) != llvm::StringRef(canonical) ? spelled.str() : std::string();
+        if(!seen.insert(key + '\0' + accessed).second) {
+            continue;
+        }
+        if(auto hash = view ? view->watched_hash(spelled) : std::nullopt) {
+            result.push_back(
+                {.path = std::move(key), .hash = *hash, .accessed = std::move(accessed)});
+        } else if(fs::exists(spelled)) {
+            result.push_back({.path = std::move(key), .hash = 0, .accessed = std::move(accessed)});
+        } else {
+            result.push_back({.path = std::move(key), .absent = true});
+        }
+    }
+    return result;
+}
+
+std::vector<std::pair<std::string, std::string>> CompilationUnit::physical_aliases() {
+    std::vector<std::pair<std::string, std::string>> result;
+    if(!completed()) {
+        return result;
+    }
+    auto focus = file_path(focus_file().file());
+    if(auto* view = vfs::find_view(params.input.vfs.get())) {
+        for(auto& entry: view->opened_aliases()) {
+            if(entry.second != focus) {
+                result.emplace_back(entry.first().str(), entry.second);
+            }
+        }
+    }
+    // `__has_include` opens no file (status-only) so vfs::View::open never
+    // sees it; inspect its FileEntryRef directly.
+    auto& fm = SM().getFileManager();
+    auto& vfs = fm.getVirtualFileSystem();
+    bool check_redirect = llvm::isa<llvm::vfs::RedirectingFileSystem>(vfs) ||
+                          llvm::isa<llvm::vfs::OverlayFileSystem>(vfs);
+    for(auto& [fid, directive]: directives()) {
+        for(auto& has_include: directive.has_includes) {
+            if(!has_include.file || origin(*has_include.file)) {
+                continue;
+            }
+            auto canonical = file_path(*has_include.file);
+            if(canonical.empty() || canonical == focus) {
+                continue;
+            }
+            llvm::SmallString<128> physical(has_include.file->getName());
+            fm.makeAbsolutePath(physical);
+            if(check_redirect) {
+                llvm::SmallString<128> redirected;
+                if(!vfs.getRealPath(physical, redirected)) {
+                    physical = redirected;
+                }
+            }
+            auto spelled = Spelling::absolute(physical);
+            if(llvm::StringRef(spelled) != canonical && fs::exists(spelled)) {
+                result.emplace_back(spelled.str(), canonical.str());
+            }
+        }
+    }
+    ranges::sort(result);
+    result.erase(ranges::unique(result).begin(), result.end());
+    return result;
+}
+
 auto CompilationUnit::project_root() -> llvm::StringRef {
     return params.input.project_root;
 }
@@ -941,10 +1031,30 @@ std::vector<ReportedInput> CompilationUnit::deps() {
     }
 
     std::vector<ReportedInput> result;
-    result.reserve(deps.size());
+    for(auto& overlay: vfs_overlays()) {
+        if(overlay.absent) {
+            result.push_back(std::move(overlay));
+        } else {
+            auto it = deps.try_emplace(overlay.path, overlay.hash).first;
+            if(it->second == 0) {
+                it->second = overlay.hash;
+            }
+        }
+    }
 
+    llvm::StringSet<> emitted_canonical;
+    auto aliases = physical_aliases();
+    result.reserve(result.size() + deps.size() + aliases.size());
+    for(auto& [accessed, canonical]: aliases) {
+        auto it = deps.find(canonical);
+        std::uint64_t hash = it != deps.end() ? it->second : 0;
+        result.push_back({.path = canonical, .hash = hash, .accessed = accessed});
+        emitted_canonical.insert(canonical);
+    }
     for(auto& dep: deps) {
-        result.emplace_back(dep.getKey().str(), dep.getValue());
+        if(!emitted_canonical.contains(dep.getKey())) {
+            result.push_back({.path = dep.getKey().str(), .hash = dep.getValue()});
+        }
     }
     for(auto& path: absent()) {
         result.push_back({.path = std::move(path), .absent = true});

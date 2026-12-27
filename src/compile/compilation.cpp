@@ -89,7 +89,8 @@ std::unique_ptr<clang::CompilerInvocation>
         // literals of a buffer without a name for ones the compiler wrote.
         auto name = file == input.focus ? opened : file;
         auto& buffer = remapped_buffers.emplace_back();
-        if(file == input.focus && !input.suffix.empty()) {
+        if(file == input.focus && !input.suffix.empty() &&
+           params.kind != CompilationKind::Preamble) {
             std::string suffixed = text;
             append_include(suffixed, input.suffix);
             buffer = llvm::MemoryBuffer::getMemBufferCopy(suffixed, name);
@@ -899,6 +900,12 @@ CompilationStatus CompilationUnit::run() {
     auto outputs = llvm::makeIntrusiveRefCnt<llvm::vfs::OnDiskOutputBackend>();
     outputs->Settings.RemoveOnSignal = false;
     instance->setOutputManager(std::move(outputs));
+    if(auto* view = vfs::find_view(params.input.vfs.get())) {
+        auto dir = Spelling::absolute(params.input.directory);
+        for(auto& overlay: instance->getHeaderSearchOpts().VFSOverlayFiles) {
+            view->watch_content(Spelling(overlay, dir));
+        }
+    }
     instance->createVirtualFileSystem(params.input.vfs, diagnostic_consumer.get());
     instance->createDiagnostics(diagnostic_consumer.release(), true);
     // A missing header is fatal to clang, which then reports nothing after it.

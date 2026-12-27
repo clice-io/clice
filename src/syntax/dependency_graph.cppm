@@ -28,11 +28,13 @@ struct IncludeEdge {
 
 /// How the scan reached a file: the scan group whose command resolves its
 /// includes, the search directory it was found in (`#include_next`
-/// resumes after it), and whether it is a unit of the build rather than
-/// an included file.
+/// resumes after it), the spelling it was reached under (for relative quoted
+/// includes), and whether it is a unit of the build rather than an included
+/// file.
 struct ScanContext {
     std::uint32_t group;
     std::optional<unsigned> found_dir_idx;
+    SpellingID spelling;
     bool unit = false;
 };
 

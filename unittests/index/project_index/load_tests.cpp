@@ -951,6 +951,120 @@ ZEST_CASE(VersionsLiveWhileNamed) {
     ZEXPECT(versions(f) == shared - 1);
 }
 
+ZEST_CASE(RetargetedSymlinkStaleAcrossRestart) {
+    // Retargeting a header symlink while down — even to an equal-byte target —
+    // marks the unit stale on restart through both stale_units() and
+    // needs_reindex(), and also invalidates persisted PCH inputs.
+    TempDir tmp;
+    tmp.touch("lib1.h", "inline int get() { return 1; }\n");
+    tmp.touch("lib2.h", "inline int get() { return 1; }\n");
+    tmp.mkdir("virtual");
+    ZASSERT(!fs::create_symlink(tmp.path("lib1.h"), tmp.path("virtual/public.h")));
+    tmp.touch("main.cpp", "#include \"public.h\"\nint main() { return get(); }\n");
+    std::vector<std::string> extra{"-I", tmp.path("virtual")};
+
+    {
+        IndexerFixture f;
+        open_store(tmp, f.project);
+        f.list_units(tmp,
+                     {
+                         {"main.cpp", extra}
+        });
+        auto indexed = index_file(tmp, tmp.path("main.cpp"), extra);
+        ZASSERT(!indexed.data.empty());
+        ZASSERT(f.merge(indexed.data));
+        auto tu = f.project.file_table.intern(Spelling::absolute(tmp.path("main.cpp")));
+        ZASSERT(!f.needs_reindex(tmp.path("main.cpp")));
+        auto manifest = f.project.index.manifest(tu);
+        ZASSERT(manifest.has_value());
+        ZEXPECT(!manifest->aliases.empty());
+        ZEXPECT(ranges::any_of(manifest->nodes,
+                               [](const index::IncludeNode& node) { return node.spelled != 0; }));
+        f.save();
+    }
+
+    // Retarget the symlink between sessions.
+    ZASSERT(fs::remove(tmp.path("virtual/public.h")));
+    ZASSERT(!fs::create_symlink(tmp.path("lib2.h"), tmp.path("virtual/public.h")));
+
+    IndexerFixture f;
+    open_store(tmp, f.project);
+    f.list_units(tmp,
+                 {
+                     {"main.cpp", extra}
+    });
+    f.load();
+    auto tu = f.project.file_table.intern(Spelling::absolute(tmp.path("main.cpp")));
+    auto stale = f.project.index.stale_units();
+    ZEXPECT(ranges::contains(stale, tu));
+    ZEXPECT(f.needs_reindex(tmp.path("main.cpp")));
+}
+
+ZEST_CASE(EditedVfsOverlayStaleAcrossRestart) {
+    // Editing an -ivfsoverlay YAML file while down marks every TU compiled
+    // with it stale on restart.
+    TempDir tmp;
+    tmp.touch("lib1.h", "inline int get() { return 1; }\n");
+    tmp.touch("lib2.h", "inline int get() { return 2; }\n");
+    auto slash = [](std::string p) {
+        path::to_slash(p);
+        return p;
+    };
+    auto write_overlay = [&](llvm::StringRef target) {
+        tmp.touch("overlay.yaml",
+                  std::format(
+                      R"({{
+  "version": 0,
+  "roots": [
+    {{
+      "name": "{}",
+      "type": "directory",
+      "contents": [
+        {{ "name": "public.h", "type": "file", "external-contents": "{}" }}
+      ]
+    }}
+  ]
+}}
+)",
+                      slash(tmp.path("virtual")),
+                      slash(target.str())));
+    };
+    write_overlay(tmp.path("lib1.h"));
+    tmp.touch("main.cpp", "#include \"public.h\"\nint main() { return get(); }\n");
+    std::vector<std::string> extra{"-I",
+                                   tmp.path("virtual"),
+                                   "-ivfsoverlay",
+                                   tmp.path("overlay.yaml")};
+
+    {
+        IndexerFixture f;
+        open_store(tmp, f.project);
+        f.list_units(tmp,
+                     {
+                         {"main.cpp", extra}
+        });
+        auto indexed = index_file(tmp, tmp.path("main.cpp"), extra);
+        ZASSERT(!indexed.data.empty());
+        ZASSERT(f.merge(indexed.data));
+        ZASSERT(!f.needs_reindex(tmp.path("main.cpp")));
+        f.save();
+    }
+
+    write_overlay(tmp.path("lib2.h"));
+
+    IndexerFixture f;
+    open_store(tmp, f.project);
+    f.list_units(tmp,
+                 {
+                     {"main.cpp", extra}
+    });
+    f.load();
+    auto tu = f.project.file_table.intern(Spelling::absolute(tmp.path("main.cpp")));
+    auto stale = f.project.index.stale_units();
+    ZEXPECT(ranges::contains(stale, tu));
+    ZEXPECT(f.needs_reindex(tmp.path("main.cpp")));
+}
+
 };  // ZEST_SUITE(ProjectIndexLoad)
 
 }  // namespace

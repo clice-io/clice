@@ -30,7 +30,7 @@ namespace {
 /// BMI or index its unit otherwise, or its key comes to name another build,
 /// so a blob or a record an older clice stored is not taken for the new
 /// one.
-constexpr llvm::StringRef pcm_version = "7";
+constexpr llvm::StringRef pcm_version = "8";
 
 /// The entry's PCM, or the PCH it was built over, left the disk: forget it,
 /// so the module's next attempt builds again. Returns whether it had. Both
@@ -198,8 +198,9 @@ std::optional<Resolution> build_command(Project& project, NodeId module) {
         return project.resolve_command(unit);
     }
     for(auto& candidate: project.candidates(unit)) {
-        if(context_id(project.commands.command_hash(candidate.base)) == context) {
-            ContextChoice choice{.base = project.commands.command_hash_hex(candidate.base)};
+        if(context_id(project.command_hash(candidate.base, candidate.spelling)) == context) {
+            ContextChoice choice{.base =
+                                     project.command_hash_hex(candidate.base, candidate.spelling)};
             return project.resolve_command(unit, {.choice = &choice});
         }
     }
@@ -239,8 +240,8 @@ ModuleCompatibility compatibility(Project& project, const Rendered& command) {
 llvm::SmallVector<ModuleContexts::Context, 2> list_module_contexts(Project& project, Fid unit) {
     llvm::SmallVector<ModuleContexts::Context, 2> listed;
     llvm::SmallVector<std::uint64_t, 2> hashes;
-    auto add = [&](CommandID command, std::optional<SourceID> source) {
-        auto hash = project.commands.command_hash(command);
+    auto add = [&](CommandID command, SpellingID spelling, std::optional<SourceID> source) {
+        auto hash = project.command_hash(command, spelling);
         if(auto known = ranges::find(hashes, hash); known != hashes.end()) {
             if(source) {
                 auto& databases = listed[known - hashes.begin()].databases;
@@ -259,11 +260,11 @@ llvm::SmallVector<ModuleContexts::Context, 2> list_module_contexts(Project& proj
     };
     if(auto entries = project.entries(unit); !entries.empty()) {
         for(auto& entry: entries) {
-            add(entry.command, entry.source);
+            add(entry.command, entry.spelling, entry.source);
         }
     } else {
         for(auto& candidate: project.candidates(unit)) {
-            add(candidate.base, std::nullopt);
+            add(candidate.base, candidate.spelling, std::nullopt);
         }
     }
     if(listed.size() < 2) {
@@ -405,6 +406,9 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
         }
         import_keys.push_back('\0');
     }
+    auto sp = resolution->ref.spelling.valid() ? resolution->ref.spelling
+                                               : project.file_table.default_spelling(path_id);
+    auto spelled_path = project.file_table.spelling(sp);
     auto safe_module_name = module_name;
     ranges::replace(safe_module_name, ':', '-');
     auto pcm_key = std::format("{}-{}",
@@ -414,7 +418,7 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
                                           body_rules_key(project.rules),
                                           project.database_key.str(),
                                           bp.directory,
-                                          file_path,
+                                          llvm::StringRef(spelled_path),
                                           canonicalize(bp.arguments),
                                           import_keys,
                                           pch_blob}));
@@ -792,8 +796,19 @@ async::task<Imports> Project::scan_imports(Fid path_id,
 Work Project::module_work(NodeId module) {
     return {
         .run = [this, module](Attempt& attempt) { return build_module(*this, attempt, module); },
-        .check = [this,
-                  module] { return imports_present(module) ? Check::Holds : Check::ProductGone; },
+        .check =
+            [this, module] {
+                if(!imports_present(module)) {
+                    return Check::ProductGone;
+                }
+                for(auto dep: module_closure(*this, {module})) {
+                    auto* entry = built_pcm(dep);
+                    if(!entry || !inputs_hold(file_table, entry->inputs)) {
+                        return Check::InputsChanged;
+                    }
+                }
+                return Check::Holds;
+            },
         .failure_stands = [this, module] { return failure_stands(*this, module); },
     };
 }

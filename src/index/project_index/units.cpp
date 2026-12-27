@@ -29,6 +29,9 @@ struct UnitFacts {
     /// another.
     llvm::SmallVector<std::pair<std::uint64_t, std::vector<LinkEdge>>, 1> resolutions;
 
+    /// Portable physical alias strings this unit resolved to this file.
+    llvm::SmallVector<std::string, 0> aliases;
+
     friend bool operator==(const UnitFacts&, const UnitFacts&) = default;
 };
 
@@ -84,6 +87,19 @@ std::optional<TUManifest> ProjectIndex::decode_manifest(llvm::StringRef data) co
     }
     auto& manifest = persisted->manifest;
     for_each_version(manifest, [&](std::uint32_t& id) { id = versions[id].raw; });
+    for(auto& node: manifest.nodes) {
+        if(node.spelled != 0) {
+            node.spelled =
+                files.intern_alias(local(persisted->spelled_paths[node.spelled - 1])).raw;
+        }
+    }
+    manifest.aliases.reserve(persisted->aliases.size());
+    for(auto& [alias, target]: persisted->aliases) {
+        manifest.aliases.push_back({
+            .spelling = files.intern_alias(local(alias)),
+            .target = files.intern_identity(local(target)),
+        });
+    }
     return std::move(manifest);
 }
 
@@ -101,7 +117,28 @@ std::vector<std::byte> ProjectIndex::encode_manifest(const TUManifest& manifest)
         auto id = version_ids.find(VersionID{version})->second;
         version = static_cast<std::uint32_t>(ranges::lower_bound(ids, id) - ids.begin());
     });
-    return serialize_manifest(persisted, ids);
+    std::vector<std::string> spelled_paths;
+    llvm::StringMap<std::uint32_t> spelled_index;
+    for(auto& node: persisted.nodes) {
+        if(node.spelled != 0) {
+            auto sp = SpellingID{node.spelled};
+            auto name = portable(files.spelling(sp));
+            auto [it, inserted] =
+                spelled_index.try_emplace(name,
+                                          static_cast<std::uint32_t>(spelled_paths.size()) + 1);
+            if(inserted) {
+                spelled_paths.push_back(std::move(name));
+            }
+            node.spelled = it->second;
+        }
+    }
+    std::vector<std::pair<std::string, std::string>> aliases;
+    aliases.reserve(manifest.aliases.size());
+    for(auto& alias: manifest.aliases) {
+        aliases.emplace_back(portable(files.spelling(alias.spelling)),
+                             portable(files.resolve(alias.target)));
+    }
+    return serialize_manifest(persisted, ids, spelled_paths, aliases);
 }
 
 llvm::SmallVector<Fid> ProjectIndex::apply_manifest(Fid tu, TUManifest manifest) {
@@ -174,12 +211,20 @@ llvm::SmallVector<Fid> ProjectIndex::replace_manifest(Fid tu, std::optional<TUMa
         for(auto& use: of.instantiations) {
             add_distinct(facts[files.version(use.file).fid].uses, use.use);
         }
+        for(auto& alias: of.aliases) {
+            auto name = portable(files.spelling(alias.spelling));
+            auto& list = facts[alias.target].aliases;
+            if(!ranges::contains(list, name)) {
+                list.push_back(std::move(name));
+            }
+        }
         for(auto& file:
             views::transform(facts, [](auto& entry) -> auto& { return entry.second; })) {
             ranges::sort(file.read);
             ranges::sort(file.variants);
             ranges::sort(file.imported);
             ranges::sort(file.uses);
+            ranges::sort(file.aliases);
             for(auto& edges: views::values(file.resolutions)) {
                 ranges::sort(edges);
                 edges.erase(ranges::unique(edges).begin(), edges.end());
@@ -212,6 +257,9 @@ llvm::SmallVector<Fid> ProjectIndex::replace_manifest(Fid tu, std::optional<TUMa
         for(auto use: before.uses) {
             remove_unit(record.uses, use, unit);
         }
+        for(auto& alias: before.aliases) {
+            remove_unit(record.aliases, alias, unit);
+        }
         for(auto& [content, edges]: before.resolutions) {
             auto it = ranges::find_if(record.resolutions, [&](const LinkResolution& resolution) {
                 return resolution.content == content && resolution.edges == edges;
@@ -238,6 +286,9 @@ llvm::SmallVector<Fid> ProjectIndex::replace_manifest(Fid tu, std::optional<TUMa
         for(auto use: after.uses) {
             add_unit(record.uses, use, unit);
         }
+        for(auto& alias: after.aliases) {
+            add_unit(record.aliases, alias, unit);
+        }
         for(auto& [content, edges]: after.resolutions) {
             auto it = ranges::find_if(record.resolutions, [&](const LinkResolution& resolution) {
                 return resolution.content == content && resolution.edges == edges;
@@ -260,6 +311,11 @@ llvm::SmallVector<Fid> ProjectIndex::replace_manifest(Fid tu, std::optional<TUMa
         file_entry.consumed.erase(ranges::unique(file_entry.consumed).begin(),
                                   file_entry.consumed.end());
         file_entry.absent = !record.absent.isEmpty();
+        file_entry.aliases.clear();
+        file_entry.aliases.reserve(record.aliases.size());
+        for(auto& alias: views::keys(record.aliases)) {
+            file_entry.aliases.push_back(alias);
+        }
 
         if(before.variants != after.variants || before.uses != after.uses ||
            before.resolutions != after.resolutions) {

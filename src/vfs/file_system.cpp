@@ -254,9 +254,16 @@ class DiskFile : public llvm::vfs::File {
 public:
     /// `key` is the absolute path the process keeps the file's content or
     /// mapping under.
-    DiskFile(fs::File file, std::string name, std::string real_name, std::string key, bool source) :
+    DiskFile(fs::File file,
+             std::string name,
+             std::string real_name,
+             std::string key,
+             bool source,
+             std::shared_ptr<llvm::StringMap<std::uint64_t>> watched_hashes = nullptr,
+             std::string watched_key = {}) :
         file(std::move(file)), name(std::move(name)), real_name(std::move(real_name)),
-        key(std::move(key)), source(source) {}
+        key(std::move(key)), source(source), watched_hashes(std::move(watched_hashes)),
+        watched_key(std::move(watched_key)) {}
 
     llvm::ErrorOr<llvm::vfs::Status> status() override {
         auto status = file.status();
@@ -320,6 +327,11 @@ private:
             return loaded.getError();
         }
         content = std::move(*loaded);
+        if(watched_hashes) {
+            if(auto it = watched_hashes->find(watched_key); it != watched_hashes->end()) {
+                it->second = content_hash(content->getBuffer());
+            }
+        }
         auto after = file.status();
         if(before && after && after->type == fs::FileType::Regular &&
            Stamp::of(*before) == Stamp::of(*after) && stable_mtime(Stamp::of(*after).mtime_ns)) {
@@ -333,6 +345,8 @@ private:
     std::string real_name;
     std::string key;
     bool source;
+    std::shared_ptr<llvm::StringMap<std::uint64_t>> watched_hashes;
+    std::string watched_key;
     std::shared_ptr<const llvm::MemoryBuffer> content;
 };
 
@@ -573,6 +587,40 @@ llvm::ErrorOr<std::unique_ptr<llvm::vfs::File>>
     return open(path, false);
 }
 
+char View::ID = 0;
+
+View* find_view(llvm::vfs::FileSystem* fs) {
+    if(auto* view = llvm::dyn_cast_or_null<View>(fs)) {
+        return view;
+    }
+    if(auto* overlay = llvm::dyn_cast_or_null<llvm::vfs::OverlayFileSystem>(fs)) {
+        for(auto it = overlay->overlays_begin(); it != overlay->overlays_end(); ++it) {
+            if(auto* view = find_view(it->get())) {
+                return view;
+            }
+        }
+    }
+    return nullptr;
+}
+
+void View::watch_content(llvm::StringRef path) {
+    if(!watched_hashes) {
+        watched_hashes = std::make_shared<llvm::StringMap<std::uint64_t>>();
+    }
+    watched_hashes->try_emplace(Spelling::absolute(path), 0);
+}
+
+std::optional<std::uint64_t> View::watched_hash(llvm::StringRef path) const {
+    if(!watched_hashes) {
+        return std::nullopt;
+    }
+    auto it = watched_hashes->find(Spelling::absolute(path));
+    if(it == watched_hashes->end() || it->second == 0) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
 llvm::ErrorOr<std::unique_ptr<llvm::vfs::File>> View::open(const llvm::Twine& path, bool source) {
     llvm::SmallString<256> absolute;
     path.toVector(absolute);
@@ -582,12 +630,30 @@ llvm::ErrorOr<std::unique_ptr<llvm::vfs::File>> View::open(const llvm::Twine& pa
     if(hidden.hides(absolute)) {
         return std::make_error_code(std::errc::no_such_file_or_directory);
     }
+    auto record_alias = [&](const Spelling& spelled, llvm::StringRef real) {
+        if(real.empty() || llvm::StringRef(spelled) == real) {
+            return;
+        }
+        std::string canonical = real.str();
+        path::canonicalize(canonical);
+        if(llvm::StringRef(spelled) != canonical &&
+           llvm::StringRef(spelled.folded()) != canonical) {
+            aliases.try_emplace(spelled, std::move(canonical));
+        }
+    };
     if(source) {
         auto status = statuses.status(absolute);
         if(!status) {
             return status.error();
         }
         if(auto kept = sources().find(absolute, *status)) {
+            auto spelled = Spelling::absolute(absolute);
+            record_alias(spelled, kept->real_name);
+            if(watched_hashes) {
+                if(auto it = watched_hashes->find(spelled); it != watched_hashes->end()) {
+                    it->second = content_hash(kept->content->getBuffer());
+                }
+            }
             return std::make_unique<CachedSource>(path.str(), std::move(*kept));
         }
     }
@@ -599,11 +665,23 @@ llvm::ErrorOr<std::unique_ptr<llvm::vfs::File>> View::open(const llvm::Twine& pa
     if(file->canonical(real_name)) {
         real_name.clear();
     }
+    std::shared_ptr<llvm::StringMap<std::uint64_t>> watched;
+    std::string watched_key;
+    if(source) {
+        auto spelled = Spelling::absolute(absolute);
+        record_alias(spelled, real_name);
+        if(watched_hashes && watched_hashes->contains(spelled)) {
+            watched = watched_hashes;
+            watched_key = spelled.str();
+        }
+    }
     return std::make_unique<DiskFile>(std::move(*file),
                                       path.str(),
                                       std::move(real_name),
                                       absolute.str().str(),
-                                      source);
+                                      source,
+                                      std::move(watched),
+                                      std::move(watched_key));
 }
 
 std::shared_ptr<const llvm::MemoryBuffer> keep_mapped(llvm::StringRef path) {

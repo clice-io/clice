@@ -152,10 +152,10 @@ struct CompilationInput {
     llvm::StringMap<std::string> pcms;
 
     /// Serve the focus file's bytes from memory, as the open document holds
-    /// them.
-    void add_focus(llvm::StringRef path, llvm::StringRef bytes) {
+    /// them (or up to `bound` when building a preamble PCH).
+    void add_focus(llvm::StringRef path, llvm::StringRef bytes, std::uint32_t bound = -1) {
         focus = path.str();
-        add_remapped_file(path, bytes);
+        add_remapped_file(path, bytes, bound);
     }
 
     /// Serve a header context's synthesized files from memory.
@@ -510,6 +510,18 @@ public:
     /// <command line>, <scratch space>) have none — callers must filter
     /// them out first, see `is_builtin_file`.
     auto file_path(clang::FileID fid) -> llvm::StringRef;
+
+    /// The anchored spelling the compiler reached `fid` under (preserving
+    /// symlinks and `-ivfsoverlay` virtual paths).
+    auto file_spelled_path(clang::FileID fid) -> std::string;
+
+    /// Consumed `-ivfsoverlay` YAML files (canonical path + consumed hash, or
+    /// absent = true when missing on disk).
+    std::vector<ReportedInput> vfs_overlays();
+
+    /// Physical symlink/alias paths opened through the underlying vfs::View
+    /// (excluding the focus file): `(accessed_spelling, canonical_target)`.
+    std::vector<std::pair<std::string, std::string>> physical_aliases();
 
     /// See CompilationInput::project_root.
     auto project_root() -> llvm::StringRef;

@@ -113,20 +113,25 @@ HostSearch Project::find_chosen_host(Fid header, const ContextChoice& choice) {
     if(offered.empty()) {
         return {};
     }
-    auto picked = chosen_candidate(offered, choice.base).value_or(offered.front());
-    if(auto found = enter_at(*this, header, choice.host, picked, choice.occurrence.value_or(0))) {
-        return std::move(*found);
+    auto occurrence = choice.occurrence.value_or(0);
+    if(!choice.base.empty()) {
+        auto picked = chosen_candidate(offered, choice.base).value_or(offered.front());
+        return enter_at(*this, header, choice.host, picked, occurrence).value_or(HostSearch{});
+    }
+    for(auto& candidate: offered) {
+        if(auto found = enter_at(*this, header, choice.host, candidate, occurrence)) {
+            return std::move(*found);
+        }
     }
     return {};
 }
 
 HostSearch Project::find_ranked_host(Fid header) {
-    // LIMITATION: a host with several commands (one per build configuration)
-    // is tried under the first that fits alone: a header that only another of
-    // its commands includes is hosted elsewhere, or not at all.
     for(auto host: ranked_hosts(header)) {
-        if(auto found = enter_at(*this, header, host, candidates(header, host).front(), 0)) {
-            return std::move(*found);
+        for(auto& candidate: candidates(header, host)) {
+            if(auto found = enter_at(*this, header, host, candidate, 0)) {
+                return std::move(*found);
+            }
         }
     }
     return {};
@@ -140,16 +145,22 @@ Fid Project::host_of(Fid header) {
     return search.host ? search.host->file : Fid{};
 }
 
+std::optional<std::uint32_t> Project::count_occurrences(Fid host,
+                                                        const Candidate& candidate,
+                                                        Fid header) {
+    auto chains = include_chains(tree_request(host, candidate), header);
+    if(!chains) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint32_t>(chains->size());
+}
+
 std::optional<std::uint32_t> Project::count_occurrences(Fid host, Fid header) {
     auto offered = candidates(header, host);
     if(offered.empty()) {
         return 0;
     }
-    auto chains = include_chains(tree_request(host, offered.front()), header);
-    if(!chains) {
-        return std::nullopt;
-    }
-    return static_cast<std::uint32_t>(chains->size());
+    return count_occurrences(host, offered.front(), header);
 }
 
 }  // namespace clice

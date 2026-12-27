@@ -220,10 +220,12 @@ struct HiddenFiles {
 /// The file system one compile sees: the disk's bytes, as the compiler reads
 /// them, less the files its command hides. Clang sets its working
 /// directory, so every compile gets its own; an overlay wraps a fresh one.
-class View : public llvm::vfs::ProxyFileSystem {
+class View : public llvm::RTTIExtends<View, llvm::vfs::ProxyFileSystem> {
 public:
+    static char ID;
+
     explicit View(HiddenFiles hidden = {}) :
-        ProxyFileSystem(llvm::vfs::createPhysicalFileSystem()), hidden(std::move(hidden)) {}
+        RTTIExtends(llvm::vfs::createPhysicalFileSystem()), hidden(std::move(hidden)) {}
 
     llvm::ErrorOr<llvm::vfs::Status> status(const llvm::Twine& path) override;
 
@@ -235,6 +237,22 @@ public:
     llvm::ErrorOr<std::unique_ptr<llvm::vfs::File>>
         openFileForReadBinary(const llvm::Twine& path) override;
 
+    /// Record the consumed content hash of `path` when this view reads it
+    /// (used for `-ivfsoverlay` YAML files, which Clang does not keep in the
+    /// SourceManager).
+    void watch_content(llvm::StringRef path);
+
+    /// Physical alias paths opened through this view whose anchored spelling
+    /// differs from the file's canonical path (spelled -> canonical). Empty
+    /// when every opened source file was reached canonically.
+    const llvm::StringMap<std::string>& opened_aliases() const {
+        return aliases;
+    }
+
+    /// The content hash recorded for a watch_content() path; nullopt when the
+    /// path was never read (absent or unread).
+    std::optional<std::uint64_t> watched_hash(llvm::StringRef path) const;
+
 private:
     llvm::ErrorOr<std::unique_ptr<llvm::vfs::File>> open(const llvm::Twine& path, bool source);
 
@@ -242,7 +260,15 @@ private:
     StatusBatch statuses;
 
     HiddenFiles hidden;
+
+    llvm::StringMap<std::string> aliases;
+
+    std::shared_ptr<llvm::StringMap<std::uint64_t>> watched_hashes;
 };
+
+/// Unwrap any OverlayFileSystem layers around `fs` to find the underlying
+/// vfs::View; nullptr when the compile runs over an in-memory test VFS.
+View* find_view(llvm::vfs::FileSystem* fs);
 
 }  // namespace vfs
 

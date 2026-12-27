@@ -61,6 +61,11 @@ struct IncludeNode {
     /// `END_API` (glibc's `__BEGIN_DECLS`).
     std::int32_t macro_braces = 0;
 
+    /// Non-canonical compiler-seen spelling of the included file: 0 when
+    /// canonical; 1-based index into `spelled_paths` in IncludeTree/TUIndex,
+    /// or alias `SpellingID::raw` in memory in PreprocessedTree/TUManifest.
+    std::uint32_t spelled = 0;
+
     friend bool operator==(const IncludeNode&, const IncludeNode&) = default;
 };
 

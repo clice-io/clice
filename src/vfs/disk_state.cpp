@@ -27,6 +27,11 @@ llvm::SmallVector<Fid> DiskState::take_changes() {
     return std::exchange(changes, {});
 }
 
+llvm::SmallVector<AliasChange> DiskState::take_alias_changes() {
+    alias_changed_idx.clear();
+    return std::exchange(alias_changes, {});
+}
+
 /// FIXME: every failed stat comes here, EACCES and EIO as well as ENOENT:
 /// a directory unreadable for a moment reads as a delete (dependents
 /// invalidated, the file's index entries withheld) and then as a change.
@@ -123,6 +128,7 @@ void DiskState::end_turn() {
     turn_looked = 0;
     turn_trusted = false;
     turn_looks.clear();
+    turn_aliases.clear();
     turn_statuses = {};
     turn_open = false;
 }
@@ -156,6 +162,47 @@ bool DiskState::present(Fid fid) {
     return turn_look(fid, Look{.found = Look::Found::Missing}).found == Look::Found::Read;
 }
 
+Fid DiskState::check_alias(SpellingID alias, Fid expected) {
+    assert(alias.is_alias());
+    if(!on_turn) {
+        end_turn();
+    } else if(!turn_open) {
+        turn_open = true;
+        on_turn();
+    }
+    if(auto it = turn_aliases.find(alias); it != turn_aliases.end()) {
+        return it->second;
+    }
+    if(auto last = trusted_alias(alias); last && *last == expected) {
+        checks.trusted += 1;
+        turn_trusted = turn_trusted || policy(aliases.find(alias)->second).kind == Kind::Workspace;
+        if(shadow) {
+            verify_alias(alias, *last);
+        }
+        return *last;
+    }
+    checks.looked += 1;
+    auto started = now();
+    auto resolved = look_alias(alias);
+    turn_cost += now() - started;
+    turn_looked += 1;
+    turn_aliases.insert_or_assign(alias, resolved);
+    return resolved;
+}
+
+void DiskState::consumed_alias(SpellingID alias, Fid target) {
+    assert(alias.is_alias());
+    auto [it, inserted] = aliases.try_emplace(alias);
+    if(!inserted) {
+        return;
+    }
+    auto& entry = it->second;
+    entry.target = target;
+    entry.root = alias_root_of(alias, target);
+    entry.interval = policy(entry).min;
+    schedule_alias(alias, entry, now() + entry.interval);
+}
+
 void DiskState::add_root(llvm::StringRef dir, Policy rule) {
     if(auto it = ranges::find(roots, dir, &Root::dir); it != roots.end()) {
         it->policy = rule;
@@ -168,6 +215,14 @@ void DiskState::add_root(llvm::StringRef dir, Policy rule) {
             file.root = root_of(path(fid));
             file.interval = policy(file).min;
             schedule(fid, file, std::min(file.due, now() + file.interval));
+        }
+    }
+    for(auto& [alias, entry]: aliases) {
+        if(path::is_within(alias_path(alias), dir) ||
+           (entry.target.valid() && path::is_within(path(entry.target), dir))) {
+            entry.root = alias_root_of(alias, entry.target);
+            entry.interval = policy(entry).min;
+            schedule_alias(alias, entry, std::min(entry.due, now() + entry.interval));
         }
     }
 }
@@ -184,6 +239,12 @@ void DiskState::expire_under(llvm::StringRef dir) {
     for(auto& [fid, file]: files) {
         if(path::is_within(path(fid), dir)) {
             schedule(fid, file, at);
+        }
+    }
+    for(auto& [alias, entry]: aliases) {
+        if(path::is_within(alias_path(alias), dir) ||
+           (entry.target.valid() && path::is_within(path(entry.target), dir))) {
+            schedule_alias(alias, entry, at);
         }
     }
 }
@@ -208,7 +269,7 @@ void DiskState::add_package(llvm::StringRef dir) {
 }
 
 std::size_t DiskState::tick(Clock::duration budget) {
-    auto before = changes.size();
+    auto before = changes.size() + alias_changes.size();
     look_flags();
 
     // Due by the schedule's clock; the budget is wall time, and every tick
@@ -221,7 +282,7 @@ std::size_t DiskState::tick(Clock::duration budget) {
     // the batch asks about often enough is listed once (see StatusBatch).
     constexpr std::size_t batch_size = 256;
     while(true) {
-        llvm::SmallVector<Fid> batch;
+        llvm::SmallVector<SpellingID> batch;
         while(batch.size() < batch_size && !queue.empty() && queue.front().at <= at) {
             // A burst of expiries leaves leftovers behind: discarding them
             // spends the budget too.
@@ -232,32 +293,59 @@ std::size_t DiskState::tick(Clock::duration budget) {
             ranges::pop_heap(queue, ranges::greater{}, &Due::at);
             auto entry = queue.back();
             queue.pop_back();
-            auto& file = files.find(entry.fid)->second;
+            if(entry.id.is_alias()) {
+                auto& alias = aliases.find(entry.id)->second;
+                if(alias.queued != entry.at) {
+                    continue;
+                }
+                alias.queued = Clock::time_point::max();
+                if(alias.due > at) {
+                    schedule_alias(entry.id, alias, alias.due);
+                    continue;
+                }
+                batch.push_back(entry.id);
+                continue;
+            }
+            auto fid = entry.id.canonical_fid();
+            auto& file = files.find(fid)->second;
             if(file.queued != entry.at) {
                 continue;
             }
             file.queued = Clock::time_point::max();
             if(file.due > at) {
                 // Looked at since it was queued.
-                schedule(entry.fid, file, file.due);
+                schedule(fid, file, file.due);
                 continue;
             }
-            batch.push_back(entry.fid);
+            batch.push_back(entry.id);
         }
         if(batch.empty()) {
-            return changes.size() - before;
+            return (changes.size() + alias_changes.size()) - before;
         }
-        ranges::sort(batch, {}, [&](Fid fid) { return path(fid); });
+        ranges::sort(batch, {}, [&](SpellingID id) {
+            return id.is_alias() ? alias_path(id) : path(id.canonical_fid());
+        });
         StatusBatch statuses;
-        for(auto [index, fid]: views::enumerate(batch)) {
+        for(auto [index, id]: views::enumerate(batch)) {
             if(looked != 0 && Clock::now() >= deadline) {
                 for(auto rest: views::drop(batch, index)) {
-                    auto& file = files.find(rest)->second;
-                    schedule(rest, file, file.due);
+                    if(rest.is_alias()) {
+                        auto& alias = aliases.find(rest)->second;
+                        schedule_alias(rest, alias, alias.due);
+                    } else {
+                        auto fid = rest.canonical_fid();
+                        auto& file = files.find(fid)->second;
+                        schedule(fid, file, file.due);
+                    }
                 }
-                return changes.size() - before;
+                return (changes.size() + alias_changes.size()) - before;
             }
             looked += 1;
+            if(id.is_alias()) {
+                look_alias(id);
+                continue;
+            }
+            auto fid = id.canonical_fid();
             look_at(fid, statuses);
             if(auto& file = files.find(fid)->second; file.queued == Clock::time_point::max()) {
                 // Nothing recorded: the read failed. Retry soon.
@@ -277,6 +365,17 @@ void DiskState::look(llvm::ArrayRef<Fid> fids) {
     }
 }
 
+void DiskState::look_aliases(llvm::ArrayRef<SpellingID> ids) {
+    auto sorted = ranges::to<llvm::SmallVector<SpellingID>>(ids);
+    ranges::sort(sorted);
+    sorted.erase(ranges::unique(sorted).begin(), sorted.end());
+    for(auto alias: sorted) {
+        if(alias.is_alias()) {
+            look_alias(alias);
+        }
+    }
+}
+
 void DiskState::find_missing(llvm::ArrayRef<Fid> fids) {
     auto sorted = ranges::to<llvm::SmallVector<Fid>>(fids);
     ranges::sort(sorted, {}, [&](Fid fid) { return path(fid); });
@@ -292,6 +391,8 @@ void DiskState::look_all() {
     look_flags();
     look(ranges::to<llvm::SmallVector<Fid>>(
         views::transform(files, [](auto& entry) { return entry.first; })));
+    look_aliases(ranges::to<llvm::SmallVector<SpellingID>>(
+        views::transform(aliases, [](auto& entry) { return entry.first; })));
 }
 
 std::shared_ptr<const Flag> DiskState::watch(std::string path, std::function<void()> on_change) {
@@ -328,8 +429,9 @@ void DiskState::saw(Fid fid, std::optional<std::uint64_t> hash, bool stable) {
     if(!moved || !changed.insert(fid).second) {
         return;
     }
+    bool was_empty = changes.empty() && alias_changes.empty();
     changes.push_back(fid);
-    if(changes.size() == 1 && on_change) {
+    if(was_empty && on_change) {
         on_change();
     }
 }
@@ -418,6 +520,26 @@ void DiskState::verify(Fid fid, const Look& found) {
     }
 }
 
+void DiskState::verify_alias(SpellingID alias, Fid found) {
+    auto p = alias_path(alias);
+    auto status = fs::status(p);
+    auto& entry = aliases.find(alias)->second;
+    if(!status) {
+        if(found.valid()) {
+            LOG_ANOMALY(StaleTrust, "{} was trusted as {} but is missing", p, path(found));
+        }
+        return;
+    }
+    if(entry.target_id == status->id) {
+        return;
+    }
+    auto actual = CanonicalPath(Spelling::absolute(p));
+    llvm::StringRef expected = found.valid() ? path(found) : llvm::StringRef();
+    if(llvm::StringRef(actual) != expected) {
+        LOG_ANOMALY(StaleTrust, "{} was trusted as {} but resolves to {}", p, expected, actual);
+    }
+}
+
 std::uint32_t DiskState::root_of(llvm::StringRef path) const {
     auto found = no_root;
     for(auto [index, root]: views::enumerate(roots)) {
@@ -427,6 +549,13 @@ std::uint32_t DiskState::root_of(llvm::StringRef path) const {
         }
     }
     return found;
+}
+
+std::uint32_t DiskState::alias_root_of(SpellingID alias, Fid target) const {
+    if(auto found = root_of(alias_path(alias)); found != no_root) {
+        return found;
+    }
+    return target.valid() ? root_of(path(target)) : no_root;
 }
 
 void DiskState::schedule(Fid fid, File& file, Clock::time_point at) {
@@ -439,8 +568,87 @@ void DiskState::enqueue(Fid fid, File& file, Clock::time_point at) {
         return;
     }
     file.queued = at;
-    queue.push_back({.at = at, .fid = fid});
+    queue.push_back({.at = at, .id = SpellingID::canonical(fid)});
     ranges::push_heap(queue, ranges::greater{}, &Due::at);
+}
+
+void DiskState::schedule_alias(SpellingID alias, Alias& entry, Clock::time_point at) {
+    entry.due = at;
+    enqueue_alias(alias, entry, at);
+}
+
+void DiskState::enqueue_alias(SpellingID alias, Alias& entry, Clock::time_point at) {
+    if(policy(entry).max == Clock::duration::zero() || at >= entry.queued) {
+        return;
+    }
+    entry.queued = at;
+    queue.push_back({.at = at, .id = alias});
+    ranges::push_heap(queue, ranges::greater{}, &Due::at);
+}
+
+std::optional<Fid> DiskState::trusted_alias(SpellingID alias) {
+    auto it = aliases.find(alias);
+    if(it == aliases.end() || !it->second.looked) {
+        return std::nullopt;
+    }
+    auto& entry = it->second;
+    if(policy(entry).kind == Kind::Package ? entry.due <= now()
+                                           : now() - *entry.looked >= trust()) {
+        return std::nullopt;
+    }
+    return entry.target;
+}
+
+void DiskState::record_alias_change(SpellingID alias, Fid old_target, Fid new_target) {
+    bool was_empty = changes.empty() && alias_changes.empty();
+    auto [it, inserted] = alias_changed_idx.try_emplace({alias, old_target}, alias_changes.size());
+    if(inserted) {
+        alias_changes.push_back(
+            {.spelling = alias, .old_target = old_target, .new_target = new_target});
+    } else {
+        alias_changes[it->second].new_target = new_target;
+    }
+    if(was_empty && on_change) {
+        on_change();
+    }
+}
+
+Fid DiskState::look_alias(SpellingID alias) {
+    assert(alias.is_alias());
+    auto p = alias_path(alias);
+    auto [it, first] = aliases.try_emplace(alias);
+    auto& entry = it->second;
+    auto status = fs::status(p);
+    Fid resolved;
+    std::optional<fs::FileID> new_id;
+    if(status) {
+        new_id = status->id;
+        if(!first && entry.target.valid() && entry.target_id == new_id) {
+            resolved = entry.target;
+        } else if(resolve_alias_fn) {
+            resolved = resolve_alias_fn(alias);
+        }
+    } else if(clear_alias_fn) {
+        clear_alias_fn(alias);
+    }
+    if(first) {
+        entry.root = alias_root_of(alias, resolved);
+    }
+    auto previous = std::exchange(entry.target, resolved);
+    entry.target_id = new_id;
+    bool moved = !first && previous != resolved;
+    bool first_look = first || !entry.looked;
+    entry.looked = now();
+    if(turn_open) {
+        turn_aliases.insert_or_assign(alias, resolved);
+    }
+    auto& rule = policy(entry);
+    entry.interval = first_look || moved ? rule.min : std::min(entry.interval * 2, rule.max);
+    schedule_alias(alias, entry, now() + entry.interval);
+    if(moved) {
+        record_alias_change(alias, previous, resolved);
+    }
+    return resolved;
 }
 
 void DiskState::look_flags() {

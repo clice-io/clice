@@ -303,16 +303,6 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
                           .inputs = &source.inputs,
                           .unreadable = &unreadable};
 
-    // A file several entries name, through links, is spelled as the first
-    // names it, whose command is its default.
-    // LIMITATION: across databases the last loaded spells it, whichever
-    // ranks first: two build directories whose databases name one source
-    // through different links compile it under the first's command from
-    // the other's path. A reload naming a source through another link, its
-    // command the same, changes no command: an open document compiles
-    // under the new name only at its next edit.
-    llvm::DenseSet<Fid> named;
-
     // A database written inside Cygwin or MSYS2 (CMake run from their shell)
     // spells its paths POSIX-style: the mount table of the runtime on PATH,
     // found at the first such entry, maps the entries so spelled.
@@ -354,10 +344,15 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
         return text;
     };
 
+    struct WorkingDir {
+        Spelling canonical;
+        Spelling base;
+    };
+
     // The tokens of the entry at hand, their storage kept for the next.
     std::vector<std::string> args;
     llvm::SmallVector<std::string_view> views;
-    llvm::StringMap<Spelling> working_dirs;
+    llvm::StringMap<WorkingDir> working_dirs;
     llvm::DenseMap<SharedKey, CommandID> shared;
     std::uint32_t index = 0;
     std::uint32_t skipped = 0;
@@ -509,9 +504,13 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
         // database spells it: its identity keys the command.
         auto [known, fresh] = working_dirs.try_emplace(directory);
         if(fresh) {
-            known->second = Spelling(CanonicalPath(directory));
+            CanonicalPath canonical(directory);
+            auto folded = directory.folded();
+            bool keep_folded = folded == directory || CanonicalPath(folded) == canonical;
+            known->second = {.canonical = Spelling(canonical),
+                             .base = keep_folded ? std::move(folded) : directory};
         }
-        auto& working = known->second;
+        auto& working = known->second.canonical;
 
         // Some build systems emit non-C-family files (e.g. .rc, .asm, .S, .def)
         // into compile_commands.json: skipped, unless the command's -x
@@ -520,11 +519,11 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
         // skipped, as the server and inspect skip it.
         bool c_family = is_c_family_file(file_ref);
 
-        auto file = spelled(file_ref, directory, normalizer.mounts);
-        auto path_id = file_table.intern(file);
-        if(named.insert(path_id).second) {
-            file_table.intern_entry(file);
-        }
+        // LIMITATION: source-file entry symlinks bind when compile_commands.json
+        // loads or reloads; retargeting a source symlink without reloading the
+        // database keeps its bound Fid until reload.
+        auto file = spelled(file_ref, known->second.base, normalizer.mounts);
+        auto [path_id, spelling_id] = file_table.intern_spelling(file);
 
         kotatsu::string_list_ref tokens = command ? Normalizer::split(*command, posix, views, args)
                                                   : kotatsu::string_list_ref(args);
@@ -544,8 +543,11 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
            (!c_family && !command_table.forces_c_family(*normalized))) {
             continue;
         }
-        new_entries.push_back(
-            {.file = path_id, .command = *normalized, .source = id, .ordinal = index});
+        new_entries.push_back({.file = path_id,
+                               .spelling = spelling_id,
+                               .command = *normalized,
+                               .source = id,
+                               .ordinal = index});
     }
 
     if(broken) {
@@ -607,7 +609,11 @@ llvm::DenseMap<Fid, llvm::SmallVector<std::string, 1>>
     CompilationDatabase::command_hash_snapshot() {
     llvm::DenseMap<Fid, llvm::SmallVector<std::string, 1>> snapshot;
     for(auto& entry: entry_list) {
-        snapshot[entry.file].push_back(command_table.command_hash_hex(entry.command));
+        llvm::StringRef input_spelling = entry.spelling.is_alias()
+                                             ? llvm::StringRef(file_table.spelling(entry.spelling))
+                                             : llvm::StringRef();
+        snapshot[entry.file].push_back(
+            command_table.command_hash_hex(entry.command, input_spelling));
     }
     return snapshot;
 }
@@ -646,7 +652,9 @@ llvm::ArrayRef<CompilationEntry> CompilationDatabase::pch_writers(Fid pch) const
 }
 
 std::optional<CompilationEntry>
-    CompilationDatabase::append_test_command(Fid file, std::optional<CommandID> normalized) {
+    CompilationDatabase::append_test_command(Fid file,
+                                             SpellingID spelling,
+                                             std::optional<CommandID> normalized) {
     if(!normalized) {
         return std::nullopt;
     }
@@ -661,6 +669,7 @@ std::optional<CompilationEntry>
     auto id = SourceID(anonymous - source_files.begin());
     CompilationEntry entry{
         .file = file,
+        .spelling = spelling,
         .command = *normalized,
         .source = id,
         .ordinal =
@@ -676,18 +685,18 @@ std::optional<CompilationEntry>
                                      llvm::StringRef file,
                                      kotatsu::string_list_ref arguments) {
     auto base = Spelling::absolute(directory);
-    auto fid = file_table.intern(Spelling(file, base));
+    auto [fid, sp] = file_table.intern_spelling(Spelling(file, base));
     Normalizer normalizer{.commands = command_table, .files = file_table};
-    return append_test_command(fid, normalizer.normalize(base, fid, arguments));
+    return append_test_command(fid, sp, normalizer.normalize(base, fid, arguments));
 }
 
 std::optional<CompilationEntry> CompilationDatabase::add_command(llvm::StringRef directory,
                                                                  llvm::StringRef file,
                                                                  llvm::StringRef command) {
     auto base = Spelling::absolute(directory);
-    auto fid = file_table.intern(Spelling(file, base));
+    auto [fid, sp] = file_table.intern_spelling(Spelling(file, base));
     Normalizer normalizer{.commands = command_table, .files = file_table};
-    return append_test_command(fid, normalizer.normalize(base, fid, command));
+    return append_test_command(fid, sp, normalizer.normalize(base, fid, command));
 }
 
 }  // namespace clice

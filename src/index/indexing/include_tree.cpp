@@ -8,10 +8,29 @@ import :vfs.file_system;
 
 namespace clice::index {
 
+static std::uint32_t intern_spelled(CompilationUnit& unit,
+                                    clang::FileID fid,
+                                    llvm::StringRef canonical,
+                                    IncludeTree& tree,
+                                    llvm::StringMap<std::uint32_t>& spelled_table) {
+    auto reached = unit.file_spelled_path(fid);
+    if(reached.empty() || reached == canonical) {
+        return 0;
+    }
+    auto [it, inserted] =
+        spelled_table.try_emplace(reached,
+                                  static_cast<std::uint32_t>(tree.spelled_paths.size()) + 1);
+    if(inserted) {
+        tree.spelled_paths.push_back(std::move(reached));
+    }
+    return it->second;
+}
+
 static std::uint32_t add_include_chain(CompilationUnit& unit,
                                        clang::FileID fid,
                                        IncludeTree& tree,
-                                       llvm::StringMap<std::uint32_t>& path_table) {
+                                       llvm::StringMap<std::uint32_t>& path_table,
+                                       llvm::StringMap<std::uint32_t>& spelled_table) {
     auto include_loc = unit.include_location(fid);
     if(include_loc.isInvalid()) {
         return no_node;
@@ -35,13 +54,15 @@ static std::uint32_t add_include_chain(CompilationUnit& unit,
             tree.paths.emplace_back(path);
         }
         tree.nodes[index].file = iter->second;
+        tree.nodes[index].spelled = intern_spelled(unit, fid, path, tree, spelled_table);
 
         // The node of the file CONTAINING the directive — the parent
         // consumers pair `line` with. Recursing on the directive's own fid
         // (not the presumed include loc, which names the containing
         // file's includer and sat one level off) bottoms out at no_node
         // for directives written in the focus file.
-        auto parent = add_include_chain(unit, unit.file_id(include_loc), tree, path_table);
+        auto parent =
+            add_include_chain(unit, unit.file_id(include_loc), tree, path_table, spelled_table);
         tree.nodes[index].parent = parent;
     }
 
@@ -50,6 +71,7 @@ static std::uint32_t add_include_chain(CompilationUnit& unit,
 
 IncludeTree IncludeTree::from(CompilationUnit& unit, llvm::ArrayRef<clang::FileID> indexed_fids) {
     llvm::StringMap<std::uint32_t> path_table;
+    llvm::StringMap<std::uint32_t> spelled_table;
     IncludeTree tree;
 
     // Path and node ids are assigned in first-visit order and the
@@ -69,7 +91,7 @@ IncludeTree IncludeTree::from(CompilationUnit& unit, llvm::ArrayRef<clang::FileI
     for(auto fid: directive_fids) {
         for(auto& include: directives.find(fid)->second.includes) {
             if(!include.skipped && include.fid.isValid() && !unit.from_context(include.fid)) {
-                auto node = add_include_chain(unit, include.fid, tree, path_table);
+                auto node = add_include_chain(unit, include.fid, tree, path_table, spelled_table);
                 tree.file_nodes[include.fid] = node;
                 tree.nodes[node].macro_braces = include.macro_braces;
             }
@@ -90,7 +112,7 @@ IncludeTree IncludeTree::from(CompilationUnit& unit, llvm::ArrayRef<clang::FileI
                unit.from_context(fid)) {
                 continue;
             }
-            auto parent = add_include_chain(unit, fid, tree, path_table);
+            auto parent = add_include_chain(unit, fid, tree, path_table, spelled_table);
             auto [iter, success] =
                 path_table.try_emplace(unit.file_path(include.fid), tree.paths.size());
             if(success) {
@@ -142,18 +164,18 @@ IncludeTree IncludeTree::from(CompilationUnit& unit, llvm::ArrayRef<clang::FileI
             add(has_embed.loc, has_embed.file);
         }
         if(!links.empty() && links.back().first == fid) {
-            tree.file_nodes[fid] = add_include_chain(unit, fid, tree, path_table);
+            tree.file_nodes[fid] = add_include_chain(unit, fid, tree, path_table, spelled_table);
         }
     }
 
     llvm::SmallVector<clang::FileID> sorted_indexed(indexed_fids.begin(), indexed_fids.end());
     ranges::sort(sorted_indexed);
     for(auto fid: sorted_indexed) {
-        tree.file_nodes[fid] = add_include_chain(unit, fid, tree, path_table);
+        tree.file_nodes[fid] = add_include_chain(unit, fid, tree, path_table, spelled_table);
     }
 
     auto focus = unit.focus_file().file();
-    tree.file_nodes[focus] = add_include_chain(unit, focus, tree, path_table);
+    tree.file_nodes[focus] = add_include_chain(unit, focus, tree, path_table, spelled_table);
     tree.paths.emplace_back(unit.file_path(focus));
     for(auto& [fid, link]: links) {
         link.file = tree.path_id(fid);

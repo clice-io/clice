@@ -121,8 +121,11 @@ ZEST_CASE(ChangedHostDropsContext) {
     auto other_header = fixture.open(tmp.path("other/other.h"), "")->path_id;
     for(auto header: {open_header, other_header}) {
         auto selection = project.select_command(header, {.open = true});
-        fixture.entry(header).latest = std::make_shared<DocumentCompile>(
-            DocumentCompile{.host = selection.host, .command = selection.ref.command});
+        fixture.entry(header).latest = std::make_shared<DocumentCompile>(DocumentCompile{
+            .host = selection.host,
+            .command = selection.ref.command,
+            .spelling = selection.ref.spelling,
+        });
     }
     ZASSERT(fixture.entry(open_header).latest->host == host);
     index_unit(project, host);

@@ -882,7 +882,15 @@ async::task<> ServedProject::sources_poll_task() {
 }
 
 CommandRequest ServedProject::command_request(Fid path_id, const ContextChoice* candidate) const {
-    return {.choice = candidate ? candidate : active_choice(path_id), .open = true};
+    SpellingID preferred;
+    if(auto shown = project.file_table.shown_as(path_id)) {
+        preferred = project.file_table.find_spelling(Spelling::absolute(*shown));
+    }
+    return {
+        .choice = candidate ? candidate : active_choice(path_id),
+        .open = true,
+        .preferred_spelling = preferred,
+    };
 }
 
 const ContextChoice* ServedProject::active_choice(Fid path_id) const {

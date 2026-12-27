@@ -58,6 +58,8 @@ struct FileRecord {
 
     std::uint64_t command = 0;
 
+    std::vector<std::string> aliases;
+
     friend bool operator==(const FileRecord&, const FileRecord&) = default;
 };
 
@@ -77,6 +79,14 @@ using KeyedUnits = std::vector<std::pair<std::uint64_t, Bitmap>>;
 void add_unit(KeyedUnits& sets, std::uint64_t key, std::uint32_t unit);
 
 void remove_unit(KeyedUnits& sets, std::uint64_t key, std::uint32_t unit);
+
+/// Units (path ids) under a string key (portable alias spelling), ascending
+/// by key, no key without units.
+using NamedUnits = std::vector<std::pair<std::string, Bitmap>>;
+
+void add_unit(NamedUnits& sets, llvm::StringRef key, std::uint32_t unit);
+
+void remove_unit(NamedUnits& sets, llvm::StringRef key, std::uint32_t unit);
 
 /// Where a file names another — an `#include`, a `__has_include`, an
 /// `#embed`, a `__has_embed` — and the file it named: the 1-based line,
@@ -132,9 +142,11 @@ struct Dependents {
     /// Ascending by content hash.
     std::vector<NamedVersion> versions;
 
+    NamedUnits aliases;
+
     bool empty() const {
         return readers.empty() && contributors.empty() && absent.isEmpty() && importers.empty() &&
-               uses.empty() && resolutions.empty() && versions.empty();
+               uses.empty() && resolutions.empty() && versions.empty() && aliases.empty();
     }
 };
 

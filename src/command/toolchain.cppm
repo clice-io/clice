@@ -129,6 +129,12 @@ public:
     /// (cc1) command — memoized — else from the driver-level command.
     SearchConfig search_config(const CommandRef& ref);
 
+    /// Drop cached search configurations (e.g. after a directory symlink
+    /// retargets, changing search-directory deduplication).
+    void clear_search_configs() {
+        search_configs.clear();
+    }
+
     /// Standard library modules (`std`, `std.compat`) provided by the
     /// toolchain of `ref`, probed on demand and cached per toolchain.
     const StdModuleManifest& std_modules(const CommandRef& ref);

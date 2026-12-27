@@ -22,6 +22,11 @@ struct Candidate {
 
     CommandSource source;
 
+    /// The input spelling of the Database entry this candidate came from
+    /// (the host's or borrowed unit's entry spelling once passed_on). Invalid
+    /// when not from a database entry.
+    SpellingID spelling;
+
     /// The files whose rules edit the command besides the file compiling
     /// under it, the one it is the command of last: none for the file's own;
     /// the unit it comes from for a borrowed command — the first of a chain of
@@ -42,6 +47,7 @@ struct Candidate {
         Candidate candidate{
             .base = base,
             .source = source == CommandSource::Fallback ? source : as,
+            .spelling = spelling,
             .rules_from = rules_from,
         };
         if(as == CommandSource::Host || rules_from.empty()) {
@@ -84,6 +90,10 @@ struct Host {
     /// compile enters the header through one, to the header.
     std::vector<Fid> chain;
 
+    /// Parallel to `chain`: the compiler-seen spelling each file along the
+    /// chain was reached by.
+    std::vector<SpellingID> spellings;
+
     /// The line of the directive each chain file but the header enters the
     /// next one with, and the braces the macros it expanded before that
     /// directive open (IncludeNode::macro_braces).
@@ -115,7 +125,7 @@ struct TreeRequest {
 
 /// Bumped whenever the self-containment check judges otherwise: the results
 /// persisted before are dropped at load.
-constexpr inline std::uint32_t self_containment_rule = 3;
+constexpr inline std::uint32_t self_containment_rule = 4;
 
 /// What a self-containment check found of a header under the command it
 /// borrows: whether it compiles alone, or with fewer errors in its
@@ -144,6 +154,8 @@ struct HeaderContext {
     std::uint64_t command = 0;
 
     std::vector<Fid> chain;
+
+    std::vector<SpellingID> spellings;
 
     llvm::SmallVector<std::uint32_t> lines;
 
@@ -282,6 +294,10 @@ struct CommandRequest {
     /// one: the one the compile asking has just found, which a change of
     /// what its check read meanwhile drops from the store.
     std::optional<bool> self_contained;
+
+    /// Preferred input spelling when the file has multiple database entries
+    /// (e.g. an open document's URI or a CLI argument path). Invalid for none.
+    SpellingID preferred_spelling;
 };
 
 /// What a file compiles under, before anything is rendered

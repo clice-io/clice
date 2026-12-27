@@ -292,7 +292,9 @@ async::task<ext::CurrentContextResult> MasterServer::current_context(Fid path_id
     // The command line as its database or rule writes it, but for what
     // only the build reads, the rules applied, rather than the frontend's
     // the compile gets: the one a user recognizes.
-    auto file = project.file_table.spelling(path_id).str();
+    auto sp = resolution.ref.spelling.valid() ? resolution.ref.spelling
+                                              : project.file_table.default_spelling(path_id);
+    auto file = project.file_table.spelling(sp).str();
     for(auto* argument: project.commands.render_full(resolution.ref.command, file)) {
         command.arguments.emplace_back(argument);
     }

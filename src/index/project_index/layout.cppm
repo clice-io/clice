@@ -63,6 +63,10 @@ struct FileBlobOf {
 
     /// For a unit, its manifest's command.
     std::uint64_t command = 0;
+
+    /// Portable physical alias strings that some unit resolved to this file,
+    /// ascending; empty for files reached canonically.
+    Seq<Seq<char>> aliases;
 };
 
 using FileBlob = FileBlobOf<codec::blob::Owned>;
@@ -71,6 +75,13 @@ using FileBlob = FileBlobOf<codec::blob::Owned>;
 template <template <typename> typename Seq>
 struct UnitSetOf {
     std::uint64_t key = 0;
+    Seq<std::uint8_t> units;
+};
+
+/// A set of units under a string key (a portable alias spelling).
+template <template <typename> typename Seq>
+struct NamedUnitSetOf {
+    Seq<char> key;
     Seq<std::uint8_t> units;
 };
 
@@ -107,6 +118,9 @@ struct DependentsBlobOf {
     Seq<std::uint64_t> version_hashes;
     Seq<std::uint32_t> version_ids;
     Seq<std::uint32_t> version_manifests;
+    /// Per portable physical alias spelling resolving to this file, the units
+    /// that traversed it, ascending by key.
+    Seq<NamedUnitSetOf<Seq>> aliases;
 };
 
 using DependentsBlob = DependentsBlobOf<codec::blob::Owned>;
@@ -180,6 +194,15 @@ struct TUManifestBlobOf {
     /// use.
     Seq<std::uint32_t> instantiation_files;
     Seq<std::uint64_t> instantiation_uses;
+
+    /// Sparse portable compiler-seen spellings referenced by
+    /// `IncludeNode::spelled` (1-based); empty when all nodes are canonical.
+    Seq<Seq<char>> spelled_paths;
+
+    /// Physical symlink/alias dependencies of this unit: portable alias path
+    /// paired with portable canonical target path.
+    Seq<Seq<char>> alias_paths;
+    Seq<Seq<char>> alias_targets;
 };
 
 using TUManifestBlob = TUManifestBlobOf<codec::blob::Owned>;

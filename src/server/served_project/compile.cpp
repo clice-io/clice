@@ -276,10 +276,15 @@ void ServedProject::choice_changed(Session& session) {
 }
 
 void ServedProject::inputs_changed(Session& session) {
+    auto path_id = session.path_id;
     // The in-flight attempt's token fires, but its parse keeps running: the
     // buffer is unchanged, so the product is worth publishing as bounded
     // staleness before the attempt reports Stale.
-    project.graph.invalidate(ast_node(session.path_id));
+    if(auto* document = find_document(path_id);
+       document && document->latest && !document->latest->preamble_stale) {
+        update_latest(path_id, [](DocumentCompile& compiled) { compiled.preamble_stale = true; });
+    }
+    project.graph.invalidate(ast_node(path_id));
     session.changed(Session::Clock::now());
 }
 
@@ -542,7 +547,10 @@ async::task<Result> ServedProject::CompileAttempt::run() {
     served.enter_phase(path_id, CompilePhase::Command);
     if(project.settings.diagnostics.clang_tidy &&
        project.rules.lintable(rule_path(project.file_table, path_id))) {
-        tidy_config = tidy::resolve_tidy_params(project.file_table.spelling(path_id));
+        auto ref = project.select_command(path_id, served.command_request(path_id)).ref;
+        auto sp =
+            ref.spelling.valid() ? ref.spelling : project.file_table.default_spelling(path_id);
+        tidy_config = tidy::resolve_tidy_params(project.file_table.spelling(sp));
         auto slow_checks = project.settings.diagnostics.slow_clang_tidy_checks;
         tidy_config->params.slow_checks = slow_checks.value_or(false);
         if(!slow_checks && tidy_config->error.empty() &&
@@ -1011,6 +1019,7 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     next->preamble_index = preamble_index;
     next->host = resolution.host;
     next->command = resolution.ref.command;
+    next->spelling = resolution.ref.spelling;
     next->inactive_regions = std::move(reply.inactive_regions);
     // The AST and the file index commit together — that pairing is what lets
     // navigation trust the index after ensure_compiled. A compile that

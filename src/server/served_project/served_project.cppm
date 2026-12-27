@@ -190,9 +190,15 @@ struct DocumentCompile {
     Fid host;
 
     /// The command the compile ran under (SelectedCommand::ref): a change of the
-    /// members that moves the document's selection — its command or its
+    /// members that moves the document's selection — its command, spelling or
     /// host — recompiles it.
     CommandID command = invalid_command;
+
+    SpellingID spelling;
+
+    /// Set when inputs_changed() fires so open_buffers() and preamble_links()
+    /// stop serving stale preamble entries before the next compile finishes.
+    bool preamble_stale = false;
 
     /// The key of the PCH the parse loaded.
     const std::optional<std::string>& loaded_pch() const {
@@ -598,7 +604,7 @@ public:
     /// Files changed on disk (MasterServer::apply_disk_changes): the project
     /// follows those it knows (Project::knows, files_changed), and the open
     /// documents reading them recompile.
-    void disk_changed(llvm::ArrayRef<Fid> files);
+    void disk_changed(llvm::ArrayRef<Fid> files, llvm::ArrayRef<vfs::AliasChange> aliases = {});
 
     /// Reload what the looks found changed of the project's databases
     /// (`force` skips the content gate and the two-tick debounce, the

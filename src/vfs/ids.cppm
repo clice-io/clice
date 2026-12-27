@@ -29,6 +29,46 @@ struct VersionID {
     friend constexpr auto operator<=>(VersionID, VersionID) = default;
 };
 
+/// A spelling id: the FileTable's compact handle for how a path is spelled.
+/// High bit 0 encodes a canonical path directly (`raw == fid.raw`), taking
+/// zero table entries for canonical paths; high bit 1 indexes
+/// `FileTable::aliases`. Default-constructed = invalid ("no spelling").
+struct SpellingID {
+    constexpr static std::uint32_t alias_bit = 1u << 31;
+
+    std::uint32_t raw = ~0u;
+
+    constexpr bool valid() const {
+        return raw != ~0u;
+    }
+
+    constexpr bool is_alias() const {
+        return valid() && (raw & alias_bit) != 0;
+    }
+
+    constexpr Fid canonical_fid() const {
+        assert(valid() && !is_alias());
+        return Fid{raw};
+    }
+
+    constexpr std::uint32_t alias_index() const {
+        assert(is_alias());
+        return raw & ~alias_bit;
+    }
+
+    constexpr static SpellingID canonical(Fid fid) {
+        assert(fid.valid() && (fid.raw & alias_bit) == 0);
+        return SpellingID{fid.raw};
+    }
+
+    constexpr static SpellingID alias(std::uint32_t index) {
+        assert((index & alias_bit) == 0 && index != ~alias_bit);
+        return SpellingID{alias_bit | index};
+    }
+
+    friend constexpr auto operator<=>(SpellingID, SpellingID) = default;
+};
+
 }  // namespace clice
 
 template <>
@@ -53,6 +93,17 @@ struct llvm::DenseMapInfo<clice::VersionID> {
     }
 };
 
+template <>
+struct llvm::DenseMapInfo<clice::SpellingID> {
+    static unsigned getHashValue(clice::SpellingID id) {
+        return DenseMapInfo<std::uint32_t>::getHashValue(id.raw);
+    }
+
+    static bool isEqual(clice::SpellingID lhs, clice::SpellingID rhs) {
+        return lhs == rhs;
+    }
+};
+
 /// Ids appear directly in log messages and test-failure output; format
 /// as the raw id.
 template <>
@@ -66,5 +117,12 @@ template <>
 struct std::formatter<clice::VersionID> : std::formatter<std::uint32_t> {
     auto format(clice::VersionID vid, auto& ctx) const {
         return std::formatter<std::uint32_t>::format(vid.raw, ctx);
+    }
+};
+
+template <>
+struct std::formatter<clice::SpellingID> : std::formatter<std::uint32_t> {
+    auto format(clice::SpellingID id, auto& ctx) const {
+        return std::formatter<std::uint32_t>::format(id.raw, ctx);
     }
 };

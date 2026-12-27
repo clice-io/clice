@@ -15,11 +15,12 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
                                                     const CommandRef& command) {
     auto& files = file_table;
     auto& contexts = hosting.contexts;
-    auto command_hash = commands.command_hash(command.command);
+    auto command_hash = this->command_hash(command.command, command.spelling);
     if(auto* entry = contexts.lookup(files, header)) {
         auto& known = entry->result;
         if(known.host == host.file && known.command == command_hash && known.chain == host.chain &&
-           known.lines == host.lines && known.macro_braces == host.macro_braces) {
+           known.spellings == host.spellings && known.lines == host.lines &&
+           known.macro_braces == host.macro_braces) {
             return *entry;
         }
     }
@@ -27,10 +28,16 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
         .host = host.file,
         .command = command_hash,
         .chain = host.chain,
+        .spellings = host.spellings,
         .lines = host.lines,
         .macro_braces = host.macro_braces,
     };
     auto& chain = host.chain;
+    auto chain_spelling = [&](std::size_t i) {
+        return i < host.spellings.size() && host.spellings[i].valid()
+                   ? files.spelling(host.spellings[i])
+                   : files.spelling(chain[i]);
+    };
 
     // Include directives along the chain are resolved with the host's real
     // search configuration, so same-named headers in different directories
@@ -53,10 +60,27 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
         if(!result) {
             return std::nullopt;
         }
-        // Chain files are named by the build's spelling of each, so a
-        // resolution matches the next one exactly when it is that file.
-        auto found = files.intern(Spelling::absolute(result->path));
-        result->path = files.spelling(found).str();
+        // Chain files are named by the spelling the host reached each by, so
+        // a resolution matches the next one exactly when it is that file.
+        auto spelled = Spelling::absolute(result->path);
+        auto found = files.intern(spelled);
+        bool exact = false;
+        std::optional<std::size_t> matched;
+        for(std::size_t i = 0; i < chain.size(); i += 1) {
+            if(chain[i] != found) {
+                continue;
+            }
+            if(!matched) {
+                matched = i;
+            }
+            if(chain_spelling(i).str() == spelled.str()) {
+                exact = true;
+                break;
+            }
+        }
+        result->path =
+            exact ? spelled.str()
+                  : (matched ? chain_spelling(*matched).str() : files.spelling(found).str());
         return result;
     };
 
@@ -86,7 +110,7 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
         // on the first line of a host with the mark sees its columns three
         // less than the compiler gives them (__builtin_COLUMN()).
         contents.push_back(std::move(observed->text));
-        spellings.push_back(files.spelling(chain[i]));
+        spellings.push_back(chain_spelling(i));
         entries.push_back({.path = spellings.back(),
                            .content = contents.back(),
                            .line = host.lines[i],
@@ -109,7 +133,7 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
         files.disk.observe(header, target_observed->obs);
     }
     auto synthesized =
-        synthesize_context(entries, files.spelling(header), resolver, target_content);
+        synthesize_context(entries, chain_spelling(chain.size() - 1), resolver, target_content);
     if(!synthesized) {
         LOG_WARN("Cannot match the include chain of {} under {}",
                  files.resolve(header),

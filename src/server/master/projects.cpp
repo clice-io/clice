@@ -235,15 +235,19 @@ void MasterServer::discover_around(Fid path_id) {
 
 std::size_t MasterServer::apply_disk_changes() {
     auto changed = files.disk.take_changes();
+    auto aliases = files.disk.take_alias_changes();
     for(auto file: changed) {
         if(auto* document = find_document(file)) {
             sync_disk_encoding(*document, files.disk.seen_hash(file), true);
         }
     }
-    for(auto& project: projects) {
-        project->disk_changed(changed);
+    if(!aliases.empty()) {
+        files.dirs.listings.clear();
     }
-    return changed.size();
+    for(auto& project: projects) {
+        project->disk_changed(changed, aliases);
+    }
+    return changed.size() + aliases.size();
 }
 
 void MasterServer::change_folders(std::vector<std::string> removed,

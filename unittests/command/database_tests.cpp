@@ -633,6 +633,55 @@ ZEST_CASE(MissingFileFails) {
     ZEXPECT(cdb.has_entry(path::join(tmp.root, "a.cpp")));
 };
 
+ZEST_CASE(EntrySpellingPreservedAndDiffed) {
+    // Two entries for one canonical file through distinct symlinks keep
+    // distinct SpellingIDs, and changing an entry's spelling without changing
+    // flags still reports a CDBDiff::changed entry.
+    TempDir tmp;
+    tmp.touch("real/a.cc", "int x = 1;\n");
+    ZASSERT(!fs::create_directory_symlink(tmp.path("real"), tmp.path("link")));
+
+    FileTable file_table;
+    CommandTable commands;
+    CompilationDatabase cdb{file_table, commands};
+    auto cdb_path = tmp.path("compile_commands.json");
+
+    write_json(tmp,
+               {
+                   {tmp.root, "real/a.cc", {}},
+                   {tmp.root, "link/a.cc", {}},
+    });
+    auto src = cdb.add_source(Spelling::absolute(cdb_path));
+    ZASSERT(cdb.load_source(src) == 2u);
+    auto fid = id_of(cdb, tmp, "real/a.cc");
+    auto entries = cdb.candidate_entries(fid);
+    ZASSERT(entries.size() == 2u);
+    ZEXPECT(entries[0].spelling != entries[1].spelling);
+    ZEXPECT(!entries[0].spelling.is_alias());
+    ZEXPECT(entries[1].spelling.is_alias());
+    ZEXPECT(file_table.spelling(entries[0].spelling).str() ==
+            CanonicalPath(Spelling::absolute(tmp.path("real/a.cc"))).str());
+    ZEXPECT(file_table.spelling(entries[1].spelling).str() ==
+            Spelling::absolute(tmp.path("link/a.cc")).str());
+
+    // Swapping a single entry's spelling from real/a.cc to link/a.cc with
+    // identical flags must show up as changed on reload.
+    write_json(tmp,
+               {
+                   {tmp.root, "real/a.cc", {}},
+    });
+    ZASSERT(cdb.reload_and_diff(src));
+    write_json(tmp,
+               {
+                   {tmp.root, "link/a.cc", {}},
+    });
+    auto diff = cdb.reload_and_diff(src);
+    ZASSERT(diff);
+    ZEXPECT(diff->added.empty());
+    ZEXPECT(diff->removed.empty());
+    ZEXPECT(diff->changed == llvm::SmallVector<Fid>{fid});
+};
+
 };  // ZEST_SUITE(ReloadDiff)
 
 }  // namespace

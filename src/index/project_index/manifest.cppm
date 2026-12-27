@@ -91,6 +91,18 @@ struct TUManifest {
     /// keeps those resolutions alive.
     std::vector<InstantiationUse> instantiations;
 
+    /// A physical symlink/alias path traversed while indexing this unit,
+    /// paired with the canonical file it resolved to.
+    struct Alias {
+        SpellingID spelling;
+
+        Fid target;
+
+        friend auto operator<=>(const Alias&, const Alias&) = default;
+    };
+
+    std::vector<Alias> aliases;
+
     friend bool operator==(const TUManifest&, const TUManifest&) = default;
 };
 
@@ -126,14 +138,25 @@ void for_each_version(Manifest& manifest, Visit&& visit) {
 /// Serialize a manifest whose versions index `versions`, ascending version
 /// record ids (varint-packed nodes inside a small reflected wrapper). Its
 /// failed lookups and imports are kept as sets: they come back ascending.
-std::vector<std::byte> serialize_manifest(const TUManifest& manifest,
-                                          llvm::ArrayRef<std::uint32_t> versions);
+/// `spelled_paths` holds portable strings indexed 1-based by
+/// `IncludeNode::spelled`; `aliases` holds portable `(alias, target)` pairs.
+std::vector<std::byte>
+    serialize_manifest(const TUManifest& manifest,
+                       llvm::ArrayRef<std::uint32_t> versions,
+                       llvm::ArrayRef<std::string> spelled_paths = {},
+                       llvm::ArrayRef<std::pair<std::string, std::string>> aliases = {});
 
-/// A manifest as deserialized: its versions index `versions`.
+/// A manifest as deserialized: its versions index `versions`, its nodes'
+/// `spelled` fields index `spelled_paths` (1-based), and its physical aliases
+/// arrive as portable `(alias, target)` pairs.
 struct PersistedManifest {
     TUManifest manifest;
 
     std::vector<std::uint32_t> versions;
+
+    std::vector<std::string> spelled_paths;
+
+    std::vector<std::pair<std::string, std::string>> aliases;
 };
 
 /// Verify and decode a manifest blob; nullopt for corrupt, truncated or

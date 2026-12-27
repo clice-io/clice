@@ -233,6 +233,12 @@ public:
     /// precompiled header (TUManifest::imports).
     void for_each_importer(Fid input, llvm::function_ref<void(Fid)> visit) const;
 
+    /// The TUs whose manifest records that physical alias `alias` resolved to
+    /// `target` (TUManifest::aliases).
+    void for_each_alias_user(SpellingID alias,
+                             Fid target,
+                             llvm::function_ref<void(Fid)> visit) const;
+
     /// The places a document names another file as units resolved them, the
     /// input of the document links computed from the index: every way a unit
     /// resolved them at its shard's content generation. Empty when the file

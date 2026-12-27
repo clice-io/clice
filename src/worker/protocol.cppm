@@ -565,6 +565,10 @@ struct IncludeTreeResult {
     std::vector<std::string> paths;
     std::vector<std::uint64_t> content_hashes;
 
+    /// Sparse non-canonical compiler spellings referenced by
+    /// `IncludeNode::spelled` (1-based).
+    std::vector<std::string> spelled_paths;
+
     /// The tree, each node's file an index into `paths`.
     std::vector<index::IncludeNode> nodes;
 

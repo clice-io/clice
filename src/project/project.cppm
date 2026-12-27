@@ -74,6 +74,10 @@ struct OpenFile {
 
     /// The files its last compile read.
     llvm::SmallVector<Fid> read;
+
+    /// Physical symlink aliases (alias SpellingID, expected canonical target)
+    /// its last compile traversed.
+    llvm::SmallVector<std::pair<SpellingID, Fid>> aliases;
 };
 
 /// What a change of the project's inputs means for the open documents
@@ -534,12 +538,28 @@ struct Project {
     /// The edits the rules make of `candidate` for `file`: those matching
     /// the files the candidate is from (Candidate::rules_from) and `file`,
     /// each once in declaration order.
-    Edits rule_edits(Fid file, const Candidate& candidate) const;
+    Edits rule_edits(Fid file, const Candidate& candidate, SpellingID file_spelling = {}) const;
 
     /// `candidate` as `file` compiles under it: edited by rule_edits and a
     /// run's extras; in the language of the file it is from for a header, or
     /// for a file compiling in its host, else in its own.
-    CommandRef apply_rules(Fid file, const Candidate& candidate, ExtraArgs extra = {});
+    CommandRef apply_rules(Fid file,
+                           const Candidate& candidate,
+                           ExtraArgs extra = {},
+                           SpellingID file_spelling = {});
+
+    /// CommandTable::command_hash / command_hash_hex folding `spelling` in
+    /// when it is a non-canonical alias.
+    std::uint64_t command_hash(CommandID command, SpellingID spelling = {}) {
+        return spelling.is_alias() ? commands.command_hash(command, file_table.spelling(spelling))
+                                   : commands.command_hash(command);
+    }
+
+    std::string command_hash_hex(CommandID command, SpellingID spelling = {}) {
+        return spelling.is_alias()
+                   ? commands.command_hash_hex(command, file_table.spelling(spelling))
+                   : commands.command_hash_hex(command);
+    }
 
     /// Every translation unit of the project: files with entries, plus the
     /// source files on disk that a default-command rule matches — enumerated
@@ -616,6 +636,12 @@ struct Project {
     /// whose last compile read a changed file goes stale even where the scan
     /// cannot tell (a macro include).
     Affected files_changed(llvm::ArrayRef<Fid> files, llvm::ArrayRef<OpenFile> open);
+
+    /// Watched physical symlinks/aliases changed targets on disk: invalidate
+    /// cached search configs, rescan affected includers, and mark open
+    /// documents and indexed units depending on those aliases stale.
+    Affected aliases_changed(llvm::ArrayRef<vfs::AliasChange> aliases,
+                             llvm::ArrayRef<OpenFile> open);
 
     /// What rebuilding the dependency graph changed.
     struct Rebuilt {
@@ -832,6 +858,12 @@ struct Project {
     /// under its own entry has one too: the source its definitions belong in.
     Fid host_of(Fid header);
 
+    /// The places the compile of `host` under `candidate` enters `header`;
+    /// nullopt when no tree tells.
+    std::optional<std::uint32_t> count_occurrences(Fid host,
+                                                   const Candidate& candidate,
+                                                   Fid header);
+
     /// The places the compile of `host` under its first command fitting
     /// `header` enters it; nullopt when no tree tells.
     std::optional<std::uint32_t> count_occurrences(Fid host, Fid header);
@@ -858,6 +890,7 @@ struct Project {
     void commit_tree(const TreeRequest& request,
                      llvm::ArrayRef<std::string> paths,
                      llvm::ArrayRef<std::uint64_t> hashes,
+                     llvm::ArrayRef<std::string> spelled_paths,
                      std::vector<index::IncludeNode> nodes,
                      llvm::ArrayRef<ReportedInput> deps,
                      std::int64_t started_at);

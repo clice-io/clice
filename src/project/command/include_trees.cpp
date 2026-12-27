@@ -17,17 +17,23 @@ namespace clice {
 namespace {
 
 /// include_chains() by one include tree, rooted at `root`.
-std::optional<llvm::SmallVector<Host>> tree_chains(Project& project,
-                                                   Fid host,
-                                                   Fid header,
-                                                   VersionID root,
-                                                   llvm::ArrayRef<index::IncludeNode> nodes,
-                                                   llvm::ArrayRef<VersionID> absent) {
+std::optional<llvm::SmallVector<Host>>
+    tree_chains(Project& project,
+                Fid host,
+                SpellingID host_spelling,
+                Fid header,
+                VersionID root,
+                llvm::ArrayRef<index::IncludeNode> nodes,
+                llvm::ArrayRef<VersionID> absent,
+                llvm::ArrayRef<index::TUManifest::Alias> aliases) {
     using CheckResult = vfs::DiskState::CheckResult;
     auto& files = project.file_table;
     if(files.check_version(root) != CheckResult::Fresh ||
-       ranges::any_of(absent, [&](VersionID place) {
-           return files.disk.present(files.version(place).fid);
+       ranges::any_of(
+           absent,
+           [&](VersionID place) { return files.disk.present(files.version(place).fid); }) ||
+       ranges::any_of(aliases, [&](const index::TUManifest::Alias& alias) {
+           return files.check_alias(alias.spelling, alias.target) != alias.target;
        })) {
         return std::nullopt;
     }
@@ -80,12 +86,18 @@ std::optional<llvm::SmallVector<Host>> tree_chains(Project& project,
                              : llvm::SmallVector<std::uint32_t>{1};
         if(!forced) {
             chain.host.chain.push_back(host);
+            chain.host.spellings.push_back(host_spelling.valid() ? host_spelling
+                                                                 : files.default_spelling(host));
         }
         for(auto node: views::reverse(path)) {
             if((node != i || repeated) && !fresh(node)) {
                 return std::nullopt;
             }
-            chain.host.chain.push_back(file_of(node));
+            auto fid = file_of(node);
+            chain.host.chain.push_back(fid);
+            chain.host.spellings.push_back(nodes[node].spelled != 0
+                                               ? SpellingID{nodes[node].spelled}
+                                               : SpellingID::canonical(fid));
             if(!forced || node != root) {
                 chain.host.lines.push_back(nodes[node].line);
                 chain.host.macro_braces.push_back(nodes[node].macro_braces);
@@ -169,6 +181,7 @@ async::task<> run_tree(Project& project, TreeRequest request, std::shared_ptr<as
     project.commit_tree(request,
                         tree.paths,
                         tree.content_hashes,
+                        tree.spelled_paths,
                         std::move(tree.nodes),
                         tree.deps,
                         tree.started_at);
@@ -179,7 +192,7 @@ async::task<> run_tree(Project& project, TreeRequest request, std::shared_ptr<as
 TreeRequest Project::tree_request(Fid unit, const Candidate& candidate) {
     auto command = apply_rules(unit, candidate);
     return {
-        .key = {unit, commands.command_hash(command.command)},
+        .key = {unit, command_hash(command.command, command.spelling)},
         .command = command
     };
 }
@@ -188,15 +201,18 @@ std::optional<llvm::SmallVector<Host>> Project::include_chains(const TreeRequest
                                                                Fid header) {
     auto& unit = request.key;
     auto host = unit.first;
+    auto host_spelling = request.command.spelling;
     // The manifest holds the tree of the command the index was built under.
     if(index.indexed_command(host) == command_identity(request)) {
         if(auto manifest = index.manifest(host)) {
             if(auto found = tree_chains(*this,
                                         host,
+                                        host_spelling,
                                         header,
                                         manifest->tu_version,
                                         manifest->nodes,
-                                        manifest->absent)) {
+                                        manifest->absent,
+                                        manifest->aliases)) {
                 return found;
             }
         }
@@ -210,12 +226,20 @@ std::optional<llvm::SmallVector<Host>> Project::include_chains(const TreeRequest
     if(!entry->result.root.valid()) {
         return llvm::SmallVector<Host>();
     }
-    return tree_chains(*this, host, header, entry->result.root, entry->result.nodes, {});
+    return tree_chains(*this,
+                       host,
+                       host_spelling,
+                       header,
+                       entry->result.root,
+                       entry->result.nodes,
+                       {},
+                       {});
 }
 
 void Project::commit_tree(const TreeRequest& request,
                           llvm::ArrayRef<std::string> paths,
                           llvm::ArrayRef<std::uint64_t> hashes,
+                          llvm::ArrayRef<std::string> spelled_paths,
                           std::vector<index::IncludeNode> nodes,
                           llvm::ArrayRef<ReportedInput> deps,
                           std::int64_t started_at) {
@@ -230,6 +254,12 @@ void Project::commit_tree(const TreeRequest& request,
     }
     for(auto& node: nodes) {
         node.file = versions[node.file].raw;
+        if(node.spelled != 0 && node.spelled <= spelled_paths.size()) {
+            node.spelled =
+                files.intern_alias(Spelling::absolute(spelled_paths[node.spelled - 1])).raw;
+        } else {
+            node.spelled = 0;
+        }
     }
     // The unit's own text is no dependency of its compile, but the tree's
     // root.
@@ -265,6 +295,7 @@ void Project::take_tree_in_process(const TreeRequest& request) {
     commit_tree(request,
                 tree.paths,
                 tree.content_hashes,
+                tree.spelled_paths,
                 std::move(tree.nodes),
                 unit->deps(),
                 unit->started_at().count());

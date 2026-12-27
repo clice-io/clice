@@ -92,7 +92,7 @@ Fid ProjectIndex::fid_of(std::uint32_t path) const {
         damaged_record(BlobKind::Path, number_key(path));
         return {};
     }
-    auto fid = files.intern(local(*name));
+    auto fid = files.intern_identity(local(*name));
     path_fids.try_emplace(path, fid);
     fid_paths.try_emplace(fid, path);
     return fid;
@@ -159,6 +159,30 @@ void ProjectIndex::for_each_importer(Fid input, llvm::function_ref<void(Fid)> vi
         units |= set;
     }
     for(auto unit: units) {
+        if(auto tu = fid_of(unit); tu.valid()) {
+            visit(tu);
+        }
+    }
+}
+
+void ProjectIndex::for_each_alias_user(SpellingID alias,
+                                       Fid target,
+                                       llvm::function_ref<void(Fid)> visit) const {
+    if(!alias.is_alias() || !target.valid()) {
+        return;
+    }
+    auto* found = dependents(target);
+    if(!found || found->aliases.empty()) {
+        return;
+    }
+    auto key = portable(files.spelling(alias));
+    auto it = ranges::lower_bound(found->aliases, llvm::StringRef(key), {}, [](const auto& entry) {
+        return llvm::StringRef(entry.first);
+    });
+    if(it == found->aliases.end() || it->first != key) {
+        return;
+    }
+    for(auto unit: it->second) {
         if(auto tu = fid_of(unit); tu.valid()) {
             visit(tu);
         }

@@ -301,6 +301,10 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
     for(std::uint32_t i = 0; i < view.node_count(); i += 1) {
         auto node = view.node(i);
         node.file = version_of[node.file].raw;
+        if(node.spelled != 0) {
+            node.spelled =
+                files.intern_alias(Spelling::absolute(view.spelled_path(node.spelled - 1))).raw;
+        }
         manifest.nodes.push_back(node);
     }
     for(std::uint32_t i = 0; i < view.link_count(); i += 1) {
@@ -331,6 +335,38 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
         }
         manifest.absent.push_back(files.intern_version(fid, 0));
     }
+    for(std::uint32_t i = 0; i < view.overlay_count(); i += 1) {
+        auto fid = files.intern(Spelling::absolute(view.overlay_path(i)));
+        auto hash = view.overlay_hash(i);
+        if(hash == 0) {
+            if(files.disk.current(fid)) {
+                report.add_reindex(tu_path_id);
+            }
+            manifest.absent.push_back(files.intern_version(fid, 0));
+        } else {
+            files.disk.consumed(fid, hash);
+            if(!moved_on.valid() && files.disk.seen_hash(fid) != hash &&
+               files.disk.check(fid, hash) != vfs::DiskState::CheckResult::Fresh) {
+                moved_on = fid;
+            }
+            manifest.imports.push_back(files.intern_version(fid, hash));
+        }
+    }
+    auto add_alias = [&](SpellingID sp, Fid target, bool check_arrival) {
+        if(!sp.is_alias() || !target.valid()) {
+            return;
+        }
+        files.disk.consumed_alias(sp, target);
+        if(check_arrival && files.check_alias(sp, target) != target) {
+            report.add_reindex(tu_path_id);
+        }
+        manifest.aliases.push_back({.spelling = sp, .target = target});
+    };
+    for(std::uint32_t i = 0; i < view.alias_count(); i += 1) {
+        auto sp = files.intern_alias(Spelling::absolute(view.alias_path(i)));
+        auto target = files.intern(Spelling::absolute(view.alias_target(i)));
+        add_alias(sp, target, true);
+    }
     if(moved_on.valid()) {
         LOG_INFO("The index of {} read {} as the disk no longer holds it; it is indexed again",
                  tu_path,
@@ -345,6 +381,9 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
     // event reaching the module rebuilds. An input the module's build
     // could not version reads as stale until a rebuild names its bytes.
     for(auto& dep: imports) {
+        if(dep.alias.valid()) {
+            add_alias(dep.alias, dep.file, false);
+        }
         if(dep.absent) {
             manifest.absent.push_back(files.intern_version(dep.file, 0));
         } else {
@@ -352,6 +391,8 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
                                                            : files.intern_version(dep.file, 0));
         }
     }
+    ranges::sort(manifest.aliases);
+    manifest.aliases.erase(ranges::unique(manifest.aliases).begin(), manifest.aliases.end());
 
     for(auto& [global_id, replacement]: replacements) {
         replace_shard(global_id, std::move(replacement));
@@ -533,6 +574,11 @@ bool ProjectIndex::needs_reindex(Fid file) {
     }
     if(ranges::any_of(manifest.imports,
                       [&](VersionID version) { return file_version_stale(version); })) {
+        return true;
+    }
+    if(ranges::any_of(manifest.aliases, [&](const TUManifest::Alias& alias) {
+           return files.check_alias(alias.spelling, alias.target) != alias.target;
+       })) {
         return true;
     }
     return ranges::any_of(manifest.absent, [&](VersionID version) {

@@ -769,6 +769,7 @@ std::vector<std::byte> Builder::build() {
     blob.built_at = unit.started_at().count();
     blob.paths = std::move(tree.paths);
     blob.content_hashes = std::move(tree.content_hashes);
+    blob.spelled_paths = std::move(tree.spelled_paths);
     blob.nodes = std::move(tree.nodes);
     for(auto& link: tree.links) {
         blob.link_files.push_back(link.file);
@@ -777,6 +778,14 @@ std::vector<std::byte> Builder::build() {
         blob.link_targets.push_back(std::move(link.target));
     }
     blob.absent = unit.absent();
+    for(auto& overlay: unit.vfs_overlays()) {
+        blob.overlay_paths.push_back(std::move(overlay.path));
+        blob.overlay_hashes.push_back(overlay.absent ? 0 : overlay.hash);
+    }
+    for(auto& [accessed, canonical]: unit.physical_aliases()) {
+        blob.alias_paths.push_back(std::move(accessed));
+        blob.alias_targets.push_back(std::move(canonical));
+    }
     llvm::SmallVector<SymbolHash> table;
     for(auto& [hash, symbol]: symbols) {
         // A function's own name stays out but where another file names

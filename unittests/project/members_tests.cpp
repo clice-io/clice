@@ -518,7 +518,6 @@ ZEST_CASE(LinkedSketchSingledOut) {
     activate(project);
     auto reached = Spelling::absolute(tmp.path("external/lib/blink.ino"));
     auto fid = files.intern(reached);
-    files.intern_entry(reached);
     ZEXPECT(project.is_unit(fid));
 };
 #endif
