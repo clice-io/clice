@@ -3,12 +3,68 @@ module clice:feature.diagnostics;
 import :command.table;
 import :compile.compilation;
 import :compile.diagnostic;
-import :compile.tidy;
+import :compile.clang_tidy;
 import :support.prelude;
 import :syntax.position;
 import :syntax.token;
 
 namespace clice::feature {
+
+/// Corresponds to the `[diagnostics.include_cleaner]` section in clice.toml.
+KANNOTATE_TYPE(struct IncludeCleanerOptions, presence_all = optional);
+struct IncludeCleanerOptions {
+    KANNOTATE(&unused,
+              description =
+                  "Report `#include` directives in open files that are not "
+                  "used directly, tagged as unnecessary. `// IWYU pragma: "
+                  "keep`, `export`, `associated` and `always_keep` "
+                  "suppress them, as does the file's own associated header "
+                  "(the first `#include` sharing its stem). Non-self-contained "
+                  "headers and files outside the project are skipped.")
+    bool unused = false;
+
+    KANNOTATE(&missing,
+              description =
+                  "Report symbols used directly whose providing header is "
+                  "only included transitively, once per symbol at its "
+                  "first reference in the file, with a quick fix adding "
+                  "the `#include`. Symbols provided by imported C++20 "
+                  "modules are satisfied without an `#include`.")
+    bool missing = false;
+
+    KANNOTATE(&analyze_angled,
+              description =
+                  "Check non-standard-library `<...>` includes for `unused`. "
+                  "Standard library headers (`<vector>`) are always checked "
+                  "when `unused` is enabled; third-party angled headers "
+                  "often act as umbrella headers without IWYU pragmas, so "
+                  "they are skipped unless this is `true`.")
+    bool analyze_angled = false;
+
+    KANNOTATE(&ignore,
+              description =
+                  "Glob patterns of headers include cleaner ignores for both "
+                  "`unused` and `missing`, with the syntax of a rule's "
+                  "`patterns`: matched against the spelled include path "
+                  "(`boost/**`, `fmt/**`), the header's path under the "
+                  "project root (`third_party/**`), or a standard library "
+                  "header with angle brackets (`<cassert>`, `<*>`).")
+    std::vector<std::string> ignore;
+};
+
+/// Effective include-cleaner configuration for one file's compile.
+struct IncludeCleanerConfig {
+    bool unused = false;
+    bool missing = false;
+    bool analyze_angled = false;
+    std::vector<std::string> ignore;
+    std::vector<std::string> angled_includes;
+    std::vector<std::string> quoted_includes;
+
+    bool enabled() const {
+        return unused || missing;
+    }
+};
 
 /// Corresponds to the `[diagnostics]` section in clice.toml.
 KANNOTATE_TYPE(struct DiagnosticsOptions, presence_all = optional);
@@ -50,6 +106,12 @@ struct DiagnosticsOptions {
                   "the file as before, and `clice lint` still reports "
                   "them.")
     std::vector<std::string> suppress;
+
+    KANNOTATE(&include_cleaner,
+              description =
+                  "The `[diagnostics.include_cleaner]` section: unused and "
+                  "missing `#include` diagnostics for open files.")
+    IncludeCleanerOptions include_cleaner;
 };
 
 /// Where a diagnostic shown on a file was raised, when not in the file's

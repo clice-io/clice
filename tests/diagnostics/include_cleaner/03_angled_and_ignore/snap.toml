@@ -1,0 +1,22 @@
+[test."main.cpp"]
+diagnostics = [
+    {
+        at = "⟦#include <acme/unused.h>⟧",
+        severity = "warning",
+        message = "included header <acme/unused.h> is not used directly",
+        source = "clice",
+        code = "unused-includes",
+        tags = ["Unnecessary"],
+    },
+    {
+        at = "⟦Acme⟧ a;",
+        severity = "information",
+        message = 'no header providing "Acme" is directly included',
+        source = "clice",
+        code = "missing-includes",
+        tags = [],
+    },
+]
+
+[test."generated/gen.cpp"]
+diagnostics = []

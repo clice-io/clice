@@ -1,0 +1,22 @@
+[test.initial]
+diagnostics = [
+    {
+        at = '⟦#include "unused.h"⟧',
+        severity = "warning",
+        message = 'included header "unused.h" is not used directly',
+        source = "clice",
+        code = "unused-includes",
+        tags = ["Unnecessary"],
+    },
+    {
+        at = "⟦Leaf⟧ first;",
+        severity = "information",
+        message = 'no header providing "Leaf" is directly included',
+        source = "clice",
+        code = "missing-includes",
+        tags = [],
+    },
+]
+
+[test.after_body_edit]
+diagnostics = []

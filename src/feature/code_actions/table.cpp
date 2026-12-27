@@ -198,7 +198,8 @@ void enumerate(CompilationUnit& unit,
 
 auto code_actions(CompilationUnit& unit,
                   LocalSourceRange selection,
-                  llvm::ArrayRef<protocol::CodeActionKind> only) -> std::vector<CodeAction> {
+                  llvm::ArrayRef<protocol::CodeActionKind> only,
+                  const IncludeCleanerResults* include_cleaner) -> std::vector<CodeAction> {
     std::vector<CodeAction> out;
     // An editor saving the file asks for this one alone.
     if(admits(only, protocol::CodeActionKind::SourceFixAll)) {
@@ -212,6 +213,9 @@ auto code_actions(CompilationUnit& unit,
     auto path = unit.file_path(unit.focus_file().file());
     bool focus_is_header = is_header_path(path);
     action::fix_its(unit, selection, out);
+    if(include_cleaner) {
+        action::include_cleaner_fixes(*include_cleaner, selection, out);
+    }
     action::add_include(unit, selection, out);
     action::using_for_correction(unit, selection, focus_is_header, out);
     action::nested_definition(unit, selection, out);

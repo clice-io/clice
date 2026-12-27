@@ -166,7 +166,7 @@ export function partition(outputBase: string, clice: string): { modules: Partiti
     const xclang = `${external}/xclang++xclang+xclang_*`;
     const libclang = `${external}/xclang++xclang+libclang_*`;
     const libraries = [
-        ...["llvm", "llvm-c", "clang", "clang-c", "clang-tidy"].map(
+        ...["llvm", "llvm-c", "clang", "clang-c", "clang-tidy", "clang-include-cleaner"].map(
             (tree) => `${libclang}/include/${tree}/**`,
         ),
         ...["simdjson+", "kotatsu+", "croaring+", "tomlplusplus+", "lmdb+"].flatMap((name) =>

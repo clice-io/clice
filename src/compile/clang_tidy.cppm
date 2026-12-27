@@ -1,4 +1,4 @@
-module clice:compile.tidy;
+module clice:compile.clang_tidy;
 
 import :compile.compilation;
 import :compile.diagnostic;

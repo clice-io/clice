@@ -177,6 +177,34 @@ bool Rules::formattable(const RulePath& path) const {
     return inside(path, &CompiledRule::format);
 }
 
+bool Rules::unused_includes(const RulePath& path) const {
+    if(!root.empty() && !path::is_within(path.identity, root)) {
+        return false;
+    }
+    return first(path, &CompiledRule::unused_includes)
+        .value_or(settings->diagnostics.include_cleaner.unused);
+}
+
+bool Rules::missing_includes(const RulePath& path) const {
+    if(!root.empty() && !path::is_within(path.identity, root)) {
+        return false;
+    }
+    return first(path, &CompiledRule::missing_includes)
+        .value_or(settings->diagnostics.include_cleaner.missing);
+}
+
+feature::IncludeCleanerConfig Rules::include_cleaner(const RulePath& path) const {
+    const auto& options = settings->diagnostics.include_cleaner;
+    return {
+        .unused = unused_includes(path),
+        .missing = missing_includes(path),
+        .analyze_angled = options.analyze_angled,
+        .ignore = options.ignore,
+        .angled_includes = settings->code_completion.angled_includes,
+        .quoted_includes = settings->code_completion.quoted_includes,
+    };
+}
+
 ReadonlyMode Rules::readonly(const RulePath& path) const {
     return first(path, &CompiledRule::readonly).value_or(ReadonlyMode::Off);
 }

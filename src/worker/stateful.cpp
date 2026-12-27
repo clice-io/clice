@@ -2,12 +2,14 @@ module clice;
 
 import :compile.compilation;
 import :compile.inactive_regions;
+import :compile.include_cleaner;
 import :feature.code_actions;
 import :feature.diagnostics;
 import :feature.document_links;
 import :feature.document_symbols;
 import :feature.folding_ranges;
 import :feature.hover;
+import :feature.include_cleaner;
 import :feature.inlay_hints;
 import :feature.selection_ranges;
 import :feature.semantic_tokens;
@@ -20,6 +22,7 @@ import :support.text;
 import :vfs.file_system;
 import :worker.common;
 import :worker.crash_report;
+import :worker.preamble_index;
 import :worker.protocol;
 import :worker.stateful;
 import :worker.test_hooks;
@@ -50,6 +53,22 @@ struct DocumentEntry {
 
     /// The inactive regions of the PCH's preamble.
     std::vector<std::uint32_t> preamble_inactive_regions;
+
+    /// Cached deserialized include-cleaner preamble data keyed by `.pch.idx`
+    /// paths so edits sharing one preamble skip disk I/O while re-resolving
+    /// `UniqueID`s against the current compile's `FileManager`.
+    struct CachedPreambleIncludes {
+        std::string preamble_path;
+        std::string base_path;
+        std::optional<PreambleIncludeData> base;
+        std::optional<PreambleIncludeData> preamble;
+    };
+
+    std::optional<CachedPreambleIncludes> cached_preamble_includes;
+
+    /// Include-cleaner findings computed for the current `unit`, reused by
+    /// codeAction without re-walking the AST.
+    feature::IncludeCleanerResults include_cleaner;
 
     /// The preamble share from the compile params, then the own scan past
     /// the PCH bound, seeded by the conditional stack the preamble left
@@ -227,6 +246,7 @@ RequestResult<worker::CompileParams>
     // stale offsets as current. Waiters observe no unit and return their
     // missing value until a compile finishes.
     doc->unit.reset();
+    doc->include_cleaner = {};
 
     // The parse itself is interruptible: CompilationParams::stop is
     // polled after every top-level declaration, so the queue hook
@@ -252,6 +272,7 @@ RequestResult<worker::CompileParams>
                 .skip_bodies = params.skip_bodies,
                 .function_bodies = params.indexing.function_bodies,
                 .preamble_inactive_regions = params.preamble_inactive_regions,
+                .record_include_cleaner = params.include_cleaner.enabled(),
                 .stop = stop,
             };
             auto pch_mapping = use_precompiled(cp.input, params.pch, params.pcms);
@@ -317,6 +338,37 @@ RequestResult<worker::CompileParams>
 
             if(unit->completed()) {
                 auto diags = feature::diagnostics(*unit);
+                feature::IncludeCleanerResults ic_results;
+                if(params.include_cleaner.enabled() && !stop->load(std::memory_order_relaxed)) {
+                    auto lang = unit->lang_options().CPlusPlus ? clang::tooling::stdlib::Lang::CXX
+                                                               : clang::tooling::stdlib::Lang::C;
+                    auto& cache = doc->cached_preamble_includes;
+                    bool cache_hit = cache && cache->preamble_path == params.preamble_index_path &&
+                                     cache->base_path == params.base_index_path;
+                    if(!cache_hit) {
+                        cache = DocumentEntry::CachedPreambleIncludes{
+                            .preamble_path = params.preamble_index_path,
+                            .base_path = params.base_index_path,
+                            .base = worker::read_preamble_include_data(params.base_index_path),
+                            .preamble =
+                                worker::read_preamble_include_data(params.preamble_index_path),
+                        };
+                    }
+                    clang::include_cleaner::PragmaIncludes preamble_pragmas;
+                    auto& fm = unit->preprocessor().getFileManager();
+                    if(cache->base) {
+                        inject_pragmas(preamble_pragmas, cache->base->pragmas, fm, lang);
+                    }
+                    if(cache->preamble) {
+                        inject_pragmas(preamble_pragmas, cache->preamble->pragmas, fm, lang);
+                    }
+                    ic_results =
+                        feature::analyze_includes(*unit,
+                                                  params.include_cleaner,
+                                                  cache->preamble ? &*cache->preamble : nullptr,
+                                                  preamble_pragmas);
+                    diags.append_range(feature::include_cleaner_diagnostics(ic_results));
+                }
                 if(index_error) {
                     diags.push_back(feature::index_unavailable(*index_error));
                 }
@@ -328,6 +380,7 @@ RequestResult<worker::CompileParams>
                 result.diagnostics = std::move(diags);
                 result.errors = feature::count_errors(*unit);
                 doc->unit = std::move(unit);
+                doc->include_cleaner = std::move(ic_results);
                 doc->pch_mapping = std::move(pch_mapping);
                 doc->pch_bound = params.pch.second;
                 doc->open_conditionals = params.open_conditionals;
@@ -420,15 +473,19 @@ void StatefulWorker::register_handlers() {
     });
 
     // === CodeAction ===
-    peer.on_request([this](RequestContext& ctx, const worker::CodeActionParams& params)
-                        -> RequestResult<worker::CodeActionParams> {
-        return with_ast_or(feature::RequestKind::CodeAction,
-                           params,
-                           std::vector<feature::CodeAction>{},
-                           [&](DocumentEntry& doc) {
-                               return feature::code_actions(*doc.unit, params.range, params.only);
-                           });
-    });
+    peer.on_request(
+        [this](RequestContext& ctx,
+               const worker::CodeActionParams& params) -> RequestResult<worker::CodeActionParams> {
+            return with_ast_or(feature::RequestKind::CodeAction,
+                               params,
+                               std::vector<feature::CodeAction>{},
+                               [&](DocumentEntry& doc) {
+                                   return feature::code_actions(*doc.unit,
+                                                                params.range,
+                                                                params.only,
+                                                                &doc.include_cleaner);
+                               });
+        });
 
     // === SelectionRange ===
     peer.on_request([this](RequestContext& ctx, const worker::SelectionRangeParams& params)

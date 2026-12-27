@@ -1,0 +1,618 @@
+module clice;
+
+import :compile.compilation;
+import :compile.include_cleaner;
+import :feature.code_actions;
+import :feature.diagnostics;
+import :feature.include_cleaner;
+import :syntax.header_context;
+import :syntax.preamble;
+import :unittests.utils.temp_dir;
+import :unittests.utils.tester;
+import :unittests.utils;
+import :vfs.file_system;
+import :vfs.path;
+import :worker.preamble_index;
+
+namespace clice::testing {
+
+namespace {
+
+std::string apply_edits(llvm::StringRef text, llvm::ArrayRef<TextReplacement> edits) {
+    std::vector<TextReplacement> sorted(edits.begin(), edits.end());
+    ranges::sort(sorted, [](const TextReplacement& a, const TextReplacement& b) {
+        return a.range.begin > b.range.begin;
+    });
+    std::string out = text.str();
+    for(const auto& edit: sorted) {
+        ZASSERT(edit.range.begin <= edit.range.end);
+        ZASSERT(edit.range.end <= out.size());
+        out.replace(edit.range.begin, edit.range.length(), edit.text);
+    }
+    return out;
+}
+
+std::vector<std::string> base_args(llvm::StringRef dir, llvm::StringRef file) {
+    return {"clang++",
+            "-resource-dir",
+            std::string(resource_dir()),
+            "-std=c++20",
+            "-I",
+            dir.str(),
+            file.str()};
+}
+
+ZEST_SUITE(IncludeCleaner) {
+
+ZEST_CASE(UnusedAndMissingBasic) {
+    TempDir dir;
+    dir.touch("leaf.h", "#pragma once\nstruct Leaf { int v; };\n");
+    dir.touch("mid.h", "#pragma once\n#include \"leaf.h\"\nstruct Mid {};\n");
+    dir.touch("unused.h", "#pragma once\nstruct Unused {};\n");
+
+    std::string code =
+        "#include \"mid.h\"\n"
+        "#include \"unused.h\"\n"
+        "Mid m;\n"
+        "Leaf a;\n"
+        "Leaf b;\n";
+    dir.touch("main.cpp", code);
+    auto main_path = dir.path("main.cpp");
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = base_args(dir.root, main_path),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .record_include_cleaner = true,
+    };
+    cp.input.add_focus(main_path, code);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+
+    feature::IncludeCleanerConfig config{.unused = true, .missing = true};
+    clang::include_cleaner::PragmaIncludes empty;
+    auto results = feature::analyze_includes(*unit, config, nullptr, empty);
+
+    ZASSERT(results.unused.size() == 1u);
+    ZEXPECT(results.unused[0].header == "\"unused.h\"");
+    ZEXPECT(llvm::StringRef(code).slice(results.unused[0].range.begin,
+                                        results.unused[0].range.end) == "#include \"unused.h\"");
+
+    // Per-symbol first-occurrence deduplication: `Leaf` is used twice, reported once.
+    ZASSERT(results.missing.size() == 1u);
+    ZEXPECT(results.missing[0].symbol == "Leaf");
+    ZEXPECT(results.missing[0].spelling == "\"leaf.h\"");
+    ZEXPECT(llvm::StringRef(code).slice(results.missing[0].range.begin,
+                                        results.missing[0].range.end) == "Leaf");
+    ZEXPECT(results.missing[0].range.begin == code.find("Leaf a;"));
+
+    auto diags = feature::include_cleaner_diagnostics(results);
+    ZASSERT(diags.size() == 2u);
+    ZEXPECT(diags[0].code == "unused-includes");
+    ZEXPECT(diags[0].level == DiagnosticLevel::Warning);
+    ZEXPECT(diags[1].code == "missing-includes");
+    ZEXPECT(diags[1].level == DiagnosticLevel::Note);
+
+    auto proto_unused = feature::to_protocol(diags[0],
+                                             true,
+                                             PositionEncoding::UTF8,
+                                             main_path,
+                                             unit->focus_file().positions(),
+                                             [](llvm::StringRef) { return std::nullopt; });
+    ZASSERT(proto_unused.tags.has_value());
+    ZEXPECT(ranges::contains(*proto_unused.tags, protocol::DiagnosticTag::Unnecessary));
+}
+
+ZEST_CASE(PreamblePCHRoundTripAndPragmas) {
+    TempDir dir;
+    dir.touch("kept_inline.h", "#pragma once\nint kept_inline_sym();\n");
+    dir.touch("kept_block.h", "#pragma once\nint kept_block_sym();\n");
+    dir.touch("always_kept.h", "#pragma once\n// IWYU pragma: always_keep\nint always_sym();\n");
+    dir.touch("non_sc.inc", "int non_sc_var = 0;\n");
+    dir.touch("private_detail.h",
+              "#pragma once\n// IWYU pragma: private, include \"public_api.h\"\n"
+              "struct DetailType {};\n");
+    dir.touch("public_api.h", "#pragma once\n#include \"private_detail.h\"\n");
+    dir.touch("exported_leaf.h", "#pragma once\nstruct ExportedLeaf {};\n");
+    dir.touch("exporter.h", "#pragma once\n#include \"exported_leaf.h\" // IWYU pragma: export\n");
+    dir.touch("macro_defs.h", "#pragma once\n#define PREAMBLE_FLAG 1\n");
+    dir.touch("unused.h", "#pragma once\nint unused_sym();\n");
+
+    std::string code =
+        "#include \"kept_inline.h\" // IWYU pragma: keep\n"
+        "// IWYU pragma: begin_keep\n"
+        "#include \"kept_block.h\"\n"
+        "// IWYU pragma: end_keep\n"
+        "#include \"always_kept.h\"\n"
+        "#include \"non_sc.inc\"\n"
+        "#include \"public_api.h\"\n"
+        "#include \"exporter.h\"\n"
+        "#include \"macro_defs.h\"\n"
+        "#include \"unused.h\"\n"
+        "#ifdef PREAMBLE_FLAG\n"
+        "#define USING_FLAG 1\n"
+        "#endif\n"
+        "DetailType dt;\n"
+        "ExportedLeaf el;\n";
+    dir.touch("main.cpp", code);
+    auto main_path = dir.path("main.cpp");
+    auto bound = preamble_bound(code);
+    auto pch_path = dir.path("main.pch");
+    auto idx_path = dir.path("main.pch.idx");
+
+    {
+        CompilationParams pch_cp{
+            .kind = CompilationKind::Preamble,
+            .input = {.arguments = base_args(dir.root, main_path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .output_file = pch_path,
+        };
+        pch_cp.input.add_remapped_file(main_path, code, bound);
+        auto pch_unit = compile(std::move(pch_cp));
+        ZASSERT(pch_unit->has_output());
+        auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
+                                                  {},
+                                                  {},
+                                                  {},
+                                                  {},
+                                                  "[]",
+                                                  pch_unit->preamble_include_data());
+        ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
+    }
+
+    auto read_data = worker::read_preamble_include_data(idx_path);
+    ZASSERT(read_data.has_value());
+
+    CompilationParams content_cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = base_args(dir.root, main_path),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root),
+                  .pch = {pch_path, bound}},
+        .record_include_cleaner = true,
+    };
+    content_cp.input.add_focus(main_path, code);
+    auto unit = compile(std::move(content_cp));
+    ZASSERT(unit->completed());
+
+    clang::include_cleaner::PragmaIncludes preamble_pragmas;
+    inject_pragmas(preamble_pragmas,
+                   read_data->pragmas,
+                   unit->preprocessor().getFileManager(),
+                   clang::tooling::stdlib::Lang::CXX);
+
+    feature::IncludeCleanerConfig config{.unused = true, .missing = true};
+    auto results = feature::analyze_includes(*unit, config, &*read_data, preamble_pragmas);
+
+    // Only `unused.h` should be flagged: every keep/always_keep/non-self-contained/
+    // public_api/exporter/preamble-macro header must be preserved.
+    ZASSERT(results.unused.size() == 1u);
+    ZEXPECT(results.unused[0].header == "\"unused.h\"");
+    ZEXPECT(results.missing.empty());
+}
+
+ZEST_CASE(SharedPCHAssociatedHeaderIsolation) {
+    TempDir dir;
+    dir.touch("foo.h", "#pragma once\nint foo_fn();\n");
+    dir.touch("extra.h", "#pragma once\nint extra_fn();\n");
+
+    std::string shared_preamble =
+        "#include \"foo.h\"\n"
+        "#include \"extra.h\"\n";
+    std::string foo_code = shared_preamble + "int x = 1;\n";
+    std::string bar_code = shared_preamble + "int y = 2;\n";
+    dir.touch("foo.cpp", foo_code);
+    dir.touch("bar.cpp", bar_code);
+
+    auto foo_path = dir.path("foo.cpp");
+    auto bar_path = dir.path("bar.cpp");
+    auto bound = preamble_bound(foo_code);
+    auto pch_path = dir.path("shared.pch");
+    auto idx_path = dir.path("shared.pch.idx");
+
+    {
+        CompilationParams pch_cp{
+            .kind = CompilationKind::Preamble,
+            .input = {.arguments = base_args(dir.root, foo_path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .output_file = pch_path,
+        };
+        pch_cp.input.add_remapped_file(foo_path, foo_code, bound);
+        auto pch_unit = compile(std::move(pch_cp));
+        ZASSERT(pch_unit->has_output());
+        auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
+                                                  {},
+                                                  {},
+                                                  {},
+                                                  {},
+                                                  "[]",
+                                                  pch_unit->preamble_include_data());
+        ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
+    }
+
+    auto read_data = worker::read_preamble_include_data(idx_path);
+    ZASSERT(read_data.has_value());
+
+    auto run_for = [&](const std::string& path, const std::string& code) {
+        CompilationParams cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = base_args(dir.root, path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root),
+                      .pch = {pch_path, bound}},
+            .record_include_cleaner = true,
+        };
+        cp.input.add_focus(path, code);
+        auto unit = compile(std::move(cp));
+        ZASSERT(unit->completed());
+        clang::include_cleaner::PragmaIncludes pragmas;
+        inject_pragmas(pragmas,
+                       read_data->pragmas,
+                       unit->preprocessor().getFileManager(),
+                       clang::tooling::stdlib::Lang::CXX);
+        return feature::analyze_includes(*unit, {.unused = true}, &*read_data, pragmas);
+    };
+
+    // foo.cpp keeps its associated foo.h; only extra.h is unused.
+    auto foo_results = run_for(foo_path, foo_code);
+    ZASSERT(foo_results.unused.size() == 1u);
+    ZEXPECT(foo_results.unused[0].header == "\"extra.h\"");
+
+    // bar.cpp shares the exact same PCH, yet foo.h is NOT bar.cpp's associated header.
+    auto bar_results = run_for(bar_path, bar_code);
+    ZASSERT(bar_results.unused.size() == 2u);
+    ZEXPECT(bar_results.unused[0].header == "\"foo.h\"");
+    ZEXPECT(bar_results.unused[1].header == "\"extra.h\"");
+}
+
+ZEST_CASE(ChainedBasePCHPragmas) {
+    TempDir dir;
+    dir.touch("detail.h",
+              "#pragma once\n// IWYU pragma: private, include \"api.h\"\n"
+              "struct ApiType {};\n");
+    dir.touch("api.h", "#pragma once\n#include \"detail.h\"\n");
+    dir.touch("pinned.h", "#pragma once\n// IWYU pragma: always_keep\nint pinned_v();\n");
+    dir.touch("base_pch.h", "#pragma once\n#include \"detail.h\"\n#include \"pinned.h\"\n");
+
+    auto base_header = dir.path("base_pch.h");
+    auto base_pch = dir.path("base_pch.pch");
+    auto base_idx = dir.path("base_pch.pch.idx");
+    {
+        auto args = base_args(dir.root, base_header);
+        args.insert(args.begin() + 1, {"-x", "c++-header"});
+        CompilationParams cp{
+            .kind = CompilationKind::PrecompiledHeader,
+            .input = {.arguments = std::move(args),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .output_file = base_pch,
+        };
+        auto unit = compile(std::move(cp));
+        ZASSERT(unit->has_output());
+        auto blob = worker::encode_base_pch_index(unit->preamble_include_data());
+        ZASSERT(!static_cast<bool>(fs::write_file(base_idx, as_chars(blob))));
+    }
+
+    auto base_data = worker::read_preamble_include_data(base_idx);
+    ZASSERT(base_data.has_value());
+
+    std::string code =
+        "#include \"pinned.h\"\n"
+        "ApiType x;\n";
+    dir.touch("main.cpp", code);
+    auto main_path = dir.path("main.cpp");
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = base_args(dir.root, main_path),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root),
+                  .pch = {base_pch, 0}},
+        .record_include_cleaner = true,
+    };
+    cp.input.add_focus(main_path, code);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+
+    clang::include_cleaner::PragmaIncludes pragmas;
+    inject_pragmas(pragmas,
+                   base_data->pragmas,
+                   unit->preprocessor().getFileManager(),
+                   clang::tooling::stdlib::Lang::CXX);
+
+    auto results =
+        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, pragmas);
+    // `pinned.h` has always_keep from base PCH; `ApiType` resolves to public `"api.h"`.
+    ZEXPECT(results.unused.empty());
+    ZASSERT(results.missing.size() == 1u);
+    ZEXPECT(results.missing[0].spelling == "\"api.h\"");
+}
+
+ZEST_CASE(MalformedIWYUPragmasNoCrash) {
+    TempDir dir;
+    dir.touch("a.h",
+              "#pragma once\n"
+              "// IWYU pragma: end_exports\n"
+              "// IWYU pragma: export\n"
+              "// IWYU pragma: end_exports\n"
+              "int a_sym();\n");
+    std::string code =
+        "// IWYU pragma: end_keep\n"
+        "// IWYU pragma: keep\n"
+        "// IWYU pragma: end_keep\n"
+        "#include \"a.h\"\n"
+        "int v = 0;\n";
+    dir.touch("main.cpp", code);
+    auto main_path = dir.path("main.cpp");
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = base_args(dir.root, main_path),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .record_include_cleaner = true,
+    };
+    cp.input.add_focus(main_path, code);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+
+    clang::include_cleaner::PragmaIncludes empty;
+    auto results = feature::analyze_includes(*unit, {.unused = true}, nullptr, empty);
+    ZEXPECT(results.unused.size() == 1u);
+}
+
+ZEST_CASE(AnalyzeAngledIgnoreAndDelimiters) {
+    TempDir dir;
+    dir.touch("vendor/acme/lib.h", "#pragma once\nstruct Acme {};\n");
+    dir.touch("vendor/acme/wrap.h", "#pragma once\n#include <acme/lib.h>\nstruct Wrap {};\n");
+    dir.touch("vendor/acme/unused_angled.h", "#pragma once\nint unused_angled();\n");
+
+    std::string code =
+        "#include <acme/wrap.h>\n"
+        "#include <acme/unused_angled.h>\n"
+        "Wrap w;\n"
+        "Acme a;\n";
+    dir.touch("main.cpp", code);
+    auto main_path = dir.path("main.cpp");
+
+    auto args = base_args(dir.root, main_path);
+    args.push_back("-isystem");
+    args.push_back(dir.path("vendor"));
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = std::move(args),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .record_include_cleaner = true,
+    };
+    cp.input.add_focus(main_path, code);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+
+    clang::include_cleaner::PragmaIncludes empty;
+
+    // Default analyze_angled = false: non-stdlib angled unused header skipped.
+    auto default_res =
+        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    ZEXPECT(default_res.unused.empty());
+    ZASSERT(default_res.missing.size() == 1u);
+    ZEXPECT(default_res.missing[0].spelling == "<acme/lib.h>");
+
+    // analyze_angled = true catches it; quoted_includes overrides delimiter to "".
+    auto strict_res = feature::analyze_includes(
+        *unit,
+        {.unused = true, .missing = true, .analyze_angled = true, .quoted_includes = {"acme/**"}},
+        nullptr,
+        empty);
+    ZASSERT(strict_res.unused.size() == 1u);
+    ZEXPECT(strict_res.unused[0].header == "<acme/unused_angled.h>");
+    ZASSERT(strict_res.missing.size() == 1u);
+    ZEXPECT(strict_res.missing[0].spelling == "\"acme/lib.h\"");
+
+    // ignore glob filters both unused and missing.
+    auto ignored_res = feature::analyze_includes(
+        *unit,
+        {.unused = true, .missing = true, .analyze_angled = true, .ignore = {"acme/**"}},
+        nullptr,
+        empty);
+    ZEXPECT(ignored_res.unused.empty());
+    ZEXPECT(ignored_res.missing.empty());
+}
+
+ZEST_CASE(Cpp20ModuleSymbolsSatisfiedAndGMFAnalyzed) {
+    TempDir dir;
+    dir.touch("used_gmf.h", "#pragma once\nint gmf_used() { return 1; }\n");
+    dir.touch("unused_gmf.h", "#pragma once\nint gmf_unused() { return 2; }\n");
+    std::string mod_code =
+        "module;\n"
+        "#include \"used_gmf.h\"\n"
+        "#include \"unused_gmf.h\"\n"
+        "export module demo;\n"
+        "export struct Widget { int x = gmf_used(); };\n";
+    dir.touch("demo.cppm", mod_code);
+    auto mod_path = dir.path("demo.cppm");
+    auto pcm_path = dir.path("demo.pcm");
+
+    {
+        auto args = base_args(dir.root, mod_path);
+        args.insert(args.begin() + 1, {"-x", "c++-module"});
+        CompilationParams cp{
+            .kind = CompilationKind::ModuleInterface,
+            .input = {.arguments = std::move(args),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .output_file = pcm_path,
+        };
+        auto unit = compile(std::move(cp));
+        ZASSERT(unit->has_output());
+    }
+
+    // 1. Consumer importing `demo`: Widget needs no #include.
+    {
+        std::string main_code = "import demo;\nWidget w;\n";
+        dir.touch("main.cpp", main_code);
+        auto main_path = dir.path("main.cpp");
+        CompilationParams cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = base_args(dir.root, main_path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .record_include_cleaner = true,
+        };
+        cp.input.pcms.try_emplace("demo", pcm_path);
+        cp.input.add_focus(main_path, main_code);
+        auto unit = compile(std::move(cp));
+        ZASSERT(unit->completed());
+
+        clang::include_cleaner::PragmaIncludes empty;
+        auto results =
+            feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+        ZEXPECT(results.unused.empty());
+        ZEXPECT(results.missing.empty());
+    }
+
+    // 2. Module interface itself: unused header in GMF is caught.
+    {
+        auto args = base_args(dir.root, mod_path);
+        args.insert(args.begin() + 1, {"-x", "c++-module"});
+        CompilationParams cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = std::move(args),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .record_include_cleaner = true,
+        };
+        cp.input.add_focus(mod_path, mod_code);
+        auto unit = compile(std::move(cp));
+        ZASSERT(unit->completed());
+
+        clang::include_cleaner::PragmaIncludes empty;
+        auto results =
+            feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+        ZASSERT(results.unused.size() == 1u);
+        ZEXPECT(results.unused[0].header == "\"unused_gmf.h\"");
+    }
+}
+
+ZEST_CASE(BorrowedHeaderContextSkipped) {
+    TempDir dir;
+    dir.touch("dep.h", "#pragma once\nstruct Dep {};\n");
+    std::string header_code = "Dep d;\n";
+    dir.touch("fragment.h", header_code);
+    auto header_path = dir.path("fragment.h");
+
+    auto prefix_path = dir.path("__prefix.h");
+    auto suffix_path = dir.path("__suffix.h");
+    auto args = base_args(dir.root, header_path);
+    args.push_back("-include");
+    args.push_back(prefix_path);
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = std::move(args),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .record_include_cleaner = true,
+    };
+    cp.input.add_focus(header_path, header_code);
+    cp.input.add_synthesized({
+        {.path = prefix_path,
+         .content = "#include \"dep.h\"\n",
+         .origin = {.source = dir.path("host.cpp")},
+         .entry = SynthesizedFile::Entry::Prefix  },
+        {.path = suffix_path,
+         .content = "\n",
+         .origin = {.source = dir.path("host.cpp")},
+         .entry = SynthesizedFile::Entry::Appended},
+    });
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+    ZASSERT(unit->borrows_context());
+
+    clang::include_cleaner::PragmaIncludes empty;
+    auto results =
+        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    ZEXPECT(results.empty());
+}
+
+ZEST_CASE(QuickFixesAndBatchEditsAndBOM) {
+    TempDir dir;
+    dir.touch("a.h", "#pragma once\nstruct A {};\n");
+    dir.touch("b.h", "#pragma once\nstruct B {};\n");
+    dir.touch("bundle.h", "#pragma once\n#include \"a.h\"\n#include \"b.h\"\nstruct Bundle {};\n");
+    dir.touch("u1.h", "#pragma once\nint u1();\n");
+    dir.touch("u2.h", "#pragma once\nint u2();\n");
+
+    std::string text =
+        "#include \"bundle.h\"\n"
+        "#include \"u1.h\"\n"
+        "#include \"u2.h\"\n"
+        "Bundle bn;\n"
+        "A a;\n"
+        "B b;\n";
+    std::string with_bom = "\xEF\xBB\xBF" + text;
+    dir.touch("main.cpp", with_bom);
+    auto main_path = dir.path("main.cpp");
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = base_args(dir.root, main_path),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .record_include_cleaner = true,
+    };
+    cp.input.add_focus(main_path, with_bom);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+
+    clang::include_cleaner::PragmaIncludes empty;
+    auto results =
+        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    ZASSERT(results.unused.size() == 2u);
+    ZASSERT(results.missing.size() == 2u);
+
+    // Quick fixes on the first unused include.
+    auto u1_pos = results.unused[0].range.begin;
+    auto unused_actions = feature::code_actions(*unit, {u1_pos, u1_pos}, {}, &results);
+    auto find_action = [&](const auto& list, llvm::StringRef title) {
+        return ranges::find_if(list,
+                               [&](const feature::CodeAction& a) { return a.title == title; });
+    };
+    ZASSERT(find_action(unused_actions, "Remove #include \"u1.h\"") != unused_actions.end());
+    ZASSERT(find_action(unused_actions, "Add // IWYU pragma: keep") != unused_actions.end());
+    auto remove_all = find_action(unused_actions, "Remove all unused includes");
+    ZASSERT(remove_all != unused_actions.end());
+    auto after_remove = apply_edits(text, remove_all->edits);
+    ZEXPECT(!llvm::StringRef(after_remove).contains("u1.h"));
+    ZEXPECT(!llvm::StringRef(after_remove).contains("u2.h"));
+    ZEXPECT(llvm::StringRef(after_remove).contains("bundle.h"));
+
+    auto fix_all = find_action(unused_actions, "Fix all includes");
+    ZASSERT(fix_all != unused_actions.end());
+    auto after_fix_all = apply_edits(text, fix_all->edits);
+    ZEXPECT(!llvm::StringRef(after_fix_all).contains("u1.h"));
+    ZEXPECT(!llvm::StringRef(after_fix_all).contains("u2.h"));
+    ZEXPECT(llvm::StringRef(after_fix_all).contains("#include \"a.h\""));
+    ZEXPECT(llvm::StringRef(after_fix_all).contains("#include \"b.h\""));
+
+    // Quick fixes on the first missing include.
+    auto a_pos = results.missing[0].range.begin;
+    auto missing_actions = feature::code_actions(*unit, {a_pos, a_pos}, {}, &results);
+    ZASSERT(find_action(missing_actions, "Add #include \"a.h\"") != missing_actions.end());
+    ZASSERT(find_action(missing_actions, "Add all missing includes") != missing_actions.end());
+    ZASSERT(find_action(missing_actions, "Fix all includes") != missing_actions.end());
+
+    // source.fixAll must NOT include include-cleaner edits (saving must not auto-delete headers).
+    auto save_actions =
+        feature::code_actions(*unit, {0, 0}, {protocol::CodeActionKind::SourceFixAll}, &results);
+    ZEXPECT(save_actions.empty());
+}
+
+};  // ZEST_SUITE(IncludeCleaner)
+
+}  // namespace
+}  // namespace clice::testing

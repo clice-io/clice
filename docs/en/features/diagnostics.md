@@ -115,7 +115,7 @@ tests/diagnostics/guidance/01_no_database
 ## Tags
 
 - `Deprecated` marks `-Wdeprecated` diagnostics and clang-tidy findings about deprecated headers and aliases.
-- `Unnecessary` marks unused variable and parameter warnings and `misc-unused-*` findings.
+- `Unnecessary` marks unused variable and parameter warnings, `misc-unused-*` findings, and `unused-includes` diagnostics.
 
 ## Publishing
 
@@ -286,3 +286,71 @@ tests/diagnostics/clang_tidy/26_configuration_warnings
 - clang-tidy's warnings that originate in macros of system headers are left out ([clangd#1587](https://github.com/clangd/clangd/issues/1587), [clangd#2000](https://github.com/clangd/clangd/issues/2000)).
 - A malformed `.clang-tidy` is reported on itself, where it does not parse, and runs no check ([clangd#2313](https://github.com/clangd/clangd/issues/2313)).
 - `clice lint` lists the warnings of the whole project ([clangd#1973](https://github.com/clangd/clangd/issues/1973)).
+
+## Include Cleaner
+
+Open files can report unused `#include` directives (warning, tagged `Unnecessary`) and missing direct `#include` directives (information, once per symbol at its first reference) when enabled under `[diagnostics.include_cleaner]`, with per-file overrides in `[[rules]]`.
+
+<!-- BEGIN GENERATED ITEMS: diagnostics/include_cleaner -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Unused and missing includes**
+
+Unused includes are dimmed and missing direct includes are flagged at their first use
+
+With `[diagnostics.include_cleaner]` enabled, headers included without any direct reference are marked unnecessary, and symbols used through transitive includes are reported once at their first reference. The file's own associated header is kept, and diagnostics update as you edit.
+
+```case
+tests/diagnostics/include_cleaner/01_unused_and_missing
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**IWYU pragmas**
+
+IWYU pragma comments control which headers are kept and which public headers provide a symbol
+
+`// IWYU pragma: keep`, `begin_keep`/`end_keep`, `always_keep`, `private, include`, and `export` are respected, including across precompiled preambles and macros referenced in the preamble.
+
+```case
+tests/diagnostics/include_cleaner/02_pragmas
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Angled headers and filters**
+
+Third-party angled headers, ignored header globs, and per-rule overrides control include checks
+
+Setting `analyze_angled = true` checks non-standard-library `<...>` includes, `ignore` globs exclude matching headers from both unused and missing checks, and `[[rules]]` can turn `unused_includes` or `missing_includes` off for specific directories such as generated code.
+
+```case
+tests/diagnostics/include_cleaner/03_angled_and_ignore
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**C++20 modules**
+
+Symbols imported from a module need no header, while unused includes in a global module fragment are caught
+
+A translation unit importing a C++20 module gets no missing-include warnings for imported declarations, while `#include` directives in a module unit's global module fragment are still checked.
+
+```case
+tests/diagnostics/include_cleaner/04_modules
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+- Both `unused` and `missing` default to `false`; standard library `<...>` headers are always checked when `unused` is enabled, while third-party `<...>` headers require `analyze_angled = true`.
+- Headers matching `[diagnostics.include_cleaner] ignore` globs, non-self-contained headers (and headers compiled in a host's context), Objective-C files, and files outside the project root are skipped.
+- Quick fixes remove unused headers, add `// IWYU pragma: keep`, insert missing headers (following `.clang-format` include categories and `[code_completion]` delimiter rules), or apply all include fixes at once; none of them run under `source.fixAll`.

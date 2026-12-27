@@ -1,0 +1,98 @@
+[[answers.unused.code_actions]]
+kind = "quickfix"
+title = 'Remove #include "u1.h"'
+compiles = true
+
+[answers.unused.code_actions.edits]
+"main.cpp" = '''
+ #include "bundle.h"
+-#include "u1.h"
+ #include "u2.h"
+'''
+
+[[answers.unused.code_actions]]
+kind = "quickfix"
+title = "Add // IWYU pragma: keep"
+compiles = true
+
+[answers.unused.code_actions.edits]
+"main.cpp" = '''
+ #include "bundle.h"
+-#include "u1.h"
++#include "u1.h"  // IWYU pragma: keep
+ #include "u2.h"
+'''
+
+[[answers.unused.code_actions]]
+kind = "quickfix"
+title = "Remove all unused includes"
+compiles = true
+
+[answers.unused.code_actions.edits]
+"main.cpp" = '''
+ #include "bundle.h"
+-#include "u1.h"
+-#include "u2.h"
+
+ int run() {
+'''
+
+[[answers.unused.code_actions]]
+kind = "quickfix"
+title = "Fix all includes"
+compiles = true
+
+[answers.unused.code_actions.edits]
+"main.cpp" = '''
++#include "alpha.h"
+ #include "bundle.h"
+-#include "u1.h"
+-#include "u2.h"
++#include <ext/lib.h>
+
+ int run() {
+'''
+
+[[answers.missing.code_actions]]
+kind = "quickfix"
+title = 'Add #include "alpha.h"'
+compiles = true
+
+[answers.missing.code_actions.edits]
+"main.cpp" = '''
++#include "alpha.h"
+ #include "bundle.h"
+ #include "u1.h"
+'''
+
+[[answers.missing.code_actions]]
+kind = "quickfix"
+title = "Add all missing includes"
+compiles = true
+
+[answers.missing.code_actions.edits]
+"main.cpp" = '''
++#include "alpha.h"
+ #include "bundle.h"
+ #include "u1.h"
+ #include "u2.h"
++#include <ext/lib.h>
+
+ int run() {
+'''
+
+[[answers.missing.code_actions]]
+kind = "quickfix"
+title = "Fix all includes"
+compiles = true
+
+[answers.missing.code_actions.edits]
+"main.cpp" = '''
++#include "alpha.h"
+ #include "bundle.h"
+-#include "u1.h"
+-#include "u2.h"
++#include <ext/lib.h>
+
+ int run() {
+'''

@@ -5,7 +5,8 @@ import :command.file_kind;
 import :command.invocation;
 import :compile.compilation;
 import :compile.diagnostic;
-import :compile.tidy;
+import :compile.clang_tidy;
+import :compile.include_cleaner;
 import :compile.tokens;
 import :support.logging;
 import :support.process;
@@ -25,6 +26,7 @@ CompilationUnit::CompilationUnit(CompilationParams params) : params(std::move(pa
 }
 
 CompilationUnit::~CompilationUnit() {
+    include_recorder.reset();
     derived.clear();
     if(action) {
         // We already notified the pp of end-of-file earlier, so detach it first.
@@ -980,6 +982,21 @@ CompilationStatus CompilationUnit::run() {
 
     /// Add PPCallbacks to collect preprocessing information.
     instance->getPreprocessor().addPPCallbacks(directive_recorder());
+    if(!instance->getLangOpts().ObjC) {
+        if(params.kind == CompilationKind::Preamble ||
+           params.kind == CompilationKind::PrecompiledHeader) {
+            include_recorder = attach_include_recorder(*this,
+                                                       instance->getPreprocessor(),
+                                                       /*record_focus_file=*/params.kind ==
+                                                           CompilationKind::Preamble,
+                                                       /*live_macros=*/false);
+        } else if(params.kind == CompilationKind::Content && params.record_include_cleaner) {
+            include_recorder = attach_include_recorder(*this,
+                                                       instance->getPreprocessor(),
+                                                       /*record_focus_file=*/true,
+                                                       /*live_macros=*/true);
+        }
+    }
     handle_system_header_pragmas(instance->getPreprocessor());
 
     // Past the end of the focus file clang instantiates the templates the
@@ -1011,7 +1028,15 @@ CompilationStatus CompilationUnit::run() {
     }
 
     if(stopped()) {
+        include_recorder.reset();
         return CompilationStatus::Cancelled;
+    }
+
+    if(include_recorder) {
+        finish_include_recorder(*include_recorder,
+                                collected_preamble_includes,
+                                collected_body_includes);
+        include_recorder.reset();
     }
 
     /// A PCM build with errors writes nothing. A preamble's PCH is written
@@ -1067,6 +1092,7 @@ std::unique_ptr<CompilationUnit> compile(CompilationParams params) {
             .skip_bodies = built.skip_bodies,
             .function_bodies = built.function_bodies,
             .instantiating = built.instantiating,
+            .record_include_cleaner = built.record_include_cleaner,
             .stop = built.stop,
         };
         again.input.pch = {};
@@ -1092,6 +1118,7 @@ std::unique_ptr<CompilationUnit> compile(CompilationParams params) {
             .skip_bodies = built.skip_bodies,
             .function_bodies = built.function_bodies,
             .instantiating = built.instantiating,
+            .record_include_cleaner = built.record_include_cleaner,
             .stop = built.stop,
         };
         unit.reset();

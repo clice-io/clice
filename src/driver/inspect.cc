@@ -2,8 +2,9 @@ module clice;
 
 import :command.file_kind;
 import :command.table;
+import :compile.clang_tidy;
 import :compile.compilation;
-import :compile.tidy;
+import :compile.include_cleaner;
 import :driver.driver;
 import :driver.run;
 import :feature.code_actions;
@@ -13,6 +14,7 @@ import :feature.document_links;
 import :feature.document_symbols;
 import :feature.folding_ranges;
 import :feature.hover;
+import :feature.include_cleaner;
 import :feature.inlay_hints;
 import :feature.navigation;
 import :feature.protocol;
@@ -174,6 +176,9 @@ struct FeatureParams {
     /// server answers before any compile.
     Project& project;
     CommandRef command;
+
+    /// Include-cleaner findings computed once for `unit`, null when disabled.
+    const feature::IncludeCleanerResults* include_cleaner = nullptr;
 };
 
 /// A feature: its operation and line of help, what it is asked about, what
@@ -576,12 +581,13 @@ struct RawCodeAction {
 std::optional<codec::raw_value> run_code_action(const FeatureParams& params) {
     auto& unit = params.unit;
     std::vector<RawCodeAction> out;
-    auto actions = feature::resolve_actions(feature::code_actions(unit, params.range, {}),
-                                            {},
-                                            {
-                                                .path = unit.file_path(unit.focus_file().file()),
-                                                .content = unit.focus_file().content(),
-                                            });
+    auto actions = feature::resolve_actions(
+        feature::code_actions(unit, params.range, {}, params.include_cleaner),
+        {},
+        {
+            .path = unit.file_path(unit.focus_file().file()),
+            .content = unit.focus_file().content(),
+        });
     for(auto& action: actions) {
         out.push_back({
             .title = std::move(action.title),
@@ -879,10 +885,15 @@ std::expected<std::unique_ptr<OpenedProject>, ProjectError> load_inspected(const
 /// compiler compiled, which the unit's own flags may not (a target reusing
 /// another target's PCH). Empty when it does not build, or when it reads
 /// `file` itself, whose text its guard would then skip.
-std::string build_pch(Project& project,
-                      const CommandRef& writer,
-                      llvm::StringRef file,
-                      llvm::StringRef project_root) {
+struct BuiltPCH {
+    std::string path;
+    std::optional<PreambleIncludeData> pragmas;
+};
+
+BuiltPCH build_pch(Project& project,
+                   const CommandRef& writer,
+                   llvm::StringRef file,
+                   llvm::StringRef project_root) {
     auto temp = temp_root();
     if(!temp) {
         LOG_WARN("cannot create a temporary PCH: {}", temp.error());
@@ -909,14 +920,23 @@ std::string build_pch(Project& project,
                  ranges::none_of(unit->deps(), [&](const ReportedInput& dep) {
                      return files.intern(Spelling::absolute(dep.path)) == self;
                  });
+    std::optional<PreambleIncludeData> pragmas;
+    if(built && !unit->preamble_include_data().empty()) {
+        pragmas = unit->preamble_include_data();
+    }
     // Destroying the unit writes the PCH to disk.
     unit.reset();
     if(!built) {
         fs::remove(output);
         return {};
     }
-    return output;
+    return {.path = std::move(output), .pragmas = std::move(pragmas)};
 }
+
+struct ProjectInput {
+    CompilationInput input;
+    std::optional<PreambleIncludeData> base_pragmas;
+};
 
 /// What the file compiles with in its project: the resolution the server
 /// performs for a background compile, or for the editor under `choice` — the
@@ -927,9 +947,9 @@ std::string build_pch(Project& project,
 /// synthesizes and the precompiled header the build declares, built
 /// (build_pch). An error when `choice` names a host whose compile does not
 /// enter the file where it says.
-std::expected<CompilationInput, std::string> project_input(const SourceFile& file,
-                                                           Project& project,
-                                                           const ContextChoice* choice) {
+std::expected<ProjectInput, std::string> project_input(const SourceFile& file,
+                                                       Project& project,
+                                                       const ContextChoice* choice) {
     CompilationInput input{.project_root = project.root.str()};
     auto path_id = project.file_table.intern(Spelling::absolute(file.path));
     auto resolve = [&] {
@@ -1006,15 +1026,18 @@ std::expected<CompilationInput, std::string> project_input(const SourceFile& fil
     if(resolution.synthesized) {
         input.add_synthesized(resolution.synthesized->files);
     }
+    std::optional<PreambleIncludeData> base_pragmas;
     // As the server parses: over the precompiled header the build declares
     // when its build is the compile of the unit writing it.
     if(auto writer = project.pch_writer(path_id, resolution);
        writer && project.declared_pch_request(*writer).writer) {
-        if(auto pch = build_pch(project, *writer, file.path, input.project_root); !pch.empty()) {
-            input.pch = {std::move(pch), 0};
+        if(auto pch = build_pch(project, *writer, file.path, input.project_root);
+           !pch.path.empty()) {
+            input.pch = {std::move(pch.path), 0};
+            base_pragmas = std::move(pch.pragmas);
         }
     }
-    return input;
+    return ProjectInput{.input = std::move(input), .base_pragmas = std::move(base_pragmas)};
 }
 
 /// Run the feature over the file and fill its entry. The compile is one
@@ -1028,15 +1051,19 @@ std::expected<CompilationInput, std::string> project_input(const SourceFile& fil
 void run_feature(FileEntry& entry,
                  const FeatureSpec& spec,
                  const SourceFile& file,
-                 const CompilationInput& input,
+                 const ProjectInput& built,
                  Project& project,
+                 Fid focus_id,
                  const CommandRef& command) {
+    const auto& input = built.input;
     const auto& settings = project.settings;
+    auto ic_config = project.rules.include_cleaner(rule_path(project.file_table, focus_id));
     CompilationParams params{
         .kind = CompilationKind::Content,
         .input = input,
         .skip_bodies = true,
         .function_bodies = project.rules.function_body_rules(),
+        .record_include_cleaner = ic_config.enabled(),
     };
     if(settings.diagnostics.clang_tidy) {
         auto resolution = tidy::resolve_tidy_params(file.path);
@@ -1067,6 +1094,20 @@ void run_feature(FileEntry& entry,
         entry.diagnostics = std::move(errors);
     }
 
+    std::optional<feature::IncludeCleanerResults> ic_results;
+    if(ic_config.enabled()) {
+        clang::include_cleaner::PragmaIncludes base_pragmas;
+        if(built.base_pragmas) {
+            auto lang = unit->lang_options().CPlusPlus ? clang::tooling::stdlib::Lang::CXX
+                                                       : clang::tooling::stdlib::Lang::C;
+            inject_pragmas(base_pragmas,
+                           built.base_pragmas->pragmas,
+                           unit->preprocessor().getFileManager(),
+                           lang);
+        }
+        ic_results = feature::analyze_includes(*unit, ic_config, nullptr, base_pragmas);
+    }
+
     auto run = [&](LocalSourceRange range) {
         return spec.run({
             .unit = *unit,
@@ -1075,6 +1116,7 @@ void run_feature(FileEntry& entry,
             .range = range,
             .project = project,
             .command = command,
+            .include_cleaner = ic_results ? &*ic_results : nullptr,
         });
     };
     const auto& [points, ranges] = file.markers;
@@ -1132,18 +1174,17 @@ int run_inspect(const Options& opts, const FeatureSpec& spec) {
 
     Output output{.feature = std::string(spec.name)};
     auto& entry = output.files[std::string(path::filename(file->path))];
-    auto input = project_input(*file, project, choice ? &*choice : nullptr);
-    if(!input) {
-        LOG_ERROR("--host: {}", input.error());
+    auto built = project_input(*file, project, choice ? &*choice : nullptr);
+    if(!built) {
+        LOG_ERROR("--host: {}", built.error());
         return 1;
     }
-    auto command = project
-                       .select_command(project.file_table.intern(Spelling::absolute(file->path)),
-                                       CommandRequest{.choice = choice ? &*choice : nullptr})
-                       .ref;
-    run_feature(entry, spec, *file, *input, project, command);
-    if(!input->pch.first.empty()) {
-        fs::remove(input->pch.first);
+    auto focus_id = project.file_table.intern(Spelling::absolute(file->path));
+    auto command =
+        project.select_command(focus_id, CommandRequest{.choice = choice ? &*choice : nullptr}).ref;
+    run_feature(entry, spec, *file, *built, project, focus_id, command);
+    if(!built->input.pch.first.empty()) {
+        fs::remove(built->input.pch.first);
     }
 
     auto json = json::to_string<JsonFormat>(output, json_options);

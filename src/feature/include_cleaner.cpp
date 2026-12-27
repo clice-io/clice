@@ -1,0 +1,501 @@
+module clice;
+
+import :compile.compilation;
+import :compile.diagnostic;
+import :compile.include_cleaner;
+import :feature.diagnostics;
+import :feature.formatting;
+import :feature.include_cleaner;
+import :support.text;
+import :vfs.path;
+
+namespace clice::feature {
+
+namespace {
+
+namespace ic = clang::include_cleaner;
+namespace stdlib = clang::tooling::stdlib;
+
+std::vector<kotatsu::GlobPattern> compile_patterns(llvm::ArrayRef<std::string> patterns) {
+    std::vector<kotatsu::GlobPattern> out;
+    out.reserve(patterns.size());
+    for(const auto& pattern: patterns) {
+        if(auto glob = kotatsu::GlobPattern::create(pattern)) {
+            out.push_back(std::move(*glob));
+        }
+    }
+    return out;
+}
+
+bool matches_any(llvm::ArrayRef<kotatsu::GlobPattern> globs, llvm::StringRef text) {
+    return ranges::any_of(globs,
+                          [&](const kotatsu::GlobPattern& glob) { return glob.match(text); });
+}
+
+/// Normalize backslashes so glob patterns (always `/`-separated) match
+/// header paths uniformly across platforms.
+std::string slash_path(llvm::StringRef raw) {
+    std::string normalized = raw.str();
+    path::to_slash(normalized);
+    return normalized;
+}
+
+/// Match `path` (canonical absolute path) against `globs`, both as its full
+/// path and relative to `project_root` when inside it.
+bool matches_file_path(llvm::ArrayRef<kotatsu::GlobPattern> globs,
+                       llvm::StringRef canonical,
+                       llvm::StringRef project_root) {
+    if(globs.empty()) {
+        return false;
+    }
+    if(matches_any(globs, canonical)) {
+        return true;
+    }
+    if(!project_root.empty() && path::is_within(canonical, project_root) &&
+       canonical.size() > project_root.size()) {
+        auto relative = canonical.drop_front(project_root.size()).ltrim("/\\");
+        if(matches_any(globs, relative)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Whether `header` is excluded by the configured `ignore` globs.
+bool is_ignored_header(CompilationUnit& unit,
+                       const ic::Header& header,
+                       llvm::StringRef spelled_no_delims,
+                       llvm::ArrayRef<kotatsu::GlobPattern> globs) {
+    if(globs.empty()) {
+        return false;
+    }
+    switch(header.kind()) {
+        case ic::Header::Standard: return matches_any(globs, header.standard().name());
+        case ic::Header::Verbatim: {
+            auto verbatim = header.verbatim();
+            return matches_any(globs, verbatim) || matches_any(globs, verbatim.trim("<>\""));
+        }
+        case ic::Header::Physical: {
+            if(!spelled_no_delims.empty() && matches_any(globs, slash_path(spelled_no_delims))) {
+                return true;
+            }
+            return matches_file_path(globs, unit.file_path(header.physical()), unit.project_root());
+        }
+    }
+    std::unreachable();
+}
+
+/// Apply `[code_completion] quoted_includes` / `angled_includes` to a
+/// spelled header, keeping standard library headers angled and preferring
+/// quotes when both match.
+std::string apply_delimiters(std::string spelling,
+                             const ic::Header& header,
+                             llvm::ArrayRef<kotatsu::GlobPattern> angled_globs,
+                             llvm::ArrayRef<kotatsu::GlobPattern> quoted_globs) {
+    if(header.kind() == ic::Header::Standard || spelling.size() <= 2) {
+        return spelling;
+    }
+    bool delimited = (spelling.front() == '"' && spelling.back() == '"') ||
+                     (spelling.front() == '<' && spelling.back() == '>');
+    if(!delimited) {
+        return spelling;
+    }
+    auto inner = slash_path(llvm::StringRef(spelling).drop_front().drop_back());
+    if(matches_any(quoted_globs, inner)) {
+        spelling.front() = '"';
+        spelling.back() = '"';
+    } else if(matches_any(angled_globs, inner)) {
+        spelling.front() = '<';
+        spelling.back() = '>';
+    }
+    return spelling;
+}
+
+/// Whether `symbol` is declared in an imported C++20 module (e.g. `import
+/// std;` or `import my_mod;`): such declarations need no `#include`.
+bool provided_by_module(CompilationUnit& unit, const ic::Symbol& symbol) {
+    if(symbol.kind() != ic::Symbol::Declaration) {
+        return false;
+    }
+    for(const auto* redecl: symbol.declaration().redecls()) {
+        auto loc = redecl->getLocation();
+        if(loc.isInvalid()) {
+            continue;
+        }
+        auto fid = unit.produced_at(loc).file;
+        if(fid.isValid() && unit.imported(fid)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Reconstruct preamble macro references into `SymbolReference`s anchored in
+/// this compilation's preprocessor and focus file.
+void append_preamble_macros(CompilationUnit& unit,
+                            const PreambleIncludeData& preamble,
+                            std::vector<ic::SymbolReference>& out) {
+    auto& pp = unit.preprocessor();
+    auto focus = unit.focus_file();
+    auto content_size = focus.content().size();
+    for(const auto& rec: preamble.macro_refs) {
+        if(rec.ref_offset >= content_size) {
+            continue;
+        }
+        auto* ii = pp.getIdentifierInfo(rec.name);
+        clang::SourceLocation def_loc;
+        for(const auto* mi: views::reverse(unit.macro_definitions(rec.name))) {
+            auto loc = mi->getDefinitionLoc();
+            if(loc.isInvalid()) {
+                continue;
+            }
+            auto [fid, offset] = unit.written_at(loc);
+            if(rec.def_file.empty()) {
+                if(!fid.isValid() || unit.is_builtin_file(fid)) {
+                    def_loc = loc;
+                    break;
+                }
+            } else if(fid.isValid() && !unit.is_builtin_file(fid) &&
+                      unit.file_path(fid) == rec.def_file && offset == rec.def_offset) {
+                def_loc = loc;
+                break;
+            }
+        }
+        if(def_loc.isInvalid() && !rec.def_file.empty()) {
+            if(auto fid = unit.file_id(rec.def_file); fid.isValid()) {
+                def_loc = unit.create_location(fid, rec.def_offset);
+            }
+        }
+        if(def_loc.isInvalid()) {
+            continue;
+        }
+        out.push_back({
+            ic::Macro{ii, def_loc},
+            focus.location(rec.ref_offset),
+            rec.explicit_ref ? ic::RefType::Explicit : ic::RefType::Ambiguous,
+        });
+    }
+}
+
+/// Map a reference location from `walkUsed` to its spelled token span in the
+/// focus file.
+std::optional<LocalSourceRange> reference_range(CompilationUnit& unit, clang::SourceLocation loc) {
+    auto focus = unit.focus_file();
+    auto content = focus.content();
+    auto seen = unit.seen_at(loc);
+    bool relocated = false;
+    if(!focus.contains(seen.file)) {
+        auto fid = seen.file;
+        while(fid.isValid() && !focus.contains(fid)) {
+            auto include = unit.include_location(fid);
+            if(include.isInvalid()) {
+                return std::nullopt;
+            }
+            seen = unit.seen_at(include);
+            fid = seen.file;
+            relocated = true;
+        }
+    }
+    if(!focus.contains(seen.file) || seen.offset >= content.size()) {
+        return std::nullopt;
+    }
+    auto length = relocated ? unit.token_length(focus.location(seen.offset))
+                            : unit.token_length(unit.seen_location(loc));
+    if(length == 0) {
+        length = 1;
+    }
+    auto end = std::min<std::uint32_t>(seen.offset + length, content.size());
+    return LocalSourceRange{seen.offset, end};
+}
+
+/// Span of the `#include ...` directive line (excluding trailing `\r`/`\n`)
+/// and the whole line deletion span (including the line break).
+std::pair<LocalSourceRange, LocalSourceRange> include_line_ranges(llvm::StringRef content,
+                                                                  std::uint32_t hash_offset) {
+    auto line_start = line_begin(content, hash_offset);
+    auto next_line = line_end(content, hash_offset);
+    auto visible_end = next_line;
+    while(visible_end > hash_offset &&
+          (content[visible_end - 1] == '\n' || content[visible_end - 1] == '\r')) {
+        visible_end -= 1;
+    }
+    LocalSourceRange diag_range{hash_offset, visible_end};
+    LocalSourceRange remove_range{line_start, next_line};
+    return {diag_range, remove_range};
+}
+
+/// Whether the focus file's compiler diagnostics already report an error
+/// overlapping `range` (avoid piling missing-include notes onto unresolved
+/// or typo-corrected error sites).
+bool overlaps_error(CompilationUnit& unit, LocalSourceRange range) {
+    auto focus = unit.focus_file();
+    return ranges::any_of(unit.diagnostics(), [&](const Diagnostic& diag) {
+        return diag.id.level >= DiagnosticLevel::Error && focus.contains(diag.fid) &&
+               diag.range.valid() && diag.range.intersects(range);
+    });
+}
+
+}  // namespace
+
+auto analyze_includes(CompilationUnit& unit,
+                      const IncludeCleanerConfig& config,
+                      const PreambleIncludeData* preamble,
+                      const ic::PragmaIncludes& preamble_pragmas) -> IncludeCleanerResults {
+    if(!config.enabled() || unit.lang_options().ObjC || unit.borrows_context()) {
+        return {};
+    }
+
+    auto& pp = unit.preprocessor();
+    auto& header_search = pp.getHeaderSearchInfo();
+    auto& fm = pp.getFileManager();
+    auto focus = unit.focus_file();
+    auto content = focus.content();
+    auto focus_path = unit.file_path(focus.file());
+    auto focus_entry = pp.getSourceManager().getFileEntryRefForID(focus.file());
+    if(!focus_entry) {
+        return {};
+    }
+
+    auto lang = unit.lang_options().CPlusPlus ? stdlib::Lang::CXX : stdlib::Lang::C;
+    auto ignore_globs = compile_patterns(config.ignore);
+    auto angled_globs = compile_patterns(config.angled_includes);
+    auto quoted_globs = compile_patterns(config.quoted_includes);
+
+    // Combine base/preamble pragmas with any pragmas seen past the PCH.
+    ic::PragmaIncludes pragmas = preamble_pragmas;
+    inject_pragmas(pragmas, unit.body_include_data().pragmas, fm, lang);
+
+    // Build `Includes` over all focus-file `#include`s (preamble + body).
+    ic::Includes includes;
+    for(const auto& dir: header_search.search_dir_range()) {
+        if(dir.getLookupType() == clang::DirectoryLookup::LT_NormalDir) {
+            includes.addSearchDirectory(dir.getDirRef()->getName());
+        }
+    }
+
+    std::vector<RecordedInclude> recorded;
+    if(preamble) {
+        recorded.append_range(preamble->includes);
+    }
+    recorded.append_range(unit.body_include_data().includes);
+
+    for(const auto& rec: recorded) {
+        if(rec.hash_offset >= content.size()) {
+            continue;
+        }
+        clang::OptionalFileEntryRef resolved;
+        if(!rec.resolved.empty()) {
+            resolved = fm.getOptionalFileRef(rec.resolved);
+        }
+        ic::Include inc;
+        inc.Spelled = rec.spelled;
+        inc.Resolved = resolved;
+        inc.HashLocation = focus.location(rec.hash_offset);
+        inc.Line = rec.line;
+        inc.Angled = rec.angled;
+        includes.add(inc);
+    }
+
+    // Evaluate deduced associated header (`foo.cpp` -> first `#include "foo.h"`)
+    // per focus file rather than baking it into shared preamble PCHs.
+    if(!includes.all().empty()) {
+        const auto& first = includes.all().front();
+        bool is_stdlib = first.Angled && stdlib::Header::named(first.quote(), lang).has_value();
+        if(!is_stdlib && first.Resolved &&
+           path::stem(unit.file_path(*first.Resolved)) == path::stem(focus_path)) {
+            mark_keep(pragmas, first.Resolved->getUniqueID());
+        }
+    }
+
+    // Collect macro references from preamble + body.
+    std::vector<ic::SymbolReference> macro_refs;
+    if(preamble) {
+        append_preamble_macros(unit, *preamble, macro_refs);
+    }
+    macro_refs.append_range(unit.body_include_data().macro_refs);
+
+    auto resource_dir = header_search.getModuleMap().getBuiltinDir();
+    llvm::DenseSet<const ic::Include*> used;
+    llvm::DenseSet<ic::Symbol> seen_missing;
+    llvm::DenseMap<ic::Header, std::string> spelling_cache;
+
+    struct RawMissing {
+        LocalSourceRange range;
+        std::string symbol;
+        ic::Header provider;
+        std::string spelling;
+    };
+    std::vector<RawMissing> raw_missing;
+
+    auto spell_cached = [&](const ic::Header& provider) -> const std::string& {
+        auto [it, inserted] = spelling_cache.try_emplace(provider);
+        if(inserted) {
+            it->second = ic::spellHeader({provider, header_search, *focus_entry});
+        }
+        return it->second;
+    };
+
+    ic::walkUsed(
+        unit.top_level_decls(),
+        macro_refs,
+        &pragmas,
+        pp,
+        [&](const ic::SymbolReference& ref, llvm::ArrayRef<ic::Header> providers) {
+            bool satisfied = false;
+            for(const auto& provider: providers) {
+                if(provider.kind() == ic::Header::Physical &&
+                   (provider.physical() == *focus_entry ||
+                    provider.physical().getDir() == resource_dir)) {
+                    satisfied = true;
+                    continue;
+                }
+                for(const auto* inc: includes.match(provider)) {
+                    used.insert(inc);
+                    satisfied = true;
+                }
+            }
+            if(satisfied || providers.empty() || ref.RT != ic::RefType::Explicit) {
+                return;
+            }
+            if(provided_by_module(unit, ref.Target)) {
+                return;
+            }
+
+            // `#include_next` edge case: a spelling may still match an
+            // existing include even when the physical header differs.
+            const auto& raw_spelling = spell_cached(providers.front());
+            if(raw_spelling.empty()) {
+                return;
+            }
+            for(const auto* inc: includes.match(ic::Header{raw_spelling})) {
+                used.insert(inc);
+                satisfied = true;
+            }
+            if(satisfied || !config.missing || seen_missing.contains(ref.Target)) {
+                return;
+            }
+            auto trimmed = llvm::StringRef(raw_spelling).trim("<>\"");
+            if(is_ignored_header(unit, providers.front(), trimmed, ignore_globs)) {
+                return;
+            }
+            auto range = reference_range(unit, ref.RefLocation);
+            if(!range || overlaps_error(unit, *range)) {
+                return;
+            }
+            seen_missing.insert(ref.Target);
+            raw_missing.push_back({
+                .range = *range,
+                .symbol = ref.Target.name(),
+                .provider = providers.front(),
+                .spelling =
+                    apply_delimiters(raw_spelling, providers.front(), angled_globs, quoted_globs),
+            });
+        });
+
+    IncludeCleanerResults results;
+
+    if(config.unused) {
+        auto all_includes = includes.all();
+        std::size_t rec_index = 0;
+        for(const auto& rec: recorded) {
+            if(rec.hash_offset >= content.size()) {
+                continue;
+            }
+            const auto& inc = all_includes[rec_index];
+            rec_index += 1;
+
+            if(used.contains(&inc) || !inc.Resolved || inc.Resolved->getDir() == resource_dir) {
+                continue;
+            }
+            if(pragmas.shouldKeep(*inc.Resolved)) {
+                continue;
+            }
+            auto std_header = inc.Angled ? stdlib::Header::named(inc.quote(), lang) : std::nullopt;
+            if(inc.Angled && !std_header && !config.analyze_angled) {
+                continue;
+            }
+            // Keep private headers included by their own public facade.
+            if(auto pub = pragmas.getPublic(*inc.Resolved); !pub.empty()) {
+                auto suffix = slash_path(pub.trim("<>\""));
+                auto normalized_focus = slash_path(focus_path);
+                if(normalized_focus == suffix ||
+                   (normalized_focus.size() > suffix.size() && normalized_focus.ends_with(suffix) &&
+                    normalized_focus[normalized_focus.size() - suffix.size() - 1] == '/')) {
+                    continue;
+                }
+            }
+            if(std_header && matches_any(ignore_globs, std_header->name())) {
+                continue;
+            }
+            if(is_ignored_header(unit, ic::Header{*inc.Resolved}, inc.Spelled, ignore_globs)) {
+                continue;
+            }
+            auto [diag_range, remove_range] = include_line_ranges(content, rec.hash_offset);
+            results.unused.push_back({
+                .range = diag_range,
+                .remove_range = remove_range,
+                .header = inc.quote(),
+            });
+        }
+    }
+
+    if(config.missing && !raw_missing.empty()) {
+        ranges::stable_sort(raw_missing, {}, [](const RawMissing& item) {
+            return item.range.begin;
+        });
+
+        auto style = configured_style(focus_path);
+        auto include_style =
+            style ? style->IncludeStyle : clang::format::getLLVMStyle().IncludeStyle;
+        clang::tooling::HeaderIncludes header_includes(focus_path, content, include_style);
+
+        for(auto& item: raw_missing) {
+            llvm::StringRef ref(item.spelling);
+            bool angled = ref.starts_with('<');
+            auto replacement = header_includes.insert(ref.trim("<>\""),
+                                                      angled,
+                                                      clang::tooling::IncludeDirective::Include);
+            if(!replacement) {
+                continue;
+            }
+            auto offset = static_cast<std::uint32_t>(replacement->getOffset());
+            auto length = static_cast<std::uint32_t>(replacement->getLength());
+            results.missing.push_back({
+                .range = item.range,
+                .symbol = std::move(item.symbol),
+                .spelling = std::move(item.spelling),
+                .edit = TextReplacement{{offset, offset + length},
+                                        replacement->getReplacementText().str()},
+            });
+        }
+    }
+
+    return results;
+}
+
+auto include_cleaner_diagnostics(const IncludeCleanerResults& results)
+    -> std::vector<FileDiagnostic> {
+    std::vector<FileDiagnostic> diagnostics;
+    diagnostics.reserve(results.unused.size() + results.missing.size());
+    for(const auto& item: results.unused) {
+        diagnostics.push_back({
+            .range = item.range,
+            .level = DiagnosticLevel::Warning,
+            .source = DiagnosticSource::Clice,
+            .code = "unused-includes",
+            .message = std::format("included header {} is not used directly", item.header),
+        });
+    }
+    for(const auto& item: results.missing) {
+        diagnostics.push_back({
+            .range = item.range,
+            .level = DiagnosticLevel::Note,
+            .source = DiagnosticSource::Clice,
+            .code = "missing-includes",
+            .message = std::format("no header providing \"{}\" is directly included", item.symbol),
+        });
+    }
+    return diagnostics;
+}
+
+}  // namespace clice::feature

@@ -64,13 +64,12 @@ std::pair<Check, llvm::StringRef> pair_state(Project& project, llvm::StringRef p
     }
     auto& entry = it->second;
     if(!project.precompiled_store->lookup("pch", entry.blob) ||
-       (!entry.whole_file && !project.precompiled_store->lookup_aux("pch", entry.blob)) ||
-       !fs::exists(entry.path)) {
+       !project.precompiled_store->lookup_aux("pch", entry.blob) || !fs::exists(entry.path)) {
         return {Check::ProductGone, evicted};
     }
     // load_index() found the blob unreadable earlier; republish the pair
     // rather than serving a PCH with no index forever.
-    if(!entry.whole_file && entry.index_path.empty()) {
+    if(entry.index_path.empty()) {
         return {Check::ProductGone, "the last one's index cannot be read"};
     }
     if(!entry.base.empty()) {
@@ -152,12 +151,10 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     bp.project_root = project.root.str();
     bp.output_path = pending.tmp_path;
     bp.indexing.function_bodies = project.rules.function_body_rules();
-    std::optional<CacheStore::PendingEntry> pending_idx;
+    auto pending_idx = project.precompiled_store->begin_store_aux("pch", blob);
+    bp.aux_output_path = pending_idx.tmp_path;
     IndexTransfer transfer;
-    if(!bp.whole_file) {
-        pending_idx = project.precompiled_store->begin_store_aux("pch", blob);
-        bp.indexing.output_path = pending_idx->tmp_path;
-    } else if(request.writer) {
+    if(bp.whole_file && request.writer) {
         bp.index = true;
         transfer = project.request_index(request.writer->unit, bp.indexing);
     }
@@ -229,6 +226,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     std::optional<std::string> pch_path;
     std::optional<std::string> index_path;
     std::shared_ptr<worker::PreambleIndex> loaded;
+    bool aux_valid = false;
     co_await async::queue([&] {
         auto committed = project.precompiled_store->commit(std::move(pending));
         if(!committed) {
@@ -236,19 +234,21 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
             return;
         }
         pch_path = std::move(*committed);
-        if(!pending_idx) {
-            return;
-        }
         // The pair is only usable complete: when the index blob cannot be
         // published, discard the PCH too — the next attempt rebuilds both.
-        if(auto index = project.precompiled_store->commit(std::move(*pending_idx))) {
+        if(auto index = project.precompiled_store->commit(std::move(pending_idx))) {
             index_path = std::move(*index);
-            loaded = worker::open_preamble_index(*index_path);
+            if(!bp.whole_file) {
+                loaded = worker::open_preamble_index(*index_path);
+                aux_valid = loaded != nullptr;
+            } else {
+                aux_valid = worker::read_preamble_include_data(*index_path).has_value();
+            }
         }
         // A committed pch.idx index that fails verification is as unusable as
         // an uncommitted one: discard the pair rather than publish a PCH
         // whose preamble index every consumer would fail to load.
-        if(!loaded) {
+        if(!aux_valid) {
             project.precompiled_store->invalidate("pch", blob);
         }
     });
@@ -256,7 +256,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
         LOG_WARN("Cannot store the PCH of {}", bp.file);
         co_return Result::Failed;
     }
-    if(pending_idx && !loaded) {
+    if(!aux_valid) {
         if(!index_path) {
             LOG_WARN("Cannot store the index of the PCH of {}", bp.file);
         } else {
@@ -303,7 +303,7 @@ std::shared_ptr<worker::PreambleIndex> PCHEntry::load_index() {
     if(auto held = index.lock()) {
         return held;
     }
-    if(index_path.empty()) {
+    if(whole_file || index_path.empty()) {
         return nullptr;
     }
     auto loaded = worker::open_preamble_index(index_path, index_verified);
@@ -695,6 +695,9 @@ std::shared_ptr<worker::PreambleIndex> Project::preamble_index(llvm::StringRef p
     }
 
     auto& entry = it->second;
+    if(entry.whole_file) {
+        return nullptr;
+    }
     bool had_blob = !entry.index_path.empty();
     auto loaded = entry.load_index();
     if(!loaded && had_blob) {

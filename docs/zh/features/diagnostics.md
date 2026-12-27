@@ -115,7 +115,7 @@ tests/diagnostics/guidance/01_no_database
 ## 标签
 
 - `Deprecated` 标记 `-Wdeprecated` 诊断以及涉及已弃用头文件和别名的 clang-tidy 检查结果。
-- `Unnecessary` 标记未使用的变量和参数警告以及 `misc-unused-*` 检查结果。
+- `Unnecessary` 标记未使用的变量和参数警告、`misc-unused-*` 检查结果以及 `unused-includes` 诊断。
 
 ## 发布
 
@@ -286,3 +286,71 @@ tests/diagnostics/clang_tidy/26_configuration_warnings
 - 源自系统头文件中宏的 clang-tidy 警告会被过滤（[clangd#1587](https://github.com/clangd/clangd/issues/1587)、[clangd#2000](https://github.com/clangd/clangd/issues/2000)）。
 - 格式有误的 `.clang-tidy` 会在其自身无法解析的位置报错，且不运行任何检查（[clangd#2313](https://github.com/clangd/clangd/issues/2313)）。
 - `clice lint` 列出整个项目的警告（[clangd#1973](https://github.com/clangd/clangd/issues/1973)）。
+
+## 头文件清理（Include Cleaner）
+
+已打开的文件可以报告未使用的 `#include` 指令（警告，带 `Unnecessary` 标签）以及缺失的直接 `#include` 指令（信息，每个符号仅在其首次引用处报告一次）；在 `[diagnostics.include_cleaner]` 中启用，并可在 `[[rules]]` 中按文件覆盖。
+
+<!-- BEGIN GENERATED ITEMS: diagnostics/include_cleaner -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**未使用与缺失的头文件包含**
+
+未使用的头文件包含会置灰，缺失的直接头文件包含会在首次使用处标出
+
+启用 `[diagnostics.include_cleaner]` 后，没有任何直接引用的已包含头文件会被标记为不必要，经由传递包含使用的符号则会在首次引用处报告一次。文件自身的关联头文件会被保留，诊断也会随编辑实时更新。
+
+```case
+tests/diagnostics/include_cleaner/01_unused_and_missing
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**IWYU pragma 注释**
+
+IWYU pragma 注释控制保留哪些头文件，以及由哪些公开头文件提供符号
+
+支持 `// IWYU pragma: keep`、`begin_keep`/`end_keep`、`always_keep`、`private, include` 和 `export`，跨预编译 Preamble 以及在 Preamble 中引用的宏也同样生效。
+
+```case
+tests/diagnostics/include_cleaner/02_pragmas
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**尖括号头文件与过滤规则**
+
+第三方尖括号头文件、忽略头文件的 glob 模式以及按规则覆盖共同控制包含检查
+
+设置 `analyze_angled = true` 会检查非标准库的 `<...>` 包含，`ignore` 的 glob 模式可将匹配的头文件同时排除在未使用与缺失检查之外，`[[rules]]` 则能针对特定目录（如生成的代码）关闭 `unused_includes` 或 `missing_includes`。
+
+```case
+tests/diagnostics/include_cleaner/03_angled_and_ignore
+```
+
+<!-- END CAPABILITY -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**C++20 模块**
+
+从模块导入的符号无需头文件，全局模块片段中未使用的头文件包含仍会被检出
+
+导入了 C++20 模块的翻译单元不会为导入的声明报缺失头文件警告，而模块单元全局模块片段中的 `#include` 指令仍会接受检查。
+
+```case
+tests/diagnostics/include_cleaner/04_modules
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
+- `unused` 和 `missing` 默认均为 `false`；标准库 `<...>` 头文件在启用 `unused` 时始终检查，而第三方 `<...>` 头文件需要设置 `analyze_angled = true`。
+- 匹配 `[diagnostics.include_cleaner] ignore` 中 glob 模式的头文件、非自包含头文件（以及在宿主上下文中编译的头文件）、Objective-C 文件和项目根目录之外的文件都会跳过。
+- 快速修复可移除未使用的头文件、添加 `// IWYU pragma: keep`、插入缺失的头文件（遵循 `.clang-format` 的包含分类与 `[code_completion]` 的定界符规则），或一次性应用全部包含修复；这些修复都不会在 `source.fixAll` 下运行。

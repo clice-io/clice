@@ -1,0 +1,11 @@
+[test."main.cpp"]
+diagnostics = [
+    {
+        at = '⟦#include "unused.h"⟧',
+        severity = "warning",
+        message = 'included header "unused.h" is not used directly',
+        source = "clice",
+        code = "unused-includes",
+        tags = ["Unnecessary"],
+    },
+]

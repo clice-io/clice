@@ -186,6 +186,15 @@ struct CompileParams {
     /// scans past the bound, yet serves semantic tokens for the whole file.
     std::vector<std::uint32_t> preamble_inactive_regions;
 
+    /// Paths to the `.pch.idx` blobs of the loaded preamble PCH and its
+    /// chained base PCH (empty when absent), read on demand by the stateful
+    /// worker for include-cleaner analysis and cached across edits.
+    std::string preamble_index_path;
+    std::string base_index_path;
+
+    /// Effective include-cleaner configuration for this document.
+    feature::IncludeCleanerConfig include_cleaner;
+
     IndexRequest indexing;
 
     /// Run clang-tidy over the parse with this frozen configuration.
@@ -287,14 +296,20 @@ struct BuildPCHParams {
     /// (fsync + atomic rename) after the worker reports success.
     std::string output_path;
 
+    /// Tmp path for the paired `.pch.idx` blob: full preamble state + TU
+    /// index for a preamble PCH, or header pragmas alone for a whole-file
+    /// base PCH.
+    std::string aux_output_path;
+
     /// A whole file's build is the compile of the unit writing the header,
     /// under the unit's own command: it sends the unit's TU index, as the
     /// unit's compile would (CompileUnitParams::index). A preamble's build
     /// always writes its own.
     bool index = false;
 
-    /// A preamble's index, with its feature state, goes to the pch.idx the
-    /// master commits with the PCH (`output_path`).
+    /// For a whole-file PCH that is also its writing unit's compile
+    /// (`whole_file && index`), how the unit's TU index is built and where
+    /// an oversized transfer goes.
     IndexRequest indexing;
 };
 

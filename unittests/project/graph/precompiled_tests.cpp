@@ -78,16 +78,16 @@ ZEST_CASE(StaleFormatDropsPch) {
     ZASSERT(f.project.pchs.empty());
 }
 
-ZEST_CASE(WholeFileLoadsUnindexed) {
-    // A precompiled header the build declares pairs with no pch.idx index:
-    // its entry loads from the store without one, where a preamble's
-    // missing its index is an incomplete pair and goes.
+ZEST_CASE(WholeFileRequiresAuxIndex) {
+    // Every PCH — preamble and build-declared whole-file alike — pairs with
+    // a pch.idx aux blob (carrying include-cleaner pragmas for whole-file
+    // PCHs): an entry missing its aux blob is an incomplete pair and goes.
     TempDir tmp;
 
     {
         IndexerFixture f;
         open_store(tmp, f.project);
-        for(auto key: {"whole", "preamble"}) {
+        for(auto key: {"whole_ok", "whole_half", "preamble_half"}) {
             auto pending = f.project.precompiled_store->begin_store("pch", key);
             ZASSERT(!fs::write_file(pending.tmp_path, "pch-bytes"));
             ZASSERT(f.project.precompiled_store->commit(std::move(pending)));
@@ -95,7 +95,11 @@ ZEST_CASE(WholeFileLoadsUnindexed) {
             st.blob = key;
             st.path = std::string(key) + ".pch";
         }
-        f.project.pchs["whole"].whole_file = true;
+        auto aux = f.project.precompiled_store->begin_store_aux("pch", "whole_ok");
+        ZASSERT(!fs::write_file(aux.tmp_path, "idx-bytes"));
+        ZASSERT(f.project.precompiled_store->commit(std::move(aux)));
+        f.project.pchs["whole_ok"].whole_file = true;
+        f.project.pchs["whole_half"].whole_file = true;
         f.project.mark_precompiled_dirty();
         f.save();
     }
@@ -104,11 +108,11 @@ ZEST_CASE(WholeFileLoadsUnindexed) {
     open_store(tmp, f.project);
     f.load();
     ZEXPECT(f.project.pchs.size() == std::size_t(1));
-    auto whole = f.project.pchs.find("whole");
+    auto whole = f.project.pchs.find("whole_ok");
     ZASSERT(whole != f.project.pchs.end());
     ZEXPECT(whole->second.whole_file);
     ZEXPECT(!whole->second.path.empty());
-    ZEXPECT(whole->second.index_path.empty());
+    ZEXPECT(!whole->second.index_path.empty());
 }
 
 ZEST_CASE(LookedAgainNotRecorded) {
@@ -123,6 +127,9 @@ ZEST_CASE(LookedAgainNotRecorded) {
             auto pending = f.project.precompiled_store->begin_store("pch", key);
             ZASSERT(!fs::write_file(pending.tmp_path, "pch-bytes"));
             ZASSERT(f.project.precompiled_store->commit(std::move(pending)));
+            auto aux = f.project.precompiled_store->begin_store_aux("pch", key);
+            ZASSERT(!fs::write_file(aux.tmp_path, "idx-bytes"));
+            ZASSERT(f.project.precompiled_store->commit(std::move(aux)));
             auto& st = f.project.pchs[key];
             st.blob = key;
             st.path = std::string(key) + ".pch";

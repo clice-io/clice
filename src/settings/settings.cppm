@@ -323,6 +323,24 @@ struct Rule {
                   "are never formatted. Unset means `true`.")
     std::optional<bool> format;
 
+    KANNOTATE(&unused_includes,
+              description =
+                  "Whether open matching files report unused `#include` "
+                  "directives, overriding "
+                  "`[diagnostics.include_cleaner] unused`. Files outside "
+                  "the project are never checked. Unset inherits the "
+                  "global setting.")
+    std::optional<bool> unused_includes;
+
+    KANNOTATE(&missing_includes,
+              description =
+                  "Whether open matching files report missing direct "
+                  "`#include` directives, overriding "
+                  "`[diagnostics.include_cleaner] missing`. Files outside "
+                  "the project are never checked. Unset inherits the "
+                  "global setting.")
+    std::optional<bool> missing_includes;
+
     /// Where the rule is written.
     KANNOTATE(&layer, skip = true)
     SettingsLayer layer = SettingsLayer::Project;
@@ -476,6 +494,8 @@ struct CompiledRule {
     std::optional<bool> other_contexts;
     std::optional<bool> lint;
     std::optional<bool> format;
+    std::optional<bool> unused_includes;
+    std::optional<bool> missing_includes;
 
     /// Every pattern failed to compile: the rule matches no file, but the
     /// sources it declares still load.

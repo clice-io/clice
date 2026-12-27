@@ -1,0 +1,10 @@
+[diagnostics.include_cleaner]
+unused = true
+missing = true
+analyze_angled = true
+ignore = ["ignored/**"]
+
+[[rules]]
+patterns = ["generated/**"]
+unused_includes = false
+missing_includes = false

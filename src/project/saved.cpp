@@ -866,16 +866,13 @@ void Project::load_precompiled_records(llvm::StringRef bytes) {
             auto pch_path = precompiled.find("pch", *entry.blob);
             if(!pch_path)
                 continue;
-            // A preamble's PCH without its pch.idx index is an incomplete pair
-            // (crash between the two commits): drop it so the next compile
-            // rebuilds both.
-            std::optional<std::string> index_path;
-            if(!entry.whole_file) {
-                index_path = precompiled.find("pch", *entry.blob, /*aux=*/true);
-                if(!index_path) {
-                    precompiled.invalidate("pch", *entry.blob);
-                    continue;
-                }
+            // A PCH without its pch.idx aux blob is an incomplete pair (crash
+            // between the two commits): drop it so the next compile rebuilds
+            // both.
+            auto index_path = precompiled.find("pch", *entry.blob, /*aux=*/true);
+            if(!index_path) {
+                precompiled.invalidate("pch", *entry.blob);
+                continue;
             }
 
             auto& st = pchs[entry.key];

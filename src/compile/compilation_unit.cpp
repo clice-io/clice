@@ -973,4 +973,8 @@ clang::Sema& CompilationUnit::sema() {
     return instance->getSema();
 }
 
+clang::Preprocessor& CompilationUnit::preprocessor() {
+    return instance->getPreprocessor();
+}
+
 }  // namespace clice

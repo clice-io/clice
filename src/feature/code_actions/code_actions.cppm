@@ -2,6 +2,7 @@ module clice:feature.code_actions;
 
 import :compile.compilation;
 import :feature.counterparts;
+import :feature.include_cleaner;
 import :feature.rename;
 import :index.query;
 import :index.query.site;
@@ -306,7 +307,9 @@ struct CodeAction {
 /// edits, the ones needing the project carry their request.
 auto code_actions(CompilationUnit& unit,
                   LocalSourceRange selection,
-                  llvm::ArrayRef<protocol::CodeActionKind> only) -> std::vector<CodeAction>;
+                  llvm::ArrayRef<protocol::CodeActionKind> only,
+                  const IncludeCleanerResults* include_cleaner = nullptr)
+    -> std::vector<CodeAction>;
 
 /// Whether a request's kind filter (LSP CodeActionContext.only) admits
 /// `kind`: LSP kinds are hierarchical, a requested "refactor" admits

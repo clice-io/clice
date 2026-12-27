@@ -1478,6 +1478,28 @@ tests/code_actions/include/25_module_imports
 
 <!-- END GENERATED ITEMS -->
 
+## Include Cleaner
+
+When `[diagnostics.include_cleaner]` reports unused or missing direct includes, quick fixes remove unused directives, mark them with `// IWYU pragma: keep`, insert missing headers, or clean up all includes in the file at once.
+
+<!-- BEGIN GENERATED ITEMS: code_actions/include_cleaner -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**Include cleaner quick fixes**
+
+Quick fixes remove unused includes, add IWYU keep pragmas, or insert missing direct includes
+
+Individual and batch actions ("Remove all unused includes", "Add all missing includes", and "Fix all includes") respect `[code_completion]` delimiter rules and `.clang-format` include categories, and are kept out of `source.fixAll` so saving never deletes headers automatically.
+
+```case
+tests/code_actions/include_cleaner/01_quick_fixes
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## Declaring from Usage
 
 A call to a function or a method nothing declares offers its declaration, its types taken from the call.
