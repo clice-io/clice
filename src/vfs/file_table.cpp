@@ -30,10 +30,13 @@ std::pair<Fid, SpellingID> FileTable::intern_spelling(const Spelling& path) {
     // restart, preserving zero overhead for non-symlink projects.
     if(auto it = alias_ids.find(path); it != alias_ids.end()) {
         auto sp = it->second;
+        Fid fid;
         if(auto target = alias_targets.find(sp); target != alias_targets.end()) {
-            return {target->second, sp};
+            fid = target->second;
+        } else {
+            fid = resolve_alias(sp);
         }
-        auto fid = resolve_alias(sp);
+        default_alias.try_emplace(fid, sp);
         return {fid, sp};
     }
     if(auto it = canonical_ids.find(path); it != canonical_ids.end()) {
@@ -53,13 +56,31 @@ std::pair<Fid, SpellingID> FileTable::intern_spelling(const Spelling& path) {
 std::pair<Fid, SpellingID> FileTable::rebind_spelling(const Spelling& path) {
     if(auto it = alias_ids.find(path); it != alias_ids.end()) {
         auto sp = it->second;
-        return {resolve_alias(sp), sp};
+        auto fid = resolve_alias(sp);
+        default_alias.try_emplace(fid, sp);
+        return {fid, sp};
     }
     return intern_spelling(path);
 }
 
 Fid FileTable::intern(const Spelling& path) {
-    return intern_spelling(path).first;
+    if(auto it = alias_ids.find(path); it != alias_ids.end()) {
+        auto sp = it->second;
+        if(auto target = alias_targets.find(sp); target != alias_targets.end()) {
+            return target->second;
+        }
+        return resolve_alias(sp);
+    }
+    if(auto it = canonical_ids.find(path); it != canonical_ids.end()) {
+        return it->second;
+    }
+    CanonicalPath identity(path);
+    auto fid = intern(CanonicalRef(identity));
+    if(llvm::StringRef(path) != llvm::StringRef(identity)) {
+        auto sp = intern_alias(path);
+        alias_targets.insert_or_assign(sp, fid);
+    }
+    return fid;
 }
 
 SpellingID FileTable::intern_alias(const Spelling& path) {

@@ -134,7 +134,7 @@ ZEST_CASE(SymlinkShownAsSpelled) {
     auto link = tmp.path("link/a.h");
 
     FileTable pool;
-    auto fid = pool.intern(Spelling::absolute(link));
+    auto fid = pool.intern_spelling(Spelling::absolute(link)).first;
     ZASSERT(pool.intern(real) == fid);
     ZASSERT(pool.resolve(fid) == real);
     ZASSERT(pool.display(fid) == llvm::StringRef(real));
@@ -164,19 +164,19 @@ ZEST_CASE(LinkedInFromOutside) {
 
     FileTable pool;
     pool.spell_root(Spelling::absolute(tmp.path("ws")));
-    auto app = pool.intern(Spelling::absolute(tmp.path("ws/shared/build/../app.c")));
-    auto own = pool.intern(Spelling::absolute(tmp.path("exec/main.c")));
+    auto app = pool.intern_spelling(Spelling::absolute(tmp.path("ws/shared/build/../app.c"))).first;
+    auto own = pool.intern_spelling(Spelling::absolute(tmp.path("exec/main.c"))).first;
     ZEXPECT(pool.display(app) == tmp.path("ws/shared/app.c"));
     ZEXPECT(pool.display(own) == tmp.path("ws/main.c"));
 
     // `..` right after the link climbs out of its target, not out of the
     // folder: the folded text would name another file.
     tmp.touch("lib.c", "");
-    auto beside = pool.intern(Spelling::absolute(tmp.path("ws/shared/../lib.c")));
+    auto beside = pool.intern_spelling(Spelling::absolute(tmp.path("ws/shared/../lib.c"))).first;
     ZEXPECT(pool.display(beside) == pool.resolve(beside).str());
 
     FileTable outside;
-    auto alone = outside.intern(Spelling::absolute(tmp.path("ws/shared/app.c")));
+    auto alone = outside.intern_spelling(Spelling::absolute(tmp.path("ws/shared/app.c"))).first;
     ZEXPECT(outside.display(alone) == outside.resolve(alone).str());
 }
 
