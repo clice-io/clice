@@ -517,7 +517,7 @@ ZEST_CASE(LinkedSketchSingledOut) {
                                           .default_command = std::string("clang++ -x c++")});
     activate(project);
     auto reached = Spelling::absolute(tmp.path("external/lib/blink.ino"));
-    auto fid = files.intern(reached);
+    auto fid = files.intern_spelling(reached).first;
     ZEXPECT(project.is_unit(fid));
 };
 #endif
