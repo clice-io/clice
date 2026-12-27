@@ -234,7 +234,7 @@ clice 在独立的 worker 进程中执行编译。前台 worker 负责让已打�
 | ------------------------ | ------ | ------- |
 | `include_cleaner.unused` | `bool` | `false` |
 
-报告已打开文件中未直接使用的 `#include` 指令，并标记为不必要。`// IWYU pragma: keep`、`export`、`associated` 和 `always_keep` 可将其抑制，文件自身的关联头文件（首个与当前文件同名、不含扩展名的 `#include`）同样不会报告。非自包含头文件和项目之外的文件会跳过。
+报告已打开文件中未直接使用的 `#include` 指令，并标记为不必要。`// IWYU pragma: keep`、`export`、`associated` 和 `always_keep` 可将其抑制，文件自身的关联头文件（文件的首条 `#include`，当其不含扩展名的文件名与当前文件相同时）同样不会报告。非自包含头文件和项目之外的文件会跳过。
 
 </div>
 

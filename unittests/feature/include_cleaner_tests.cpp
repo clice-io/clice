@@ -1,5 +1,6 @@
 module clice;
 
+import :compile.clang_tidy;
 import :compile.compilation;
 import :compile.include_cleaner;
 import :feature.code_actions;
@@ -21,13 +22,15 @@ namespace {
 std::string apply_edits(llvm::StringRef text, llvm::ArrayRef<TextReplacement> edits) {
     std::vector<TextReplacement> sorted(edits.begin(), edits.end());
     ranges::sort(sorted, [](const TextReplacement& a, const TextReplacement& b) {
-        return a.range.begin > b.range.begin;
+        return std::tuple(a.range.begin, a.range.end) > std::tuple(b.range.begin, b.range.end);
     });
+    std::uint32_t limit = static_cast<std::uint32_t>(text.size());
     std::string out = text.str();
     for(const auto& edit: sorted) {
         ZASSERT(edit.range.begin <= edit.range.end);
-        ZASSERT(edit.range.end <= out.size());
+        ZASSERT(edit.range.end <= limit);
         out.replace(edit.range.begin, edit.range.length(), edit.text);
+        limit = edit.range.begin;
     }
     return out;
 }
@@ -275,7 +278,14 @@ ZEST_CASE(ChainedBasePCHPragmas) {
               "struct ApiType {};\n");
     dir.touch("api.h", "#pragma once\n#include \"detail.h\"\n");
     dir.touch("pinned.h", "#pragma once\n// IWYU pragma: always_keep\nint pinned_v();\n");
-    dir.touch("base_pch.h", "#pragma once\n#include \"detail.h\"\n#include \"pinned.h\"\n");
+    dir.touch("base_exported.h", "#pragma once\nstruct BaseExported {};\n");
+    dir.touch("base_kept.h", "#pragma once\nint base_kept_v();\n");
+    dir.touch("base_pch.h",
+              "#pragma once\n"
+              "#include \"detail.h\"\n"
+              "#include \"pinned.h\"\n"
+              "#include \"base_exported.h\" // IWYU pragma: export\n"
+              "#include \"base_kept.h\" // IWYU pragma: keep\n");
 
     auto base_header = dir.path("base_pch.h");
     auto base_pch = dir.path("base_pch.pch");
@@ -300,8 +310,11 @@ ZEST_CASE(ChainedBasePCHPragmas) {
     ZASSERT(base_data.has_value());
 
     std::string code =
+        "#include \"base_pch.h\"\n"
         "#include \"pinned.h\"\n"
-        "ApiType x;\n";
+        "#include \"base_kept.h\"\n"
+        "ApiType x;\n"
+        "BaseExported be;\n";
     dir.touch("main.cpp", code);
     auto main_path = dir.path("main.cpp");
 
@@ -325,8 +338,11 @@ ZEST_CASE(ChainedBasePCHPragmas) {
 
     auto results =
         feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, pragmas);
-    // `pinned.h` has always_keep from base PCH; `ApiType` resolves to public `"api.h"`.
-    ZEXPECT(results.unused.empty());
+    // `pinned.h` has always_keep from base PCH; `base_pch.h` exports `BaseExported`;
+    // `base_kept.h`'s file-local `keep` in base_pch.h does NOT leak to consumers;
+    // `ApiType` resolves to public `"api.h"`.
+    ZASSERT(results.unused.size() == 1u);
+    ZEXPECT(results.unused[0].header == "\"base_kept.h\"");
     ZASSERT(results.missing.size() == 1u);
     ZEXPECT(results.missing[0].spelling == "\"api.h\"");
 }
@@ -427,12 +443,18 @@ ZEST_CASE(Cpp20ModuleSymbolsSatisfiedAndGMFAnalyzed) {
     TempDir dir;
     dir.touch("used_gmf.h", "#pragma once\nint gmf_used() { return 1; }\n");
     dir.touch("unused_gmf.h", "#pragma once\nint gmf_unused() { return 2; }\n");
+    dir.touch("gmf_only.h", "#pragma once\nstruct GmfOnly { int v = 0; };\n");
+    dir.touch("gmf_reexported.h", "#pragma once\nstruct GmfReexported { int v = 0; };\n");
+    dir.touch("mid_gmf.h", "#pragma once\n#include \"gmf_only.h\"\nstruct MidGmf {};\n");
     std::string mod_code =
         "module;\n"
         "#include \"used_gmf.h\"\n"
         "#include \"unused_gmf.h\"\n"
+        "#include \"gmf_only.h\"\n"
+        "#include \"gmf_reexported.h\"\n"
         "export module demo;\n"
-        "export struct Widget { int x = gmf_used(); };\n";
+        "export using ::GmfReexported;\n"
+        "export struct Widget { GmfOnly g; int x = gmf_used(); };\n";
     dir.touch("demo.cppm", mod_code);
     auto mod_path = dir.path("demo.cppm");
     auto pcm_path = dir.path("demo.pcm");
@@ -451,9 +473,16 @@ ZEST_CASE(Cpp20ModuleSymbolsSatisfiedAndGMFAnalyzed) {
         ZASSERT(unit->has_output());
     }
 
-    // 1. Consumer importing `demo`: Widget needs no #include.
+    // 1. Consumer importing `demo`: exported Widget and re-exported GmfReexported
+    // need no #include, while non-exported GmfOnly still reports missing-includes.
     {
-        std::string main_code = "import demo;\nWidget w;\n";
+        std::string main_code =
+            "#include \"mid_gmf.h\"\n"
+            "import demo;\n"
+            "MidGmf m;\n"
+            "Widget w;\n"
+            "GmfReexported r;\n"
+            "GmfOnly g;\n";
         dir.touch("main.cpp", main_code);
         auto main_path = dir.path("main.cpp");
         CompilationParams cp{
@@ -472,7 +501,9 @@ ZEST_CASE(Cpp20ModuleSymbolsSatisfiedAndGMFAnalyzed) {
         auto results =
             feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
         ZEXPECT(results.unused.empty());
-        ZEXPECT(results.missing.empty());
+        ZASSERT(results.missing.size() == 1u);
+        ZEXPECT(results.missing[0].symbol == "GmfOnly");
+        ZEXPECT(results.missing[0].spelling == "\"gmf_only.h\"");
     }
 
     // 2. Module interface itself: unused header in GMF is caught.
@@ -610,6 +641,257 @@ ZEST_CASE(QuickFixesAndBatchEditsAndBOM) {
     auto save_actions =
         feature::code_actions(*unit, {0, 0}, {protocol::CodeActionKind::SourceFixAll}, &results);
     ZEXPECT(save_actions.empty());
+}
+
+ZEST_CASE(FixAllInterleavedEdits) {
+    TempDir dir;
+    dir.touch("u2.h", "#pragma once\nstruct U2 {};\n");
+    dir.touch("bundle.h", "#pragma once\n#include \"u2.h\"\nstruct Bundle {};\n");
+    dir.touch("u1.h", "#pragma once\nint u1();\n");
+    dir.touch("u3.h", "#pragma once\nint u3();\n");
+
+    std::string text =
+        "#include \"bundle.h\"\n"
+        "#include \"u1.h\"\n"
+        "#include \"u3.h\"\n"
+        "Bundle b;\n"
+        "U2 u;\n";
+    dir.touch("main.cpp", text);
+    auto main_path = dir.path("main.cpp");
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = base_args(dir.root, main_path),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .record_include_cleaner = true,
+    };
+    cp.input.add_focus(main_path, text);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+
+    clang::include_cleaner::PragmaIncludes empty;
+    auto results =
+        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    ZASSERT(results.unused.size() == 2u);
+    ZASSERT(results.missing.size() == 1u);
+
+    auto actions =
+        feature::code_actions(*unit,
+                              {results.unused[0].range.begin, results.unused[0].range.begin},
+                              {},
+                              &results);
+    auto fix_all = ranges::find_if(actions, [](const feature::CodeAction& a) {
+        return a.title == "Fix all includes";
+    });
+    ZASSERT(fix_all != actions.end());
+    // apply_edits asserts strictly non-overlapping edits.
+    auto updated = apply_edits(text, fix_all->edits);
+    ZEXPECT(updated ==
+            "#include \"bundle.h\"\n"
+            "#include \"u2.h\"\n"
+            "Bundle b;\n"
+            "U2 u;\n");
+}
+
+ZEST_CASE(TrailingPragmaOnLastPreambleInclude) {
+    TempDir dir;
+    dir.touch("used.h", "#pragma once\nint used_fn();\n");
+    dir.touch("kept_last.h", "#pragma once\nint kept_last();\n");
+
+    for(llvm::StringRef comment:
+        {"  // IWYU pragma: keep", "  // IWYU pragma: associated", "  // IWYU pragma: export"}) {
+        std::string code =
+            "#include \"used.h\"\n"
+            "#include \"kept_last.h\"" +
+            comment.str() +
+            "\n"
+            "int run() { return used_fn(); }\n";
+        dir.touch("main.cpp", code);
+        auto main_path = dir.path("main.cpp");
+        auto bound = preamble_bound(code);
+        auto pch_path = dir.path("last.pch");
+        auto idx_path = dir.path("last.pch.idx");
+
+        {
+            CompilationParams pch_cp{
+                .kind = CompilationKind::Preamble,
+                .input = {.arguments = base_args(dir.root, main_path),
+                          .directory = std::string(dir.root),
+                          .project_root = std::string(dir.root)},
+                .output_file = pch_path,
+            };
+            pch_cp.input.add_remapped_file(main_path, code, bound);
+            auto pch_unit = compile(std::move(pch_cp));
+            ZASSERT(pch_unit->has_output());
+            auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
+                                                      {},
+                                                      {},
+                                                      {},
+                                                      {},
+                                                      "[]",
+                                                      pch_unit->preamble_include_data());
+            ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
+        }
+
+        auto read_data = worker::read_preamble_include_data(idx_path);
+        ZASSERT(read_data.has_value());
+
+        CompilationParams content_cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = base_args(dir.root, main_path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root),
+                      .pch = {pch_path, bound}},
+            .record_include_cleaner = true,
+        };
+        content_cp.input.add_focus(main_path, code);
+        auto unit = compile(std::move(content_cp));
+        ZASSERT(unit->completed());
+
+        clang::include_cleaner::PragmaIncludes pragmas;
+        inject_pragmas(pragmas,
+                       read_data->pragmas,
+                       unit->preprocessor().getFileManager(),
+                       clang::tooling::stdlib::Lang::CXX);
+
+        auto results = feature::analyze_includes(*unit, {.unused = true}, &*read_data, pragmas);
+        ZEXPECT(results.unused.empty());
+    }
+}
+
+ZEST_CASE(KeepFixTrailingCommentAndContinuedInclude) {
+    TempDir dir;
+    dir.touch("u1.h", "#pragma once\nint u1();\n");
+    dir.touch("u2.h", "#pragma once\nint u2();\n");
+
+    std::string text =
+        "#include \"u1.h\" // explanation\n"
+        "#include \\\n"
+        "  \"u2.h\"\n"
+        "int v = 0;\n";
+    dir.touch("main.cpp", text);
+    auto main_path = dir.path("main.cpp");
+
+    auto analyze_text = [&](llvm::StringRef src) {
+        CompilationParams cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = base_args(dir.root, main_path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .record_include_cleaner = true,
+        };
+        cp.input.add_focus(main_path, src);
+        auto unit = compile(std::move(cp));
+        ZASSERT(unit->completed());
+        ZASSERT(collect_errors(*unit).empty());
+        clang::include_cleaner::PragmaIncludes empty;
+        return feature::analyze_includes(*unit, {.unused = true}, nullptr, empty);
+    };
+
+    auto initial = analyze_text(text);
+    ZASSERT(initial.unused.size() == 2u);
+
+    // 1. Applying both keep edits keeps both headers cleanly and compiles with 0 warnings.
+    auto after_keep = apply_edits(text, {initial.unused[0].keep_edit, initial.unused[1].keep_edit});
+    ZEXPECT(llvm::StringRef(after_keep)
+                .contains("#include \"u1.h\" /* IWYU pragma: keep */ // explanation"));
+    ZEXPECT(
+        llvm::StringRef(after_keep)
+            .contains(
+                "// IWYU pragma: begin_keep\n#include \\\n  \"u2.h\"\n// IWYU pragma: end_keep\n"));
+    ZEXPECT(analyze_text(after_keep).unused.empty());
+
+    // 2. Removing the continued include deletes both physical lines cleanly.
+    auto after_remove = apply_edits(text,
+                                    {
+                                        {initial.unused[1].remove_range, ""}
+    });
+    ZEXPECT(after_remove == "#include \"u1.h\" // explanation\nint v = 0;\n");
+    ZEXPECT(analyze_text(after_remove).unused.size() == 1u);
+}
+
+ZEST_CASE(ExportStackExitFileAndStrayPragmas) {
+    TempDir dir;
+    dir.touch("sub1.h",
+              "#pragma once\n"
+              "// IWYU pragma: begin_exports\n"
+              "// IWYU pragma: export\n"
+              "struct Sub1 {};\n");
+    dir.touch("sub2.h", "#pragma once\nstruct Sub2 {};\n");
+    dir.touch("umbrella.h",
+              "#pragma once\n"
+              "// IWYU pragma: begin_exports\n"
+              "#include \"sub1.h\"\n"
+              "#include \"sub2.h\"\n"
+              "// IWYU pragma: end_exports\n");
+    dir.touch("kept.h", "#pragma once\nint kept();\n");
+    dir.touch("after_block.h", "#pragma once\nint after_block();\n");
+
+    std::string text =
+        "#include \"umbrella.h\"\n"
+        "// IWYU pragma: begin_keep\n"
+        "#include \"kept.h\"\n"
+        "// IWYU pragma: keep\n"
+        "// IWYU pragma: end_keep\n"
+        "#include \"after_block.h\"\n"
+        "Sub2 s;\n";
+    dir.touch("main.cpp", text);
+    auto main_path = dir.path("main.cpp");
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = base_args(dir.root, main_path),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .record_include_cleaner = true,
+    };
+    cp.input.add_focus(main_path, text);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+
+    clang::include_cleaner::PragmaIncludes empty;
+    auto results =
+        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    // sub2.h must still be exported by umbrella.h despite sub1.h's unclosed export pragma,
+    // and end_keep must close begin_keep past the stray `// IWYU pragma: keep` so after_block.h is
+    // flagged.
+    ZEXPECT(results.missing.empty());
+    ZASSERT(results.unused.size() == 1u);
+    ZEXPECT(results.unused[0].header == "\"after_block.h\"");
+}
+
+ZEST_CASE(TidyAndIncludeCleanerNoUAF) {
+    TempDir dir;
+    dir.touch("ret.h", "#pragma once\n#define RET_INT int\n");
+    dir.touch("unused.h", "#pragma once\nint unused_fn();\n");
+
+    std::string text =
+        "#include \"ret.h\"\n"
+        "#include \"unused.h\"\n"
+        "RET_INT compute(int x) { return x + 1; }\n";
+    dir.touch("main.cpp", text);
+    auto main_path = dir.path("main.cpp");
+
+    tidy::TidyParams tidy_params;
+    tidy_params.checks = "-*,modernize-use-trailing-return-type";
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = base_args(dir.root, main_path),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .tidy = std::move(tidy_params),
+        .record_include_cleaner = true,
+    };
+    cp.input.add_focus(main_path, text);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+
+    clang::include_cleaner::PragmaIncludes empty;
+    auto results = feature::analyze_includes(*unit, {.unused = true}, nullptr, empty);
+    ZASSERT(results.unused.size() == 1u);
+    ZEXPECT(results.unused[0].header == "\"unused.h\"");
 }
 
 };  // ZEST_SUITE(IncludeCleaner)

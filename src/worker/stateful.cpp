@@ -342,32 +342,52 @@ RequestResult<worker::CompileParams>
                 if(params.include_cleaner.enabled() && !stop->load(std::memory_order_relaxed)) {
                     auto lang = unit->lang_options().CPlusPlus ? clang::tooling::stdlib::Lang::CXX
                                                                : clang::tooling::stdlib::Lang::C;
+                    bool needs_preamble = params.pch.second > 0;
+                    bool needs_base = !params.base_index_path.empty();
                     auto& cache = doc->cached_preamble_includes;
                     bool cache_hit = cache && cache->preamble_path == params.preamble_index_path &&
-                                     cache->base_path == params.base_index_path;
+                                     cache->base_path == params.base_index_path &&
+                                     (!needs_preamble || cache->preamble.has_value()) &&
+                                     (!needs_base || cache->base.has_value());
+                    bool ready = cache_hit;
                     if(!cache_hit) {
-                        cache = DocumentEntry::CachedPreambleIncludes{
-                            .preamble_path = params.preamble_index_path,
-                            .base_path = params.base_index_path,
-                            .base = worker::read_preamble_include_data(params.base_index_path),
-                            .preamble =
-                                worker::read_preamble_include_data(params.preamble_index_path),
-                        };
+                        std::optional<PreambleIncludeData> base_data;
+                        std::optional<PreambleIncludeData> preamble_data;
+                        bool base_ok =
+                            !needs_base ||
+                            (base_data = worker::read_preamble_include_data(params.base_index_path))
+                                .has_value();
+                        bool preamble_ok =
+                            !needs_preamble || (!params.preamble_index_path.empty() &&
+                                                (preamble_data = worker::read_preamble_include_data(
+                                                     params.preamble_index_path))
+                                                    .has_value());
+                        if(base_ok && preamble_ok) {
+                            cache = DocumentEntry::CachedPreambleIncludes{
+                                .preamble_path = params.preamble_index_path,
+                                .base_path = params.base_index_path,
+                                .base = std::move(base_data),
+                                .preamble = std::move(preamble_data),
+                            };
+                            ready = true;
+                        }
                     }
-                    clang::include_cleaner::PragmaIncludes preamble_pragmas;
-                    auto& fm = unit->preprocessor().getFileManager();
-                    if(cache->base) {
-                        inject_pragmas(preamble_pragmas, cache->base->pragmas, fm, lang);
+                    if(ready) {
+                        clang::include_cleaner::PragmaIncludes preamble_pragmas;
+                        auto& fm = unit->preprocessor().getFileManager();
+                        if(cache->base) {
+                            inject_pragmas(preamble_pragmas, cache->base->pragmas, fm, lang);
+                        }
+                        if(cache->preamble) {
+                            inject_pragmas(preamble_pragmas, cache->preamble->pragmas, fm, lang);
+                        }
+                        ic_results =
+                            feature::analyze_includes(*unit,
+                                                      params.include_cleaner,
+                                                      cache->preamble ? &*cache->preamble : nullptr,
+                                                      preamble_pragmas);
+                        diags.append_range(feature::include_cleaner_diagnostics(ic_results));
                     }
-                    if(cache->preamble) {
-                        inject_pragmas(preamble_pragmas, cache->preamble->pragmas, fm, lang);
-                    }
-                    ic_results =
-                        feature::analyze_includes(*unit,
-                                                  params.include_cleaner,
-                                                  cache->preamble ? &*cache->preamble : nullptr,
-                                                  preamble_pragmas);
-                    diags.append_range(feature::include_cleaner_diagnostics(ic_results));
                 }
                 if(index_error) {
                     diags.push_back(feature::index_unavailable(*index_error));

@@ -11,4 +11,16 @@ test(async (t) => {
         with: "    Unused u;\n    return m.value + u.value;",
     });
     await t.show("after_body_edit", s.diagnostics("main.cpp"), { parts: ["tags"] });
+
+    // Revert body edit and apply "Add // IWYU pragma: keep" to the last preamble include.
+    s.edit("main.cpp", {
+        replace: "    Unused u;\n    return m.value + u.value;",
+        with: "    Leaf first;\n    Leaf second;\n    return m.value + first.value + second.value;",
+    });
+    await s.diagnostics("main.cpp");
+    await t.show(
+        "after_keep",
+        s.applyAction(t.at("main.cpp", '#include |"unused.h"'), "Add // IWYU pragma: keep"),
+        { parts: ["tags"] },
+    );
 });

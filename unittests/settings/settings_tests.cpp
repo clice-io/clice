@@ -1637,6 +1637,26 @@ lint = true
     ZEXPECT(issue.message.find("at rules[1].lint") != std::string::npos);
 }
 
+ZEST_CASE(IncludeCleanerRuleShadowingWarns) {
+    TempDir tmp;
+    tmp.touch("clice.toml", R"([[rules]]
+unused_includes = true
+missing_includes = true
+
+[[rules]]
+patterns = ["generated/**"]
+unused_includes = false
+missing_includes = false
+)");
+    CanonicalPath root(Spelling::absolute(tmp.root));
+    auto loaded = load_settings(root);
+    ZASSERT(loaded.issues.size() == 2u);
+    ZEXPECT(loaded.issues[0].severity == SettingsIssue::Severity::Warning);
+    ZEXPECT(loaded.issues[0].message.find("at rules[1].unused_includes") != std::string::npos);
+    ZEXPECT(loaded.issues[1].severity == SettingsIssue::Severity::Warning);
+    ZEXPECT(loaded.issues[1].message.find("at rules[1].missing_includes") != std::string::npos);
+}
+
 ZEST_CASE(RejectedOverlayOwnsNothing) {
     /// An overlay that does not decode sets nothing: a problem of a value it
     /// names is the file's that sets it.

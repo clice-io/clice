@@ -14,11 +14,14 @@ namespace clice::feature {
 
 /// An `#include` directive in the focus file that no symbol uses directly.
 struct UnusedInclude {
-    /// `#include ...` line span without its trailing line break.
+    /// `#include ...` logical line span without its trailing line break.
     LocalSourceRange range;
 
-    /// Whole line to delete, line break included.
+    /// Whole logical line to delete, line break included.
     LocalSourceRange remove_range;
+
+    /// Edit adding an IWYU `keep` pragma recognized by `parseIWYUPragma`.
+    TextReplacement keep_edit;
 
     /// Spelled header with its delimiters (`<vector>`, `"foo.h"`).
     std::string header;

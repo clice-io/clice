@@ -171,16 +171,17 @@ public:
     }
 
     void attach() {
-        auto proxy = std::make_unique<Callbacks>(*this);
-        comment_handler = proxy.get();
-        pp.addCommentHandler(comment_handler);
+        auto proxy = std::make_unique<Callbacks>(this);
+        callbacks = proxy.get();
+        pp.addCommentHandler(callbacks);
         pp.addPPCallbacks(std::move(proxy));
     }
 
     void detach() {
-        if(comment_handler) {
-            pp.removeCommentHandler(comment_handler);
-            comment_handler = nullptr;
+        if(callbacks) {
+            pp.removeCommentHandler(callbacks);
+            callbacks->detach();
+            callbacks = nullptr;
         }
     }
 
@@ -222,9 +223,11 @@ public:
         ranges::sort(pragmas.should_keep);
 
         if(live_macros) {
+            sort_unique(focus_keep_lines);
             body_out.includes = std::move(includes);
             body_out.macro_refs = std::move(live_macro_refs);
             body_out.pragmas = std::move(pragmas);
+            body_out.keep_lines = std::move(focus_keep_lines);
         } else {
             preamble_out.includes = std::move(includes);
             preamble_out.macro_refs = std::move(recorded_macro_refs);
@@ -235,13 +238,25 @@ public:
 private:
     class Callbacks final : public clang::PPCallbacks, public clang::CommentHandler {
     public:
-        explicit Callbacks(IncludeCleanerRecorder& owner) : owner(owner) {}
+        explicit Callbacks(IncludeCleanerRecorder* owner) : owner(owner) {}
+
+        ~Callbacks() override {
+            if(owner) {
+                owner->callbacks = nullptr;
+            }
+        }
+
+        void detach() {
+            owner = nullptr;
+        }
 
         void FileChanged(clang::SourceLocation loc,
                          FileChangeReason reason,
                          clang::SrcMgr::CharacteristicKind,
                          clang::FileID prev_fid) override {
-            owner.on_file_changed(loc, reason, prev_fid);
+            if(owner) {
+                owner->on_file_changed(loc, reason, prev_fid);
+            }
         }
 
         void InclusionDirective(clang::SourceLocation hash_loc,
@@ -255,43 +270,55 @@ private:
                                 const clang::Module*,
                                 bool,
                                 clang::SrcMgr::CharacteristicKind) override {
-            owner.on_inclusion_directive(hash_loc, file_name, is_angled, file);
+            if(owner) {
+                owner->on_inclusion_directive(hash_loc, file_name, is_angled, file);
+            }
         }
 
         void MacroExpands(const clang::Token& macro_name,
                           const clang::MacroDefinition& md,
                           clang::SourceRange,
                           const clang::MacroArgs*) override {
-            if(const auto* mi = md.getMacroInfo()) {
-                owner.record_macro_ref(macro_name, *mi, true);
+            if(owner) {
+                if(const auto* mi = md.getMacroInfo()) {
+                    owner->record_macro_ref(macro_name, *mi, true);
+                }
             }
         }
 
         void MacroDefined(const clang::Token&, const clang::MacroDirective* md) override {
-            owner.on_macro_defined(md);
+            if(owner) {
+                owner->on_macro_defined(md);
+            }
         }
 
         void MacroUndefined(const clang::Token& macro_name,
                             const clang::MacroDefinition& md,
                             const clang::MacroDirective*) override {
-            if(const auto* mi = md.getMacroInfo()) {
-                owner.record_macro_ref(macro_name, *mi, true);
+            if(owner) {
+                if(const auto* mi = md.getMacroInfo()) {
+                    owner->record_macro_ref(macro_name, *mi, true);
+                }
             }
         }
 
         void Ifdef(clang::SourceLocation,
                    const clang::Token& tok,
                    const clang::MacroDefinition& md) override {
-            if(const auto* mi = md.getMacroInfo()) {
-                owner.record_macro_ref(tok, *mi, false);
+            if(owner) {
+                if(const auto* mi = md.getMacroInfo()) {
+                    owner->record_macro_ref(tok, *mi, false);
+                }
             }
         }
 
         void Ifndef(clang::SourceLocation,
                     const clang::Token& tok,
                     const clang::MacroDefinition& md) override {
-            if(const auto* mi = md.getMacroInfo()) {
-                owner.record_macro_ref(tok, *mi, false);
+            if(owner) {
+                if(const auto* mi = md.getMacroInfo()) {
+                    owner->record_macro_ref(tok, *mi, false);
+                }
             }
         }
 
@@ -301,40 +328,51 @@ private:
         void Elifdef(clang::SourceLocation,
                      const clang::Token& tok,
                      const clang::MacroDefinition& md) override {
-            if(const auto* mi = md.getMacroInfo()) {
-                owner.record_macro_ref(tok, *mi, false);
+            if(owner) {
+                if(const auto* mi = md.getMacroInfo()) {
+                    owner->record_macro_ref(tok, *mi, false);
+                }
             }
         }
 
         void Elifndef(clang::SourceLocation,
                       const clang::Token& tok,
                       const clang::MacroDefinition& md) override {
-            if(const auto* mi = md.getMacroInfo()) {
-                owner.record_macro_ref(tok, *mi, false);
+            if(owner) {
+                if(const auto* mi = md.getMacroInfo()) {
+                    owner->record_macro_ref(tok, *mi, false);
+                }
             }
         }
 
         void Defined(const clang::Token& tok,
                      const clang::MacroDefinition& md,
                      clang::SourceRange) override {
-            if(const auto* mi = md.getMacroInfo()) {
-                owner.record_macro_ref(tok, *mi, false);
+            if(owner) {
+                if(const auto* mi = md.getMacroInfo()) {
+                    owner->record_macro_ref(tok, *mi, false);
+                }
             }
         }
 
         bool HandleComment(clang::Preprocessor&, clang::SourceRange range) override {
-            owner.on_comment(range);
+            if(owner) {
+                owner->on_comment(range);
+            }
             return false;
         }
 
     private:
-        IncludeCleanerRecorder& owner;
+        IncludeCleanerRecorder* owner = nullptr;
     };
 
     void on_file_changed(clang::SourceLocation,
                          clang::PPCallbacks::FileChangeReason reason,
                          clang::FileID prev_fid) {
         if(reason == clang::PPCallbacks::ExitFile) {
+            while(!export_stack.empty() && export_stack.back().seen_at_file == prev_fid) {
+                export_stack.pop_back();
+            }
             if(auto fe = sm.getFileEntryRefForID(prev_fid)) {
                 auto key = unit.file_path(*fe);
                 if(clang::tooling::isSelfContainedHeader(*fe, sm, header_info)) {
@@ -351,7 +389,7 @@ private:
                                 bool is_angled,
                                 clang::OptionalFileEntryRef file) {
         auto hash_fid = unit.file_id(hash_loc);
-        bool in_focus = hash_fid == sm.getMainFileID();
+        bool in_focus = record_focus_file && hash_fid == sm.getMainFileID();
         auto hash_line = unit.presumed_location(hash_loc).getLine();
 
         std::optional<std::string> std_header_name;
@@ -366,7 +404,7 @@ private:
             check_for_keep(hash_line, file);
         }
 
-        if(!in_focus || !record_focus_file) {
+        if(!in_focus) {
             return;
         }
         auto [written_fid, hash_offset] = unit.written_at(hash_loc);
@@ -401,7 +439,7 @@ private:
             return;
         }
         if((top.block && hash_line > top.seen_at_line) || top.seen_at_line == hash_line) {
-            if(top.seen_at_file == sm.getMainFileID()) {
+            if(record_focus_file && top.seen_at_file == sm.getMainFileID()) {
                 // Focus-file export marks the header kept without recording
                 // the builder's filename into `iwyu_export_by`, preserving
                 // shared preamble PCHs.
@@ -447,13 +485,20 @@ private:
         }
         auto comment_fid = unit.file_id(range.getBegin());
         auto comment_line = unit.presumed_location(range.getBegin()).getLine();
+        bool in_focus = record_focus_file && comment_fid == sm.getMainFileID();
 
-        if(comment_fid == sm.getMainFileID()) {
+        if(in_focus) {
             if(pragma->starts_with("keep") || pragma->starts_with("associated")) {
                 keep_stack.push_back({.seen_at_line = comment_line, .block = false});
+                if(live_macros) {
+                    focus_keep_lines.push_back(comment_line);
+                }
             } else if(pragma->starts_with("begin_keep")) {
                 keep_stack.push_back({.seen_at_line = comment_line, .block = true});
             } else if(pragma->starts_with("end_keep")) {
+                while(!keep_stack.empty() && !keep_stack.back().block) {
+                    keep_stack.pop_back();
+                }
                 if(!keep_stack.empty() && keep_stack.back().block) {
                     keep_stack.pop_back();
                 }
@@ -486,12 +531,19 @@ private:
                                     .seen_at_file = comment_fid,
                                     .path = fe->getName().str(),
                                     .block = false});
+            if(in_focus && live_macros) {
+                focus_keep_lines.push_back(comment_line);
+            }
         } else if(pragma->starts_with("begin_exports")) {
             export_stack.push_back({.seen_at_line = comment_line,
                                     .seen_at_file = comment_fid,
                                     .path = fe->getName().str(),
                                     .block = true});
         } else if(pragma->starts_with("end_exports")) {
+            while(!export_stack.empty() && export_stack.back().seen_at_file == comment_fid &&
+                  !export_stack.back().block) {
+                export_stack.pop_back();
+            }
             if(!export_stack.empty() && export_stack.back().block &&
                export_stack.back().seen_at_file == comment_fid) {
                 export_stack.pop_back();
@@ -585,11 +637,13 @@ private:
 
     bool live_macros = false;
 
-    clang::CommentHandler* comment_handler = nullptr;
+    Callbacks* callbacks = nullptr;
 
     std::vector<ExportPragma> export_stack;
 
     std::vector<KeepPragma> keep_stack;
+
+    std::vector<std::uint32_t> focus_keep_lines;
 
     llvm::StringMap<std::string> iwyu_public;
 

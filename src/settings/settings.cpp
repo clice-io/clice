@@ -736,6 +736,8 @@ static void report_shadowed(llvm::ArrayRef<CompiledRule> rules,
         check("other_contexts", &CompiledRule::other_contexts);
         check("lint", &CompiledRule::lint);
         check("format", &CompiledRule::format);
+        check("unused_includes", &CompiledRule::unused_includes);
+        check("missing_includes", &CompiledRule::missing_includes);
     }
 }
 

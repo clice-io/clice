@@ -234,7 +234,7 @@ Diagnostics open files do not show, by their code: a compiler warning's option (
 | ------------------------ | ------ | ------- |
 | `include_cleaner.unused` | `bool` | `false` |
 
-Report `#include` directives in open files that are not used directly, tagged as unnecessary. `// IWYU pragma: keep`, `export`, `associated` and `always_keep` suppress them, as does the file's own associated header (the first `#include` sharing its stem). Non-self-contained headers and files outside the project are skipped.
+Report `#include` directives in open files that are not used directly, tagged as unnecessary. `// IWYU pragma: keep`, `export`, `associated` and `always_keep` suppress them, as does the file's own associated header (the file's first `#include`, when it shares its stem). Non-self-contained headers and files outside the project are skipped.
 
 </div>
 

@@ -19,8 +19,9 @@ struct IncludeCleanerOptions {
                   "used directly, tagged as unnecessary. `// IWYU pragma: "
                   "keep`, `export`, `associated` and `always_keep` "
                   "suppress them, as does the file's own associated header "
-                  "(the first `#include` sharing its stem). Non-self-contained "
-                  "headers and files outside the project are skipped.")
+                  "(the file's first `#include`, when it shares its stem). "
+                  "Non-self-contained headers and files outside the project "
+                  "are skipped.")
     bool unused = false;
 
     KANNOTATE(&missing,

@@ -27,8 +27,8 @@ std::vector<TextReplacement> combine_edits(std::vector<TextReplacement> edits) {
                 opened_gmf = true;
             }
         }
-        if(!merged.empty() && merged.back().range.end == edit.range.begin) {
-            merged.back().range.end = edit.range.end;
+        if(!merged.empty() && edit.range.begin <= merged.back().range.end) {
+            merged.back().range.end = std::max(merged.back().range.end, edit.range.end);
             merged.back().text += edit.text;
             continue;
         }
@@ -37,16 +37,16 @@ std::vector<TextReplacement> combine_edits(std::vector<TextReplacement> edits) {
     return merged;
 }
 
-std::vector<TextReplacement> remove_all_edits(const IncludeCleanerResults& results) {
+std::vector<TextReplacement> raw_remove_edits(const IncludeCleanerResults& results) {
     std::vector<TextReplacement> edits;
     edits.reserve(results.unused.size());
     for(const auto& item: results.unused) {
         edits.push_back({item.remove_range, ""});
     }
-    return combine_edits(std::move(edits));
+    return edits;
 }
 
-std::vector<TextReplacement> add_all_edits(const IncludeCleanerResults& results) {
+std::vector<TextReplacement> raw_add_edits(const IncludeCleanerResults& results) {
     llvm::StringSet<> seen;
     std::vector<TextReplacement> edits;
     for(const auto& item: results.missing) {
@@ -54,7 +54,7 @@ std::vector<TextReplacement> add_all_edits(const IncludeCleanerResults& results)
             edits.push_back(item.edit);
         }
     }
-    return combine_edits(std::move(edits));
+    return edits;
 }
 
 }  // namespace
@@ -80,7 +80,7 @@ void include_cleaner_fixes(const IncludeCleanerResults& results,
         out.push_back(CodeAction{
             .title = "Add // IWYU pragma: keep",
             .kind = protocol::CodeActionKind::QuickFix,
-            .edits = {{{item.range.end, item.range.end}, "  // IWYU pragma: keep"}},
+            .edits = {item.keep_edit},
         });
     }
 
@@ -104,33 +104,27 @@ void include_cleaner_fixes(const IncludeCleanerResults& results,
         return;
     }
 
-    auto remove_all = remove_all_edits(results);
-    auto add_all = add_all_edits(results);
-    if(matched_unused && results.unused.size() > 1) {
+    auto raw_removes = raw_remove_edits(results);
+    auto raw_adds = raw_add_edits(results);
+    if(matched_unused && raw_removes.size() > 1) {
         out.push_back(CodeAction{
             .title = "Remove all unused includes",
             .kind = protocol::CodeActionKind::QuickFix,
-            .edits = remove_all,
+            .edits = combine_edits(raw_removes),
         });
     }
-    if(matched_missing && !add_all.empty()) {
-        llvm::StringSet<> distinct_missing;
-        for(const auto& item: results.missing) {
-            distinct_missing.insert(item.spelling);
-        }
-        if(distinct_missing.size() > 1) {
-            out.push_back(CodeAction{
-                .title = "Add all missing includes",
-                .kind = protocol::CodeActionKind::QuickFix,
-                .edits = add_all,
-            });
-        }
+    if(matched_missing && raw_adds.size() > 1) {
+        out.push_back(CodeAction{
+            .title = "Add all missing includes",
+            .kind = protocol::CodeActionKind::QuickFix,
+            .edits = combine_edits(raw_adds),
+        });
     }
-    if(!results.unused.empty() && !results.missing.empty()) {
+    if(!raw_removes.empty() && !raw_adds.empty()) {
         std::vector<TextReplacement> both;
-        both.reserve(remove_all.size() + add_all.size());
-        both.append_range(remove_all);
-        both.append_range(add_all);
+        both.reserve(raw_removes.size() + raw_adds.size());
+        both.append_range(raw_removes);
+        both.append_range(raw_adds);
         out.push_back(CodeAction{
             .title = "Fix all includes",
             .kind = protocol::CodeActionKind::QuickFix,

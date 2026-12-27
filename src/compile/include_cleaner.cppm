@@ -96,6 +96,10 @@ struct BodyIncludeData {
     std::vector<RecordedInclude> includes;
     std::vector<clang::include_cleaner::SymbolReference> macro_refs;
     RecordedPragmas pragmas;
+    /// 1-based focus-file line numbers carrying a single-line `keep`,
+    /// `associated` or `export` pragma (used to match trailing pragmas on
+    /// the last `#include` of a preamble PCH).
+    std::vector<std::uint32_t> keep_lines;
 };
 
 /// Inject serialized `pragmas` into `out`, resolving file paths to

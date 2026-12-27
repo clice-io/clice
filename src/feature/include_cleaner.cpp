@@ -6,7 +6,9 @@ import :compile.include_cleaner;
 import :feature.diagnostics;
 import :feature.formatting;
 import :feature.include_cleaner;
+import :semantic.decls;
 import :support.text;
+import :syntax.lexical_scan;
 import :vfs.path;
 
 namespace clice::feature {
@@ -111,20 +113,67 @@ std::string apply_delimiters(std::string spelling,
     return spelling;
 }
 
-/// Whether `symbol` is declared in an imported C++20 module (e.g. `import
-/// std;` or `import my_mod;`): such declarations need no `#include`.
-bool provided_by_module(CompilationUnit& unit, const ic::Symbol& symbol) {
+bool is_module_exported_decl(const clang::Decl* decl) {
+    if(!decl->isFromASTFile()) {
+        return false;
+    }
+    if(decls::declares_export(decl)) {
+        return true;
+    }
+    auto* mod = decl->getOwningModule();
+    return mod && mod->isNamedModule() &&
+           decl->getModuleOwnershipKind() !=
+               clang::Decl::ModuleOwnershipKind::ReachableWhenImported;
+}
+
+/// Whether `symbol` is actually provided by an imported C++20 module (either
+/// declared/exported by the module or re-exported via `export using`, e.g.
+/// `import std;`) — never a non-exported declaration that merely happens to
+/// live in an imported module's global module fragment.
+bool provided_by_module(const ic::Symbol& symbol) {
     if(symbol.kind() != ic::Symbol::Declaration) {
         return false;
     }
-    for(const auto* redecl: symbol.declaration().redecls()) {
-        auto loc = redecl->getLocation();
-        if(loc.isInvalid()) {
-            continue;
+    const clang::Decl* top = &symbol.declaration();
+    while(const auto* parent = llvm::dyn_cast_or_null<clang::Decl>(top->getDeclContext())) {
+        if(llvm::isa<clang::TranslationUnitDecl, clang::NamespaceDecl, clang::LinkageSpecDecl>(
+               parent)) {
+            break;
         }
-        auto fid = unit.produced_at(loc).file;
-        if(fid.isValid() && unit.imported(fid)) {
-            return true;
+        top = parent;
+    }
+    if(ranges::any_of(top->redecls(), is_module_exported_decl)) {
+        return true;
+    }
+    const auto* named = llvm::dyn_cast<clang::NamedDecl>(top);
+    if(!named || !named->getDeclName()) {
+        return false;
+    }
+    const clang::Decl* target_canonical = top->getCanonicalDecl();
+    if(const auto* record = llvm::dyn_cast<clang::CXXRecordDecl>(top)) {
+        if(const auto* tmpl = record->getDescribedClassTemplate()) {
+            target_canonical = tmpl->getCanonicalDecl();
+        }
+    } else if(const auto* fn = llvm::dyn_cast<clang::FunctionDecl>(top)) {
+        if(const auto* tmpl = fn->getDescribedFunctionTemplate()) {
+            target_canonical = tmpl->getCanonicalDecl();
+        }
+    } else if(const auto* var = llvm::dyn_cast<clang::VarDecl>(top)) {
+        if(const auto* tmpl = var->getDescribedVarTemplate()) {
+            target_canonical = tmpl->getCanonicalDecl();
+        }
+    }
+    for(const auto* dc = top->getDeclContext()->getRedeclContext(); dc;
+        dc = dc->getParent() ? dc->getParent()->getRedeclContext() : nullptr) {
+        for(const auto* found: dc->lookup(named->getDeclName())) {
+            const auto* shadow = llvm::dyn_cast<clang::UsingShadowDecl>(found);
+            if(shadow && is_module_exported_decl(shadow) &&
+               shadow->getTargetDecl()->getCanonicalDecl() == target_canonical) {
+                return true;
+            }
+        }
+        if(!dc->isInlineNamespace()) {
+            break;
         }
     }
     return false;
@@ -208,20 +257,75 @@ std::optional<LocalSourceRange> reference_range(CompilationUnit& unit, clang::So
     return LocalSourceRange{seen.offset, end};
 }
 
-/// Span of the `#include ...` directive line (excluding trailing `\r`/`\n`)
-/// and the whole line deletion span (including the line break).
-std::pair<LocalSourceRange, LocalSourceRange> include_line_ranges(llvm::StringRef content,
-                                                                  std::uint32_t hash_offset) {
+struct IncludeLineEdits {
+    LocalSourceRange diag_range;
+    LocalSourceRange remove_range;
+    TextReplacement keep_edit;
+};
+
+/// Logical line spans and IWYU-keep edit for the `#include` starting at
+/// `hash_offset`, handling backslash line continuations and trailing `//`
+/// comments.
+IncludeLineEdits include_line_edits(llvm::StringRef content,
+                                    const LexicalInfo& lexical,
+                                    std::uint32_t hash_offset) {
     auto line_start = line_begin(content, hash_offset);
-    auto next_line = line_end(content, hash_offset);
-    auto visible_end = next_line;
+    std::uint32_t logical_end = line_end(content, hash_offset);
+    auto dir_it = ranges::lower_bound(lexical.directives, hash_offset, {}, [](const auto& dir) {
+        return dir.range.begin;
+    });
+    if(dir_it != lexical.directives.end() && dir_it->range.begin == hash_offset) {
+        logical_end = line_end(content, dir_it->range.end);
+    }
+    auto visible_end = logical_end;
     while(visible_end > hash_offset &&
           (content[visible_end - 1] == '\n' || content[visible_end - 1] == '\r')) {
         visible_end -= 1;
     }
     LocalSourceRange diag_range{hash_offset, visible_end};
-    LocalSourceRange remove_range{line_start, next_line};
-    return {diag_range, remove_range};
+    LocalSourceRange remove_range{line_start, logical_end};
+
+    TextReplacement keep_edit;
+    if(content.slice(hash_offset, visible_end).contains('\n')) {
+        // Multi-line spliced `#include`: a trailing `// IWYU pragma: keep`
+        // would sit on a later line than `#`, so wrap the directive in a
+        // keep block.
+        std::string wrapped = "// IWYU pragma: begin_keep\n";
+        wrapped += content.slice(remove_range.begin, remove_range.end);
+        if(!wrapped.ends_with('\n')) {
+            wrapped += '\n';
+        }
+        wrapped += "// IWYU pragma: end_keep\n";
+        keep_edit = {remove_range, std::move(wrapped)};
+    } else {
+        // Insert before an existing trailing `//` comment so `parseIWYUPragma`
+        // sees the pragma at the start of its own comment token.
+        std::optional<std::uint32_t> line_comment_begin;
+        for(const auto& comment: lexical.comments) {
+            if(comment.range.begin >= visible_end) {
+                break;
+            }
+            if(comment.kind == LexicalInfo::Comment::Kind::Line &&
+               comment.range.begin >= hash_offset) {
+                line_comment_begin = comment.range.begin;
+                break;
+            }
+        }
+        if(line_comment_begin) {
+            keep_edit = {
+                {*line_comment_begin, *line_comment_begin},
+                "/* IWYU pragma: keep */ "
+            };
+        } else {
+            keep_edit = {
+                {visible_end, visible_end},
+                "  // IWYU pragma: keep"
+            };
+        }
+    }
+    return {.diag_range = diag_range,
+            .remove_range = remove_range,
+            .keep_edit = std::move(keep_edit)};
 }
 
 /// Whether the focus file's compiler diagnostics already report an error
@@ -307,6 +411,18 @@ auto analyze_includes(CompilationUnit& unit,
         }
     }
 
+    // Apply trailing single-line `keep`/`associated`/`export` pragmas parsed in
+    // the body onto any preamble `#include` sitting on the same line (when
+    // `preamble_bound` cut right before the trailing comment).
+    const auto& body_keep_lines = unit.body_include_data().keep_lines;
+    if(preamble && !body_keep_lines.empty()) {
+        for(const auto& inc: includes.all()) {
+            if(inc.Resolved && ranges::binary_search(body_keep_lines, inc.Line)) {
+                mark_keep(pragmas, inc.Resolved->getUniqueID());
+            }
+        }
+    }
+
     // Collect macro references from preamble + body.
     std::vector<ic::SymbolReference> macro_refs;
     if(preamble) {
@@ -357,7 +473,7 @@ auto analyze_includes(CompilationUnit& unit,
             if(satisfied || providers.empty() || ref.RT != ic::RefType::Explicit) {
                 return;
             }
-            if(provided_by_module(unit, ref.Target)) {
+            if(provided_by_module(ref.Target)) {
                 return;
             }
 
@@ -430,10 +546,11 @@ auto analyze_includes(CompilationUnit& unit,
             if(is_ignored_header(unit, ic::Header{*inc.Resolved}, inc.Spelled, ignore_globs)) {
                 continue;
             }
-            auto [diag_range, remove_range] = include_line_ranges(content, rec.hash_offset);
+            auto edits = include_line_edits(content, focus.lexical(), rec.hash_offset);
             results.unused.push_back({
-                .range = diag_range,
-                .remove_range = remove_range,
+                .range = edits.diag_range,
+                .remove_range = edits.remove_range,
+                .keep_edit = std::move(edits.keep_edit),
                 .header = inc.quote(),
             });
         }

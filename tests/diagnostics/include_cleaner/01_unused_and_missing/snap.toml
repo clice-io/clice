@@ -20,3 +20,15 @@ diagnostics = [
 
 [test.after_body_edit]
 diagnostics = []
+
+[test.after_keep]
+diagnostics = [
+    {
+        at = "⟦Leaf⟧ first;",
+        severity = "information",
+        message = 'no header providing "Leaf" is directly included',
+        source = "clice",
+        code = "missing-includes",
+        tags = [],
+    },
+]
