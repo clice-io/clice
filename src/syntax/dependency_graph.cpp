@@ -525,16 +525,37 @@ struct FileScanner {
                                                 llvm::ArrayRef<ScanContext> contexts,
                                                 llvm::function_ref<void(Fid, ScanContext)> reach) {
         llvm::SmallVector<ProvidedModule, 1> declared;
-        llvm::MapVector<std::uint32_t, llvm::SmallVector<IncludeEdge>> group_edges;
+        struct GroupEdges {
+            llvm::SmallVector<IncludeEdge> edges;
+            std::uint32_t contexts = 0;
+        };
+        llvm::MapVector<std::uint32_t, GroupEdges> group_edges;
         for(auto context: contexts) {
-            auto& edges = group_edges[context.group];
-            if(auto module = record_under(path_id, context, scan, hash, edges, reach);
+            auto& entry = group_edges[context.group];
+            entry.contexts += 1;
+            if(auto module = record_under(path_id, context, scan, hash, entry.edges, reach);
                !module.name.empty()) {
                 declared.push_back(std::move(module));
             }
         }
-        for(auto& [group, edges]: group_edges) {
-            graph.set_includes(path_id, group, std::move(edges));
+        for(auto& [group, entry]: group_edges) {
+            if(entry.contexts > 1) {
+                llvm::DenseMap<Fid, std::size_t> seen;
+                seen.reserve(entry.edges.size());
+                llvm::SmallVector<IncludeEdge> merged;
+                merged.reserve(entry.edges.size());
+                for(auto edge: entry.edges) {
+                    auto [it, inserted] = seen.try_emplace(edge.fid, merged.size());
+                    if(inserted) {
+                        merged.push_back(edge);
+                    } else {
+                        merged[it->second].conditional =
+                            merged[it->second].conditional && edge.conditional;
+                    }
+                }
+                entry.edges = std::move(merged);
+            }
+            graph.set_includes(path_id, group, std::move(entry.edges));
         }
         return declared;
     }
@@ -623,12 +644,7 @@ struct FileScanner {
                 continue;
             }
             includes_resolved += 1;
-            if(auto it = ranges::find(edges, resolved.path_id, &IncludeEdge::fid);
-               it != edges.end()) {
-                it->conditional = it->conditional && include.conditional;
-            } else {
-                edges.push_back({resolved.path_id, include.conditional});
-            }
+            edges.push_back({resolved.path_id, include.conditional});
             reached(resolved.path_id, resolved.found_dir_idx, resolved.spelling);
         }
         return module;

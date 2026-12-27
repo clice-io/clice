@@ -424,7 +424,8 @@ std::optional<CommandRef> Project::pch_writer(Fid file,
             if(active) {
                 auto applied = edited_commands.apply(
                     writer.command,
-                    rule_edits(file, selection.candidate).options(request.extra));
+                    rule_edits(file, selection.candidate, selection.ref.spelling)
+                        .options(request.extra));
                 return CommandRef{writer.file,
                                   applied,
                                   commands.input_kind(applied, file_table.resolve(writer.file)),
