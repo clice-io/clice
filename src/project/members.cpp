@@ -215,7 +215,7 @@ Edits Project::rule_edits(Fid file, const Candidate& candidate, SpellingID file_
     }
     llvm::SmallVector<RulePath, 3> paths;
     for(auto from: candidate.rules_from) {
-        auto sp = from == candidate.from() ? candidate.spelling : SpellingID{};
+        auto sp = from == candidate.rules_from.front() ? candidate.spelling : SpellingID{};
         paths.push_back(rule_path(file_table, from, sp));
     }
     auto own_sp =

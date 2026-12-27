@@ -284,12 +284,19 @@ std::optional<SourceID> database_of(Project& project, Fid file, const Candidate&
     // last: a header compiles in a provisional member under the command the
     // member borrowed.
     auto owner = command.rules_from.empty() ? file : command.rules_from.front();
+    std::optional<SourceID> fallback;
     for(auto& entry: project.entries(owner)) {
-        if(entry.command == command.base) {
+        if(entry.command != command.base) {
+            continue;
+        }
+        if(command.spelling.valid() && entry.spelling == command.spelling) {
             return entry.source;
         }
+        if(!fallback) {
+            fallback = entry.source;
+        }
     }
-    return std::nullopt;
+    return fallback;
 }
 
 /// One attempt of a module's PCM: declare the module's imports as its

@@ -683,18 +683,22 @@ std::optional<CompilationEntry>
                                      llvm::StringRef file,
                                      kotatsu::string_list_ref arguments) {
     auto base = Spelling::absolute(directory);
-    auto [fid, sp] = file_table.intern_spelling(Spelling(file, base));
+    auto fid = file_table.intern(Spelling(file, base));
     Normalizer normalizer{.commands = command_table, .files = file_table};
-    return append_test_command(fid, sp, normalizer.normalize(base, fid, arguments));
+    return append_test_command(fid,
+                               SpellingID::canonical(fid),
+                               normalizer.normalize(base, fid, arguments));
 }
 
 std::optional<CompilationEntry> CompilationDatabase::add_command(llvm::StringRef directory,
                                                                  llvm::StringRef file,
                                                                  llvm::StringRef command) {
     auto base = Spelling::absolute(directory);
-    auto [fid, sp] = file_table.intern_spelling(Spelling(file, base));
+    auto fid = file_table.intern(Spelling(file, base));
     Normalizer normalizer{.commands = command_table, .files = file_table};
-    return append_test_command(fid, sp, normalizer.normalize(base, fid, command));
+    return append_test_command(fid,
+                               SpellingID::canonical(fid),
+                               normalizer.normalize(base, fid, command));
 }
 
 }  // namespace clice

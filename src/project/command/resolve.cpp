@@ -296,8 +296,11 @@ Resolution Project::resolve_command(Fid path_id, const CommandRequest& request) 
                 }
                 if(auto input = current_input(file_table, chained)) {
                     if(i < entry->spellings.size() && entry->spellings[i].is_alias()) {
-                        input->alias = entry->spellings[i];
-                        file_table.disk.consumed_alias(input->alias, chained);
+                        auto raw = file_table.spelling(entry->spellings[i]);
+                        if(fs::exists(raw) && CanonicalPath(raw) == file_table.resolve(chained)) {
+                            input->alias = entry->spellings[i];
+                            file_table.disk.consumed_alias(input->alias, chained);
+                        }
                     }
                     resolution.inputs.push_back(*input);
                 }

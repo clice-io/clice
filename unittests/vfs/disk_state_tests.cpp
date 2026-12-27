@@ -569,6 +569,36 @@ ZEST_CASE(WatchedAliasHardlinkRetarget) {
     ZEXPECT(changes[0] == (vfs::AliasChange{.spelling = sp, .old_target = a, .new_target = b}));
 }
 
+ZEST_CASE(WatchedAliasRenameAndRecreateEqualBytes) {
+    Fixture f;
+    auto old_target = f.file("old/public.h", "inline int get() { return 1; }\n");
+    f.tmp.mkdir("virtual");
+    ZASSERT(!fs::create_symlink(f.tmp.path("old/public.h"), f.tmp.path("virtual/public.h")));
+
+    auto [resolved, sp] =
+        f.table.intern_spelling(Spelling::absolute(f.tmp.path("virtual/public.h")));
+    ZASSERT(resolved == old_target);
+    f.disk.consumed_alias(sp, old_target);
+    ZEXPECT(f.table.check_alias(sp, old_target) == old_target);
+
+    // Rename old -> new, recreate old/public.h with equal bytes, and retarget
+    // virtual/public.h -> new/public.h: FileID of the followed file stays equal
+    // and links == 1, yet canonical target moved to new/public.h.
+    ZASSERT(!fs::rename(f.tmp.path("old"), f.tmp.path("new")));
+    f.tmp.touch("old/public.h", "inline int get() { return 1; }\n");
+    ZASSERT(fs::remove(f.tmp.path("virtual/public.h")));
+    ZASSERT(!fs::create_symlink(f.tmp.path("new/public.h"), f.tmp.path("virtual/public.h")));
+    auto new_target = f.table.intern(Spelling::absolute(f.tmp.path("new/public.h")));
+    ZASSERT(new_target != old_target);
+
+    f.time += vfs::DiskState::workspace_policy.min;
+    ZEXPECT(f.disk.tick(chrono::seconds(1)) == 1u);
+    auto changes = f.disk.take_alias_changes();
+    ZASSERT(changes.size() == 1u);
+    ZEXPECT(changes[0] ==
+            (vfs::AliasChange{.spelling = sp, .old_target = old_target, .new_target = new_target}));
+}
+
 };  // ZEST_SUITE(DiskState)
 
 }  // namespace

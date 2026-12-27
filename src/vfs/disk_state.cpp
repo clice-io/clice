@@ -37,14 +37,6 @@ llvm::SmallVector<AliasChange> DiskState::take_alias_changes() {
 /// invalidated, the file's index entries withheld) and then as a change.
 void DiskState::saw_missing(Fid fid) {
     saw(fid, std::nullopt, true);
-    if(!aliases.empty()) {
-        auto at = now();
-        for(auto& [alias, entry]: aliases) {
-            if(entry.target == fid) {
-                schedule_alias(alias, entry, at);
-            }
-        }
-    }
 }
 
 void DiskState::observe(Fid fid, const DiskObservation& obs) {
@@ -538,13 +530,12 @@ void DiskState::verify_alias(SpellingID alias, Fid found) {
         }
         return;
     }
-    bool target_missing = false;
-    if(entry.target.valid()) {
-        if(auto fit = files.find(entry.target); fit != files.end() && !fit->second.seen) {
-            target_missing = true;
-        }
-    }
-    if(!target_missing && status->links <= 1 && entry.target_id == status->id) {
+    auto target_matches = [&] {
+        auto ts = fs::status(path(entry.target));
+        return ts && ts->id == status->id;
+    };
+    if(entry.target.valid() && status->links <= 1 && entry.target_id == status->id &&
+       target_matches()) {
         return;
     }
     auto actual = CanonicalPath(Spelling::absolute(p));
@@ -637,14 +628,12 @@ Fid DiskState::look_alias(SpellingID alias) {
     std::optional<fs::FileID> new_id;
     if(status) {
         new_id = status->id;
-        bool target_missing = false;
-        if(entry.target.valid()) {
-            if(auto fit = files.find(entry.target); fit != files.end() && !fit->second.seen) {
-                target_missing = true;
-            }
-        }
-        if(!first && entry.target.valid() && !target_missing && status->links <= 1 &&
-           entry.target_id == new_id) {
+        auto target_matches = [&] {
+            auto ts = fs::status(path(entry.target));
+            return ts && ts->id == *new_id;
+        };
+        if(!first && entry.target.valid() && status->links <= 1 && entry.target_id == new_id &&
+           target_matches()) {
             resolved = entry.target;
         } else if(resolve_alias_fn) {
             resolved = resolve_alias_fn(alias);
@@ -652,12 +641,12 @@ Fid DiskState::look_alias(SpellingID alias) {
     } else if(clear_alias_fn) {
         clear_alias_fn(alias);
     }
-    if(first) {
-        entry.root = alias_root_of(alias, resolved);
-    }
     auto previous = std::exchange(entry.target, resolved);
     entry.target_id = new_id;
     bool moved = !first && previous != resolved;
+    if(first || moved) {
+        entry.root = alias_root_of(alias, resolved);
+    }
     bool first_look = first || !entry.looked;
     entry.looked = now();
     if(turn_open) {

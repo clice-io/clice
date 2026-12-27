@@ -384,9 +384,16 @@ Affected Project::aliases_changed(llvm::ArrayRef<vfs::AliasChange> aliases,
             }
             auto includers =
                 ranges::to<llvm::SmallVector<Fid>>(dep_graph.get_includers(change.old_target));
+            auto forcing =
+                ranges::to<llvm::SmallVector<Fid>>(dep_graph.get_forcing_units(change.old_target));
             for(auto includer: includers) {
                 if(rescanned.insert(includer).second) {
                     cascade.rescan(includer);
+                }
+            }
+            for(auto unit: forcing) {
+                if(rescanned.insert(unit).second) {
+                    cascade.rescan(unit);
                 }
             }
         }

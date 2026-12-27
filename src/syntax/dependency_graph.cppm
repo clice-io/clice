@@ -102,6 +102,9 @@ public:
     /// unit's text reproduces it.
     void add_forced_include(Fid unit, Fid header);
 
+    /// Erase every forced-include edge recorded for `unit`.
+    void clear_forced_includes(Fid unit);
+
     /// The units whose commands force `header` in.
     llvm::ArrayRef<Fid> get_forcing_units(Fid header) const;
 

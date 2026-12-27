@@ -116,11 +116,13 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
                            .line = host.lines[i],
                            .macro_braces = host.macro_braces[i]});
         files.disk.observe(chain[i], observed->obs);
-        SpellingID sp = (i < host.spellings.size() && host.spellings[i].is_alias())
-                            ? host.spellings[i]
-                            : SpellingID{};
-        if(sp.is_alias()) {
-            files.disk.consumed_alias(sp, chain[i]);
+        SpellingID sp;
+        if(i < host.spellings.size() && host.spellings[i].is_alias()) {
+            auto raw = files.spelling(host.spellings[i]);
+            if(fs::exists(raw) && CanonicalPath(raw) == files.resolve(chain[i])) {
+                sp = host.spellings[i];
+                files.disk.consumed_alias(sp, chain[i]);
+            }
         }
         inputs.push_back({.file = chain[i],
                           .version = files.intern_version(chain[i], observed->obs.hash),

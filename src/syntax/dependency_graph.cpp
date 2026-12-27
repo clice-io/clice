@@ -277,6 +277,27 @@ void DependencyGraph::add_forced_include(Fid unit, Fid header) {
     insert_sorted(forcing_units[header], unit);
 }
 
+void DependencyGraph::clear_forced_includes(Fid unit) {
+    auto it = forced_includes.find(unit);
+    if(it == forced_includes.end()) {
+        return;
+    }
+    edges_changed += 1;
+    for(auto header: it->second) {
+        if(auto found = forcing_units.find(header); found != forcing_units.end()) {
+            auto& units = found->second;
+            auto pos = ranges::lower_bound(units, unit);
+            if(pos != units.end() && *pos == unit) {
+                units.erase(pos);
+            }
+            if(units.empty()) {
+                forcing_units.erase(found);
+            }
+        }
+    }
+    forced_includes.erase(it);
+}
+
 llvm::ArrayRef<Fid> DependencyGraph::get_forcing_units(Fid header) const {
     auto it = forcing_units.find(header);
     if(it != forcing_units.end()) {
@@ -989,6 +1010,7 @@ void rescan_dependency_graph(CompilationDatabase& cdb,
     };
 
     graph.clear_includes(path_id);
+    graph.clear_forced_includes(path_id);
     scan(path_id, ranges::to<llvm::SmallVector<ScanContext>>(graph.contexts(path_id)));
     while(!reached.empty()) {
         auto [fid, context] = reached.pop_back_val();
