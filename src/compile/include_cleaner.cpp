@@ -293,7 +293,11 @@ private:
         if(!in_focus && export_stack.empty()) {
             return;
         }
-        auto hash_line = unit.presumed_location(hash_loc).getLine();
+        auto hash_ploc = unit.presumed_location(hash_loc);
+        if(hash_ploc.isInvalid()) {
+            return;
+        }
+        auto hash_line = hash_ploc.getLine();
         if(!export_stack.empty()) {
             check_for_export(hash_fid, hash_line, file_name, is_angled, file);
         }
@@ -379,12 +383,19 @@ private:
     }
 
     void on_comment(clang::SourceRange range) {
+        if(range.getBegin().isInvalid()) {
+            return;
+        }
         auto pragma = clang::tooling::parseIWYUPragma(sm.getCharacterData(range.getBegin()));
         if(!pragma) {
             return;
         }
+        auto comment_ploc = unit.presumed_location(range.getBegin());
+        if(comment_ploc.isInvalid()) {
+            return;
+        }
         auto comment_fid = unit.file_id(range.getBegin());
-        auto comment_line = unit.presumed_location(range.getBegin()).getLine();
+        auto comment_line = comment_ploc.getLine();
         bool in_focus = record_focus_file() && comment_fid == sm.getMainFileID();
 
         if(in_focus) {
@@ -472,7 +483,7 @@ private:
     }
 
     void record_macro_ref(const clang::Token& tok, const clang::MacroInfo& mi, bool explicit_ref) {
-        if(!record_focus_file() || mi.isBuiltinMacro()) {
+        if(!record_focus_file() || mi.isBuiltinMacro() || !tok.getIdentifierInfo()) {
             return;
         }
         auto ref_loc = tok.getLocation();

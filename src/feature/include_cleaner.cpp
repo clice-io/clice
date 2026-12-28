@@ -283,11 +283,12 @@ bool provided_by_module(const ic::Symbol& symbol) {
             target_canonical = tmpl->getCanonicalDecl();
         }
     }
-    for(const auto* dc = top->getDeclContext()->getRedeclContext(); dc;
+    const auto* parent_dc = top->getDeclContext();
+    for(const auto* dc = parent_dc ? parent_dc->getRedeclContext() : nullptr; dc;
         dc = dc->getParent() ? dc->getParent()->getRedeclContext() : nullptr) {
         for(const auto* found: dc->lookup(named->getDeclName())) {
             const auto* shadow = llvm::dyn_cast<clang::UsingShadowDecl>(found);
-            if(shadow && is_module_exported_decl(shadow) &&
+            if(shadow && is_module_exported_decl(shadow) && shadow->getTargetDecl() &&
                shadow->getTargetDecl()->getCanonicalDecl() == target_canonical) {
                 return true;
             }
@@ -458,7 +459,8 @@ auto analyze_includes(CompilationUnit& unit,
                       const IncludeCleanerConfig& config,
                       const include_cleaner::PreambleRecord* preamble,
                       const include_cleaner::PreambleRecord* base) -> IncludeCleanerResults {
-    if(!config.enabled() || unit.lang_options().ObjC || unit.borrows_context()) {
+    if(!config.enabled() || unit.fatal_error() || unit.lang_options().ObjC ||
+       unit.borrows_context()) {
         return {};
     }
 
@@ -547,6 +549,11 @@ auto analyze_includes(CompilationUnit& unit,
     macro_refs.append_range(unit.body_includes().macro_refs);
 
     auto resource_dir = header_search.getModuleMap().getBuiltinDir();
+    bool has_imported_modules =
+        unit.lang_options().CPlusPlusModules && unit.context().getExternalSource() != nullptr &&
+        ranges::any_of(header_search.getModuleMap().modules(), [](const auto& entry) {
+            return entry.getValue() && entry.getValue()->isNamedModule();
+        });
     llvm::DenseSet<const ic::Include*> used;
     llvm::DenseSet<ic::Symbol> seen_missing;
     llvm::DenseMap<ic::Header, std::string> spelling_cache;
@@ -588,7 +595,7 @@ auto analyze_includes(CompilationUnit& unit,
             if(satisfied || providers.empty() || ref.RT != ic::RefType::Explicit) {
                 return;
             }
-            if(provided_by_module(ref.Target)) {
+            if(has_imported_modules && provided_by_module(ref.Target)) {
                 return;
             }
 

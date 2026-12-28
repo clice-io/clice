@@ -1124,6 +1124,34 @@ ZEST_CASE(PreambleMacroExpandsLaterHeaderMacro) {
     }
 }
 
+ZEST_CASE(FatalErrorSkipsAnalysis) {
+    TempDir dir;
+    dir.touch("used.h", "#pragma once\nstruct Used { int v = 1; };\n");
+    std::string code =
+        "#include \"used.h\"\n"
+        "int bad = missing_name;\n"
+        "Used u;\n";
+    dir.touch("main.cpp", code);
+    auto path = dir.path("main.cpp");
+
+    auto args = base_args(dir.root, path);
+    args.insert(args.begin() + 1, "-Wfatal-errors");
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = std::move(args),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .include_cleaner = include_cleaner::OpenBlocks{},
+    };
+    cp.input.add_focus(path, code);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+    ZASSERT(unit->fatal_error());
+
+    auto results = feature::analyze_includes(*unit, {.unused = true, .missing = true});
+    ZEXPECT(results.empty());
+}
+
 };  // ZEST_SUITE(IncludeCleaner)
 
 }  // namespace
