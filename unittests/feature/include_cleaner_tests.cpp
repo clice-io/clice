@@ -964,15 +964,15 @@ ZEST_CASE(AddAllMissingInModuleWithoutGMF) {
 
     std::string text =
         "export module user;\n"
+        "#include \"common.h\"\n"
         "export A a;\n"
         "export B b;\n";
     dir.touch("user.cppm", text);
     auto mod_path = dir.path("user.cppm");
-    auto common_path = dir.path("common.h");
 
     auto compile_mod = [&](llvm::StringRef src) {
         auto args = base_args(dir.root, mod_path);
-        args.insert(args.begin() + 1, {"-x", "c++-module", "-include", common_path});
+        args.insert(args.begin() + 1, {"-x", "c++-module"});
         CompilationParams cp{
             .kind = CompilationKind::Content,
             .input = {.arguments = std::move(args),
@@ -1001,7 +1001,8 @@ ZEST_CASE(AddAllMissingInModuleWithoutGMF) {
     ZEXPECT(llvm::StringRef(updated).count("module;\n") == 1u);
     ZEXPECT(llvm::StringRef(updated).contains("#include \"a.h\""));
     ZEXPECT(llvm::StringRef(updated).contains("#include \"b.h\""));
-    compile_mod(updated);
+    auto fixed = compile_mod(updated);
+    ZEXPECT(feature::analyze_includes(*fixed, {.missing = true}).missing.empty());
 }
 
 ZEST_CASE(PreambleMacroExpandsLaterHeaderMacro) {
