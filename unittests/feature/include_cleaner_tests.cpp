@@ -956,6 +956,173 @@ ZEST_CASE(OpenIWYUBlocksCrossPreambleBoundary) {
     }
 }
 
+ZEST_CASE(AddAllMissingInModuleWithoutGMF) {
+    TempDir dir;
+    dir.touch("a.h", "#pragma once\nstruct A { int v = 1; };\n");
+    dir.touch("b.h", "#pragma once\nstruct B { int v = 2; };\n");
+    dir.touch("common.h", "#pragma once\n#include \"a.h\"\n#include \"b.h\"\n");
+
+    std::string text =
+        "export module user;\n"
+        "export A a;\n"
+        "export B b;\n";
+    dir.touch("user.cppm", text);
+    auto mod_path = dir.path("user.cppm");
+    auto common_path = dir.path("common.h");
+
+    auto compile_mod = [&](llvm::StringRef src) {
+        auto args = base_args(dir.root, mod_path);
+        args.insert(args.begin() + 1, {"-x", "c++-module", "-include", common_path});
+        CompilationParams cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = std::move(args),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .include_cleaner = include_cleaner::OpenBlocks{},
+        };
+        cp.input.add_focus(mod_path, src);
+        auto unit = compile(std::move(cp));
+        ZASSERT(unit->completed());
+        ZASSERT(collect_errors(*unit).empty());
+        return unit;
+    };
+
+    auto unit = compile_mod(text);
+    auto results = feature::analyze_includes(*unit, {.missing = true});
+    ZASSERT(results.missing.size() == 2u);
+
+    auto pos = results.missing[0].range.begin;
+    auto actions = feature::code_actions(*unit, {pos, pos}, {}, &results);
+    auto add_all = ranges::find_if(actions, [](const feature::CodeAction& a) {
+        return a.title == "Add all missing includes";
+    });
+    ZASSERT(add_all != actions.end());
+    auto updated = apply_edits(text, add_all->edits);
+    ZEXPECT(llvm::StringRef(updated).count("module;\n") == 1u);
+    ZEXPECT(llvm::StringRef(updated).contains("#include \"a.h\""));
+    ZEXPECT(llvm::StringRef(updated).contains("#include \"b.h\""));
+    compile_mod(updated);
+}
+
+ZEST_CASE(PreambleMacroExpandsLaterHeaderMacro) {
+    TempDir dir;
+    dir.touch("m.h", "#pragma once\n#define HEADER_MACRO 42\n");
+    dir.touch("wrap.h", "#pragma once\n#include \"m.h\"\n");
+
+    // 1. Direct include after `#define` in preamble: expanding `USE_M()` in the
+    // body must keep `"m.h"` used even though `USE_M` is spelled in PreambleFileID.
+    {
+        std::string code =
+            "#define USE_M() HEADER_MACRO\n"
+            "#include \"m.h\"\n"
+            "int f() { return USE_M(); }\n";
+        dir.touch("direct.cpp", code);
+        auto path = dir.path("direct.cpp");
+        auto bound = preamble_bound(code);
+        auto pch_path = dir.path("direct.pch");
+        auto idx_path = dir.path("direct.pch.idx");
+
+        {
+            CompilationParams pch_cp{
+                .kind = CompilationKind::Preamble,
+                .input = {.arguments = base_args(dir.root, path),
+                          .directory = std::string(dir.root),
+                          .project_root = std::string(dir.root)},
+                .output_file = pch_path,
+            };
+            pch_cp.input.add_remapped_file(path, code, bound);
+            auto pch_unit = compile(std::move(pch_cp));
+            ZASSERT(pch_unit->has_output());
+            auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
+                                                      index::build_tu_index(*pch_unit),
+                                                      {},
+                                                      {},
+                                                      {},
+                                                      "[]",
+                                                      pch_unit->preamble_includes());
+            ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
+        }
+
+        auto read_idx = worker::open_preamble_index(idx_path);
+        ZASSERT(read_idx != nullptr);
+
+        CompilationParams content_cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = base_args(dir.root, path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root),
+                      .pch = {pch_path, bound}},
+            .include_cleaner = read_idx->includes.open_blocks,
+        };
+        content_cp.input.add_focus(path, code);
+        auto unit = compile(std::move(content_cp));
+        ZASSERT(unit->completed());
+
+        auto results = feature::analyze_includes(*unit,
+                                                 {.unused = true, .missing = true},
+                                                 &read_idx->includes);
+        ZEXPECT(results.unused.empty());
+        ZEXPECT(results.missing.empty());
+    }
+
+    // 2. Transitive include via `wrap.h`: expanding `USE_M()` in the body must
+    // report `HEADER_MACRO` as missing `"m.h"`.
+    {
+        std::string code =
+            "#define USE_M() HEADER_MACRO\n"
+            "#include \"wrap.h\"\n"
+            "int f() { return USE_M(); }\n";
+        dir.touch("trans.cpp", code);
+        auto path = dir.path("trans.cpp");
+        auto bound = preamble_bound(code);
+        auto pch_path = dir.path("trans.pch");
+        auto idx_path = dir.path("trans.pch.idx");
+
+        {
+            CompilationParams pch_cp{
+                .kind = CompilationKind::Preamble,
+                .input = {.arguments = base_args(dir.root, path),
+                          .directory = std::string(dir.root),
+                          .project_root = std::string(dir.root)},
+                .output_file = pch_path,
+            };
+            pch_cp.input.add_remapped_file(path, code, bound);
+            auto pch_unit = compile(std::move(pch_cp));
+            ZASSERT(pch_unit->has_output());
+            auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
+                                                      index::build_tu_index(*pch_unit),
+                                                      {},
+                                                      {},
+                                                      {},
+                                                      "[]",
+                                                      pch_unit->preamble_includes());
+            ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
+        }
+
+        auto read_idx = worker::open_preamble_index(idx_path);
+        ZASSERT(read_idx != nullptr);
+
+        CompilationParams content_cp{
+            .kind = CompilationKind::Content,
+            .input = {.arguments = base_args(dir.root, path),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root),
+                      .pch = {pch_path, bound}},
+            .include_cleaner = read_idx->includes.open_blocks,
+        };
+        content_cp.input.add_focus(path, code);
+        auto unit = compile(std::move(content_cp));
+        ZASSERT(unit->completed());
+
+        auto results = feature::analyze_includes(*unit,
+                                                 {.unused = true, .missing = true},
+                                                 &read_idx->includes);
+        ZASSERT(results.missing.size() == 1u);
+        ZEXPECT(results.missing[0].symbol == "HEADER_MACRO");
+        ZEXPECT(results.missing[0].spelling == "\"m.h\"");
+    }
+}
+
 };  // ZEST_SUITE(IncludeCleaner)
 
 }  // namespace

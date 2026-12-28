@@ -288,13 +288,14 @@ private:
                                 llvm::StringRef file_name,
                                 bool is_angled,
                                 clang::OptionalFileEntryRef file) {
-        bool in_focus = record_focus_file() && sm.isWrittenInMainFile(hash_loc);
+        auto hash_fid = unit.file_id(hash_loc);
+        bool in_focus = record_focus_file() && unit.focus_file().contains(hash_fid);
         if(!in_focus && export_stack.empty()) {
             return;
         }
         auto hash_line = unit.presumed_location(hash_loc).getLine();
         if(!export_stack.empty()) {
-            check_for_export(unit.file_id(hash_loc), hash_line, file_name, is_angled, file);
+            check_for_export(hash_fid, hash_line, file_name, is_angled, file);
         }
         if(!in_focus) {
             return;
@@ -451,7 +452,8 @@ private:
     }
 
     void on_macro_defined(const clang::MacroDirective* md) {
-        if(!record_focus_file() || !md || !sm.isWrittenInMainFile(md->getLocation())) {
+        if(!record_focus_file() || !md ||
+           !unit.focus_file().contains(unit.file_id(md->getLocation()))) {
             return;
         }
         const auto* mi = md->getMacroInfo();
@@ -474,7 +476,7 @@ private:
             return;
         }
         auto ref_loc = tok.getLocation();
-        if(!sm.isWrittenInMainFile(sm.getSpellingLoc(ref_loc))) {
+        if(!unit.focus_file().contains(unit.file_id(sm.getSpellingLoc(ref_loc)))) {
             return;
         }
         auto [ref_fid, ref_offset] = unit.written_at(ref_loc);
@@ -482,9 +484,11 @@ private:
             return;
         }
         if(live_macros()) {
+            // Re-anchor in MainFileID so upstream `walkUsed`'s
+            // `isWrittenInMainFile` check keeps macros spelled in `PreambleFileID`.
             live_macro_refs.push_back({
                 clang::include_cleaner::Macro{tok.getIdentifierInfo(), mi.getDefinitionLoc()},
-                ref_loc,
+                unit.focus_file().location(ref_offset),
                 explicit_ref ? clang::include_cleaner::RefType::Explicit
                              : clang::include_cleaner::RefType::Ambiguous,
             });

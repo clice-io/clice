@@ -17,7 +17,18 @@ std::vector<TextReplacement> combine_edits(std::vector<TextReplacement> edits) {
         return std::tuple(a.range.begin, a.range.end) < std::tuple(b.range.begin, b.range.end);
     });
     std::vector<TextReplacement> merged;
+    bool opened_gmf = false;
     for(auto& edit: edits) {
+        // HeaderIncludes::insert runs per missing header against the unchanged
+        // buffer, so each replacement in a module unit without a GMF prepends
+        // `module;\n`; keep it once when combining edits.
+        if(llvm::StringRef(edit.text).starts_with("module;\n")) {
+            if(opened_gmf) {
+                edit.text.erase(0, llvm::StringRef("module;\n").size());
+            } else {
+                opened_gmf = true;
+            }
+        }
         if(!merged.empty() && edit.range.begin <= merged.back().range.end) {
             merged.back().range.end = std::max(merged.back().range.end, edit.range.end);
             merged.back().text += edit.text;
