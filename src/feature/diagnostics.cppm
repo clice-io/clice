@@ -53,20 +53,6 @@ struct IncludeCleanerOptions {
     std::vector<std::string> ignore;
 };
 
-/// Effective include-cleaner configuration for one file's compile.
-struct IncludeCleanerConfig {
-    bool unused = false;
-    bool missing = false;
-    bool analyze_angled = false;
-    std::vector<std::string> ignore;
-    std::vector<std::string> angled_includes;
-    std::vector<std::string> quoted_includes;
-
-    bool enabled() const {
-        return unused || missing;
-    }
-};
-
 /// Corresponds to the `[diagnostics]` section in clice.toml.
 KANNOTATE_TYPE(struct DiagnosticsOptions, presence_all = optional);
 struct DiagnosticsOptions {

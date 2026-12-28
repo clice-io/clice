@@ -12,6 +12,20 @@ import :syntax.token;
 
 namespace clice::feature {
 
+/// Effective include-cleaner configuration for one file's compile.
+struct IncludeCleanerConfig {
+    bool unused = false;
+    bool missing = false;
+    bool analyze_angled = false;
+    std::vector<std::string> ignore;
+    std::vector<std::string> angled_includes;
+    std::vector<std::string> quoted_includes;
+
+    bool enabled() const {
+        return unused || missing;
+    }
+};
+
 /// An `#include` directive in the focus file that no symbol uses directly.
 struct UnusedInclude {
     /// `#include ...` logical line span without its trailing line break.
@@ -54,13 +68,12 @@ struct IncludeCleanerResults {
 };
 
 /// Run include-cleaner analysis over `unit`. `preamble` holds the preamble
-/// PCH's recorded includes and macro references (null when no preamble PCH
-/// was loaded); `preamble_pragmas` already carries any base PCH and preamble
-/// PCH pragmas injected for this compile.
+/// PCH's recorded includes, macros and pragmas (null when no preamble PCH
+/// was loaded); `base` holds any chained whole-file base PCH's pragmas.
 auto analyze_includes(CompilationUnit& unit,
                       const IncludeCleanerConfig& config,
-                      const PreambleIncludeData* preamble,
-                      const clang::include_cleaner::PragmaIncludes& preamble_pragmas)
+                      const include_cleaner::PreambleRecord* preamble = nullptr,
+                      const include_cleaner::PreambleRecord* base = nullptr)
     -> IncludeCleanerResults;
 
 /// Present `results` as diagnostics on the focus file.

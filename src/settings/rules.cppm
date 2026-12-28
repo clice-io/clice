@@ -2,7 +2,7 @@ module clice:settings.rules;
 
 import :command.edit;
 import :compile.compilation;
-import :feature.diagnostics;
+import :feature.include_cleaner;
 import :index.database;
 import :settings.settings;
 import :support.prelude;
@@ -182,8 +182,10 @@ private:
     std::optional<T> first(const RulePath& path, std::optional<T> CompiledRule::* field) const;
 
     /// Whether a file sits inside the project root, when there is one, and
-    /// `field` does not keep it out: the lint and format sets.
-    bool inside(const RulePath& path, std::optional<bool> CompiledRule::* field) const;
+    /// `field` (else `fallback`) enables it.
+    bool inside(const RulePath& path,
+                std::optional<bool> CompiledRule::* field,
+                bool fallback = true) const;
 
 private:
     const Settings* settings;

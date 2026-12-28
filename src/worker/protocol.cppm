@@ -9,6 +9,7 @@ import :feature.diagnostics;
 import :feature.document_symbols;
 import :feature.folding_ranges;
 import :feature.hover;
+import :feature.include_cleaner;
 import :feature.inlay_hints;
 import :feature.semantic_tokens;
 import :index.symbol;

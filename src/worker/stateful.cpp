@@ -54,17 +54,42 @@ struct DocumentEntry {
     /// The inactive regions of the PCH's preamble.
     std::vector<std::uint32_t> preamble_inactive_regions;
 
-    /// Cached deserialized include-cleaner preamble data keyed by `.pch.idx`
-    /// paths so edits sharing one preamble skip disk I/O while re-resolving
+    /// Cached deserialized include-cleaner `.pch.idx` record keyed by path so
+    /// edits sharing a base or preamble PCH skip disk I/O while re-resolving
     /// `UniqueID`s against the current compile's `FileManager`.
-    struct CachedPreambleIncludes {
-        std::string preamble_path;
-        std::string base_path;
-        std::optional<PreambleIncludeData> base;
-        std::optional<PreambleIncludeData> preamble;
+    struct CachedIncludeRecord {
+        std::string path;
+        std::optional<include_cleaner::PreambleRecord> record;
+
+        const include_cleaner::PreambleRecord* get() const {
+            return record ? &*record : nullptr;
+        }
+
+        bool load(llvm::StringRef target, bool required) {
+            if(!required) {
+                path.clear();
+                record.reset();
+                return true;
+            }
+            if(target.empty()) {
+                return false;
+            }
+            if(record && path == target) {
+                return true;
+            }
+            auto loaded = worker::open_preamble_index(target, /*verified=*/true);
+            if(!loaded) {
+                return false;
+            }
+            path = target.str();
+            record = std::move(loaded->includes);
+            return true;
+        }
     };
 
-    std::optional<CachedPreambleIncludes> cached_preamble_includes;
+    CachedIncludeRecord cached_base_includes;
+
+    CachedIncludeRecord cached_preamble_includes;
 
     /// Include-cleaner findings computed for the current `unit`, reused by
     /// codeAction without re-walking the AST.
@@ -262,40 +287,17 @@ RequestResult<worker::CompileParams>
             CrashScope crash_scope(worker::crash_tag(params));
             Timer timer;
 
-            bool ic_ready = false;
-            auto& ic_cache = doc->cached_preamble_includes;
-            if(params.include_cleaner.enabled()) {
-                bool needs_preamble = params.pch.second > 0;
-                bool needs_base = !params.base_index_path.empty();
-                bool cache_hit = ic_cache &&
-                                 ic_cache->preamble_path == params.preamble_index_path &&
-                                 ic_cache->base_path == params.base_index_path &&
-                                 (!needs_preamble || ic_cache->preamble.has_value()) &&
-                                 (!needs_base || ic_cache->base.has_value());
-                if(cache_hit) {
-                    ic_ready = true;
-                } else {
-                    std::optional<PreambleIncludeData> base_data;
-                    std::optional<PreambleIncludeData> preamble_data;
-                    bool base_ok =
-                        !needs_base ||
-                        (base_data = worker::read_preamble_include_data(params.base_index_path))
-                            .has_value();
-                    bool preamble_ok =
-                        !needs_preamble || (!params.preamble_index_path.empty() &&
-                                            (preamble_data = worker::read_preamble_include_data(
-                                                 params.preamble_index_path))
-                                                .has_value());
-                    if(base_ok && preamble_ok) {
-                        ic_cache = DocumentEntry::CachedPreambleIncludes{
-                            .preamble_path = params.preamble_index_path,
-                            .base_path = params.base_index_path,
-                            .base = std::move(base_data),
-                            .preamble = std::move(preamble_data),
-                        };
-                        ic_ready = true;
-                    }
-                }
+            bool ic_ready = params.include_cleaner.enabled() &&
+                            doc->cached_base_includes.load(params.base_index_path,
+                                                           !params.base_index_path.empty()) &&
+                            doc->cached_preamble_includes.load(
+                                params.preamble_index_path,
+                                !params.preamble_index_path.empty() || params.pch.second > 0);
+            std::optional<include_cleaner::OpenBlocks> ic_record;
+            if(ic_ready) {
+                ic_record = doc->cached_preamble_includes.record
+                                ? doc->cached_preamble_includes.record->open_blocks
+                                : include_cleaner::OpenBlocks{};
             }
 
             CompilationParams cp{
@@ -308,11 +310,7 @@ RequestResult<worker::CompileParams>
                 .skip_bodies = params.skip_bodies,
                 .function_bodies = params.indexing.function_bodies,
                 .preamble_inactive_regions = params.preamble_inactive_regions,
-                .record_include_cleaner = ic_ready,
-                .preamble_keep_blocks =
-                    ic_ready && ic_cache->preamble ? ic_cache->preamble->open_keep_blocks : 0,
-                .preamble_export_blocks =
-                    ic_ready && ic_cache->preamble ? ic_cache->preamble->open_export_blocks : 0,
+                .include_cleaner = ic_record,
                 .stop = stop,
             };
             auto pch_mapping = use_precompiled(cp.input, params.pch, params.pcms);
@@ -380,21 +378,10 @@ RequestResult<worker::CompileParams>
                 auto diags = feature::diagnostics(*unit);
                 feature::IncludeCleanerResults ic_results;
                 if(ic_ready && !stop->load(std::memory_order_relaxed)) {
-                    auto lang = unit->lang_options().CPlusPlus ? clang::tooling::stdlib::Lang::CXX
-                                                               : clang::tooling::stdlib::Lang::C;
-                    clang::include_cleaner::PragmaIncludes preamble_pragmas;
-                    auto& fm = unit->preprocessor().getFileManager();
-                    if(ic_cache->base) {
-                        inject_pragmas(preamble_pragmas, ic_cache->base->pragmas, fm, lang);
-                    }
-                    if(ic_cache->preamble) {
-                        inject_pragmas(preamble_pragmas, ic_cache->preamble->pragmas, fm, lang);
-                    }
                     ic_results = feature::analyze_includes(*unit,
                                                            params.include_cleaner,
-                                                           ic_cache->preamble ? &*ic_cache->preamble
-                                                                              : nullptr,
-                                                           preamble_pragmas);
+                                                           doc->cached_preamble_includes.get(),
+                                                           doc->cached_base_includes.get());
                     diags.append_range(feature::include_cleaner_diagnostics(ic_results));
                 }
                 if(index_error) {

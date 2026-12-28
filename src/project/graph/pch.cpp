@@ -64,16 +64,18 @@ std::pair<Check, llvm::StringRef> pair_state(Project& project, llvm::StringRef p
     }
     auto& entry = it->second;
     if(!project.precompiled_store->lookup("pch", entry.blob) ||
-       !project.precompiled_store->lookup_aux("pch", entry.blob) || !fs::exists(entry.path)) {
+       !project.precompiled_store->lookup_aux("pch", entry.blob) || !fs::exists(entry.path) ||
+       (!entry.index_path.empty() && !fs::exists(entry.index_path))) {
         return {Check::ProductGone, evicted};
     }
     // load_index() found the blob unreadable earlier; republish the pair
     // rather than serving a PCH with no index forever.
-    if(entry.index_path.empty() || !fs::exists(entry.index_path)) {
+    if(entry.index_path.empty()) {
         return {Check::ProductGone, "the last one's index cannot be read"};
     }
     if(entry.whole_file && !entry.index_verified) {
-        if(!worker::read_preamble_include_data(entry.index_path)) {
+        auto loaded = worker::open_preamble_index(entry.index_path);
+        if(!loaded || loaded->index.loaded()) {
             LOG_WARN("Dropping the PCH {}, whose index does not read", pch_key);
             project.precompiled_store->invalidate("pch", entry.blob);
             entry.index_path.clear();
@@ -247,12 +249,8 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
         // published, discard the PCH too — the next attempt rebuilds both.
         if(auto index = project.precompiled_store->commit(std::move(pending_idx))) {
             index_path = std::move(*index);
-            if(!bp.whole_file) {
-                loaded = worker::open_preamble_index(*index_path);
-                aux_valid = loaded != nullptr;
-            } else {
-                aux_valid = worker::read_preamble_include_data(*index_path).has_value();
-            }
+            loaded = worker::open_preamble_index(*index_path);
+            aux_valid = loaded != nullptr && loaded->index.loaded() == !bp.whole_file;
         }
         // A committed pch.idx index that fails verification is as unusable as
         // an uncommitted one: discard the pair rather than publish a PCH
@@ -290,13 +288,15 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     entry.base = request.base;
     entry.base_blob = std::move(base_blob);
     entry.index_path = index_path.value_or("");
-    entry.index_verified = aux_valid;
+    entry.index_verified = true;
     // Replace the previous blob's mapping (same key, rebuilt content);
     // in-flight holders of the old shared_ptr stay valid. Handed to a parse
     // still waiting for it: with none, nothing would ever take it.
-    entry.index = loaded;
-    if(!attempt.token().cancelled()) {
-        entry.built_index = std::move(loaded);
+    if(!bp.whole_file) {
+        entry.index = loaded;
+        if(!attempt.token().cancelled()) {
+            entry.built_index = std::move(loaded);
+        }
     }
 
     LOG_DEBUG("The PCH of {} is stored at {}", bp.file, entry.path);
@@ -316,12 +316,13 @@ std::shared_ptr<worker::PreambleIndex> PCHEntry::load_index() {
         return nullptr;
     }
     auto loaded = worker::open_preamble_index(index_path, index_verified);
-    if(!loaded) {
+    if(!loaded || !loaded->index.loaded()) {
         // Unreadable blob: clear the path so queries don't retry the
         // mmap + verification on every call. The pair now looks
         // incomplete and the next acquisition rebuilds it.
         LOG_WARN("Cannot open the PCH index {}", index_path);
         index_path.clear();
+        loaded.reset();
     }
     index_verified = loaded != nullptr;
     index = loaded;

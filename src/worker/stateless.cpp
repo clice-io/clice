@@ -67,7 +67,7 @@ static std::vector<std::byte> serialize_preamble_index(CompilationUnit& unit,
                                               inactive.regions,
                                               inactive.open_stack,
                                               diagnostics,
-                                              unit.preamble_include_data());
+                                              unit.preamble_includes());
     LOG_PERF("index_detail",
              "op=preamble links_ms={:.2f} blob_ms={:.2f} bytes={}",
              links_ms,
@@ -225,7 +225,7 @@ static worker::PrecompiledBuildResult
     if(success && !params.whole_file) {
         blob = serialize_preamble_index(*unit, params.preamble_bound);
     } else if(success) {
-        blob = worker::encode_base_pch_index(unit->preamble_include_data());
+        blob = worker::encode_base_pch_index(unit->preamble_includes());
         if(params.index) {
             // The PCH stands without the index, whose unit then compiles itself.
             if(auto error = send_index(index::build_tu_index(*unit, index_options(params.indexing)),

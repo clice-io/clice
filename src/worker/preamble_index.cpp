@@ -20,7 +20,7 @@ struct LinkOf {
 };
 
 template <template <typename> typename Seq>
-struct RecordedIncludeOf {
+struct IncludeOf {
     Seq<char> spelled;
     Seq<char> resolved;
     std::uint32_t hash_offset = 0;
@@ -29,7 +29,7 @@ struct RecordedIncludeOf {
 };
 
 template <template <typename> typename Seq>
-struct RecordedMacroRefOf {
+struct MacroRefOf {
     Seq<char> name;
     Seq<char> def_file;
     std::uint32_t def_offset = 0;
@@ -50,9 +50,9 @@ struct ExporterListOf {
 };
 
 template <template <typename> typename Seq>
-struct PreambleIncludeDataOf {
-    Seq<RecordedIncludeOf<Seq>> includes;
-    Seq<RecordedMacroRefOf<Seq>> macro_refs;
+struct IncludeRecordOf {
+    Seq<IncludeOf<Seq>> includes;
+    Seq<MacroRefOf<Seq>> macro_refs;
     Seq<StringPairOf<Seq>> iwyu_public;
     Seq<ExporterListOf<Seq>> iwyu_export_by;
     Seq<ExporterListOf<Seq>> std_iwyu_export_by;
@@ -74,16 +74,19 @@ struct PreambleStateOf {
     Seq<std::uint32_t> inactive_regions;
     Seq<std::uint8_t> open_conditionals;
     Seq<char> diagnostics;
-    PreambleIncludeDataOf<Seq> include_data;
+    IncludeRecordOf<Seq> includes;
+    /// 1 for a preamble `.pch.idx` carrying a trailing TU index; 0 for a
+    /// whole-file base PCH carrying include-cleaner pragmas alone.
+    std::uint8_t has_index = 1;
 };
 
 using PreambleState = PreambleStateOf<codec::blob::Owned>;
-using OwnedIncludeData = PreambleIncludeDataOf<codec::blob::Owned>;
+using OwnedIncludeRecord = IncludeRecordOf<codec::blob::Owned>;
 
-OwnedIncludeData pack_include_data(const PreambleIncludeData& data) {
-    OwnedIncludeData out;
-    out.includes.reserve(data.includes.size());
-    for(const auto& inc: data.includes) {
+OwnedIncludeRecord pack_includes(const include_cleaner::PreambleRecord& record) {
+    OwnedIncludeRecord out;
+    out.includes.reserve(record.includes.size());
+    for(const auto& inc: record.includes) {
         out.includes.push_back({
             .spelled = inc.spelled,
             .resolved = inc.resolved,
@@ -92,8 +95,8 @@ OwnedIncludeData pack_include_data(const PreambleIncludeData& data) {
             .angled = static_cast<std::uint8_t>(inc.angled ? 1 : 0),
         });
     }
-    out.macro_refs.reserve(data.macro_refs.size());
-    for(const auto& macro: data.macro_refs) {
+    out.macro_refs.reserve(record.macro_refs.size());
+    for(const auto& macro: record.macro_refs) {
         out.macro_refs.push_back({
             .name = macro.name,
             .def_file = macro.def_file,
@@ -102,28 +105,28 @@ OwnedIncludeData pack_include_data(const PreambleIncludeData& data) {
             .explicit_ref = static_cast<std::uint8_t>(macro.explicit_ref ? 1 : 0),
         });
     }
-    out.iwyu_public.reserve(data.pragmas.iwyu_public.size());
-    for(const auto& [k, v]: data.pragmas.iwyu_public) {
+    out.iwyu_public.reserve(record.pragmas.iwyu_public.size());
+    for(const auto& [k, v]: record.pragmas.iwyu_public) {
         out.iwyu_public.push_back({.key = k, .value = v});
     }
-    out.iwyu_export_by.reserve(data.pragmas.iwyu_export_by.size());
-    for(const auto& [k, list]: data.pragmas.iwyu_export_by) {
+    out.iwyu_export_by.reserve(record.pragmas.iwyu_export_by.size());
+    for(const auto& [k, list]: record.pragmas.iwyu_export_by) {
         out.iwyu_export_by.push_back({.key = k, .exporters = list});
     }
-    out.std_iwyu_export_by.reserve(data.pragmas.std_iwyu_export_by.size());
-    for(const auto& [k, list]: data.pragmas.std_iwyu_export_by) {
+    out.std_iwyu_export_by.reserve(record.pragmas.std_iwyu_export_by.size());
+    for(const auto& [k, list]: record.pragmas.std_iwyu_export_by) {
         out.std_iwyu_export_by.push_back({.key = k, .exporters = list});
     }
-    out.non_self_contained = data.pragmas.non_self_contained;
-    out.should_keep = data.pragmas.should_keep;
-    out.open_keep_blocks = data.open_keep_blocks;
-    out.open_export_blocks = data.open_export_blocks;
+    out.non_self_contained = record.pragmas.non_self_contained;
+    out.should_keep = record.pragmas.should_keep;
+    out.open_keep_blocks = record.open_blocks.keep;
+    out.open_export_blocks = record.open_blocks.exports;
     return out;
 }
 
 template <typename View>
-PreambleIncludeData unpack_include_data(const View& view) {
-    PreambleIncludeData out;
+include_cleaner::PreambleRecord unpack_includes(const View& view) {
+    include_cleaner::PreambleRecord out;
     out.includes.reserve(view.includes.size());
     for(std::uint32_t i = 0; i < view.includes.size(); i += 1) {
         auto& inc = view.includes[i];
@@ -182,8 +185,7 @@ PreambleIncludeData unpack_include_data(const View& view) {
     for(std::uint32_t i = 0; i < view.should_keep.size(); i += 1) {
         out.pragmas.should_keep.emplace_back(llvm::StringRef(view.should_keep[i]));
     }
-    out.open_keep_blocks = view.open_keep_blocks;
-    out.open_export_blocks = view.open_export_blocks;
+    out.open_blocks = {.keep = view.open_keep_blocks, .exports = view.open_export_blocks};
     return out;
 }
 
@@ -213,7 +215,7 @@ std::vector<std::byte> encode_preamble_index(llvm::StringRef preamble_text,
                                              llvm::ArrayRef<std::uint32_t> inactive_regions,
                                              llvm::ArrayRef<std::uint8_t> open_conditionals,
                                              llvm::StringRef diagnostics,
-                                             const PreambleIncludeData& include_data) {
+                                             const include_cleaner::PreambleRecord& includes) {
     PreambleState state{
         .format_version = index::index_format_version,
         .text_hash = llvm::xxh3_64bits(preamble_text),
@@ -221,7 +223,7 @@ std::vector<std::byte> encode_preamble_index(llvm::StringRef preamble_text,
         .inactive_regions = inactive_regions.vec(),
         .open_conditionals = open_conditionals.vec(),
         .diagnostics = diagnostics.str(),
-        .include_data = pack_include_data(include_data),
+        .includes = pack_includes(includes),
     };
     for(auto& link: links) {
         state.links.push_back({.range = link.range, .target = link.target});
@@ -229,15 +231,19 @@ std::vector<std::byte> encode_preamble_index(llvm::StringRef preamble_text,
     return frame_state(state, index);
 }
 
-std::vector<std::byte> encode_base_pch_index(const PreambleIncludeData& include_data) {
+std::vector<std::byte> encode_base_pch_index(const include_cleaner::PreambleRecord& includes) {
     PreambleState state{
         .format_version = index::index_format_version,
-        .include_data = pack_include_data(include_data),
+        .includes = pack_includes(includes),
+        .has_index = 0,
     };
     return frame_state(state, {});
 }
 
 std::shared_ptr<PreambleIndex> open_preamble_index(llvm::StringRef path, bool verified) {
+    if(path.empty()) {
+        return nullptr;
+    }
     auto file = fs::File::open(path);
     if(!file) {
         return nullptr;
@@ -267,9 +273,19 @@ std::shared_ptr<PreambleIndex> open_preamble_index(llvm::StringRef path, bool ve
     if(!state) {
         return nullptr;
     }
+    auto tail_offset = aligned(header + size);
+    if(tail_offset > bytes.size()) {
+        return nullptr;
+    }
+    auto tail = bytes.substr(tail_offset);
     auto result = std::make_shared<PreambleIndex>();
-    result->index = index::TUIndex::from_bytes(bytes.substr(aligned(header + size)));
-    if(!result->index.loaded() || (!verified && !result->index.verify_shards())) {
+    if(state->has_index != 0) {
+        result->index = index::TUIndex::from_bytes(tail);
+        if(!result->index.loaded() || (!verified && !result->index.verify_shards())) {
+            return nullptr;
+        }
+        result->mapped = std::move(*buffer);
+    } else if(!tail.empty()) {
         return nullptr;
     }
     result->text_hash = state->text_hash;
@@ -281,49 +297,8 @@ std::shared_ptr<PreambleIndex> open_preamble_index(llvm::StringRef path, bool ve
     result->inactive_regions = llvm::ArrayRef<std::uint32_t>(state->inactive_regions).vec();
     result->open_conditionals = llvm::ArrayRef<std::uint8_t>(state->open_conditionals).vec();
     result->diagnostics = std::string(llvm::StringRef(state->diagnostics));
-    result->mapped = std::move(*buffer);
+    result->includes = unpack_includes(state->includes);
     return result;
-}
-
-std::optional<PreambleIncludeData> read_preamble_include_data(llvm::StringRef path) {
-    if(path.empty()) {
-        return std::nullopt;
-    }
-    auto file = fs::File::open(path);
-    if(!file) {
-        return std::nullopt;
-    }
-    auto status = file->status();
-    if(!status || status->size < header) {
-        return std::nullopt;
-    }
-    auto head = llvm::MemoryBuffer::getOpenFileSlice(file->native_handle(),
-                                                     path,
-                                                     header,
-                                                     0,
-                                                     /*IsVolatile=*/true);
-    if(!head || (*head)->getBufferSize() < header) {
-        return std::nullopt;
-    }
-    std::uint64_t size = 0;
-    std::memcpy(&size, (*head)->getBufferStart(), sizeof(size));
-    if(size > status->size - header) {
-        return std::nullopt;
-    }
-    auto slice = llvm::MemoryBuffer::getOpenFileSlice(file->native_handle(),
-                                                      path,
-                                                      size,
-                                                      header,
-                                                      /*IsVolatile=*/true);
-    if(!slice || (*slice)->getBufferSize() != size) {
-        return std::nullopt;
-    }
-    auto aligned_buf = index::in_place_buffer(std::move(*slice));
-    auto* state = index::verify_root<PreambleState>(aligned_buf->getBuffer(), "preamble state");
-    if(!state) {
-        return std::nullopt;
-    }
-    return unpack_include_data(state->include_data);
 }
 
 }  // namespace clice::worker

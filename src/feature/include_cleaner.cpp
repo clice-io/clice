@@ -18,6 +18,126 @@ namespace {
 namespace ic = clang::include_cleaner;
 namespace stdlib = clang::tooling::stdlib;
 
+// PragmaIncludes keeps its maps private and has no public deserialization
+// API; explicit instantiations grant access to those six fields so clice can
+// reconstruct PragmaIncludes across worker processes without patching LLVM.
+template <typename Tag, auto Member>
+struct PragmaAccess {
+    friend typename Tag::Type& pi_field(Tag, ic::PragmaIncludes& pi) {
+        return pi.*Member;
+    }
+};
+
+struct PublicTag {
+    using Type = llvm::DenseMap<llvm::sys::fs::UniqueID, llvm::StringRef>;
+    friend Type& pi_field(PublicTag, ic::PragmaIncludes&);
+};
+
+struct ExportByTag {
+    using Type = llvm::DenseMap<llvm::sys::fs::UniqueID, llvm::SmallVector<llvm::StringRef>>;
+    friend Type& pi_field(ExportByTag, ic::PragmaIncludes&);
+};
+
+struct StdExportByTag {
+    using Type = llvm::DenseMap<stdlib::Header, llvm::SmallVector<llvm::StringRef>>;
+    friend Type& pi_field(StdExportByTag, ic::PragmaIncludes&);
+};
+
+struct NonSelfContainedTag {
+    using Type = llvm::DenseSet<llvm::sys::fs::UniqueID>;
+    friend Type& pi_field(NonSelfContainedTag, ic::PragmaIncludes&);
+};
+
+struct ShouldKeepTag {
+    using Type = llvm::DenseSet<llvm::sys::fs::UniqueID>;
+    friend Type& pi_field(ShouldKeepTag, ic::PragmaIncludes&);
+};
+
+struct ArenaTag {
+    using Type = std::vector<std::shared_ptr<const llvm::BumpPtrAllocator>>;
+    friend Type& pi_field(ArenaTag, ic::PragmaIncludes&);
+};
+
+template struct PragmaAccess<PublicTag, &ic::PragmaIncludes::IWYUPublic>;
+template struct PragmaAccess<ExportByTag, &ic::PragmaIncludes::IWYUExportBy>;
+template struct PragmaAccess<StdExportByTag, &ic::PragmaIncludes::StdIWYUExportBy>;
+template struct PragmaAccess<NonSelfContainedTag, &ic::PragmaIncludes::NonSelfContainedFiles>;
+template struct PragmaAccess<ShouldKeepTag, &ic::PragmaIncludes::ShouldKeep>;
+template struct PragmaAccess<ArenaTag, &ic::PragmaIncludes::Arena>;
+
+void sort_unique(auto& vec) {
+    ranges::sort(vec);
+    vec.erase(ranges::unique(vec).begin(), vec.end());
+}
+
+void inject_pragmas(ic::PragmaIncludes& out,
+                    const include_cleaner::Pragmas& pragmas,
+                    clang::FileManager& fm,
+                    stdlib::Lang lang) {
+    if(pragmas.empty()) {
+        return;
+    }
+
+    auto arena = std::make_shared<llvm::BumpPtrAllocator>();
+    llvm::StringSaver saver(*arena);
+
+    auto resolve_uid = [&](llvm::StringRef path) -> std::optional<llvm::sys::fs::UniqueID> {
+        if(auto file = fm.getOptionalFileRef(path)) {
+            return file->getUniqueID();
+        }
+        return std::nullopt;
+    };
+
+    auto& pub_map = pi_field(PublicTag{}, out);
+    for(const auto& [path, spelling]: pragmas.iwyu_public) {
+        if(auto uid = resolve_uid(path)) {
+            pub_map.insert({*uid, spelling.empty() ? llvm::StringRef() : saver.save(spelling)});
+        }
+    }
+
+    auto& export_map = pi_field(ExportByTag{}, out);
+    for(const auto& [path, exporters]: pragmas.iwyu_export_by) {
+        if(auto uid = resolve_uid(path)) {
+            auto& dst = export_map[*uid];
+            for(const auto& exporter: exporters) {
+                dst.push_back(saver.save(exporter));
+            }
+            sort_unique(dst);
+        }
+    }
+
+    auto& std_export_map = pi_field(StdExportByTag{}, out);
+    for(const auto& [std_name, exporters]: pragmas.std_iwyu_export_by) {
+        if(auto header = stdlib::Header::named(std_name, lang)) {
+            auto& dst = std_export_map[*header];
+            for(const auto& exporter: exporters) {
+                dst.push_back(saver.save(exporter));
+            }
+            sort_unique(dst);
+        }
+    }
+
+    auto& non_sc = pi_field(NonSelfContainedTag{}, out);
+    for(const auto& path: pragmas.non_self_contained) {
+        if(auto uid = resolve_uid(path)) {
+            non_sc.insert(*uid);
+        }
+    }
+
+    auto& keep = pi_field(ShouldKeepTag{}, out);
+    for(const auto& path: pragmas.should_keep) {
+        if(auto uid = resolve_uid(path)) {
+            keep.insert(*uid);
+        }
+    }
+
+    pi_field(ArenaTag{}, out).push_back(std::move(arena));
+}
+
+void mark_keep(ic::PragmaIncludes& out, llvm::sys::fs::UniqueID id) {
+    pi_field(ShouldKeepTag{}, out).insert(id);
+}
+
 std::vector<kotatsu::GlobPattern> compile_patterns(llvm::ArrayRef<std::string> patterns) {
     std::vector<kotatsu::GlobPattern> out;
     out.reserve(patterns.size());
@@ -182,7 +302,7 @@ bool provided_by_module(const ic::Symbol& symbol) {
 /// Reconstruct preamble macro references into `SymbolReference`s anchored in
 /// this compilation's preprocessor and focus file.
 void append_preamble_macros(CompilationUnit& unit,
-                            const PreambleIncludeData& preamble,
+                            const include_cleaner::PreambleRecord& preamble,
                             std::vector<ic::SymbolReference>& out) {
     auto& pp = unit.preprocessor();
     auto focus = unit.focus_file();
@@ -232,29 +352,19 @@ std::optional<LocalSourceRange> reference_range(CompilationUnit& unit, clang::So
     auto focus = unit.focus_file();
     auto content = focus.content();
     auto seen = unit.seen_at(loc);
-    bool relocated = false;
-    if(!focus.contains(seen.file)) {
-        auto fid = seen.file;
-        while(fid.isValid() && !focus.contains(fid)) {
-            auto include = unit.include_location(fid);
-            if(include.isInvalid()) {
-                return std::nullopt;
-            }
-            seen = unit.seen_at(include);
-            fid = seen.file;
-            relocated = true;
+    while(seen.file.isValid() && !focus.contains(seen.file)) {
+        auto include = unit.include_location(seen.file);
+        if(include.isInvalid()) {
+            return std::nullopt;
         }
+        seen = unit.seen_at(include);
     }
     if(!focus.contains(seen.file) || seen.offset >= content.size()) {
         return std::nullopt;
     }
-    auto length = relocated ? unit.token_length(focus.location(seen.offset))
-                            : unit.token_length(unit.seen_location(loc));
-    if(length == 0) {
-        length = 1;
-    }
-    auto end = std::min<std::uint32_t>(seen.offset + length, content.size());
-    return LocalSourceRange{seen.offset, end};
+    auto length = std::max<std::uint32_t>(1, unit.token_length(focus.location(seen.offset)));
+    return LocalSourceRange{seen.offset,
+                            std::min<std::uint32_t>(seen.offset + length, content.size())};
 }
 
 struct IncludeLineEdits {
@@ -346,8 +456,8 @@ bool overlaps_error(CompilationUnit& unit, LocalSourceRange range) {
 
 auto analyze_includes(CompilationUnit& unit,
                       const IncludeCleanerConfig& config,
-                      const PreambleIncludeData* preamble,
-                      const ic::PragmaIncludes& preamble_pragmas) -> IncludeCleanerResults {
+                      const include_cleaner::PreambleRecord* preamble,
+                      const include_cleaner::PreambleRecord* base) -> IncludeCleanerResults {
     if(!config.enabled() || unit.lang_options().ObjC || unit.borrows_context()) {
         return {};
     }
@@ -368,9 +478,14 @@ auto analyze_includes(CompilationUnit& unit,
     auto angled_globs = compile_patterns(config.angled_includes);
     auto quoted_globs = compile_patterns(config.quoted_includes);
 
-    // Combine base/preamble pragmas with any pragmas seen past the PCH.
-    ic::PragmaIncludes pragmas = preamble_pragmas;
-    inject_pragmas(pragmas, unit.body_include_data().pragmas, fm, lang);
+    ic::PragmaIncludes pragmas;
+    if(base) {
+        inject_pragmas(pragmas, base->pragmas, fm, lang);
+    }
+    if(preamble) {
+        inject_pragmas(pragmas, preamble->pragmas, fm, lang);
+    }
+    inject_pragmas(pragmas, unit.body_includes().pragmas, fm, lang);
 
     // Build `Includes` over all focus-file `#include`s (preamble + body).
     ic::Includes includes;
@@ -380,28 +495,26 @@ auto analyze_includes(CompilationUnit& unit,
         }
     }
 
-    std::vector<RecordedInclude> recorded;
+    auto add_includes = [&](llvm::ArrayRef<include_cleaner::Include> list) {
+        for(const auto& rec: list) {
+            if(rec.hash_offset >= content.size()) {
+                continue;
+            }
+            ic::Include inc;
+            inc.Spelled = rec.spelled;
+            if(!rec.resolved.empty()) {
+                inc.Resolved = fm.getOptionalFileRef(rec.resolved);
+            }
+            inc.HashLocation = focus.location(rec.hash_offset);
+            inc.Line = rec.line;
+            inc.Angled = rec.angled;
+            includes.add(inc);
+        }
+    };
     if(preamble) {
-        recorded.append_range(preamble->includes);
+        add_includes(preamble->includes);
     }
-    recorded.append_range(unit.body_include_data().includes);
-
-    for(const auto& rec: recorded) {
-        if(rec.hash_offset >= content.size()) {
-            continue;
-        }
-        clang::OptionalFileEntryRef resolved;
-        if(!rec.resolved.empty()) {
-            resolved = fm.getOptionalFileRef(rec.resolved);
-        }
-        ic::Include inc;
-        inc.Spelled = rec.spelled;
-        inc.Resolved = resolved;
-        inc.HashLocation = focus.location(rec.hash_offset);
-        inc.Line = rec.line;
-        inc.Angled = rec.angled;
-        includes.add(inc);
-    }
+    add_includes(unit.body_includes().includes);
 
     // Evaluate deduced associated header (`foo.cpp` -> first `#include "foo.h"`)
     // per focus file rather than baking it into shared preamble PCHs.
@@ -417,7 +530,7 @@ auto analyze_includes(CompilationUnit& unit,
     // Apply trailing single-line `keep`/`associated`/`export` pragmas parsed in
     // the body onto any preamble `#include` sitting on the same line (when
     // `preamble_bound` cut right before the trailing comment).
-    const auto& body_keep_lines = unit.body_include_data().keep_lines;
+    const auto& body_keep_lines = unit.body_includes().keep_lines;
     if(preamble && !body_keep_lines.empty()) {
         for(const auto& inc: includes.all()) {
             if(inc.Resolved && ranges::binary_search(body_keep_lines, inc.Line)) {
@@ -431,7 +544,7 @@ auto analyze_includes(CompilationUnit& unit,
     if(preamble) {
         append_preamble_macros(unit, *preamble, macro_refs);
     }
-    macro_refs.append_range(unit.body_include_data().macro_refs);
+    macro_refs.append_range(unit.body_includes().macro_refs);
 
     auto resource_dir = header_search.getModuleMap().getBuiltinDir();
     llvm::DenseSet<const ic::Include*> used;
@@ -441,7 +554,6 @@ auto analyze_includes(CompilationUnit& unit,
     struct RawMissing {
         LocalSourceRange range;
         std::string symbol;
-        ic::Header provider;
         std::string spelling;
     };
     std::vector<RawMissing> raw_missing;
@@ -505,7 +617,6 @@ auto analyze_includes(CompilationUnit& unit,
             raw_missing.push_back({
                 .range = *range,
                 .symbol = ref.Target.name(),
-                .provider = providers.front(),
                 .spelling =
                     apply_delimiters(raw_spelling, providers.front(), angled_globs, quoted_globs),
             });
@@ -514,15 +625,7 @@ auto analyze_includes(CompilationUnit& unit,
     IncludeCleanerResults results;
 
     if(config.unused) {
-        auto all_includes = includes.all();
-        std::size_t rec_index = 0;
-        for(const auto& rec: recorded) {
-            if(rec.hash_offset >= content.size()) {
-                continue;
-            }
-            const auto& inc = all_includes[rec_index];
-            rec_index += 1;
-
+        for(const auto& inc: includes.all()) {
             if(used.contains(&inc) || !inc.Resolved || inc.Resolved->getDir() == resource_dir) {
                 continue;
             }
@@ -549,7 +652,9 @@ auto analyze_includes(CompilationUnit& unit,
             if(is_ignored_header(unit, ic::Header{*inc.Resolved}, inc.Spelled, ignore_globs)) {
                 continue;
             }
-            auto edits = include_line_edits(content, focus.lexical(), rec.hash_offset);
+            auto hash_offset = focus.written_offset(inc.HashLocation);
+            assert(hash_offset && "recorded include anchored in focus file");
+            auto edits = include_line_edits(content, focus.lexical(), *hash_offset);
             results.unused.push_back({
                 .range = edits.diag_range,
                 .remove_range = edits.remove_range,

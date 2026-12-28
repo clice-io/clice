@@ -21,9 +21,10 @@ namespace clice {
 ///
 /// Everything derived from a preamble's PCH build beyond validity metadata
 /// — the preamble's symbol index, document links, inactive regions, the
-/// open conditional stack — lives in the pch.idx index. A precompiled
-/// header the build declares pairs with none: what its build indexes is
-/// the writing unit's, in the project index.
+/// open conditional stack, and include-cleaner state — lives in the
+/// pch.idx index. A precompiled header the build declares pairs with a
+/// pragma-only pch.idx; what its build indexes is the writing unit's, in
+/// the project index.
 struct PCHEntry : Precompiled<FailureRecord> {
     std::uint32_t bound = 0;
 

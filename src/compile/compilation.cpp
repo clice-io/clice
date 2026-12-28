@@ -26,7 +26,6 @@ CompilationUnit::CompilationUnit(CompilationParams params) : params(std::move(pa
 }
 
 CompilationUnit::~CompilationUnit() {
-    include_recorder.reset();
     derived.clear();
     if(action) {
         // We already notified the pp of end-of-file earlier, so detach it first.
@@ -982,21 +981,23 @@ CompilationStatus CompilationUnit::run() {
 
     /// Add PPCallbacks to collect preprocessing information.
     instance->getPreprocessor().addPPCallbacks(directive_recorder());
+    include_cleaner::RecorderPtr include_recorder;
     if(!instance->getLangOpts().ObjC) {
-        if(params.kind == CompilationKind::Preamble ||
-           params.kind == CompilationKind::PrecompiledHeader) {
-            include_recorder = attach_include_recorder(*this,
-                                                       instance->getPreprocessor(),
-                                                       /*record_focus_file=*/params.kind ==
-                                                           CompilationKind::Preamble,
-                                                       /*live_macros=*/false);
-        } else if(params.kind == CompilationKind::Content && params.record_include_cleaner) {
-            include_recorder = attach_include_recorder(*this,
-                                                       instance->getPreprocessor(),
-                                                       /*record_focus_file=*/true,
-                                                       /*live_macros=*/true,
-                                                       params.preamble_keep_blocks,
-                                                       params.preamble_export_blocks);
+        if(params.kind == CompilationKind::Preamble) {
+            include_recorder =
+                include_cleaner::attach_recorder(*this,
+                                                 instance->getPreprocessor(),
+                                                 include_cleaner::RecordMode::Preamble);
+        } else if(params.kind == CompilationKind::PrecompiledHeader) {
+            include_recorder =
+                include_cleaner::attach_recorder(*this,
+                                                 instance->getPreprocessor(),
+                                                 include_cleaner::RecordMode::HeaderPragmas);
+        } else if(params.kind == CompilationKind::Content && params.include_cleaner) {
+            include_recorder = include_cleaner::attach_recorder(*this,
+                                                                instance->getPreprocessor(),
+                                                                include_cleaner::RecordMode::Body,
+                                                                *params.include_cleaner);
         }
     }
     handle_system_header_pragmas(instance->getPreprocessor());
@@ -1030,14 +1031,15 @@ CompilationStatus CompilationUnit::run() {
     }
 
     if(stopped()) {
-        include_recorder.reset();
         return CompilationStatus::Cancelled;
     }
 
     if(include_recorder) {
-        finish_include_recorder(*include_recorder,
-                                collected_preamble_includes,
-                                collected_body_includes);
+        if(params.kind == CompilationKind::Content) {
+            collected_body_includes = include_cleaner::finish_body(*include_recorder);
+        } else {
+            collected_preamble_includes = include_cleaner::finish_preamble(*include_recorder);
+        }
         include_recorder.reset();
     }
 
@@ -1094,7 +1096,7 @@ std::unique_ptr<CompilationUnit> compile(CompilationParams params) {
             .skip_bodies = built.skip_bodies,
             .function_bodies = built.function_bodies,
             .instantiating = built.instantiating,
-            .record_include_cleaner = built.record_include_cleaner,
+            .include_cleaner = built.include_cleaner,
             .stop = built.stop,
         };
         again.input.pch = {};
@@ -1120,7 +1122,6 @@ std::unique_ptr<CompilationUnit> compile(CompilationParams params) {
             .skip_bodies = built.skip_bodies,
             .function_bodies = built.function_bodies,
             .instantiating = built.instantiating,
-            .record_include_cleaner = built.record_include_cleaner,
             .stop = built.stop,
         };
         unit.reset();

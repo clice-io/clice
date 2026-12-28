@@ -887,7 +887,7 @@ std::expected<std::unique_ptr<OpenedProject>, ProjectError> load_inspected(const
 /// `file` itself, whose text its guard would then skip.
 struct BuiltPCH {
     std::string path;
-    std::optional<PreambleIncludeData> pragmas;
+    std::optional<include_cleaner::PreambleRecord> pragmas;
 };
 
 BuiltPCH build_pch(Project& project,
@@ -920,9 +920,9 @@ BuiltPCH build_pch(Project& project,
                  ranges::none_of(unit->deps(), [&](const ReportedInput& dep) {
                      return files.intern(Spelling::absolute(dep.path)) == self;
                  });
-    std::optional<PreambleIncludeData> pragmas;
-    if(built && !unit->preamble_include_data().empty()) {
-        pragmas = unit->preamble_include_data();
+    std::optional<include_cleaner::PreambleRecord> pragmas;
+    if(built) {
+        pragmas = unit->preamble_includes();
     }
     // Destroying the unit writes the PCH to disk.
     unit.reset();
@@ -935,7 +935,7 @@ BuiltPCH build_pch(Project& project,
 
 struct ProjectInput {
     CompilationInput input;
-    std::optional<PreambleIncludeData> base_pragmas;
+    std::optional<include_cleaner::PreambleRecord> base_pragmas;
 };
 
 /// What the file compiles with in its project: the resolution the server
@@ -1026,7 +1026,7 @@ std::expected<ProjectInput, std::string> project_input(const SourceFile& file,
     if(resolution.synthesized) {
         input.add_synthesized(resolution.synthesized->files);
     }
-    std::optional<PreambleIncludeData> base_pragmas;
+    std::optional<include_cleaner::PreambleRecord> base_pragmas;
     // As the server parses: over the precompiled header the build declares
     // when its build is the compile of the unit writing it.
     if(auto writer = project.pch_writer(path_id, resolution);
@@ -1058,12 +1058,13 @@ void run_feature(FileEntry& entry,
     const auto& input = built.input;
     const auto& settings = project.settings;
     auto ic_config = project.rules.include_cleaner(rule_path(project.file_table, focus_id));
+    bool needs_ic = spec.name == "code-action" && ic_config.enabled();
     CompilationParams params{
         .kind = CompilationKind::Content,
         .input = input,
         .skip_bodies = true,
         .function_bodies = project.rules.function_body_rules(),
-        .record_include_cleaner = ic_config.enabled(),
+        .include_cleaner = needs_ic ? std::optional(include_cleaner::OpenBlocks{}) : std::nullopt,
     };
     if(settings.diagnostics.clang_tidy) {
         auto resolution = tidy::resolve_tidy_params(file.path);
@@ -1095,17 +1096,11 @@ void run_feature(FileEntry& entry,
     }
 
     std::optional<feature::IncludeCleanerResults> ic_results;
-    if(ic_config.enabled()) {
-        clang::include_cleaner::PragmaIncludes base_pragmas;
-        if(built.base_pragmas) {
-            auto lang = unit->lang_options().CPlusPlus ? clang::tooling::stdlib::Lang::CXX
-                                                       : clang::tooling::stdlib::Lang::C;
-            inject_pragmas(base_pragmas,
-                           built.base_pragmas->pragmas,
-                           unit->preprocessor().getFileManager(),
-                           lang);
-        }
-        ic_results = feature::analyze_includes(*unit, ic_config, nullptr, base_pragmas);
+    if(needs_ic) {
+        ic_results = feature::analyze_includes(*unit,
+                                               ic_config,
+                                               nullptr,
+                                               built.base_pragmas ? &*built.base_pragmas : nullptr);
     }
 
     auto run = [&](LocalSourceRange range) {

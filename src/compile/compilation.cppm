@@ -279,14 +279,10 @@ struct CompilationParams {
     std::vector<std::uint32_t> preamble_inactive_regions;
 
     /// Content: record focus-file includes, macro references and IWYU pragmas
-    /// past the PCH for include-cleaner analysis. Preamble and
-    /// PrecompiledHeader builds always record their share.
-    bool record_include_cleaner = false;
-
-    /// Open focus-file `begin_keep` / `begin_exports` block counts carried
-    /// across `preamble_bound` from the consumed preamble PCH.
-    std::uint32_t preamble_keep_blocks = 0;
-    std::uint32_t preamble_export_blocks = 0;
+    /// past the PCH for include-cleaner analysis, seeded with any
+    /// `begin_keep` / `begin_exports` blocks left open at `preamble_bound`.
+    /// Preamble and PrecompiledHeader builds always record their share.
+    std::optional<include_cleaner::OpenBlocks> include_cleaner;
 
     /// Set to stop the compile, an old one a newer request replaces.
     std::shared_ptr<std::atomic_bool> stop = std::make_shared<std::atomic_bool>(false);
@@ -727,15 +723,15 @@ public:
     /// header search and macro definitions.
     clang::Preprocessor& preprocessor();
 
-    /// Preamble and PrecompiledHeader: include-cleaner data collected for
+    /// Preamble and PrecompiledHeader: include-cleaner state collected for
     /// `.pch.idx`.
-    const PreambleIncludeData& preamble_include_data() const {
+    const include_cleaner::PreambleRecord& preamble_includes() const {
         return collected_preamble_includes;
     }
 
-    /// Content (when `CompilationParams::record_include_cleaner` was set):
-    /// include-cleaner data collected past the loaded PCH.
-    const BodyIncludeData& body_include_data() const {
+    /// Content (when `CompilationParams::include_cleaner` was set):
+    /// include-cleaner state collected past the loaded PCH.
+    const include_cleaner::BodyRecord& body_includes() const {
         return collected_body_includes;
     }
 
@@ -969,11 +965,9 @@ private:
 
     std::unique_ptr<tidy::ClangTidyChecker> checker;
 
-    IncludeCleanerRecorderPtr include_recorder;
+    include_cleaner::PreambleRecord collected_preamble_includes;
 
-    PreambleIncludeData collected_preamble_includes;
-
-    BodyIncludeData collected_body_includes;
+    include_cleaner::BodyRecord collected_body_includes;
 
     bool encoding_checked = false;
 

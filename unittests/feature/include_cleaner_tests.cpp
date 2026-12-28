@@ -6,6 +6,7 @@ import :compile.include_cleaner;
 import :feature.code_actions;
 import :feature.diagnostics;
 import :feature.include_cleaner;
+import :index.indexing;
 import :syntax.header_context;
 import :syntax.preamble;
 import :unittests.utils.temp_dir;
@@ -67,15 +68,14 @@ ZEST_CASE(UnusedAndMissingBasic) {
         .input = {.arguments = base_args(dir.root, main_path),
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root)},
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     cp.input.add_focus(main_path, code);
     auto unit = compile(std::move(cp));
     ZASSERT(unit->completed());
 
     feature::IncludeCleanerConfig config{.unused = true, .missing = true};
-    clang::include_cleaner::PragmaIncludes empty;
-    auto results = feature::analyze_includes(*unit, config, nullptr, empty);
+    auto results = feature::analyze_includes(*unit, config);
 
     ZASSERT(results.unused.size() == 1u);
     ZEXPECT(results.unused[0].header == "\"unused.h\"");
@@ -156,17 +156,17 @@ ZEST_CASE(PreamblePCHRoundTripAndPragmas) {
         auto pch_unit = compile(std::move(pch_cp));
         ZASSERT(pch_unit->has_output());
         auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                  {},
+                                                  index::build_tu_index(*pch_unit),
                                                   {},
                                                   {},
                                                   {},
                                                   "[]",
-                                                  pch_unit->preamble_include_data());
+                                                  pch_unit->preamble_includes());
         ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
     }
 
-    auto read_data = worker::read_preamble_include_data(idx_path);
-    ZASSERT(read_data.has_value());
+    auto read_idx = worker::open_preamble_index(idx_path);
+    ZASSERT(read_idx != nullptr);
 
     CompilationParams content_cp{
         .kind = CompilationKind::Content,
@@ -174,20 +174,14 @@ ZEST_CASE(PreamblePCHRoundTripAndPragmas) {
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root),
                   .pch = {pch_path, bound}},
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     content_cp.input.add_focus(main_path, code);
     auto unit = compile(std::move(content_cp));
     ZASSERT(unit->completed());
 
-    clang::include_cleaner::PragmaIncludes preamble_pragmas;
-    inject_pragmas(preamble_pragmas,
-                   read_data->pragmas,
-                   unit->preprocessor().getFileManager(),
-                   clang::tooling::stdlib::Lang::CXX);
-
     feature::IncludeCleanerConfig config{.unused = true, .missing = true};
-    auto results = feature::analyze_includes(*unit, config, &*read_data, preamble_pragmas);
+    auto results = feature::analyze_includes(*unit, config, &read_idx->includes);
 
     // Only `unused.h` should be flagged: every keep/always_keep/non-self-contained/
     // public_api/exporter/preamble-macro header must be preserved.
@@ -227,17 +221,17 @@ ZEST_CASE(SharedPCHAssociatedHeaderIsolation) {
         auto pch_unit = compile(std::move(pch_cp));
         ZASSERT(pch_unit->has_output());
         auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                  {},
+                                                  index::build_tu_index(*pch_unit),
                                                   {},
                                                   {},
                                                   {},
                                                   "[]",
-                                                  pch_unit->preamble_include_data());
+                                                  pch_unit->preamble_includes());
         ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
     }
 
-    auto read_data = worker::read_preamble_include_data(idx_path);
-    ZASSERT(read_data.has_value());
+    auto read_idx = worker::open_preamble_index(idx_path);
+    ZASSERT(read_idx != nullptr);
 
     auto run_for = [&](const std::string& path, const std::string& code) {
         CompilationParams cp{
@@ -246,17 +240,12 @@ ZEST_CASE(SharedPCHAssociatedHeaderIsolation) {
                       .directory = std::string(dir.root),
                       .project_root = std::string(dir.root),
                       .pch = {pch_path, bound}},
-            .record_include_cleaner = true,
+            .include_cleaner = include_cleaner::OpenBlocks{},
         };
         cp.input.add_focus(path, code);
         auto unit = compile(std::move(cp));
         ZASSERT(unit->completed());
-        clang::include_cleaner::PragmaIncludes pragmas;
-        inject_pragmas(pragmas,
-                       read_data->pragmas,
-                       unit->preprocessor().getFileManager(),
-                       clang::tooling::stdlib::Lang::CXX);
-        return feature::analyze_includes(*unit, {.unused = true}, &*read_data, pragmas);
+        return feature::analyze_includes(*unit, {.unused = true}, &read_idx->includes);
     };
 
     // foo.cpp keeps its associated foo.h; only extra.h is unused.
@@ -302,12 +291,13 @@ ZEST_CASE(ChainedBasePCHPragmas) {
         };
         auto unit = compile(std::move(cp));
         ZASSERT(unit->has_output());
-        auto blob = worker::encode_base_pch_index(unit->preamble_include_data());
+        auto blob = worker::encode_base_pch_index(unit->preamble_includes());
         ZASSERT(!static_cast<bool>(fs::write_file(base_idx, as_chars(blob))));
     }
 
-    auto base_data = worker::read_preamble_include_data(base_idx);
-    ZASSERT(base_data.has_value());
+    auto base_idx_loaded = worker::open_preamble_index(base_idx);
+    ZASSERT(base_idx_loaded != nullptr);
+    ZEXPECT(!base_idx_loaded->index.loaded());
 
     std::string code =
         "#include \"base_pch.h\"\n"
@@ -324,20 +314,16 @@ ZEST_CASE(ChainedBasePCHPragmas) {
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root),
                   .pch = {base_pch, 0}},
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     cp.input.add_focus(main_path, code);
     auto unit = compile(std::move(cp));
     ZASSERT(unit->completed());
 
-    clang::include_cleaner::PragmaIncludes pragmas;
-    inject_pragmas(pragmas,
-                   base_data->pragmas,
-                   unit->preprocessor().getFileManager(),
-                   clang::tooling::stdlib::Lang::CXX);
-
-    auto results =
-        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, pragmas);
+    auto results = feature::analyze_includes(*unit,
+                                             {.unused = true, .missing = true},
+                                             nullptr,
+                                             &base_idx_loaded->includes);
     // `pinned.h` has always_keep from base PCH; `base_pch.h` exports `BaseExported`;
     // `base_kept.h`'s file-local `keep` in base_pch.h does NOT leak to consumers;
     // `ApiType` resolves to public `"api.h"`.
@@ -369,14 +355,13 @@ ZEST_CASE(MalformedIWYUPragmasNoCrash) {
         .input = {.arguments = base_args(dir.root, main_path),
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root)},
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     cp.input.add_focus(main_path, code);
     auto unit = compile(std::move(cp));
     ZASSERT(unit->completed());
 
-    clang::include_cleaner::PragmaIncludes empty;
-    auto results = feature::analyze_includes(*unit, {.unused = true}, nullptr, empty);
+    auto results = feature::analyze_includes(*unit, {.unused = true});
     ZEXPECT(results.unused.size() == 1u);
 }
 
@@ -403,17 +388,14 @@ ZEST_CASE(AnalyzeAngledIgnoreAndDelimiters) {
         .input = {.arguments = std::move(args),
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root)},
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     cp.input.add_focus(main_path, code);
     auto unit = compile(std::move(cp));
     ZASSERT(unit->completed());
 
-    clang::include_cleaner::PragmaIncludes empty;
-
     // Default analyze_angled = false: non-stdlib angled unused header skipped.
-    auto default_res =
-        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    auto default_res = feature::analyze_includes(*unit, {.unused = true, .missing = true});
     ZEXPECT(default_res.unused.empty());
     ZASSERT(default_res.missing.size() == 1u);
     ZEXPECT(default_res.missing[0].spelling == "<acme/lib.h>");
@@ -421,9 +403,7 @@ ZEST_CASE(AnalyzeAngledIgnoreAndDelimiters) {
     // analyze_angled = true catches it; quoted_includes overrides delimiter to "".
     auto strict_res = feature::analyze_includes(
         *unit,
-        {.unused = true, .missing = true, .analyze_angled = true, .quoted_includes = {"acme/**"}},
-        nullptr,
-        empty);
+        {.unused = true, .missing = true, .analyze_angled = true, .quoted_includes = {"acme/**"}});
     ZASSERT(strict_res.unused.size() == 1u);
     ZEXPECT(strict_res.unused[0].header == "<acme/unused_angled.h>");
     ZASSERT(strict_res.missing.size() == 1u);
@@ -432,9 +412,7 @@ ZEST_CASE(AnalyzeAngledIgnoreAndDelimiters) {
     // ignore glob filters both unused and missing.
     auto ignored_res = feature::analyze_includes(
         *unit,
-        {.unused = true, .missing = true, .analyze_angled = true, .ignore = {"acme/**"}},
-        nullptr,
-        empty);
+        {.unused = true, .missing = true, .analyze_angled = true, .ignore = {"acme/**"}});
     ZEXPECT(ignored_res.unused.empty());
     ZEXPECT(ignored_res.missing.empty());
 }
@@ -490,16 +468,14 @@ ZEST_CASE(Cpp20ModuleSymbolsSatisfiedAndGMFAnalyzed) {
             .input = {.arguments = base_args(dir.root, main_path),
                       .directory = std::string(dir.root),
                       .project_root = std::string(dir.root)},
-            .record_include_cleaner = true,
+            .include_cleaner = include_cleaner::OpenBlocks{},
         };
         cp.input.pcms.try_emplace("demo", pcm_path);
         cp.input.add_focus(main_path, main_code);
         auto unit = compile(std::move(cp));
         ZASSERT(unit->completed());
 
-        clang::include_cleaner::PragmaIncludes empty;
-        auto results =
-            feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+        auto results = feature::analyze_includes(*unit, {.unused = true, .missing = true});
         ZEXPECT(results.unused.empty());
         ZASSERT(results.missing.size() == 1u);
         ZEXPECT(results.missing[0].symbol == "GmfOnly");
@@ -515,15 +491,13 @@ ZEST_CASE(Cpp20ModuleSymbolsSatisfiedAndGMFAnalyzed) {
             .input = {.arguments = std::move(args),
                       .directory = std::string(dir.root),
                       .project_root = std::string(dir.root)},
-            .record_include_cleaner = true,
+            .include_cleaner = include_cleaner::OpenBlocks{},
         };
         cp.input.add_focus(mod_path, mod_code);
         auto unit = compile(std::move(cp));
         ZASSERT(unit->completed());
 
-        clang::include_cleaner::PragmaIncludes empty;
-        auto results =
-            feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+        auto results = feature::analyze_includes(*unit, {.unused = true, .missing = true});
         ZASSERT(results.unused.size() == 1u);
         ZEXPECT(results.unused[0].header == "\"unused_gmf.h\"");
     }
@@ -547,7 +521,7 @@ ZEST_CASE(BorrowedHeaderContextSkipped) {
         .input = {.arguments = std::move(args),
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root)},
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     cp.input.add_focus(header_path, header_code);
     cp.input.add_synthesized({
@@ -564,9 +538,7 @@ ZEST_CASE(BorrowedHeaderContextSkipped) {
     ZASSERT(unit->completed());
     ZASSERT(unit->borrows_context());
 
-    clang::include_cleaner::PragmaIncludes empty;
-    auto results =
-        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    auto results = feature::analyze_includes(*unit, {.unused = true, .missing = true});
     ZEXPECT(results.empty());
 }
 
@@ -594,15 +566,13 @@ ZEST_CASE(QuickFixesAndBatchEditsAndBOM) {
         .input = {.arguments = base_args(dir.root, main_path),
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root)},
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     cp.input.add_focus(main_path, with_bom);
     auto unit = compile(std::move(cp));
     ZASSERT(unit->completed());
 
-    clang::include_cleaner::PragmaIncludes empty;
-    auto results =
-        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    auto results = feature::analyze_includes(*unit, {.unused = true, .missing = true});
     ZASSERT(results.unused.size() == 2u);
     ZASSERT(results.missing.size() == 2u);
 
@@ -664,15 +634,13 @@ ZEST_CASE(FixAllInterleavedEdits) {
         .input = {.arguments = base_args(dir.root, main_path),
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root)},
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     cp.input.add_focus(main_path, text);
     auto unit = compile(std::move(cp));
     ZASSERT(unit->completed());
 
-    clang::include_cleaner::PragmaIncludes empty;
-    auto results =
-        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    auto results = feature::analyze_includes(*unit, {.unused = true, .missing = true});
     ZASSERT(results.unused.size() == 2u);
     ZASSERT(results.missing.size() == 1u);
 
@@ -725,17 +693,17 @@ ZEST_CASE(TrailingPragmaOnLastPreambleInclude) {
             auto pch_unit = compile(std::move(pch_cp));
             ZASSERT(pch_unit->has_output());
             auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                      {},
+                                                      index::build_tu_index(*pch_unit),
                                                       {},
                                                       {},
                                                       {},
                                                       "[]",
-                                                      pch_unit->preamble_include_data());
+                                                      pch_unit->preamble_includes());
             ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
         }
 
-        auto read_data = worker::read_preamble_include_data(idx_path);
-        ZASSERT(read_data.has_value());
+        auto read_idx = worker::open_preamble_index(idx_path);
+        ZASSERT(read_idx != nullptr);
 
         CompilationParams content_cp{
             .kind = CompilationKind::Content,
@@ -743,19 +711,13 @@ ZEST_CASE(TrailingPragmaOnLastPreambleInclude) {
                       .directory = std::string(dir.root),
                       .project_root = std::string(dir.root),
                       .pch = {pch_path, bound}},
-            .record_include_cleaner = true,
+            .include_cleaner = include_cleaner::OpenBlocks{},
         };
         content_cp.input.add_focus(main_path, code);
         auto unit = compile(std::move(content_cp));
         ZASSERT(unit->completed());
 
-        clang::include_cleaner::PragmaIncludes pragmas;
-        inject_pragmas(pragmas,
-                       read_data->pragmas,
-                       unit->preprocessor().getFileManager(),
-                       clang::tooling::stdlib::Lang::CXX);
-
-        auto results = feature::analyze_includes(*unit, {.unused = true}, &*read_data, pragmas);
+        auto results = feature::analyze_includes(*unit, {.unused = true}, &read_idx->includes);
         ZEXPECT(results.unused.empty());
     }
 }
@@ -779,14 +741,13 @@ ZEST_CASE(KeepFixTrailingCommentAndContinuedInclude) {
             .input = {.arguments = base_args(dir.root, main_path),
                       .directory = std::string(dir.root),
                       .project_root = std::string(dir.root)},
-            .record_include_cleaner = true,
+            .include_cleaner = include_cleaner::OpenBlocks{},
         };
         cp.input.add_focus(main_path, src);
         auto unit = compile(std::move(cp));
         ZASSERT(unit->completed());
         ZASSERT(collect_errors(*unit).empty());
-        clang::include_cleaner::PragmaIncludes empty;
-        return feature::analyze_includes(*unit, {.unused = true}, nullptr, empty);
+        return feature::analyze_includes(*unit, {.unused = true});
     };
 
     auto initial = analyze_text(text);
@@ -844,15 +805,13 @@ ZEST_CASE(ExportStackExitFileAndStrayPragmas) {
         .input = {.arguments = base_args(dir.root, main_path),
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root)},
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     cp.input.add_focus(main_path, text);
     auto unit = compile(std::move(cp));
     ZASSERT(unit->completed());
 
-    clang::include_cleaner::PragmaIncludes empty;
-    auto results =
-        feature::analyze_includes(*unit, {.unused = true, .missing = true}, nullptr, empty);
+    auto results = feature::analyze_includes(*unit, {.unused = true, .missing = true});
     // sub2.h must still be exported by umbrella.h despite sub1.h's unclosed export pragma,
     // and end_keep must close begin_keep past the stray `// IWYU pragma: keep` so after_block.h is
     // flagged.
@@ -882,14 +841,13 @@ ZEST_CASE(TidyAndIncludeCleanerNoUAF) {
                   .directory = std::string(dir.root),
                   .project_root = std::string(dir.root)},
         .tidy = std::move(tidy_params),
-        .record_include_cleaner = true,
+        .include_cleaner = include_cleaner::OpenBlocks{},
     };
     cp.input.add_focus(main_path, text);
     auto unit = compile(std::move(cp));
     ZASSERT(unit->completed());
 
-    clang::include_cleaner::PragmaIncludes empty;
-    auto results = feature::analyze_includes(*unit, {.unused = true}, nullptr, empty);
+    auto results = feature::analyze_includes(*unit, {.unused = true});
     ZASSERT(results.unused.size() == 1u);
     ZEXPECT(results.unused[0].header == "\"unused.h\"");
 }
@@ -911,7 +869,7 @@ ZEST_CASE(RemovePreservesLeadingBlockComment) {
             .input = {.arguments = base_args(dir.root, main_path),
                       .directory = std::string(dir.root),
                       .project_root = std::string(dir.root)},
-            .record_include_cleaner = true,
+            .include_cleaner = include_cleaner::OpenBlocks{},
         };
         cp.input.add_focus(main_path, src);
         auto unit = compile(std::move(cp));
@@ -921,8 +879,7 @@ ZEST_CASE(RemovePreservesLeadingBlockComment) {
     };
 
     auto unit = compile_text(text);
-    clang::include_cleaner::PragmaIncludes empty;
-    auto results = feature::analyze_includes(*unit, {.unused = true}, nullptr, empty);
+    auto results = feature::analyze_includes(*unit, {.unused = true});
     ZASSERT(results.unused.size() == 1u);
 
     auto after_remove = apply_edits(text,
@@ -969,17 +926,17 @@ ZEST_CASE(OpenIWYUBlocksCrossPreambleBoundary) {
             auto pch_unit = compile(std::move(pch_cp));
             ZASSERT(pch_unit->has_output());
             auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                      {},
+                                                      index::build_tu_index(*pch_unit),
                                                       {},
                                                       {},
                                                       {},
                                                       "[]",
-                                                      pch_unit->preamble_include_data());
+                                                      pch_unit->preamble_includes());
             ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
         }
 
-        auto read_data = worker::read_preamble_include_data(idx_path);
-        ZASSERT(read_data.has_value());
+        auto read_idx = worker::open_preamble_index(idx_path);
+        ZASSERT(read_idx != nullptr);
 
         CompilationParams content_cp{
             .kind = CompilationKind::Content,
@@ -987,21 +944,13 @@ ZEST_CASE(OpenIWYUBlocksCrossPreambleBoundary) {
                       .directory = std::string(dir.root),
                       .project_root = std::string(dir.root),
                       .pch = {pch_path, bound}},
-            .record_include_cleaner = true,
-            .preamble_keep_blocks = read_data->open_keep_blocks,
-            .preamble_export_blocks = read_data->open_export_blocks,
+            .include_cleaner = read_idx->includes.open_blocks,
         };
         content_cp.input.add_focus(main_path, code);
         auto unit = compile(std::move(content_cp));
         ZASSERT(unit->completed());
 
-        clang::include_cleaner::PragmaIncludes pragmas;
-        inject_pragmas(pragmas,
-                       read_data->pragmas,
-                       unit->preprocessor().getFileManager(),
-                       clang::tooling::stdlib::Lang::CXX);
-
-        auto results = feature::analyze_includes(*unit, {.unused = true}, &*read_data, pragmas);
+        auto results = feature::analyze_includes(*unit, {.unused = true}, &read_idx->includes);
         ZASSERT(results.unused.size() == 1u);
         ZEXPECT(results.unused[0].header == "\"after.h\"");
     }

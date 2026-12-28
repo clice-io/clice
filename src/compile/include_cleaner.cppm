@@ -9,9 +9,13 @@ namespace clice {
 
 class CompilationUnit;
 
+}
+
+namespace clice::include_cleaner {
+
 /// One `#include` directive written in the focus file, as the preprocessor
 /// saw it.
-struct RecordedInclude {
+struct Include {
     /// Header name as written without quotes or angle brackets (`vector`,
     /// `foo.h`).
     std::string spelled;
@@ -31,7 +35,7 @@ struct RecordedInclude {
 
 /// One macro reference in the focus file's preamble, serialized for the
 /// stateful worker parsing past the PCH.
-struct RecordedMacroRef {
+struct MacroRef {
     std::string name;
 
     /// Canonical path of the file defining the macro; empty when defined in
@@ -54,7 +58,7 @@ struct RecordedMacroRef {
 /// across worker processes, VFS views and cache reloads. Deduced associated
 /// headers (`foo.cpp` -> `foo.h`) are intentionally excluded here so shared
 /// preamble PCHs stay file-agnostic.
-struct RecordedPragmas {
+struct Pragmas {
     /// `header canonical path -> verbatim public spelling` (empty string
     /// for `// IWYU pragma: private` without `, include ...`).
     std::vector<std::pair<std::string, std::string>> iwyu_public;
@@ -78,73 +82,65 @@ struct RecordedPragmas {
     }
 };
 
+/// Open focus-file `begin_keep` / `begin_exports` block depths carried across
+/// `preamble_bound` so the body parse keeps subsequent `#include`s until the
+/// matching `end_keep` / `end_exports`.
+struct OpenBlocks {
+    std::uint32_t keep = 0;
+    std::uint32_t exports = 0;
+};
+
 /// Include-cleaner state captured during a PCH build (`Preamble` or
 /// `PrecompiledHeader`) and persisted in `.pch.idx`.
-struct PreambleIncludeData {
-    std::vector<RecordedInclude> includes;
-    std::vector<RecordedMacroRef> macro_refs;
-    RecordedPragmas pragmas;
-    /// Open focus-file `begin_keep` / `begin_exports` block depths left at
-    /// `preamble_bound` so the body parse keeps subsequent `#include`s until
-    /// the matching `end_keep` / `end_exports`.
-    std::uint32_t open_keep_blocks = 0;
-    std::uint32_t open_export_blocks = 0;
-
-    bool empty() const {
-        return includes.empty() && macro_refs.empty() && pragmas.empty() && open_keep_blocks == 0 &&
-               open_export_blocks == 0;
-    }
+struct PreambleRecord {
+    std::vector<Include> includes;
+    std::vector<MacroRef> macro_refs;
+    Pragmas pragmas;
+    OpenBlocks open_blocks;
 };
 
 /// Include-cleaner state captured during a `Content` parse past any loaded
 /// PCH, kept in memory on the unit.
-struct BodyIncludeData {
-    std::vector<RecordedInclude> includes;
+struct BodyRecord {
+    std::vector<Include> includes;
     std::vector<clang::include_cleaner::SymbolReference> macro_refs;
-    RecordedPragmas pragmas;
+    Pragmas pragmas;
     /// 1-based focus-file line numbers carrying a single-line `keep`,
     /// `associated` or `export` pragma (used to match trailing pragmas on
     /// the last `#include` of a preamble PCH).
     std::vector<std::uint32_t> keep_lines;
 };
 
-/// Inject serialized `pragmas` into `out`, resolving file paths to
-/// `UniqueID` through `fm`. May be called repeatedly to layer base PCH,
-/// preamble PCH and focus-file body pragmas.
-void inject_pragmas(clang::include_cleaner::PragmaIncludes& out,
-                    const RecordedPragmas& pragmas,
-                    clang::FileManager& fm,
-                    clang::tooling::stdlib::Lang lang);
-
-/// Mark `id` as kept in `out` (used for the focus file's deduced associated
-/// header).
-void mark_keep(clang::include_cleaner::PragmaIncludes& out, llvm::sys::fs::UniqueID id);
-
-class IncludeCleanerRecorder;
-
-struct IncludeCleanerRecorderDeleter {
-    void operator()(IncludeCleanerRecorder* recorder) const;
+/// What a `Recorder` collects for one compile.
+enum class RecordMode : std::uint8_t {
+    /// `PrecompiledHeader`: header pragmas only.
+    HeaderPragmas,
+    /// `Preamble`: focus-file includes, serializable macro refs, header
+    /// pragmas, and open focus-file IWYU blocks.
+    Preamble,
+    /// `Content`: focus-file includes, live macro refs, header pragmas, and
+    /// single-line focus-file keep pragmas past the PCH.
+    Body,
 };
 
-using IncludeCleanerRecorderPtr =
-    std::unique_ptr<IncludeCleanerRecorder, IncludeCleanerRecorderDeleter>;
+class Recorder;
 
-/// Attach a recorder to `pp` for `unit`. `record_focus_file` captures
-/// focus-file includes and macro references (off for `PrecompiledHeader`,
-/// which only contributes header pragmas); `live_macros` records live
-/// `SymbolReference`s in `BodyIncludeData` instead of serializable
-/// `RecordedMacroRef`s in `PreambleIncludeData`.
-IncludeCleanerRecorderPtr attach_include_recorder(CompilationUnit& unit,
-                                                  clang::Preprocessor& pp,
-                                                  bool record_focus_file,
-                                                  bool live_macros,
-                                                  std::uint32_t initial_keep_blocks = 0,
-                                                  std::uint32_t initial_export_blocks = 0);
+struct RecorderDeleter {
+    void operator()(Recorder* recorder) const;
+};
 
-/// Finalize the recorder after the parse finishes, transferring sorted
-/// results onto `preamble_out` or `body_out`.
-void finish_include_recorder(IncludeCleanerRecorder& recorder,
-                             PreambleIncludeData& preamble_out,
-                             BodyIncludeData& body_out);
+using RecorderPtr = std::unique_ptr<Recorder, RecorderDeleter>;
 
-}  // namespace clice
+/// Attach a recorder to `pp` for `unit`.
+RecorderPtr attach_recorder(CompilationUnit& unit,
+                            clang::Preprocessor& pp,
+                            RecordMode mode,
+                            OpenBlocks open_blocks = {});
+
+/// Finalize a `HeaderPragmas` or `Preamble` recorder after the parse ends.
+PreambleRecord finish_preamble(Recorder& recorder);
+
+/// Finalize a `Body` recorder after the parse ends.
+BodyRecord finish_body(Recorder& recorder);
+
+}  // namespace clice::include_cleaner
