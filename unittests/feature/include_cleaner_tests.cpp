@@ -155,13 +155,14 @@ ZEST_CASE(PreamblePCHRoundTripAndPragmas) {
         pch_cp.input.add_remapped_file(main_path, code, bound);
         auto pch_unit = compile(std::move(pch_cp));
         ZASSERT(pch_unit->has_output());
-        auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                  index::build_tu_index(*pch_unit),
-                                                  {},
-                                                  {},
-                                                  {},
-                                                  "[]",
-                                                  pch_unit->preamble_includes());
+        auto blob = worker::encode_preamble_index(
+            pch_unit->focus_file().content(),
+            index::build_tu_index(*pch_unit),
+            {},
+            {},
+            {},
+            "[]",
+            include_cleaner::snapshot(*pch_unit, *pch_unit->include_record()));
         ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
     }
 
@@ -220,13 +221,14 @@ ZEST_CASE(SharedPCHAssociatedHeaderIsolation) {
         pch_cp.input.add_remapped_file(foo_path, foo_code, bound);
         auto pch_unit = compile(std::move(pch_cp));
         ZASSERT(pch_unit->has_output());
-        auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                  index::build_tu_index(*pch_unit),
-                                                  {},
-                                                  {},
-                                                  {},
-                                                  "[]",
-                                                  pch_unit->preamble_includes());
+        auto blob = worker::encode_preamble_index(
+            pch_unit->focus_file().content(),
+            index::build_tu_index(*pch_unit),
+            {},
+            {},
+            {},
+            "[]",
+            include_cleaner::snapshot(*pch_unit, *pch_unit->include_record()));
         ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
     }
 
@@ -291,7 +293,8 @@ ZEST_CASE(ChainedBasePCHPragmas) {
         };
         auto unit = compile(std::move(cp));
         ZASSERT(unit->has_output());
-        auto blob = worker::encode_base_pch_index(unit->preamble_includes());
+        ZASSERT(unit->include_record() != nullptr);
+        auto blob = worker::encode_base_pch_index(unit->include_record()->pragmas);
         ZASSERT(!static_cast<bool>(fs::write_file(base_idx, as_chars(blob))));
     }
 
@@ -323,7 +326,7 @@ ZEST_CASE(ChainedBasePCHPragmas) {
     auto results = feature::analyze_includes(*unit,
                                              {.unused = true, .missing = true},
                                              nullptr,
-                                             &base_idx_loaded->includes);
+                                             &base_idx_loaded->includes.pragmas);
     // `pinned.h` has always_keep from base PCH; `base_pch.h` exports `BaseExported`;
     // `base_kept.h`'s file-local `keep` in base_pch.h does NOT leak to consumers;
     // `ApiType` resolves to public `"api.h"`.
@@ -692,13 +695,14 @@ ZEST_CASE(TrailingPragmaOnLastPreambleInclude) {
             pch_cp.input.add_remapped_file(main_path, code, bound);
             auto pch_unit = compile(std::move(pch_cp));
             ZASSERT(pch_unit->has_output());
-            auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                      index::build_tu_index(*pch_unit),
-                                                      {},
-                                                      {},
-                                                      {},
-                                                      "[]",
-                                                      pch_unit->preamble_includes());
+            auto blob = worker::encode_preamble_index(
+                pch_unit->focus_file().content(),
+                index::build_tu_index(*pch_unit),
+                {},
+                {},
+                {},
+                "[]",
+                include_cleaner::snapshot(*pch_unit, *pch_unit->include_record()));
             ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
         }
 
@@ -925,13 +929,14 @@ ZEST_CASE(OpenIWYUBlocksCrossPreambleBoundary) {
             pch_cp.input.add_remapped_file(main_path, code, bound);
             auto pch_unit = compile(std::move(pch_cp));
             ZASSERT(pch_unit->has_output());
-            auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                      index::build_tu_index(*pch_unit),
-                                                      {},
-                                                      {},
-                                                      {},
-                                                      "[]",
-                                                      pch_unit->preamble_includes());
+            auto blob = worker::encode_preamble_index(
+                pch_unit->focus_file().content(),
+                index::build_tu_index(*pch_unit),
+                {},
+                {},
+                {},
+                "[]",
+                include_cleaner::snapshot(*pch_unit, *pch_unit->include_record()));
             ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
         }
 
@@ -1034,13 +1039,14 @@ ZEST_CASE(PreambleMacroExpandsLaterHeaderMacro) {
             pch_cp.input.add_remapped_file(path, code, bound);
             auto pch_unit = compile(std::move(pch_cp));
             ZASSERT(pch_unit->has_output());
-            auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                      index::build_tu_index(*pch_unit),
-                                                      {},
-                                                      {},
-                                                      {},
-                                                      "[]",
-                                                      pch_unit->preamble_includes());
+            auto blob = worker::encode_preamble_index(
+                pch_unit->focus_file().content(),
+                index::build_tu_index(*pch_unit),
+                {},
+                {},
+                {},
+                "[]",
+                include_cleaner::snapshot(*pch_unit, *pch_unit->include_record()));
             ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
         }
 
@@ -1090,13 +1096,14 @@ ZEST_CASE(PreambleMacroExpandsLaterHeaderMacro) {
             pch_cp.input.add_remapped_file(path, code, bound);
             auto pch_unit = compile(std::move(pch_cp));
             ZASSERT(pch_unit->has_output());
-            auto blob = worker::encode_preamble_index(pch_unit->focus_file().content(),
-                                                      index::build_tu_index(*pch_unit),
-                                                      {},
-                                                      {},
-                                                      {},
-                                                      "[]",
-                                                      pch_unit->preamble_includes());
+            auto blob = worker::encode_preamble_index(
+                pch_unit->focus_file().content(),
+                index::build_tu_index(*pch_unit),
+                {},
+                {},
+                {},
+                "[]",
+                include_cleaner::snapshot(*pch_unit, *pch_unit->include_record()));
             ZASSERT(!static_cast<bool>(fs::write_file(idx_path, as_chars(blob))));
         }
 
@@ -1150,6 +1157,98 @@ ZEST_CASE(FatalErrorSkipsAnalysis) {
 
     auto results = feature::analyze_includes(*unit, {.unused = true, .missing = true});
     ZEXPECT(results.empty());
+}
+
+ZEST_CASE(RefusedBasePCHIgnoresStalePragmas) {
+    TempDir dir;
+    dir.touch("dep.h",
+              "#pragma once\n"
+              "#if KEEP_DEP\n"
+              "// IWYU pragma: always_keep\n"
+              "#endif\n"
+              "struct Dep {};\n");
+    dir.touch("base_pch.h", "#pragma once\n#include \"dep.h\"\n");
+
+    auto base_header = dir.path("base_pch.h");
+    auto base_pch = dir.path("base_pch.pch");
+    auto base_idx = dir.path("base_pch.pch.idx");
+    {
+        auto args = base_args(dir.root, base_header);
+        args.insert(args.begin() + 1, {"-x", "c++-header", "-DKEEP_DEP=1"});
+        CompilationParams cp{
+            .kind = CompilationKind::PrecompiledHeader,
+            .input = {.arguments = std::move(args),
+                      .directory = std::string(dir.root),
+                      .project_root = std::string(dir.root)},
+            .output_file = base_pch,
+        };
+        auto unit = compile(std::move(cp));
+        ZASSERT(unit->has_output());
+        ZASSERT(unit->include_record() != nullptr);
+        auto blob = worker::encode_base_pch_index(unit->include_record()->pragmas);
+        ZASSERT(!static_cast<bool>(fs::write_file(base_idx, as_chars(blob))));
+    }
+
+    auto base_idx_loaded = worker::open_preamble_index(base_idx);
+    ZASSERT(base_idx_loaded != nullptr);
+
+    std::string code =
+        "#include \"dep.h\"\n"
+        "int x = 1;\n";
+    dir.touch("main.cpp", code);
+    auto main_path = dir.path("main.cpp");
+
+    auto args = base_args(dir.root, main_path);
+    args.insert(args.begin() + 1, {"-DKEEP_DEP=0", "-include", base_header});
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = std::move(args),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root),
+                  .pch = {base_pch, 0}},
+        .include_cleaner = include_cleaner::OpenBlocks{},
+    };
+    cp.input.add_focus(main_path, code);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+    ZEXPECT(!unit->used_pch());
+
+    auto results = feature::analyze_includes(*unit,
+                                             {.unused = true},
+                                             nullptr,
+                                             &base_idx_loaded->includes.pragmas);
+    ZASSERT(results.unused.size() == 1u);
+    ZEXPECT(results.unused[0].header == "\"dep.h\"");
+}
+
+ZEST_CASE(RepeatedMacroFragmentKeepsBothProviders) {
+    TempDir dir;
+    dir.touch("def.inc", "#define M 1\n");
+    dir.touch("a.h", "#pragma once\n#include \"def.inc\"\n");
+    dir.touch("b.h", "#pragma once\n#include \"def.inc\"\n");
+
+    std::string code =
+        "#include \"a.h\"\n"
+        "int x = M;\n"
+        "#undef M\n"
+        "#include \"b.h\"\n"
+        "int y = M;\n";
+    dir.touch("main.cpp", code);
+    auto path = dir.path("main.cpp");
+
+    CompilationParams cp{
+        .kind = CompilationKind::Content,
+        .input = {.arguments = base_args(dir.root, path),
+                  .directory = std::string(dir.root),
+                  .project_root = std::string(dir.root)},
+        .include_cleaner = include_cleaner::OpenBlocks{},
+    };
+    cp.input.add_focus(path, code);
+    auto unit = compile(std::move(cp));
+    ZASSERT(unit->completed());
+
+    auto results = feature::analyze_includes(*unit, {.unused = true});
+    ZEXPECT(results.unused.empty());
 }
 
 };  // ZEST_SUITE(IncludeCleaner)

@@ -458,10 +458,14 @@ bool overlaps_error(CompilationUnit& unit, LocalSourceRange range) {
 auto analyze_includes(CompilationUnit& unit,
                       const IncludeCleanerConfig& config,
                       const include_cleaner::PreambleRecord* preamble,
-                      const include_cleaner::PreambleRecord* base) -> IncludeCleanerResults {
+                      const include_cleaner::Pragmas* base) -> IncludeCleanerResults {
     if(!config.enabled() || unit.fatal_error() || unit.lang_options().ObjC ||
        unit.borrows_context()) {
         return {};
+    }
+    if(!unit.used_pch()) {
+        preamble = nullptr;
+        base = nullptr;
     }
 
     auto& pp = unit.preprocessor();
@@ -480,14 +484,18 @@ auto analyze_includes(CompilationUnit& unit,
     auto angled_globs = compile_patterns(config.angled_includes);
     auto quoted_globs = compile_patterns(config.quoted_includes);
 
+    const auto* body = unit.include_record();
+
     ic::PragmaIncludes pragmas;
     if(base) {
-        inject_pragmas(pragmas, base->pragmas, fm, lang);
+        inject_pragmas(pragmas, *base, fm, lang);
     }
     if(preamble) {
         inject_pragmas(pragmas, preamble->pragmas, fm, lang);
     }
-    inject_pragmas(pragmas, unit.body_includes().pragmas, fm, lang);
+    if(body) {
+        inject_pragmas(pragmas, body->pragmas, fm, lang);
+    }
 
     // Build `Includes` over all focus-file `#include`s (preamble + body).
     ic::Includes includes;
@@ -516,7 +524,9 @@ auto analyze_includes(CompilationUnit& unit,
     if(preamble) {
         add_includes(preamble->includes);
     }
-    add_includes(unit.body_includes().includes);
+    if(body) {
+        add_includes(body->includes);
+    }
 
     // Evaluate deduced associated header (`foo.cpp` -> first `#include "foo.h"`)
     // per focus file rather than baking it into shared preamble PCHs.
@@ -532,10 +542,9 @@ auto analyze_includes(CompilationUnit& unit,
     // Apply trailing single-line `keep`/`associated`/`export` pragmas parsed in
     // the body onto any preamble `#include` sitting on the same line (when
     // `preamble_bound` cut right before the trailing comment).
-    const auto& body_keep_lines = unit.body_includes().keep_lines;
-    if(preamble && !body_keep_lines.empty()) {
+    if(preamble && body && !body->keep_lines.empty()) {
         for(const auto& inc: includes.all()) {
-            if(inc.Resolved && ranges::binary_search(body_keep_lines, inc.Line)) {
+            if(inc.Resolved && ranges::binary_search(body->keep_lines, inc.Line)) {
                 mark_keep(pragmas, inc.Resolved->getUniqueID());
             }
         }
@@ -546,7 +555,9 @@ auto analyze_includes(CompilationUnit& unit,
     if(preamble) {
         append_preamble_macros(unit, *preamble, macro_refs);
     }
-    macro_refs.append_range(unit.body_includes().macro_refs);
+    if(body) {
+        macro_refs.append_range(body->macro_refs);
+    }
 
     auto resource_dir = header_search.getModuleMap().getBuiltinDir();
     bool has_imported_modules =

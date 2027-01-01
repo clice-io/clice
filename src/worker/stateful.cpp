@@ -378,12 +378,17 @@ RequestResult<worker::CompileParams>
                 auto diags = feature::diagnostics(*unit);
                 feature::IncludeCleanerResults ic_results;
                 if(ic_ready && !stop->load(std::memory_order_relaxed)) {
+                    const include_cleaner::Pragmas* base_pragmas =
+                        doc->cached_base_includes.record
+                            ? &doc->cached_base_includes.record->pragmas
+                            : nullptr;
                     ic_results = feature::analyze_includes(*unit,
                                                            params.include_cleaner,
                                                            doc->cached_preamble_includes.get(),
-                                                           doc->cached_base_includes.get());
+                                                           base_pragmas);
                     diags.append_range(feature::include_cleaner_diagnostics(ic_results));
                 }
+                unit->release_include_record();
                 if(index_error) {
                     diags.push_back(feature::index_unavailable(*index_error));
                 }

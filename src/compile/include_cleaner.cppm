@@ -90,37 +90,26 @@ struct OpenBlocks {
     std::uint32_t exports = 0;
 };
 
-/// Include-cleaner state captured during a PCH build (`Preamble` or
-/// `PrecompiledHeader`) and persisted in `.pch.idx`.
-struct PreambleRecord {
-    std::vector<Include> includes;
-    std::vector<MacroRef> macro_refs;
-    Pragmas pragmas;
-    OpenBlocks open_blocks;
-};
-
-/// Include-cleaner state captured during a `Content` parse past any loaded
-/// PCH, kept in memory on the unit.
-struct BodyRecord {
+/// Live include-cleaner state captured during a compile, alive for the
+/// unit's lifetime.
+struct Record {
     std::vector<Include> includes;
     std::vector<clang::include_cleaner::SymbolReference> macro_refs;
     Pragmas pragmas;
+    OpenBlocks open_blocks;
     /// 1-based focus-file line numbers carrying a single-line `keep`,
     /// `associated` or `export` pragma (used to match trailing pragmas on
     /// the last `#include` of a preamble PCH).
     std::vector<std::uint32_t> keep_lines;
 };
 
-/// What a `Recorder` collects for one compile.
-enum class RecordMode : std::uint8_t {
-    /// `PrecompiledHeader`: header pragmas only.
-    HeaderPragmas,
-    /// `Preamble`: focus-file includes, serializable macro refs, header
-    /// pragmas, and open focus-file IWYU blocks.
-    Preamble,
-    /// `Content`: focus-file includes, live macro refs, header pragmas, and
-    /// single-line focus-file keep pragmas past the PCH.
-    Body,
+/// Portable include-cleaner snapshot persisted in `.pch.idx` and reused
+/// across worker processes.
+struct PreambleRecord {
+    std::vector<Include> includes;
+    std::vector<MacroRef> macro_refs;
+    Pragmas pragmas;
+    OpenBlocks open_blocks;
 };
 
 class Recorder;
@@ -131,16 +120,18 @@ struct RecorderDeleter {
 
 using RecorderPtr = std::unique_ptr<Recorder, RecorderDeleter>;
 
-/// Attach a recorder to `pp` for `unit`.
+/// Attach a recorder to `pp` for `unit`. When `focus_file` is false
+/// (`PrecompiledHeader`), only header-level IWYU pragmas are recorded.
 RecorderPtr attach_recorder(CompilationUnit& unit,
                             clang::Preprocessor& pp,
-                            RecordMode mode,
+                            bool focus_file,
                             OpenBlocks open_blocks = {});
 
-/// Finalize a `HeaderPragmas` or `Preamble` recorder after the parse ends.
-PreambleRecord finish_preamble(Recorder& recorder);
+/// Detach and finalize `recorder` after the parse ends.
+std::unique_ptr<Record> finish(Recorder& recorder);
 
-/// Finalize a `Body` recorder after the parse ends.
-BodyRecord finish_body(Recorder& recorder);
+/// Convert a live `Record` into a portable `PreambleRecord` while `unit`
+/// is still alive.
+PreambleRecord snapshot(CompilationUnit& unit, const Record& record);
 
 }  // namespace clice::include_cleaner

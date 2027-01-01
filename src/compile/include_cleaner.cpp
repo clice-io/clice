@@ -19,13 +19,13 @@ class Recorder {
 public:
     Recorder(CompilationUnit& unit,
              clang::Preprocessor& pp,
-             RecordMode mode,
+             bool focus_file,
              OpenBlocks open_blocks) :
         unit(unit), pp(pp), sm(pp.getSourceManager()), header_info(pp.getHeaderSearchInfo()),
         lang(pp.getLangOpts().CPlusPlus ? clang::tooling::stdlib::Lang::CXX
                                         : clang::tooling::stdlib::Lang::C),
-        mode(mode) {
-        if(record_focus_file()) {
+        record_focus_file(focus_file) {
+        if(record_focus_file) {
             for(std::uint32_t i = 0; i < open_blocks.keep; i += 1) {
                 keep_stack.push_back({.seen_at_line = 0, .block = true});
             }
@@ -55,11 +55,10 @@ public:
         }
     }
 
-    PreambleRecord finish_preamble() {
-        assert(!live_macros() && "preamble finish on body recorder");
+    std::unique_ptr<Record> finish() {
         detach();
         OpenBlocks open;
-        if(record_focus_file()) {
+        if(record_focus_file) {
             for(const auto& entry: keep_stack) {
                 if(entry.block) {
                     open.keep += 1;
@@ -71,35 +70,17 @@ public:
                 }
             }
         }
-        return {
+        sort_unique(focus_keep_lines);
+        return std::make_unique<Record>(Record{
             .includes = std::move(includes),
-            .macro_refs = std::move(recorded_macro_refs),
+            .macro_refs = std::move(macro_refs),
             .pragmas = finish_pragmas(),
             .open_blocks = open,
-        };
-    }
-
-    BodyRecord finish_body() {
-        assert(live_macros() && "body finish on preamble recorder");
-        detach();
-        sort_unique(focus_keep_lines);
-        return {
-            .includes = std::move(includes),
-            .macro_refs = std::move(live_macro_refs),
-            .pragmas = finish_pragmas(),
             .keep_lines = std::move(focus_keep_lines),
-        };
+        });
     }
 
 private:
-    bool record_focus_file() const {
-        return mode != RecordMode::HeaderPragmas;
-    }
-
-    bool live_macros() const {
-        return mode == RecordMode::Body;
-    }
-
     Pragmas finish_pragmas() {
         Pragmas pragmas;
         pragmas.iwyu_public.reserve(iwyu_public.size());
@@ -289,7 +270,7 @@ private:
                                 bool is_angled,
                                 clang::OptionalFileEntryRef file) {
         auto hash_fid = unit.file_id(hash_loc);
-        bool in_focus = record_focus_file() && unit.focus_file().contains(hash_fid);
+        bool in_focus = record_focus_file && unit.focus_file().contains(hash_fid);
         if(!in_focus && export_stack.empty()) {
             return;
         }
@@ -340,7 +321,7 @@ private:
             return;
         }
         if((top.block && hash_line > top.seen_at_line) || top.seen_at_line == hash_line) {
-            if(record_focus_file() && top.seen_at_file == sm.getMainFileID()) {
+            if(record_focus_file && top.seen_at_file == sm.getMainFileID()) {
                 // Focus-file export marks the header kept without recording
                 // the builder's filename into `iwyu_export_by`, preserving
                 // shared preamble PCHs.
@@ -396,14 +377,12 @@ private:
         }
         auto comment_fid = unit.file_id(range.getBegin());
         auto comment_line = comment_ploc.getLine();
-        bool in_focus = record_focus_file() && comment_fid == sm.getMainFileID();
+        bool in_focus = record_focus_file && comment_fid == sm.getMainFileID();
 
         if(in_focus) {
             if(pragma->starts_with("keep") || pragma->starts_with("associated")) {
                 keep_stack.push_back({.seen_at_line = comment_line, .block = false});
-                if(live_macros()) {
-                    focus_keep_lines.push_back(comment_line);
-                }
+                focus_keep_lines.push_back(comment_line);
             } else if(pragma->starts_with("begin_keep")) {
                 keep_stack.push_back({.seen_at_line = comment_line, .block = true});
             } else if(pragma->starts_with("end_keep")) {
@@ -442,7 +421,7 @@ private:
                                     .seen_at_file = comment_fid,
                                     .path = fe->getName().str(),
                                     .block = false});
-            if(in_focus && live_macros()) {
+            if(in_focus) {
                 focus_keep_lines.push_back(comment_line);
             }
         } else if(pragma->starts_with("begin_exports")) {
@@ -463,7 +442,7 @@ private:
     }
 
     void on_macro_defined(const clang::MacroDirective* md) {
-        if(!record_focus_file() || !md ||
+        if(!record_focus_file || !md ||
            !unit.focus_file().contains(unit.file_id(md->getLocation()))) {
             return;
         }
@@ -483,7 +462,7 @@ private:
     }
 
     void record_macro_ref(const clang::Token& tok, const clang::MacroInfo& mi, bool explicit_ref) {
-        if(!record_focus_file() || mi.isBuiltinMacro() || !tok.getIdentifierInfo()) {
+        if(!record_focus_file || mi.isBuiltinMacro() || !tok.getIdentifierInfo()) {
             return;
         }
         auto ref_loc = tok.getLocation();
@@ -494,34 +473,17 @@ private:
         if(ref_fid != sm.getMainFileID() || ref_offset >= unit.focus_file().content().size()) {
             return;
         }
-        if(live_macros()) {
-            // Re-anchor in MainFileID so upstream `walkUsed`'s
-            // `isWrittenInMainFile` check keeps macros spelled in `PreambleFileID`.
-            live_macro_refs.push_back({
-                clang::include_cleaner::Macro{tok.getIdentifierInfo(), mi.getDefinitionLoc()},
-                unit.focus_file().location(ref_offset),
-                explicit_ref ? clang::include_cleaner::RefType::Explicit
-                             : clang::include_cleaner::RefType::Ambiguous,
-            });
-            return;
-        }
         auto def_loc = mi.getDefinitionLoc();
         if(def_loc.isInvalid()) {
             return;
         }
-        auto [def_fid, def_offset] = unit.written_at(def_loc);
-        std::string def_file;
-        if(def_fid.isValid() && !unit.is_builtin_file(def_fid)) {
-            if(auto fe = sm.getFileEntryRefForID(def_fid)) {
-                def_file = unit.file_path(*fe).str();
-            }
-        }
-        recorded_macro_refs.push_back({
-            .name = tok.getIdentifierInfo()->getName().str(),
-            .def_file = std::move(def_file),
-            .def_offset = def_offset,
-            .ref_offset = ref_offset,
-            .explicit_ref = explicit_ref,
+        // Re-anchor in MainFileID so upstream `walkUsed`'s
+        // `isWrittenInMainFile` check keeps macros spelled in `PreambleFileID`.
+        macro_refs.push_back({
+            clang::include_cleaner::Macro{tok.getIdentifierInfo(), def_loc},
+            unit.focus_file().location(ref_offset),
+            explicit_ref ? clang::include_cleaner::RefType::Explicit
+                         : clang::include_cleaner::RefType::Ambiguous,
         });
     }
 
@@ -550,7 +512,7 @@ private:
 
     clang::tooling::stdlib::Lang lang;
 
-    RecordMode mode;
+    bool record_focus_file;
 
     Callbacks* callbacks = nullptr;
 
@@ -572,9 +534,7 @@ private:
 
     std::vector<Include> includes;
 
-    std::vector<MacroRef> recorded_macro_refs;
-
-    std::vector<clang::include_cleaner::SymbolReference> live_macro_refs;
+    std::vector<clang::include_cleaner::SymbolReference> macro_refs;
 };
 
 void RecorderDeleter::operator()(Recorder* recorder) const {
@@ -583,19 +543,48 @@ void RecorderDeleter::operator()(Recorder* recorder) const {
 
 RecorderPtr attach_recorder(CompilationUnit& unit,
                             clang::Preprocessor& pp,
-                            RecordMode mode,
+                            bool focus_file,
                             OpenBlocks open_blocks) {
-    RecorderPtr recorder(new Recorder(unit, pp, mode, open_blocks));
+    RecorderPtr recorder(new Recorder(unit, pp, focus_file, open_blocks));
     recorder->attach();
     return recorder;
 }
 
-PreambleRecord finish_preamble(Recorder& recorder) {
-    return recorder.finish_preamble();
+std::unique_ptr<Record> finish(Recorder& recorder) {
+    return recorder.finish();
 }
 
-BodyRecord finish_body(Recorder& recorder) {
-    return recorder.finish_body();
+PreambleRecord snapshot(CompilationUnit& unit, const Record& record) {
+    PreambleRecord out{
+        .includes = record.includes,
+        .pragmas = record.pragmas,
+        .open_blocks = record.open_blocks,
+    };
+    out.macro_refs.reserve(record.macro_refs.size());
+    auto& sm = unit.preprocessor().getSourceManager();
+    auto focus = unit.focus_file();
+    for(const auto& ref: record.macro_refs) {
+        auto ref_offset = focus.written_offset(ref.RefLocation);
+        if(!ref_offset) {
+            continue;
+        }
+        auto macro = ref.Target.macro();
+        auto [def_fid, def_offset] = unit.written_at(macro.Definition);
+        std::string def_file;
+        if(def_fid.isValid() && !unit.is_builtin_file(def_fid)) {
+            if(auto fe = sm.getFileEntryRefForID(def_fid)) {
+                def_file = unit.file_path(*fe).str();
+            }
+        }
+        out.macro_refs.push_back({
+            .name = macro.Name->getName().str(),
+            .def_file = std::move(def_file),
+            .def_offset = def_offset,
+            .ref_offset = *ref_offset,
+            .explicit_ref = ref.RT == clang::include_cleaner::RefType::Explicit,
+        });
+    }
+    return out;
 }
 
 }  // namespace clice::include_cleaner

@@ -723,16 +723,22 @@ public:
     /// header search and macro definitions.
     clang::Preprocessor& preprocessor();
 
-    /// Preamble and PrecompiledHeader: include-cleaner state collected for
-    /// `.pch.idx`.
-    const include_cleaner::PreambleRecord& preamble_includes() const {
-        return collected_preamble_includes;
+    /// Whether this compile actually consumed a PCH (false when none was
+    /// passed or a declared base PCH was refused and retried without it).
+    bool used_pch() const {
+        return !params.input.pch.first.empty();
     }
 
-    /// Content (when `CompilationParams::include_cleaner` was set):
-    /// include-cleaner state collected past the loaded PCH.
-    const include_cleaner::BodyRecord& body_includes() const {
-        return collected_body_includes;
+    /// Include-cleaner state captured during this compile; null when none
+    /// was recorded or after `release_include_record()`.
+    const include_cleaner::Record* include_record() const {
+        return includes.get();
+    }
+
+    /// Drop the live include-cleaner record once analysis has run so a
+    /// resident AST does not retain it.
+    void release_include_record() {
+        includes.reset();
     }
 
     /// The directives each file the preprocessor entered holds, by file:
@@ -965,9 +971,7 @@ private:
 
     std::unique_ptr<tidy::ClangTidyChecker> checker;
 
-    include_cleaner::PreambleRecord collected_preamble_includes;
-
-    include_cleaner::BodyRecord collected_body_includes;
+    std::unique_ptr<include_cleaner::Record> includes;
 
     bool encoding_checked = false;
 

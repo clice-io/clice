@@ -887,7 +887,7 @@ std::expected<std::unique_ptr<OpenedProject>, ProjectError> load_inspected(const
 /// `file` itself, whose text its guard would then skip.
 struct BuiltPCH {
     std::string path;
-    std::optional<include_cleaner::PreambleRecord> pragmas;
+    std::optional<include_cleaner::Pragmas> pragmas;
 };
 
 BuiltPCH build_pch(Project& project,
@@ -920,9 +920,9 @@ BuiltPCH build_pch(Project& project,
                  ranges::none_of(unit->deps(), [&](const ReportedInput& dep) {
                      return files.intern(Spelling::absolute(dep.path)) == self;
                  });
-    std::optional<include_cleaner::PreambleRecord> pragmas;
-    if(built) {
-        pragmas = unit->preamble_includes();
+    std::optional<include_cleaner::Pragmas> pragmas;
+    if(built && unit->include_record()) {
+        pragmas = unit->include_record()->pragmas;
     }
     // Destroying the unit writes the PCH to disk.
     unit.reset();
@@ -935,7 +935,7 @@ BuiltPCH build_pch(Project& project,
 
 struct ProjectInput {
     CompilationInput input;
-    std::optional<include_cleaner::PreambleRecord> base_pragmas;
+    std::optional<include_cleaner::Pragmas> base_pragmas;
 };
 
 /// What the file compiles with in its project: the resolution the server
@@ -1026,7 +1026,7 @@ std::expected<ProjectInput, std::string> project_input(const SourceFile& file,
     if(resolution.synthesized) {
         input.add_synthesized(resolution.synthesized->files);
     }
-    std::optional<include_cleaner::PreambleRecord> base_pragmas;
+    std::optional<include_cleaner::Pragmas> base_pragmas;
     // As the server parses: over the precompiled header the build declares
     // when its build is the compile of the unit writing it.
     if(auto writer = project.pch_writer(path_id, resolution);

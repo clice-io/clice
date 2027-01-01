@@ -65,7 +65,7 @@ std::vector<std::byte> encode_preamble_index(llvm::StringRef preamble_text,
 /// The bytes of a `.pch.idx` paired with a build-declared whole-file PCH
 /// (`CompilationKind::PrecompiledHeader`): carries only its recorded header
 /// pragmas, without a TU index tail.
-std::vector<std::byte> encode_base_pch_index(const include_cleaner::PreambleRecord& includes);
+std::vector<std::byte> encode_base_pch_index(const include_cleaner::Pragmas& pragmas);
 
 /// Open a `.pch.idx` (memory-mapped). Null when the file is unreadable,
 /// structurally invalid, of a different format version, or — unless this

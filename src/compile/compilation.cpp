@@ -984,19 +984,17 @@ CompilationStatus CompilationUnit::run() {
     include_cleaner::RecorderPtr include_recorder;
     if(!instance->getLangOpts().ObjC) {
         if(params.kind == CompilationKind::Preamble) {
-            include_recorder =
-                include_cleaner::attach_recorder(*this,
-                                                 instance->getPreprocessor(),
-                                                 include_cleaner::RecordMode::Preamble);
+            include_recorder = include_cleaner::attach_recorder(*this,
+                                                                instance->getPreprocessor(),
+                                                                /*focus_file=*/true);
         } else if(params.kind == CompilationKind::PrecompiledHeader) {
-            include_recorder =
-                include_cleaner::attach_recorder(*this,
-                                                 instance->getPreprocessor(),
-                                                 include_cleaner::RecordMode::HeaderPragmas);
+            include_recorder = include_cleaner::attach_recorder(*this,
+                                                                instance->getPreprocessor(),
+                                                                /*focus_file=*/false);
         } else if(params.kind == CompilationKind::Content && params.include_cleaner) {
             include_recorder = include_cleaner::attach_recorder(*this,
                                                                 instance->getPreprocessor(),
-                                                                include_cleaner::RecordMode::Body,
+                                                                /*focus_file=*/true,
                                                                 *params.include_cleaner);
         }
     }
@@ -1035,11 +1033,7 @@ CompilationStatus CompilationUnit::run() {
     }
 
     if(include_recorder) {
-        if(params.kind == CompilationKind::Content) {
-            collected_body_includes = include_cleaner::finish_body(*include_recorder);
-        } else {
-            collected_preamble_includes = include_cleaner::finish_preamble(*include_recorder);
-        }
+        includes = include_cleaner::finish(*include_recorder);
         include_recorder.reset();
     }
 

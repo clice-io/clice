@@ -73,8 +73,7 @@ struct IncludeCleanerResults {
 auto analyze_includes(CompilationUnit& unit,
                       const IncludeCleanerConfig& config,
                       const include_cleaner::PreambleRecord* preamble = nullptr,
-                      const include_cleaner::PreambleRecord* base = nullptr)
-    -> IncludeCleanerResults;
+                      const include_cleaner::Pragmas* base = nullptr) -> IncludeCleanerResults;
 
 /// Present `results` as diagnostics on the focus file.
 auto include_cleaner_diagnostics(const IncludeCleanerResults& results)

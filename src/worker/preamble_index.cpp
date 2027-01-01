@@ -83,6 +83,23 @@ struct PreambleStateOf {
 using PreambleState = PreambleStateOf<codec::blob::Owned>;
 using OwnedIncludeRecord = IncludeRecordOf<codec::blob::Owned>;
 
+void pack_pragmas(OwnedIncludeRecord& out, const include_cleaner::Pragmas& pragmas) {
+    out.iwyu_public.reserve(pragmas.iwyu_public.size());
+    for(const auto& [k, v]: pragmas.iwyu_public) {
+        out.iwyu_public.push_back({.key = k, .value = v});
+    }
+    out.iwyu_export_by.reserve(pragmas.iwyu_export_by.size());
+    for(const auto& [k, list]: pragmas.iwyu_export_by) {
+        out.iwyu_export_by.push_back({.key = k, .exporters = list});
+    }
+    out.std_iwyu_export_by.reserve(pragmas.std_iwyu_export_by.size());
+    for(const auto& [k, list]: pragmas.std_iwyu_export_by) {
+        out.std_iwyu_export_by.push_back({.key = k, .exporters = list});
+    }
+    out.non_self_contained = pragmas.non_self_contained;
+    out.should_keep = pragmas.should_keep;
+}
+
 OwnedIncludeRecord pack_includes(const include_cleaner::PreambleRecord& record) {
     OwnedIncludeRecord out;
     out.includes.reserve(record.includes.size());
@@ -105,20 +122,7 @@ OwnedIncludeRecord pack_includes(const include_cleaner::PreambleRecord& record) 
             .explicit_ref = static_cast<std::uint8_t>(macro.explicit_ref ? 1 : 0),
         });
     }
-    out.iwyu_public.reserve(record.pragmas.iwyu_public.size());
-    for(const auto& [k, v]: record.pragmas.iwyu_public) {
-        out.iwyu_public.push_back({.key = k, .value = v});
-    }
-    out.iwyu_export_by.reserve(record.pragmas.iwyu_export_by.size());
-    for(const auto& [k, list]: record.pragmas.iwyu_export_by) {
-        out.iwyu_export_by.push_back({.key = k, .exporters = list});
-    }
-    out.std_iwyu_export_by.reserve(record.pragmas.std_iwyu_export_by.size());
-    for(const auto& [k, list]: record.pragmas.std_iwyu_export_by) {
-        out.std_iwyu_export_by.push_back({.key = k, .exporters = list});
-    }
-    out.non_self_contained = record.pragmas.non_self_contained;
-    out.should_keep = record.pragmas.should_keep;
+    pack_pragmas(out, record.pragmas);
     out.open_keep_blocks = record.open_blocks.keep;
     out.open_export_blocks = record.open_blocks.exports;
     return out;
@@ -231,12 +235,12 @@ std::vector<std::byte> encode_preamble_index(llvm::StringRef preamble_text,
     return frame_state(state, index);
 }
 
-std::vector<std::byte> encode_base_pch_index(const include_cleaner::PreambleRecord& includes) {
+std::vector<std::byte> encode_base_pch_index(const include_cleaner::Pragmas& pragmas) {
     PreambleState state{
         .format_version = index::index_format_version,
-        .includes = pack_includes(includes),
         .has_index = 0,
     };
+    pack_pragmas(state.includes, pragmas);
     return frame_state(state, {});
 }
 
