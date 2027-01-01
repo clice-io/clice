@@ -537,15 +537,11 @@ private:
     std::vector<clang::include_cleaner::SymbolReference> macro_refs;
 };
 
-void RecorderDeleter::operator()(Recorder* recorder) const {
-    delete recorder;
-}
-
-RecorderPtr attach_recorder(CompilationUnit& unit,
-                            clang::Preprocessor& pp,
-                            bool focus_file,
-                            OpenBlocks open_blocks) {
-    RecorderPtr recorder(new Recorder(unit, pp, focus_file, open_blocks));
+std::shared_ptr<Recorder> attach_recorder(CompilationUnit& unit,
+                                          clang::Preprocessor& pp,
+                                          bool focus_file,
+                                          OpenBlocks open_blocks) {
+    auto recorder = std::make_shared<Recorder>(unit, pp, focus_file, open_blocks);
     recorder->attach();
     return recorder;
 }

@@ -324,7 +324,7 @@ bool is_fast_check(llvm::StringRef check) {
 #define FAST(CHECK, TIME) {#CHECK, true},
 #define SLOW(CHECK, TIME) {#CHECK, false},
 // todo: move me to llvm toolchain headers.
-#include "compile/clang_tidy_check_costs.inc"
+#include "compile/check_costs.inc"
     };
 
     auto it = fast.find(check);

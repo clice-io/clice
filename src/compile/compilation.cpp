@@ -981,7 +981,7 @@ CompilationStatus CompilationUnit::run() {
 
     /// Add PPCallbacks to collect preprocessing information.
     instance->getPreprocessor().addPPCallbacks(directive_recorder());
-    include_cleaner::RecorderPtr include_recorder;
+    std::shared_ptr<include_cleaner::Recorder> include_recorder;
     if(!instance->getLangOpts().ObjC) {
         if(params.kind == CompilationKind::Preamble) {
             include_recorder = include_cleaner::attach_recorder(*this,

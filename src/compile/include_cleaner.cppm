@@ -114,18 +114,12 @@ struct PreambleRecord {
 
 class Recorder;
 
-struct RecorderDeleter {
-    void operator()(Recorder* recorder) const;
-};
-
-using RecorderPtr = std::unique_ptr<Recorder, RecorderDeleter>;
-
 /// Attach a recorder to `pp` for `unit`. When `focus_file` is false
 /// (`PrecompiledHeader`), only header-level IWYU pragmas are recorded.
-RecorderPtr attach_recorder(CompilationUnit& unit,
-                            clang::Preprocessor& pp,
-                            bool focus_file,
-                            OpenBlocks open_blocks = {});
+std::shared_ptr<Recorder> attach_recorder(CompilationUnit& unit,
+                                          clang::Preprocessor& pp,
+                                          bool focus_file,
+                                          OpenBlocks open_blocks = {});
 
 /// Detach and finalize `recorder` after the parse ends.
 std::unique_ptr<Record> finish(Recorder& recorder);
