@@ -2,7 +2,7 @@ module clice;
 
 import :compile.compilation;
 import :compile.diagnostic;
-import :compile.tidy;
+import :compile.clang_tidy;
 import :feature.diagnostics;
 import :index.indexing.tu_index;
 import :project.background;
@@ -682,6 +682,7 @@ async::task<std::optional<Result>>
     if(tidy_dispatch) {
         params.tidy = tidy_config->params;
     }
+    params.include_cleaner = project.rules.include_cleaner(rule_path(project.file_table, path_id));
     resolution = co_await project.resolve_with_trees(
         path_id,
         [&] {
@@ -800,6 +801,16 @@ async::task<std::optional<Result>> ServedProject::CompileAttempt::pch() {
     if(preamble_index) {
         params.preamble_inactive_regions = preamble_index->inactive_regions;
         params.open_conditionals = preamble_index->open_conditionals;
+    }
+    if(built.loaded && built.loaded == built.preamble) {
+        if(auto* entry = project.built_pch(*built.loaded)) {
+            params.preamble_index_path = entry->index_path;
+        }
+    }
+    if(built.base) {
+        if(auto* entry = project.built_pch(*built.base)) {
+            params.base_index_path = entry->index_path;
+        }
     }
     co_return std::nullopt;
 }

@@ -1,6 +1,6 @@
 module clice;
 
-import :compile.tidy;
+import :compile.clang_tidy;
 import :driver.driver;
 import :driver.run;
 import :project.command;

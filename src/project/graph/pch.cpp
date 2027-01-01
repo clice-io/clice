@@ -64,14 +64,24 @@ std::pair<Check, llvm::StringRef> pair_state(Project& project, llvm::StringRef p
     }
     auto& entry = it->second;
     if(!project.precompiled_store->lookup("pch", entry.blob) ||
-       (!entry.whole_file && !project.precompiled_store->lookup_aux("pch", entry.blob)) ||
-       !fs::exists(entry.path)) {
+       !project.precompiled_store->lookup_aux("pch", entry.blob) || !fs::exists(entry.path) ||
+       (!entry.index_path.empty() && !fs::exists(entry.index_path))) {
         return {Check::ProductGone, evicted};
     }
     // load_index() found the blob unreadable earlier; republish the pair
     // rather than serving a PCH with no index forever.
-    if(!entry.whole_file && entry.index_path.empty()) {
+    if(entry.index_path.empty()) {
         return {Check::ProductGone, "the last one's index cannot be read"};
+    }
+    if(entry.whole_file && !entry.index_verified) {
+        auto loaded = worker::open_preamble_index(entry.index_path);
+        if(!loaded || loaded->index.loaded()) {
+            LOG_WARN("Dropping the PCH {}, whose index does not read", pch_key);
+            project.precompiled_store->invalidate("pch", entry.blob);
+            entry.index_path.clear();
+            return {Check::ProductGone, "the last one's index cannot be read"};
+        }
+        entry.index_verified = true;
     }
     if(!entry.base.empty()) {
         auto* base = project.built_pch(entry.base);
@@ -152,12 +162,10 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     bp.project_root = project.root.str();
     bp.output_path = pending.tmp_path;
     bp.indexing.function_bodies = project.rules.function_body_rules();
-    std::optional<CacheStore::PendingEntry> pending_idx;
+    auto pending_idx = project.precompiled_store->begin_store_aux("pch", blob);
+    bp.aux_output_path = pending_idx.tmp_path;
     IndexTransfer transfer;
-    if(!bp.whole_file) {
-        pending_idx = project.precompiled_store->begin_store_aux("pch", blob);
-        bp.indexing.output_path = pending_idx->tmp_path;
-    } else if(request.writer) {
+    if(bp.whole_file && request.writer) {
         bp.index = true;
         transfer = project.request_index(request.writer->unit, bp.indexing);
     }
@@ -229,6 +237,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     std::optional<std::string> pch_path;
     std::optional<std::string> index_path;
     std::shared_ptr<worker::PreambleIndex> loaded;
+    bool aux_valid = false;
     co_await async::queue([&] {
         auto committed = project.precompiled_store->commit(std::move(pending));
         if(!committed) {
@@ -236,19 +245,17 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
             return;
         }
         pch_path = std::move(*committed);
-        if(!pending_idx) {
-            return;
-        }
         // The pair is only usable complete: when the index blob cannot be
         // published, discard the PCH too — the next attempt rebuilds both.
-        if(auto index = project.precompiled_store->commit(std::move(*pending_idx))) {
+        if(auto index = project.precompiled_store->commit(std::move(pending_idx))) {
             index_path = std::move(*index);
             loaded = worker::open_preamble_index(*index_path);
+            aux_valid = loaded != nullptr && loaded->index.loaded() == !bp.whole_file;
         }
         // A committed pch.idx index that fails verification is as unusable as
         // an uncommitted one: discard the pair rather than publish a PCH
         // whose preamble index every consumer would fail to load.
-        if(!loaded) {
+        if(!aux_valid) {
             project.precompiled_store->invalidate("pch", blob);
         }
     });
@@ -256,7 +263,7 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
         LOG_WARN("Cannot store the PCH of {}", bp.file);
         co_return Result::Failed;
     }
-    if(pending_idx && !loaded) {
+    if(!aux_valid) {
         if(!index_path) {
             LOG_WARN("Cannot store the index of the PCH of {}", bp.file);
         } else {
@@ -281,13 +288,15 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     entry.base = request.base;
     entry.base_blob = std::move(base_blob);
     entry.index_path = index_path.value_or("");
-    entry.index_verified = loaded != nullptr;
+    entry.index_verified = true;
     // Replace the previous blob's mapping (same key, rebuilt content);
     // in-flight holders of the old shared_ptr stay valid. Handed to a parse
     // still waiting for it: with none, nothing would ever take it.
-    entry.index = loaded;
-    if(!attempt.token().cancelled()) {
-        entry.built_index = std::move(loaded);
+    if(!bp.whole_file) {
+        entry.index = loaded;
+        if(!attempt.token().cancelled()) {
+            entry.built_index = std::move(loaded);
+        }
     }
 
     LOG_DEBUG("The PCH of {} is stored at {}", bp.file, entry.path);
@@ -303,16 +312,17 @@ std::shared_ptr<worker::PreambleIndex> PCHEntry::load_index() {
     if(auto held = index.lock()) {
         return held;
     }
-    if(index_path.empty()) {
+    if(whole_file || index_path.empty()) {
         return nullptr;
     }
     auto loaded = worker::open_preamble_index(index_path, index_verified);
-    if(!loaded) {
+    if(!loaded || !loaded->index.loaded()) {
         // Unreadable blob: clear the path so queries don't retry the
         // mmap + verification on every call. The pair now looks
         // incomplete and the next acquisition rebuilds it.
         LOG_WARN("Cannot open the PCH index {}", index_path);
         index_path.clear();
+        loaded.reset();
     }
     index_verified = loaded != nullptr;
     index = loaded;
@@ -695,6 +705,9 @@ std::shared_ptr<worker::PreambleIndex> Project::preamble_index(llvm::StringRef p
     }
 
     auto& entry = it->second;
+    if(entry.whole_file) {
+        return nullptr;
+    }
     bool had_blob = !entry.index_path.empty();
     auto loaded = entry.load_index();
     if(!loaded && had_blob) {

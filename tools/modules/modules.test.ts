@@ -133,6 +133,7 @@ describe("generate", () => {
                         `${libclang}/include/clang/**`,
                         `${libclang}/include/clang-c/**`,
                         `${libclang}/include/clang-tidy/**`,
+                        `${libclang}/include/clang-include-cleaner/**`,
                         `${contents}/simdjson+/**`,
                         `${external}/simdjson+/**`,
                         `${contents}/kotatsu+/**`,

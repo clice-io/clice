@@ -2,7 +2,7 @@ module clice;
 
 import :compile.compilation;
 import :compile.diagnostic;
-import :compile.tidy;
+import :compile.clang_tidy;
 
 namespace clice {
 

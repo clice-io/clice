@@ -54,7 +54,13 @@
             "default": {
                 "clang_tidy": true,
                 "slow_clang_tidy_checks": null,
-                "suppress": []
+                "suppress": [],
+                "include_cleaner": {
+                    "unused": false,
+                    "missing": false,
+                    "analyze_angled": false,
+                    "ignore": []
+                }
             }
         },
         "documentation": {
@@ -235,6 +241,35 @@
             },
             "additionalProperties": false
         },
+        "IncludeCleanerOptions": {
+            "type": "object",
+            "properties": {
+                "unused": {
+                    "type": "boolean",
+                    "description": "Report `#include` directives in open files that are not used directly, tagged as unnecessary. `// IWYU pragma: keep`, `export`, `associated` and `always_keep` suppress them, as does the file's own associated header (the file's first `#include`, when it shares its stem). Non-self-contained headers and files outside the project are skipped.",
+                    "default": false
+                },
+                "missing": {
+                    "type": "boolean",
+                    "description": "Report symbols used directly whose providing header is only included transitively, once per symbol at its first reference in the file, with a quick fix adding the `#include`. Symbols provided by imported C++20 modules are satisfied without an `#include`.",
+                    "default": false
+                },
+                "analyze_angled": {
+                    "type": "boolean",
+                    "description": "Check non-standard-library `<...>` includes for `unused`. Standard library headers (`<vector>`) are always checked when `unused` is enabled; third-party angled headers often act as umbrella headers without IWYU pragmas, so they are skipped unless this is `true`.",
+                    "default": false
+                },
+                "ignore": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Glob patterns of headers include cleaner ignores for both `unused` and `missing`, with the syntax of a rule's `patterns`: matched against the spelled include path (`boost/**`, `fmt/**`), the header's path under the project root (`third_party/**`), or a standard library header with angle brackets (`<cassert>`, `<*>`).",
+                    "default": []
+                }
+            },
+            "additionalProperties": false
+        },
         "DiagnosticsOptions": {
             "type": "object",
             "properties": {
@@ -262,6 +297,16 @@
                     },
                     "description": "Diagnostics open files do not show, by their code: a compiler warning's option (`-Wunused-variable`), clang's name for any other diagnostic (`err_undeclared_var_use`), a clang-tidy check, or one of clice's own warnings (`toolchain-query-failed`); `clang-tidy-config` hides clang-tidy's warnings about the `.clang-tidy` they read, shown on that file. For code clang gets wrong: everything else works on the file as before, and `clice lint` still reports them.",
                     "default": []
+                },
+                "include_cleaner": {
+                    "$ref": "#/$defs/IncludeCleanerOptions",
+                    "description": "The `[diagnostics.include_cleaner]` section: unused and missing `#include` diagnostics for open files.",
+                    "default": {
+                        "unused": false,
+                        "missing": false,
+                        "analyze_angled": false,
+                        "ignore": []
+                    }
                 }
             },
             "additionalProperties": false
@@ -795,6 +840,30 @@
                         }
                     ],
                     "description": "Whether `clice format` formats matching files. `false` keeps them out. Files outside the project are never formatted. Unset means `true`.",
+                    "default": null
+                },
+                "unused_includes": {
+                    "anyOf": [
+                        {
+                            "type": "boolean"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Whether open matching files report unused `#include` directives, overriding `[diagnostics.include_cleaner] unused`. Files outside the project are never checked. Unset inherits the global setting.",
+                    "default": null
+                },
+                "missing_includes": {
+                    "anyOf": [
+                        {
+                            "type": "boolean"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Whether open matching files report missing direct `#include` directives, overriding `[diagnostics.include_cleaner] missing`. Files outside the project are never checked. Unset inherits the global setting.",
                     "default": null
                 }
             },

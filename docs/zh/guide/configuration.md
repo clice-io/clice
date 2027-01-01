@@ -228,6 +228,46 @@ clice 在独立的 worker 进程中执行编译。前台 worker 负责让已打�
 
 </div>
 
+<div class="config-option">
+
+| 选项                     | 类型   | 默认值  |
+| ------------------------ | ------ | ------- |
+| `include_cleaner.unused` | `bool` | `false` |
+
+报告已打开文件中未直接使用的 `#include` 指令，并标记为不必要。`// IWYU pragma: keep`、`export`、`associated` 和 `always_keep` 可将其抑制，文件自身的关联头文件（文件的首条 `#include`，当其不含扩展名的文件名与当前文件相同时）同样不会报告。非自包含头文件和项目之外的文件会跳过。
+
+</div>
+
+<div class="config-option">
+
+| 选项                      | 类型   | 默认值  |
+| ------------------------- | ------ | ------- |
+| `include_cleaner.missing` | `bool` | `false` |
+
+报告直接使用的符号中仅经由传递包含引入其头文件的符号，每个符号在文件中首次引用处报告一次，并提供添加对应 `#include` 的快速修复。由已导入的 C++20 模块提供的符号无需 `#include` 即可满足。
+
+</div>
+
+<div class="config-option">
+
+| 选项                             | 类型   | 默认值  |
+| -------------------------------- | ------ | ------- |
+| `include_cleaner.analyze_angled` | `bool` | `false` |
+
+对非标准库的 `<...>` 包含也做 `unused` 检查。标准库头文件（`<vector>`）在启用 `unused` 时始终检查；第三方尖括号头文件常作为总头文件（umbrella header）使用且未附带 IWYU pragma，因此除非将此项设为 `true`，否则会跳过。
+
+</div>
+
+<div class="config-option">
+
+| 选项                     | 类型              | 默认值 |
+| ------------------------ | ----------------- | ------ |
+| `include_cleaner.ignore` | `array of string` | `[]`   |
+
+头文件清理（include cleaner）在 `unused` 和 `missing` 检查中均会忽略的头文件 glob 模式，语法与规则的 `patterns` 相同：匹配包含指令中写出的路径（`boost/**`、`fmt/**`）、头文件在项目根目录下的路径（`third_party/**`），或带尖括号的标准库头文件（`<cassert>`、`<*>`）。
+
+</div>
+
 <!-- END GENERATED CONFIG -->
 
 ## `[documentation]`
@@ -867,6 +907,26 @@ clice 是否运行匹配文件编译命令中的编译器，向其查询目标�
 | `format` | `bool` | 未设置 |
 
 `clice format` 是否格式化匹配文件。设为 `false` 会跳过它们。项目目录之外的文件从不格式化。未设置时等同于 `true`。
+
+</div>
+
+<div class="config-option">
+
+| 选项              | 类型   | 默认值 |
+| ----------------- | ------ | ------ |
+| `unused_includes` | `bool` | 未设置 |
+
+已打开的匹配文件是否报告未使用的 `#include` 指令，覆盖 `[diagnostics.include_cleaner] unused`。项目之外的文件从不检查。未设置时继承全局设置。
+
+</div>
+
+<div class="config-option">
+
+| 选项               | 类型   | 默认值 |
+| ------------------ | ------ | ------ |
+| `missing_includes` | `bool` | 未设置 |
+
+已打开的匹配文件是否报告缺失的直接 `#include` 指令，覆盖 `[diagnostics.include_cleaner] missing`。项目之外的文件从不检查。未设置时继承全局设置。
 
 </div>
 

@@ -54,7 +54,7 @@ ZEST_CASE(BuildPCHThenCompile) {
         params.bytes = main_text;
         params.preamble_bound = preamble_bound(main_text);
         params.output_path = tmp.path("preamble.pch");
-        params.indexing.output_path = tmp.path("preamble.pch.idx");
+        params.aux_output_path = tmp.path("preamble.pch.idx");
 
         auto result = co_await sl.peer->send_request(params);
         ZASSERT(result);
@@ -143,7 +143,7 @@ ZEST_CASE(FatalErrorSparesPCH) {
         params.bytes = main_text;
         params.preamble_bound = bound;
         params.output_path = tmp.path("preamble.pch");
-        params.indexing.output_path = tmp.path("preamble.pch.idx");
+        params.aux_output_path = tmp.path("preamble.pch.idx");
 
         auto result = co_await sl.peer->send_request(params);
         ZASSERT(result);
@@ -202,7 +202,7 @@ ZEST_CASE(RefusedPCHReported) {
         params.bytes = main_text;
         params.preamble_bound = bound;
         params.output_path = tmp.path("preamble.pch");
-        params.indexing.output_path = tmp.path("preamble.pch.idx");
+        params.aux_output_path = tmp.path("preamble.pch.idx");
 
         auto result = co_await sl.peer->send_request(params);
         ZASSERT(result);
@@ -272,7 +272,7 @@ ZEST_CASE(BlobWriteFailure) {
         params.output_path = tmp.path("preamble.pch");
         // Unwritable blob path: the whole build must fail (the PCH is only
         // served together with its blob), classified as an internal error.
-        params.indexing.output_path = tmp.path("no_such_dir/preamble.pch.idx");
+        params.aux_output_path = tmp.path("no_such_dir/preamble.pch.idx");
 
         auto result = co_await sl.peer->send_request(params);
         ZASSERT(result);

@@ -1,0 +1,14 @@
+[test."demo.cppm"]
+diagnostics = [
+    {
+        at = '⟦#include "unused_gmf.h"⟧',
+        severity = "warning",
+        message = 'included header "unused_gmf.h" is not used directly',
+        source = "clice",
+        code = "unused-includes",
+        tags = ["Unnecessary"],
+    },
+]
+
+[test."main.cpp"]
+diagnostics = []

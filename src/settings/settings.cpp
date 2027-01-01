@@ -268,6 +268,13 @@ std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
     };
     compile_globs("quoted_includes", code_completion.quoted_includes, include_delimiters.quoted);
     compile_globs("angled_includes", code_completion.angled_includes, include_delimiters.angled);
+    for(auto [element, pattern]: views::enumerate(diagnostics.include_cleaner.ignore)) {
+        if(auto glob = compile_glob(pattern, pattern); !glob) {
+            problem(
+                std::move(glob.error()),
+                {"diagnostics", "include_cleaner", "ignore", static_cast<std::size_t>(element)});
+        }
+    }
 
     CanonicalRef root = project_root;
 
@@ -399,6 +406,8 @@ std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
         compiled.other_contexts = rule.other_contexts;
         compiled.lint = rule.lint;
         compiled.format = rule.format;
+        compiled.unused_includes = rule.unused_includes;
+        compiled.missing_includes = rule.missing_includes;
         compiled.layer = rule.layer;
         compiled_rules.push_back(std::move(compiled));
     }
@@ -727,6 +736,8 @@ static void report_shadowed(llvm::ArrayRef<CompiledRule> rules,
         check("other_contexts", &CompiledRule::other_contexts);
         check("lint", &CompiledRule::lint);
         check("format", &CompiledRule::format);
+        check("unused_includes", &CompiledRule::unused_includes);
+        check("missing_includes", &CompiledRule::missing_includes);
     }
 }
 

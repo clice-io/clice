@@ -2,6 +2,7 @@
 
 module clice:worker.preamble_index;
 
+import :compile.include_cleaner;
 import :feature.document_links;
 import :index.indexing.tu_index;
 import :support.prelude;
@@ -38,6 +39,9 @@ struct PreambleIndex {
     /// raises them again.
     std::string diagnostics;
 
+    /// Include-cleaner state recorded during the PCH build.
+    include_cleaner::PreambleRecord includes;
+
     /// Whether `text` still begins with the exact preamble the pair was
     /// built from: what gates serving any of it against a live buffer,
     /// whose offsets the entries are. Compared by hash, the text itself
@@ -55,13 +59,20 @@ std::vector<std::byte> encode_preamble_index(llvm::StringRef preamble_text,
                                              llvm::ArrayRef<feature::DocumentLink> links,
                                              llvm::ArrayRef<std::uint32_t> inactive_regions,
                                              llvm::ArrayRef<std::uint8_t> open_conditionals,
-                                             llvm::StringRef diagnostics);
+                                             llvm::StringRef diagnostics,
+                                             const include_cleaner::PreambleRecord& includes = {});
+
+/// The bytes of a `.pch.idx` paired with a build-declared whole-file PCH
+/// (`CompilationKind::PrecompiledHeader`): carries only its recorded header
+/// pragmas, without a TU index tail.
+std::vector<std::byte> encode_base_pch_index(const include_cleaner::Pragmas& pragmas);
 
 /// Open a `.pch.idx` (memory-mapped). Null when the file is unreadable,
 /// structurally invalid, of a different format version, or — unless this
 /// process `verified` it whole before, the store's blobs never changing —
 /// any embedded shard blob fails verification: callers treat all of these
-/// as a PCH cache miss.
+/// as a PCH cache miss. For a whole-file base PCH (`encode_base_pch_index`),
+/// `index.loaded()` is false and `includes` holds its recorded pragmas.
 std::shared_ptr<PreambleIndex> open_preamble_index(llvm::StringRef path, bool verified = false);
 
 }  // namespace clice::worker

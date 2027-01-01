@@ -61,12 +61,15 @@ static std::vector<std::byte> serialize_preamble_index(CompilationUnit& unit,
     // The preamble compile remaps the buffer truncated at the bound, so the
     // focus file's content is exactly the preamble text the PCH is built
     // from.
+    auto includes = unit.include_record() ? include_cleaner::snapshot(unit, *unit.include_record())
+                                          : include_cleaner::PreambleRecord{};
     auto blob = worker::encode_preamble_index(unit.focus_file().content(),
                                               index::build_tu_index(unit),
                                               links,
                                               inactive.regions,
                                               inactive.open_stack,
-                                              diagnostics);
+                                              diagnostics,
+                                              includes);
     LOG_PERF("index_detail",
              "op=preamble links_ms={:.2f} blob_ms={:.2f} bytes={}",
              links_ms,
@@ -223,12 +226,16 @@ static worker::PrecompiledBuildResult
     Timer index_timer;
     if(success && !params.whole_file) {
         blob = serialize_preamble_index(*unit, params.preamble_bound);
-    } else if(success && params.index) {
-        // The PCH stands without the index, whose unit then compiles itself.
-        if(auto error = send_index(index::build_tu_index(*unit, index_options(params.indexing)),
-                                   params.indexing.output_path,
-                                   result)) {
-            LOG_WARN("The index of the PCH of {} is lost: {}", params.file, *error);
+    } else if(success) {
+        blob = worker::encode_base_pch_index(
+            unit->include_record() ? unit->include_record()->pragmas : include_cleaner::Pragmas{});
+        if(params.index) {
+            // The PCH stands without the index, whose unit then compiles itself.
+            if(auto error = send_index(index::build_tu_index(*unit, index_options(params.indexing)),
+                                       params.indexing.output_path,
+                                       result)) {
+                LOG_WARN("The index of the PCH of {} is lost: {}", params.file, *error);
+            }
         }
     }
     auto index_ms = index_timer.ms();
@@ -244,8 +251,8 @@ static worker::PrecompiledBuildResult
     // logical one. The PCH is only served together with its blob, so a
     // blob write failure fails the whole build.
     Timer state_write_timer;
-    if(success && !params.whole_file) {
-        if(auto error = write_preamble_index(as_chars(blob), params.indexing.output_path)) {
+    if(success && !params.aux_output_path.empty()) {
+        if(auto error = write_preamble_index(as_chars(blob), params.aux_output_path)) {
             success = false;
             internal_error = true;
             errors = {worker::LocatedMessage{.message = std::move(*error)}};

@@ -2,6 +2,7 @@ module clice:compile.compilation;
 
 import :compile.diagnostic;
 import :compile.directive;
+import :compile.include_cleaner;
 import :compile.tokens;
 import :support.prelude;
 import :syntax.encoding_map;
@@ -50,7 +51,7 @@ struct TidyParams {
 
     /// Extra compiler args from the configuration. -W<group> flags are
     /// consumed engine-side by apply_warning_options so the Checks gate
-    /// applies (the clangd approach, see tidy.cpp); a batch lint run
+    /// applies (the clangd approach, see clang_tidy.cpp); a batch lint run
     /// additionally applies the remaining args (command_extra_args) to
     /// its driver command at resolution, as clang-tidy itself does. The
     /// interactive command is never rewritten.
@@ -276,6 +277,12 @@ struct CompilationParams {
     /// Inactive regions of the consumed PCH's preamble share (flat
     /// begin/end offset pairs): the `#include`s there were never entered.
     std::vector<std::uint32_t> preamble_inactive_regions;
+
+    /// Content: record focus-file includes, macro references and IWYU pragmas
+    /// past the PCH for include-cleaner analysis, seeded with any
+    /// `begin_keep` / `begin_exports` blocks left open at `preamble_bound`.
+    /// Preamble and PrecompiledHeader builds always record their share.
+    std::optional<include_cleaner::OpenBlocks> include_cleaner;
 
     /// Set to stop the compile, an old one a newer request replaces.
     std::shared_ptr<std::atomic_bool> stop = std::make_shared<std::atomic_bool>(false);
@@ -575,6 +582,10 @@ public:
     /// host's to index, not this unit's.
     bool from_context(clang::FileID fid);
 
+    /// Whether the compile borrows an includer context: its focus file is
+    /// a header, compiled as its host sees it.
+    bool borrows_context();
+
     /// Whether the declaration opens before the focus file and closes past
     /// its start: the class, enumeration, namespace or function a fragment
     /// compiled in its includer's context sits inside.
@@ -708,6 +719,28 @@ public:
     /// The semantic analysis that built the AST, for what asks it more.
     clang::Sema& sema();
 
+    /// The preprocessor of the compile, for include-cleaner queries over
+    /// header search and macro definitions.
+    clang::Preprocessor& preprocessor();
+
+    /// Whether this compile actually consumed a PCH (false when none was
+    /// passed or a declared base PCH was refused and retried without it).
+    bool used_pch() const {
+        return !params.input.pch.first.empty();
+    }
+
+    /// Include-cleaner state captured during this compile; null when none
+    /// was recorded or after `release_include_record()`.
+    const include_cleaner::Record* include_record() const {
+        return includes.get();
+    }
+
+    /// Drop the live include-cleaner record once analysis has run so a
+    /// resident AST does not retain it.
+    void release_include_record() {
+        includes.reset();
+    }
+
     /// The directives each file the preprocessor entered holds, by file:
     /// those of a preamble a PCH parsed left out.
     llvm::DenseMap<clang::FileID, Directive>& directives();
@@ -795,10 +828,6 @@ private:
     /// What the function body rules say of `fid`: of the rules matching
     /// it, the first to say decides each.
     auto body_rule(clang::FileID fid) -> const BodyRule&;
-
-    /// Whether the compile borrows an includer context: its focus file is
-    /// a header, compiled as its host sees it.
-    bool borrows_context();
 
     /// What the synthesized file was cut from; null for any other.
     const SynthesizedOrigin* origin(clang::FileEntryRef entry);
@@ -941,6 +970,8 @@ private:
     std::vector<const clang::Decl*> collected_instantiations;
 
     std::unique_ptr<tidy::ClangTidyChecker> checker;
+
+    std::unique_ptr<include_cleaner::Record> includes;
 
     bool encoding_checked = false;
 

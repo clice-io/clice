@@ -2,7 +2,7 @@ module clice;
 
 import :compile.compilation;
 import :compile.diagnostic;
-import :compile.tidy;
+import :compile.clang_tidy;
 import :unittests.utils.temp_dir;
 import :unittests.utils;
 

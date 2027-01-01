@@ -8,6 +8,7 @@ module clice:feature.code_actions.action;
 
 import :compile.compilation;
 import :feature.code_actions;
+import :feature.include_cleaner;
 import :index.query.reach;
 import :semantic.selection;
 import :semantic.semantics;
@@ -78,6 +79,11 @@ void expand_macro(CompilationUnit& unit, LocalSourceRange selection, std::vector
 
 /// Anchored on an unresolved name the compiler diagnosed at the selection.
 void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<CodeAction>& out);
+
+/// Quick fixes for unused and missing includes overlapping the selection.
+void include_cleaner_fixes(const IncludeCleanerResults& results,
+                           LocalSourceRange selection,
+                           std::vector<CodeAction>& out);
 
 /// The fixes the diagnostics on the selection carry, the compiler's and
 /// clang-tidy's: each diagnostic's own and those of its notes.

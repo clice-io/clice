@@ -191,6 +191,8 @@ std::vector<FileSetting> file_settings(const Rules& rules, const RulePath& path)
     add("other_contexts", &CompiledRule::other_contexts, boolean(rules.other_contexts(path)));
     add("lint", &CompiledRule::lint, boolean(rules.lintable(path)));
     add("format", &CompiledRule::format, boolean(rules.formattable(path)));
+    add("unused_includes", &CompiledRule::unused_includes, boolean(rules.unused_includes(path)));
+    add("missing_includes", &CompiledRule::missing_includes, boolean(rules.missing_includes(path)));
     return settings;
 }
 

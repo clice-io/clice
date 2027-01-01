@@ -1,6 +1,6 @@
 module clice;
 
-import :compile.tidy;
+import :compile.clang_tidy;
 import :feature.diagnostics;
 import :index.project_index;
 import :project.background;

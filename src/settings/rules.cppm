@@ -2,6 +2,7 @@ module clice:settings.rules;
 
 import :command.edit;
 import :compile.compilation;
+import :feature.include_cleaner;
 import :index.database;
 import :settings.settings;
 import :support.prelude;
@@ -104,6 +105,19 @@ public:
     /// and `format` (Rule) does not keep it out.
     bool formattable(const RulePath& path) const;
 
+    /// Whether an open file reports unused `#include` directives: inside the
+    /// project root (when there is one), rule `unused_includes` overriding
+    /// `[diagnostics.include_cleaner] unused`.
+    bool unused_includes(const RulePath& path) const;
+
+    /// Whether an open file reports missing direct `#include` directives:
+    /// inside the project root (when there is one), rule `missing_includes`
+    /// overriding `[diagnostics.include_cleaner] missing`.
+    bool missing_includes(const RulePath& path) const;
+
+    /// Effective include-cleaner configuration for an open file.
+    feature::IncludeCleanerConfig include_cleaner(const RulePath& path) const;
+
     /// How an open file is served: `readonly` (Rule).
     ReadonlyMode readonly(const RulePath& path) const;
 
@@ -168,8 +182,10 @@ private:
     std::optional<T> first(const RulePath& path, std::optional<T> CompiledRule::* field) const;
 
     /// Whether a file sits inside the project root, when there is one, and
-    /// `field` does not keep it out: the lint and format sets.
-    bool inside(const RulePath& path, std::optional<bool> CompiledRule::* field) const;
+    /// `field` (else `fallback`) enables it.
+    bool inside(const RulePath& path,
+                std::optional<bool> CompiledRule::* field,
+                bool fallback = true) const;
 
 private:
     const Settings* settings;

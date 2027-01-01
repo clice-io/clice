@@ -2,12 +2,14 @@ module clice;
 
 import :compile.compilation;
 import :compile.inactive_regions;
+import :compile.include_cleaner;
 import :feature.code_actions;
 import :feature.diagnostics;
 import :feature.document_links;
 import :feature.document_symbols;
 import :feature.folding_ranges;
 import :feature.hover;
+import :feature.include_cleaner;
 import :feature.inlay_hints;
 import :feature.selection_ranges;
 import :feature.semantic_tokens;
@@ -20,6 +22,7 @@ import :support.text;
 import :vfs.file_system;
 import :worker.common;
 import :worker.crash_report;
+import :worker.preamble_index;
 import :worker.protocol;
 import :worker.stateful;
 import :worker.test_hooks;
@@ -50,6 +53,47 @@ struct DocumentEntry {
 
     /// The inactive regions of the PCH's preamble.
     std::vector<std::uint32_t> preamble_inactive_regions;
+
+    /// Cached deserialized include-cleaner `.pch.idx` record keyed by path so
+    /// edits sharing a base or preamble PCH skip disk I/O while re-resolving
+    /// `UniqueID`s against the current compile's `FileManager`.
+    struct CachedIncludeRecord {
+        std::string path;
+        std::optional<include_cleaner::PreambleRecord> record;
+
+        const include_cleaner::PreambleRecord* get() const {
+            return record ? &*record : nullptr;
+        }
+
+        bool load(llvm::StringRef target, bool required) {
+            if(!required) {
+                path.clear();
+                record.reset();
+                return true;
+            }
+            if(target.empty()) {
+                return false;
+            }
+            if(record && path == target) {
+                return true;
+            }
+            auto loaded = worker::open_preamble_index(target, /*verified=*/true);
+            if(!loaded) {
+                return false;
+            }
+            path = target.str();
+            record = std::move(loaded->includes);
+            return true;
+        }
+    };
+
+    CachedIncludeRecord cached_base_includes;
+
+    CachedIncludeRecord cached_preamble_includes;
+
+    /// Include-cleaner findings computed for the current `unit`, reused by
+    /// codeAction without re-walking the AST.
+    feature::IncludeCleanerResults include_cleaner;
 
     /// The preamble share from the compile params, then the own scan past
     /// the PCH bound, seeded by the conditional stack the preamble left
@@ -227,6 +271,7 @@ RequestResult<worker::CompileParams>
     // stale offsets as current. Waiters observe no unit and return their
     // missing value until a compile finishes.
     doc->unit.reset();
+    doc->include_cleaner = {};
 
     // The parse itself is interruptible: CompilationParams::stop is
     // polled after every top-level declaration, so the queue hook
@@ -242,6 +287,19 @@ RequestResult<worker::CompileParams>
             CrashScope crash_scope(worker::crash_tag(params));
             Timer timer;
 
+            bool ic_ready = params.include_cleaner.enabled() &&
+                            doc->cached_base_includes.load(params.base_index_path,
+                                                           !params.base_index_path.empty()) &&
+                            doc->cached_preamble_includes.load(
+                                params.preamble_index_path,
+                                !params.preamble_index_path.empty() || params.pch.second > 0);
+            std::optional<include_cleaner::OpenBlocks> ic_record;
+            if(ic_ready) {
+                ic_record = doc->cached_preamble_includes.record
+                                ? doc->cached_preamble_includes.record->open_blocks
+                                : include_cleaner::OpenBlocks{};
+            }
+
             CompilationParams cp{
                 .kind = CompilationKind::Content,
                 .input = {.arguments = params.arguments,
@@ -252,6 +310,7 @@ RequestResult<worker::CompileParams>
                 .skip_bodies = params.skip_bodies,
                 .function_bodies = params.indexing.function_bodies,
                 .preamble_inactive_regions = params.preamble_inactive_regions,
+                .include_cleaner = ic_record,
                 .stop = stop,
             };
             auto pch_mapping = use_precompiled(cp.input, params.pch, params.pcms);
@@ -317,6 +376,19 @@ RequestResult<worker::CompileParams>
 
             if(unit->completed()) {
                 auto diags = feature::diagnostics(*unit);
+                feature::IncludeCleanerResults ic_results;
+                if(ic_ready && !stop->load(std::memory_order_relaxed)) {
+                    const include_cleaner::Pragmas* base_pragmas =
+                        doc->cached_base_includes.record
+                            ? &doc->cached_base_includes.record->pragmas
+                            : nullptr;
+                    ic_results = feature::analyze_includes(*unit,
+                                                           params.include_cleaner,
+                                                           doc->cached_preamble_includes.get(),
+                                                           base_pragmas);
+                    diags.append_range(feature::include_cleaner_diagnostics(ic_results));
+                }
+                unit->release_include_record();
                 if(index_error) {
                     diags.push_back(feature::index_unavailable(*index_error));
                 }
@@ -328,6 +400,7 @@ RequestResult<worker::CompileParams>
                 result.diagnostics = std::move(diags);
                 result.errors = feature::count_errors(*unit);
                 doc->unit = std::move(unit);
+                doc->include_cleaner = std::move(ic_results);
                 doc->pch_mapping = std::move(pch_mapping);
                 doc->pch_bound = params.pch.second;
                 doc->open_conditionals = params.open_conditionals;
@@ -420,15 +493,19 @@ void StatefulWorker::register_handlers() {
     });
 
     // === CodeAction ===
-    peer.on_request([this](RequestContext& ctx, const worker::CodeActionParams& params)
-                        -> RequestResult<worker::CodeActionParams> {
-        return with_ast_or(feature::RequestKind::CodeAction,
-                           params,
-                           std::vector<feature::CodeAction>{},
-                           [&](DocumentEntry& doc) {
-                               return feature::code_actions(*doc.unit, params.range, params.only);
-                           });
-    });
+    peer.on_request(
+        [this](RequestContext& ctx,
+               const worker::CodeActionParams& params) -> RequestResult<worker::CodeActionParams> {
+            return with_ast_or(feature::RequestKind::CodeAction,
+                               params,
+                               std::vector<feature::CodeAction>{},
+                               [&](DocumentEntry& doc) {
+                                   return feature::code_actions(*doc.unit,
+                                                                params.range,
+                                                                params.only,
+                                                                &doc.include_cleaner);
+                               });
+        });
 
     // === SelectionRange ===
     peer.on_request([this](RequestContext& ctx, const worker::SelectionRangeParams& params)

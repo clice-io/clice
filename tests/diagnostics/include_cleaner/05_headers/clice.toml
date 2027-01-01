@@ -1,0 +1,3 @@
+[diagnostics.include_cleaner]
+unused = true
+missing = true

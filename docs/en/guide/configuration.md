@@ -228,6 +228,46 @@ Diagnostics open files do not show, by their code: a compiler warning's option (
 
 </div>
 
+<div class="config-option">
+
+| Option                   | Type   | Default |
+| ------------------------ | ------ | ------- |
+| `include_cleaner.unused` | `bool` | `false` |
+
+Report `#include` directives in open files that are not used directly, tagged as unnecessary. `// IWYU pragma: keep`, `export`, `associated` and `always_keep` suppress them, as does the file's own associated header (the file's first `#include`, when it shares its stem). Non-self-contained headers and files outside the project are skipped.
+
+</div>
+
+<div class="config-option">
+
+| Option                    | Type   | Default |
+| ------------------------- | ------ | ------- |
+| `include_cleaner.missing` | `bool` | `false` |
+
+Report symbols used directly whose providing header is only included transitively, once per symbol at its first reference in the file, with a quick fix adding the `#include`. Symbols provided by imported C++20 modules are satisfied without an `#include`.
+
+</div>
+
+<div class="config-option">
+
+| Option                           | Type   | Default |
+| -------------------------------- | ------ | ------- |
+| `include_cleaner.analyze_angled` | `bool` | `false` |
+
+Check non-standard-library `<...>` includes for `unused`. Standard library headers (`<vector>`) are always checked when `unused` is enabled; third-party angled headers often act as umbrella headers without IWYU pragmas, so they are skipped unless this is `true`.
+
+</div>
+
+<div class="config-option">
+
+| Option                   | Type              | Default |
+| ------------------------ | ----------------- | ------- |
+| `include_cleaner.ignore` | `array of string` | `[]`    |
+
+Glob patterns of headers include cleaner ignores for both `unused` and `missing`, with the syntax of a rule's `patterns`: matched against the spelled include path (`boost/**`, `fmt/**`), the header's path under the project root (`third_party/**`), or a standard library header with angle brackets (`<cassert>`, `<*>`).
+
+</div>
+
 <!-- END GENERATED CONFIG -->
 
 ## `[documentation]`
@@ -867,6 +907,26 @@ Whether `clice lint` checks matching files and the editor runs clang-tidy on the
 | `format` | `bool` | unset   |
 
 Whether `clice format` formats matching files. `false` keeps them out. Files outside the project are never formatted. Unset means `true`.
+
+</div>
+
+<div class="config-option">
+
+| Option            | Type   | Default |
+| ----------------- | ------ | ------- |
+| `unused_includes` | `bool` | unset   |
+
+Whether open matching files report unused `#include` directives, overriding `[diagnostics.include_cleaner] unused`. Files outside the project are never checked. Unset inherits the global setting.
+
+</div>
+
+<div class="config-option">
+
+| Option             | Type   | Default |
+| ------------------ | ------ | ------- |
+| `missing_includes` | `bool` | unset   |
+
+Whether open matching files report missing direct `#include` directives, overriding `[diagnostics.include_cleaner] missing`. Files outside the project are never checked. Unset inherits the global setting.
 
 </div>
 

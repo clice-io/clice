@@ -5,7 +5,7 @@ module;
 module clice;
 
 import :compile.diagnostic;
-import :compile.tidy;
+import :compile.clang_tidy;
 import :support.logging;
 import :syntax.lexical_scan;
 import :vfs.file_system;
@@ -324,7 +324,7 @@ bool is_fast_check(llvm::StringRef check) {
 #define FAST(CHECK, TIME) {#CHECK, true},
 #define SLOW(CHECK, TIME) {#CHECK, false},
 // todo: move me to llvm toolchain headers.
-#include "compile/tidy_check_costs.inc"
+#include "compile/check_costs.inc"
     };
 
     auto it = fast.find(check);

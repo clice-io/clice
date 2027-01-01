@@ -1475,6 +1475,28 @@ tests/code_actions/include/25_module_imports
 
 <!-- END GENERATED ITEMS -->
 
+## 头文件清理（Include Cleaner）
+
+当 `[diagnostics.include_cleaner]` 报告未使用或缺失的直接头文件包含时，快速修复可以移除未使用的包含指令、用 `// IWYU pragma: keep` 标记保留、插入缺失的头文件，或一次性清理文件中的所有包含指令。
+
+<!-- BEGIN GENERATED ITEMS: code_actions/include_cleaner -->
+
+<!-- BEGIN CAPABILITY: supported -->
+
+**头文件清理快速修复**
+
+快速修复可移除未使用的头文件包含、添加 IWYU keep pragma，或插入缺失的直接头文件包含
+
+单项操作与批量操作（“Remove all unused includes”、“Add all missing includes”和“Fix all includes”）均遵循 `[code_completion]` 的定界符规则与 `.clang-format` 的包含分类，且不纳入 `source.fixAll`，避免保存时自动删除头文件。
+
+```case
+tests/code_actions/include_cleaner/01_quick_fixes
+```
+
+<!-- END CAPABILITY -->
+
+<!-- END GENERATED ITEMS -->
+
 ## 根据使用生成声明
 
 调用未声明的函数或方法时，会给出它的声明，其类型取自该调用。

@@ -162,11 +162,13 @@ bool Rules::indexable(const RulePath& path) const {
     return first(path, &CompiledRule::background_index).value_or(true);
 }
 
-bool Rules::inside(const RulePath& path, std::optional<bool> CompiledRule::* field) const {
+bool Rules::inside(const RulePath& path,
+                   std::optional<bool> CompiledRule::* field,
+                   bool fallback) const {
     if(!root.empty() && !path::is_within(path.identity, root)) {
         return false;
     }
-    return first(path, field).value_or(true);
+    return first(path, field).value_or(fallback);
 }
 
 bool Rules::lintable(const RulePath& path) const {
@@ -175,6 +177,30 @@ bool Rules::lintable(const RulePath& path) const {
 
 bool Rules::formattable(const RulePath& path) const {
     return inside(path, &CompiledRule::format);
+}
+
+bool Rules::unused_includes(const RulePath& path) const {
+    return inside(path,
+                  &CompiledRule::unused_includes,
+                  settings->diagnostics.include_cleaner.unused);
+}
+
+bool Rules::missing_includes(const RulePath& path) const {
+    return inside(path,
+                  &CompiledRule::missing_includes,
+                  settings->diagnostics.include_cleaner.missing);
+}
+
+feature::IncludeCleanerConfig Rules::include_cleaner(const RulePath& path) const {
+    const auto& options = settings->diagnostics.include_cleaner;
+    return {
+        .unused = unused_includes(path),
+        .missing = missing_includes(path),
+        .analyze_angled = options.analyze_angled,
+        .ignore = options.ignore,
+        .angled_includes = settings->code_completion.angled_includes,
+        .quoted_includes = settings->code_completion.quoted_includes,
+    };
 }
 
 ReadonlyMode Rules::readonly(const RulePath& path) const {

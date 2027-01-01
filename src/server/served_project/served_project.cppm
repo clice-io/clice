@@ -2,7 +2,7 @@ module clice:server.served_project;
 
 import :command.database;
 import :command.search_config;
-import :compile.tidy;
+import :compile.clang_tidy;
 import :feature.diagnostics;
 import :feature.document_links;
 import :index.query;

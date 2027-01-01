@@ -81,6 +81,14 @@ stdout = '''
     {
       "name": "format",
       "value": "true"
+    },
+    {
+      "name": "unused_includes",
+      "value": "false"
+    },
+    {
+      "name": "missing_includes",
+      "value": "false"
     }
   ]
 }

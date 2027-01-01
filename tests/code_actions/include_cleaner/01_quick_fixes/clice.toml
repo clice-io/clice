@@ -1,0 +1,6 @@
+[diagnostics.include_cleaner]
+unused = true
+missing = true
+
+[code_completion]
+angled_includes = ["ext/**"]
