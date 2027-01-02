@@ -1226,37 +1226,6 @@ std::optional<bool>
     return value ? std::optional(value->getBoolValue()) : std::nullopt;
 }
 
-struct DeducedBindings {
-    clang::ASTContext& context;
-
-    unsigned depth;
-
-    llvm::ArrayRef<clang::TemplateArgument> deduced;
-
-    /// A parameter of the list as what it deduced to.
-    clang::QualType bound(clang::QualType type) const {
-        auto* parameter = type.getCanonicalType()->getAs<clang::TemplateTypeParmType>();
-        if(!parameter || parameter->getDepth() != depth ||
-           parameter->getIndex() >= deduced.size() ||
-           deduced[parameter->getIndex()].getKind() != clang::TemplateArgument::Type) {
-            return type;
-        }
-        return deduced[parameter->getIndex()].getAsType();
-    }
-
-    std::optional<llvm::APSInt> value_of(const clang::Expr* expr) const {
-        if(auto trait =
-               type_trait(context, expr, [&](clang::QualType type) { return bound(type); })) {
-            return llvm::APSInt(llvm::APInt(1, *trait ? 1 : 0), /*isUnsigned=*/true);
-        }
-        auto NTTP = referenced_nttp(expr);
-        if(!NTTP || NTTP->getDepth() != depth || NTTP->getIndex() >= deduced.size()) {
-            return std::nullopt;
-        }
-        return constant_value(context, deduced[NTTP->getIndex()]);
-    }
-};
-
 }  // namespace
 
 Deduction deduce_arguments(clang::ASTContext& context,
@@ -1287,9 +1256,27 @@ Deduction deduce_arguments(clang::ASTContext& context,
         }
     }
 
-    DeducedBindings bindings{.context = context, .depth = params->getDepth(), .deduced = deduced};
-    auto value_of = [&bindings](const clang::Expr* expr) {
-        return bindings.value_of(expr);
+    unsigned depth = params->getDepth();
+    /// A parameter of the list as what it deduced to.
+    auto bound = [depth, &deduced](clang::QualType type) {
+        auto* parameter = type.getCanonicalType()->getAs<clang::TemplateTypeParmType>();
+        if(!parameter || parameter->getDepth() != depth ||
+           parameter->getIndex() >= deduced.size() ||
+           deduced[parameter->getIndex()].getKind() != clang::TemplateArgument::Type) {
+            return type;
+        }
+        return deduced[parameter->getIndex()].getAsType();
+    };
+    auto value_of = [&context, depth, &deduced, &bound](
+                        const clang::Expr* expr) -> std::optional<llvm::APSInt> {
+        if(auto trait = type_trait(context, expr, bound)) {
+            return llvm::APSInt(llvm::APInt(1, *trait ? 1 : 0), /*isUnsigned=*/true);
+        }
+        auto NTTP = referenced_nttp(expr);
+        if(!NTTP || NTTP->getDepth() != depth || NTTP->getIndex() >= deduced.size()) {
+            return std::nullopt;
+        }
+        return constant_value(context, deduced[NTTP->getIndex()]);
     };
 
     auto deduction = unifier.undecided() ? Deduction::Unverified : Deduction::Matched;

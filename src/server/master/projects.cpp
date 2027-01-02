@@ -33,25 +33,6 @@ void add_progress(BackgroundIndex::Progress& into, const BackgroundIndex::Progre
     into.failed += progress.failed;
 }
 
-void release_project(ServedProject* project) {
-    // The cache of the files outside every folder goes with their
-    // project, once it maps none of its files: Windows deletes no mapped
-    // file. One still waiting for its predecessor opened none: the
-    // directory is the predecessor's.
-    std::string temporary;
-    if(project->project.root.empty() && project->project.store) {
-        temporary = project->project.settings.cache_dir;
-    }
-    delete project;
-    if(!temporary.empty()) {
-        if(auto removed = fs::remove_all(temporary); !removed) {
-            LOG_WARN("Cannot remove the cache directory {}: {}",
-                     temporary,
-                     removed.error().message());
-        }
-    }
-}
-
 }  // namespace
 
 ServedProject* MasterServer::compiling_project(Fid path_id) {
@@ -136,17 +117,31 @@ std::shared_ptr<ServedProject> MasterServer::make_project(CanonicalPath root) {
     // A removed project holds its cache directory (writer lock, database)
     // until its last reference — the stop, or a request still running in
     // it — goes: the project waiting for the directory starts then.
-    return std::shared_ptr<ServedProject>(new ServedProject(*this, std::move(root)),
-                                          [this](ServedProject* project) {
-                                              release_project(project);
-                                              if(lifecycle == ServerLifecycle::Ready) {
-                                                  bg_tasks.spawn(
-                                                      [](MasterServer& server) -> async::task<> {
-                                                          server.serve_folders();
-                                                          co_return;
-                                                      }(*this));
-                                              }
-                                          });
+    auto released = [this](ServedProject* project) {
+        // The cache of the files outside every folder goes with their
+        // project, once it maps none of its files: Windows deletes no mapped
+        // file. One still waiting for its predecessor opened none: the
+        // directory is the predecessor's.
+        std::string temporary;
+        if(project->project.root.empty() && project->project.store) {
+            temporary = project->project.settings.cache_dir;
+        }
+        delete project;
+        if(!temporary.empty()) {
+            if(auto removed = fs::remove_all(temporary); !removed) {
+                LOG_WARN("Cannot remove the cache directory {}: {}",
+                         temporary,
+                         removed.error().message());
+            }
+        }
+        if(lifecycle == ServerLifecycle::Ready) {
+            bg_tasks.spawn([](MasterServer& server) -> async::task<> {
+                server.serve_folders();
+                co_return;
+            }(*this));
+        }
+    };
+    return std::shared_ptr<ServedProject>(new ServedProject(*this, std::move(root)), released);
 }
 
 bool MasterServer::root_held(CanonicalRef root) const {

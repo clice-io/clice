@@ -221,41 +221,6 @@ std::optional<std::vector<const clang::Expr*>> occurrences(CompilationUnit& unit
     return found;
 }
 
-struct Builder {
-    /// The variable takes the text of the occurrence it is declared before.
-    std::optional<std::vector<TextReplacement>> edits(llvm::ArrayRef<const clang::Expr*> replaced,
-                                                      const clang::Stmt* first) const {
-        auto content = unit.focus_file().content();
-        auto source = *replaceable_range(unit, body, replaced.front());
-        auto text = content.substr(source.begin, source.length());
-        auto line =
-            std::format("{} = {};", declared.head, comma ? std::format("({})", text) : text.str());
-        auto insertion = placed_before(unit, block, first, line);
-        if(!insertion) {
-            return std::nullopt;
-        }
-        std::vector<TextReplacement> result;
-        if(auto include = declared.moves ? utility_include(unit, at) : std::nullopt) {
-            result.push_back(std::move(*include));
-        }
-        result.push_back(std::move(*insertion));
-        auto use = declared.moves ? std::format("std::move({})", name) : name.str();
-        for(const auto* occurrence: replaced) {
-            auto written = replaceable_range(unit, body, occurrence);
-            result.push_back({*written, separated(unit, *written, use)});
-        }
-        return result;
-    }
-
-    CompilationUnit& unit;
-    const Body& body;
-    const clang::CompoundStmt* block;
-    const Declaration& declared;
-    llvm::StringRef name;
-    clang::SourceLocation at;
-    bool comma = false;
-};
-
 }  // namespace
 
 void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
@@ -299,17 +264,35 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
     auto* op = llvm::dyn_cast<clang::BinaryOperator>(expr);
     auto* call = llvm::dyn_cast<clang::CXXOperatorCallExpr>(expr);
-    Builder builder{
-        .unit = unit,
-        .body = body,
-        .block = hoisting->block,
-        .declared = *declared,
-        .name = name,
-        .at = at,
-        .comma = (op && op->isCommaOp()) || (call && call->getOperator() == clang::OO_Comma),
+    bool comma = (op && op->isCommaOp()) || (call && call->getOperator() == clang::OO_Comma);
+
+    // The variable takes the text of the occurrence it is declared before.
+    auto edits = [&unit, &body, block = hoisting->block, &declared, &name, at, comma](
+                     llvm::ArrayRef<const clang::Expr*> replaced,
+                     const clang::Stmt* first) -> std::optional<std::vector<TextReplacement>> {
+        auto content = unit.focus_file().content();
+        auto source = *replaceable_range(unit, body, replaced.front());
+        auto text = content.substr(source.begin, source.length());
+        auto line =
+            std::format("{} = {};", declared->head, comma ? std::format("({})", text) : text.str());
+        auto insertion = placed_before(unit, block, first, line);
+        if(!insertion) {
+            return std::nullopt;
+        }
+        std::vector<TextReplacement> result;
+        if(auto include = declared->moves ? utility_include(unit, at) : std::nullopt) {
+            result.push_back(std::move(*include));
+        }
+        result.push_back(std::move(*insertion));
+        auto use = declared->moves ? std::format("std::move({})", name) : name;
+        for(const auto* occurrence: replaced) {
+            auto written = replaceable_range(unit, body, occurrence);
+            result.push_back({*written, separated(unit, *written, use)});
+        }
+        return result;
     };
 
-    if(auto single = builder.edits(llvm::ArrayRef(expr), hoisting->statement)) {
+    if(auto single = edits(llvm::ArrayRef(expr), hoisting->statement)) {
         out.push_back(CodeAction{
             .title = std::format("Extract into variable '{}'", name),
             .kind = action_kind::extract_variable,
@@ -339,7 +322,7 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
        !declared_before(unit, found->front(), first->statement)) {
         return;
     }
-    if(auto all = builder.edits(*found, first->statement)) {
+    if(auto all = edits(*found, first->statement)) {
         out.push_back(CodeAction{
             .title = std::format("Extract {} occurrences into variable '{}'", found->size(), name),
             .kind = action_kind::extract_variable,

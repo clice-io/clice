@@ -4,12 +4,6 @@ import :project.background;
 
 namespace clice {
 
-static void move_ranked_to_front(std::span<Fid> slice,
-                                 const llvm::SmallDenseMap<Fid, std::size_t, 16>& rank) {
-    auto rest = ranges::stable_partition(slice, [&](Fid id) { return rank.contains(id); });
-    ranges::sort(slice.begin(), rest.begin(), {}, [&](Fid id) { return rank.find(id)->second; });
-}
-
 void ReindexQueue::record(Fid id, Work work) {
     seq += 1;
     auto [it, _] = entries.try_emplace(id);
@@ -47,9 +41,15 @@ void ReindexQueue::move_to_front(llvm::ArrayRef<Fid> files) {
     if(rank.empty()) {
         return;
     }
+    auto lead = [&rank](std::span<Fid> slice) {
+        auto rest = ranges::stable_partition(slice, [&rank](Fid id) { return rank.contains(id); });
+        ranges::sort(slice.begin(), rest.begin(), {}, [&rank](Fid id) {
+            return rank.find(id)->second;
+        });
+    };
     auto pending = std::span(order);
-    move_ranked_to_front(pending.subspan(position, pass_end - position), rank);
-    move_ranked_to_front(pending.subspan(pass_end), rank);
+    lead(pending.subspan(position, pass_end - position));
+    lead(pending.subspan(pass_end));
 }
 
 void ReindexQueue::compact_order() {

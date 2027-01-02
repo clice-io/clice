@@ -14,60 +14,6 @@ import :vfs.file_table;
 
 namespace clice::index {
 
-namespace {
-
-struct ConsumedHashes {
-    const TUIndex& view;
-
-    FileTable& files;
-
-    llvm::ArrayRef<Fid> file_ids;
-
-    llvm::StringRef tu_path;
-
-    // TU-local path id -> content hash of the bytes each section's index
-    // was built from (0 = no section). A section's shard already records
-    // that hash, so the FileVersion baseline below adopts it: pairing the
-    // index with any other hash — the file behind a PCM whose disk moved
-    // on under a preserved or backdated mtime — would keep the baseline
-    // fresh while queries serve another generation's index.
-    llvm::SmallVector<std::uint64_t> recorded;
-
-    // The hash of what the unit read of a path through its precompiled
-    // header or a module: it has no buffer in the parse to hash, so the
-    // unit read the copy their build read, whose hash the build's inputs
-    // record.
-    llvm::DenseMap<Fid, std::uint64_t> precompiled{};
-
-    bool record(std::uint32_t local_id, std::uint64_t content_hash) {
-        auto compiled_hash = view.content_hash(local_id);
-        if(compiled_hash != 0 && compiled_hash != content_hash) {
-            LOG_WARN(
-                "The index of {} is not merged: the entries for {} consumed other content than the compiler",
-                tu_path,
-                files.resolve(file_ids[local_id]));
-            return false;
-        }
-        recorded[local_id] = content_hash;
-        return true;
-    }
-
-    // The hash of what the unit read of a path. The section's own record
-    // wins: for a hashless path it is the only hash naming the bytes the
-    // index describes.
-    std::uint64_t hash_of(std::uint32_t local_id) const {
-        if(recorded[local_id] != 0) {
-            return recorded[local_id];
-        }
-        if(auto hash = view.content_hash(local_id)) {
-            return hash;
-        }
-        return precompiled.lookup(file_ids[local_id]);
-    }
-};
-
-}  // namespace
-
 std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_index,
                                                            llvm::ArrayRef<Input> imports,
                                                            std::uint64_t command,
@@ -110,18 +56,50 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
     // FileVersions these will reference are interned only at commit.
     llvm::SmallVector<std::pair<std::uint32_t, std::uint64_t>> section_contributions;
     llvm::SmallVector<Fid> rebuilt_ids;
-    ConsumedHashes consumed{
-        .view = view,
-        .files = files,
-        .file_ids = file_ids_map,
-        .tu_path = tu_path,
-        .recorded = llvm::SmallVector<std::uint64_t>(view.path_count(), 0),
-    };
+    // TU-local path id -> content hash of the bytes each section's index
+    // was built from (0 = no section). A section's shard already records
+    // that hash, so the FileVersion baseline below adopts it: pairing the
+    // index with any other hash — the file behind a PCM whose disk moved
+    // on under a preserved or backdated mtime — would keep the baseline
+    // fresh while queries serve another generation's index.
+    llvm::SmallVector<std::uint64_t> recorded(view.path_count(), 0);
+    // The hash of what the unit read of a path through its precompiled
+    // header or a module: it has no buffer in the parse to hash, so the
+    // unit read the copy their build read, whose hash the build's inputs
+    // record.
+    llvm::DenseMap<Fid, std::uint64_t> precompiled;
     for(auto& dep: imports) {
         if(dep.version.valid()) {
-            consumed.precompiled.try_emplace(dep.file, files.version(dep.version).content_hash);
+            precompiled.try_emplace(dep.file, files.version(dep.version).content_hash);
         }
     }
+    auto record_consumed =
+        [this, &view, &file_ids_map, &recorded, tu_path](std::uint32_t local_id,
+                                                         std::uint64_t content_hash) -> bool {
+        auto compiled_hash = view.content_hash(local_id);
+        if(compiled_hash != 0 && compiled_hash != content_hash) {
+            LOG_WARN(
+                "The index of {} is not merged: the entries for {} consumed other content than the compiler",
+                tu_path,
+                files.resolve(file_ids_map[local_id]));
+            return false;
+        }
+        recorded[local_id] = content_hash;
+        return true;
+    };
+    // The hash of what the unit read of a path. The section's own record
+    // wins: for a hashless path it is the only hash naming the bytes the
+    // index describes.
+    auto read_hash =
+        [&view, &file_ids_map, &recorded, &precompiled](std::uint32_t local_id) -> std::uint64_t {
+        if(recorded[local_id] != 0) {
+            return recorded[local_id];
+        }
+        if(auto hash = view.content_hash(local_id)) {
+            return hash;
+        }
+        return precompiled.lookup(file_ids_map[local_id]);
+    };
     for(std::uint32_t section = 0; section < view.section_count(); section += 1) {
         auto local_id = view.section_path(section);
         auto blob_hash = view.section_hash(section);
@@ -133,7 +111,7 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
         // the shard is not read.
         if(auto* record = file_record(global_id);
            record && ranges::contains(record->stored, blob_hash)) {
-            if(!consumed.record(local_id, record->generation)) {
+            if(!record_consumed(local_id, record->generation)) {
                 return std::unexpected(MergeError::Invalid);
             }
             section_contributions.emplace_back(local_id, blob_hash);
@@ -171,7 +149,7 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
                      files.resolve(global_id));
             return std::unexpected(MergeError::Invalid);
         }
-        if(!consumed.record(local_id, fresh.content_hash())) {
+        if(!record_consumed(local_id, fresh.content_hash())) {
             return std::unexpected(MergeError::Invalid);
         }
 
@@ -210,7 +188,7 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
     for(std::uint32_t section = 0; section < view.instantiation_count(); section += 1) {
         auto local_id = view.instantiation_path(section);
         auto global_id = file_ids_map[local_id];
-        auto generation = consumed.hash_of(local_id);
+        auto generation = read_hash(local_id);
         const InstantiationShard* stored = instantiation_shard(global_id);
         if(stored && stored->content_hash() != generation) {
             stored = nullptr;
@@ -241,7 +219,7 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
                     files.resolve(global_id));
                 return std::unexpected(MergeError::Invalid);
             }
-            if(!consumed.record(local_id, fresh->content_hash())) {
+            if(!record_consumed(local_id, fresh->content_hash())) {
                 return std::unexpected(MergeError::Invalid);
             }
             // The walk reads a file the precompiled header served from the
@@ -305,7 +283,7 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
     Fid moved_on;
     for(std::uint32_t i = 0; i < view.path_count(); i += 1) {
         llvm::StringRef path = view.path(i);
-        auto hash = consumed.hash_of(i);
+        auto hash = read_hash(i);
 
         // The worker had no buffer to hash a file behind a PCM, and no
         // shard or build recorded one.

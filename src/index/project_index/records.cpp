@@ -62,35 +62,6 @@ std::optional<KeyedUnits> decode_units(const Seq& sets) {
     return decoded;
 }
 
-struct SymbolReader {
-    llvm::ArrayRef<std::uint8_t> bytes;
-
-    std::uint32_t at = 0;
-
-    std::optional<std::uint64_t> number(std::uint64_t limit) {
-        auto value = read_varint(bytes, at);
-        if(!value || *value > limit) {
-            return std::nullopt;
-        }
-        return value;
-    }
-
-    std::optional<llvm::ArrayRef<std::uint8_t>> slice() {
-        auto size = read_varint(bytes, at);
-        if(!size || *size > bytes.size() - at) {
-            return std::nullopt;
-        }
-        auto part = bytes.slice(at, *size);
-        at += static_cast<std::uint32_t>(*size);
-        return part;
-    }
-
-    std::optional<Bitmap> file_set() {
-        auto part = slice();
-        return part ? read_file_set(*part) : std::nullopt;
-    }
-};
-
 }  // namespace
 
 void append_file_set(std::vector<std::uint8_t>& arena, const Bitmap& ids) {
@@ -390,38 +361,54 @@ std::vector<std::byte> encode_record(const Symbol& symbol) {
 }
 
 std::optional<Symbol> decode_symbol(llvm::StringRef data) {
-    SymbolReader reader{
-        .bytes = {data.bytes_begin(), data.bytes_end()}
+    llvm::ArrayRef<std::uint8_t> bytes(data.bytes_begin(), data.bytes_end());
+    std::uint32_t at = 0;
+    auto number = [bytes, &at](std::uint64_t limit) -> std::optional<std::uint64_t> {
+        auto value = read_varint(bytes, at);
+        if(!value || *value > limit) {
+            return std::nullopt;
+        }
+        return value;
     };
-    auto name = reader.slice();
-    auto args = name ? reader.slice() : std::nullopt;
-    auto signature = args ? reader.slice() : std::nullopt;
-    if(!signature || reader.bytes.size() - reader.at < 8) {
+    auto slice = [bytes, &at]() -> std::optional<llvm::ArrayRef<std::uint8_t>> {
+        auto size = read_varint(bytes, at);
+        if(!size || *size > bytes.size() - at) {
+            return std::nullopt;
+        }
+        auto part = bytes.slice(at, *size);
+        at += static_cast<std::uint32_t>(*size);
+        return part;
+    };
+    auto file_set = [&slice]() -> std::optional<Bitmap> {
+        auto part = slice();
+        return part ? read_file_set(*part) : std::nullopt;
+    };
+    auto name = slice();
+    auto args = name ? slice() : std::nullopt;
+    auto signature = args ? slice() : std::nullopt;
+    if(!signature || bytes.size() - at < 8) {
         return std::nullopt;
     }
     SymbolHash parent = 0;
     for(std::uint32_t shift = 0; shift < 64; shift += 8) {
-        parent |= SymbolHash(reader.bytes[reader.at]) << shift;
-        reader.at += 1;
+        parent |= SymbolHash(bytes[at]) << shift;
+        at += 1;
     }
-    auto modifiers = reader.number(std::numeric_limits<std::uint32_t>::max());
-    auto flags =
-        modifiers ? reader.number(std::numeric_limits<std::uint16_t>::max()) : std::nullopt;
+    auto modifiers = number(std::numeric_limits<std::uint32_t>::max());
+    auto flags = modifiers ? number(std::numeric_limits<std::uint16_t>::max()) : std::nullopt;
     // A record's files say whether the symbol is defined, never its flags.
     if(!flags || has_flag(static_cast<SymbolFlags>(*flags), SymbolFlags::HasDefinition) ||
-       reserved_key(parent) || reader.bytes.size() - reader.at < 2 ||
-       !all_token_kinds(reader.bytes.slice(reader.at + 1, 1))) {
+       reserved_key(parent) || bytes.size() - at < 2 || !all_token_kinds(bytes.slice(at + 1, 1))) {
         return std::nullopt;
     }
-    auto kind = reader.bytes[reader.at];
-    auto token_kind = reader.bytes[reader.at + 1];
-    reader.at += 2;
-    auto references = reader.file_set();
-    auto declarations = references ? reader.file_set() : std::nullopt;
-    auto definitions = declarations ? reader.file_set() : std::nullopt;
-    auto exports = definitions ? reader.file_set() : std::nullopt;
-    auto instantiations =
-        exports ? read_file_set(reader.bytes.drop_front(reader.at)) : std::nullopt;
+    auto kind = bytes[at];
+    auto token_kind = bytes[at + 1];
+    at += 2;
+    auto references = file_set();
+    auto declarations = references ? file_set() : std::nullopt;
+    auto definitions = declarations ? file_set() : std::nullopt;
+    auto exports = definitions ? file_set() : std::nullopt;
+    auto instantiations = exports ? read_file_set(bytes.drop_front(at)) : std::nullopt;
     if(!instantiations || !definitions->isSubset(*declarations)) {
         return std::nullopt;
     }

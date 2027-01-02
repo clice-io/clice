@@ -160,27 +160,6 @@ std::vector<DefinedFunction> defined_functions(const index::IndexQuery& index,
     return functions;
 }
 
-void record_referencing_function(
-    const index::IndexQuery& index,
-    const index::IndexSource& source,
-    const index::Relation& relation,
-    llvm::DenseMap<const index::Shard*, std::vector<DefinedFunction>>& functions,
-    llvm::DenseMap<index::SymbolHash, std::vector<index::Site>>& by_function) {
-    // An overlay's header entries come without a shard to look in.
-    if(!source.shard) {
-        return;
-    }
-    auto [it, inserted] = functions.try_emplace(source.shard);
-    if(inserted) {
-        it->second = defined_functions(index, source);
-    }
-    if(auto function = innermost_function(it->second, relation.range)) {
-        if(auto site = source.site(relation.range)) {
-            by_function[*function].push_back(*site);
-        }
-    }
-}
-
 std::vector<CallEdge> referencing_functions(const index::IndexQuery& index,
                                             index::SymbolHash hash,
                                             Fid anchor) {
@@ -194,8 +173,21 @@ std::vector<CallEdge> referencing_functions(const index::IndexQuery& index,
             kind,
             index::IndexQuery::Order::DiskFirst,
             {.preamble = false},
-            [&](const index::IndexSource& source, const index::Relation& relation) {
-                record_referencing_function(index, source, relation, functions, by_function);
+            [&index, &functions, &by_function](const index::IndexSource& source,
+                                               const index::Relation& relation) {
+                // An overlay's header entries come without a shard to look in.
+                if(!source.shard) {
+                    return true;
+                }
+                auto [it, inserted] = functions.try_emplace(source.shard);
+                if(inserted) {
+                    it->second = defined_functions(index, source);
+                }
+                if(auto function = innermost_function(it->second, relation.range)) {
+                    if(auto site = source.site(relation.range)) {
+                        by_function[*function].push_back(*site);
+                    }
+                }
                 return true;
             });
     }

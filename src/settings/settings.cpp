@@ -492,33 +492,28 @@ llvm::StringRef Settings::fallback_configuration() const {
 /// The end of the key or value below `node` that starts at `begin`, the
 /// innermost one: an array of tables starts where its first table does.
 static std::optional<toml::source_position> end_at(const toml::node& node,
-                                                   const toml::source_position& begin);
-
-static std::optional<toml::source_position> child_end_at(const toml::node& child,
-                                                         const toml::source_position& begin) {
-    if(auto end = end_at(child, begin)) {
-        return end;
-    }
-    if(child.source().begin == begin) {
-        return child.source().end;
-    }
-    return std::nullopt;
-}
-
-static std::optional<toml::source_position> end_at(const toml::node& node,
                                                    const toml::source_position& begin) {
+    auto at = [&begin](const toml::node& child) -> std::optional<toml::source_position> {
+        if(auto end = end_at(child, begin)) {
+            return end;
+        }
+        if(child.source().begin == begin) {
+            return child.source().end;
+        }
+        return std::nullopt;
+    };
     if(auto* table = node.as_table()) {
         for(auto& [key, value]: *table) {
             if(key.source().begin == begin) {
                 return key.source().end;
             }
-            if(auto end = child_end_at(value, begin)) {
+            if(auto end = at(value)) {
                 return end;
             }
         }
     } else if(auto* array = node.as_array()) {
         for(auto& element: *array) {
-            if(auto end = child_end_at(element, begin)) {
+            if(auto end = at(element)) {
                 return end;
             }
         }

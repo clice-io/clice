@@ -296,34 +296,6 @@ std::optional<SourceID> database_of(Project& project, Fid file, const Candidate&
     return std::nullopt;
 }
 
-void record_module_failure(Project& project,
-                           NodeId node,
-                           llvm::StringRef pcm_key,
-                           const worker::BuildPCMParams& bp,
-                           FailureRecord record,
-                           Inputs inputs,
-                           const worker::PrecompiledBuildResult* built) {
-    // A build whose imports left the disk under it failed on the
-    // missing file: the next wait builds them again, and the module
-    // with them.
-    auto key = pcm_key.str();
-    bool lost = !record.crashed() && lost_import(bp);
-    if(lost) {
-        key.clear();
-        record.cause = "an import's module file left the cache during the build";
-    }
-    ModuleBuildFailed failed{.key = std::move(key),
-                             .record = std::move(record),
-                             .import_lost = lost};
-    if(built && !lost) {
-        failed.first_error = built->first_error;
-        failed.error_count = built->error_count;
-    }
-    // An attempt overtaken in flight records its inputs all the same:
-    // they no longer match, and its successor rebuilds.
-    project.pcms[node].failure = {std::move(failed), std::move(inputs)};
-}
-
 /// One attempt of a module's PCM: declare the module's imports as its
 /// edges, wait on them, keep the last build while it holds, else dispatch a
 /// new one.
@@ -499,14 +471,28 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
         why,
         std::move(known),
         before,
-        [&](FailureRecord record, Inputs inputs, const worker::PrecompiledBuildResult* built) {
-            record_module_failure(project,
-                                  node,
-                                  pcm_key,
-                                  bp,
-                                  std::move(record),
-                                  std::move(inputs),
-                                  built);
+        [&project, node, &pcm_key, &bp](FailureRecord record,
+                                        Inputs inputs,
+                                        const worker::PrecompiledBuildResult* built) {
+            // A build whose imports left the disk under it failed on the
+            // missing file: the next wait builds them again, and the module
+            // with them.
+            auto key = pcm_key;
+            bool lost = !record.crashed() && lost_import(bp);
+            if(lost) {
+                key.clear();
+                record.cause = "an import's module file left the cache during the build";
+            }
+            ModuleBuildFailed failed{.key = std::move(key),
+                                     .record = std::move(record),
+                                     .import_lost = lost};
+            if(built && !lost) {
+                failed.first_error = built->first_error;
+                failed.error_count = built->error_count;
+            }
+            // An attempt overtaken in flight records its inputs all the same:
+            // they no longer match, and its successor rebuilds.
+            project.pcms[node].failure = {std::move(failed), std::move(inputs)};
         });
     if(!built) {
         if(built.error() == Result::Failed) {

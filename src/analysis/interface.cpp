@@ -86,7 +86,73 @@ struct IncludeReach {
         return module != home && partition.emptied(module);
     }
 
-    bool reaches(std::uint32_t user, std::uint32_t target, bool every_reading);
+    bool reaches(std::uint32_t user, std::uint32_t target, bool every_reading) {
+        if(contextual(target) && !every_reading) {
+            return user == target || ranges::contains(facts.files[user].includes, target);
+        }
+        auto [it, inserted] = closures.try_emplace(user);
+        auto& closure = it->second;
+        if(!inserted) {
+            return closure.contains(target);
+        }
+        auto home = partition.module_of[user];
+        llvm::SmallVector<std::uint32_t> files;
+        llvm::SmallVector<std::pair<std::uint32_t, std::uint32_t>> nodes;
+        llvm::DenseSet<std::pair<std::uint32_t, std::uint32_t>> seen;
+        auto visit_node = [this, home, &closure, &files, &nodes, &seen](std::uint32_t tree,
+                                                                        std::uint32_t node) {
+            auto file = facts.trees[tree].files[node];
+            if(file == none || emptied(home, file)) {
+                return;
+            }
+            if(!contextual(file)) {
+                files.push_back(file);
+            } else if(seen.insert({tree, node}).second) {
+                closure.insert(file);
+                nodes.emplace_back(tree, node);
+            }
+        };
+        if(contextual(user)) {
+            for(auto [tree, node]: nodes_of[user]) {
+                visit_node(tree, node);
+            }
+        } else {
+            files.push_back(user);
+        }
+        while(!files.empty() || !nodes.empty()) {
+            if(!files.empty()) {
+                auto current = files.pop_back_val();
+                if(!closure.insert(current).second) {
+                    continue;
+                }
+                for(auto included: facts.files[current].includes) {
+                    if(emptied(home, included)) {
+                        continue;
+                    }
+                    auto entered = false;
+                    if(contextual(included)) {
+                        for(auto [tree, node]: nodes_of[included]) {
+                            auto parent = facts.trees[tree].parents[node];
+                            if(parent != none && facts.trees[tree].files[parent] == current &&
+                               !facts.trees[tree].skipped[node]) {
+                                visit_node(tree, node);
+                                entered = true;
+                            }
+                        }
+                    }
+                    if(!entered) {
+                        files.push_back(included);
+                    }
+                }
+                continue;
+            }
+            auto [tree, node] = nodes.pop_back_val();
+            for(auto child: children[tree][node]) {
+                visit_node(tree, child);
+            }
+        }
+        return closure.contains(target);
+    }
 
     // A kept module's header is included by the nearest files up its
     // include chains that files of other modules include, the C library's
@@ -140,83 +206,6 @@ struct IncludeReach {
         return header;
     }
 };
-
-struct ClosureWalk {
-    const IncludeReach& reach;
-    std::uint32_t home;
-    llvm::DenseSet<std::uint32_t>& closure;
-    llvm::SmallVector<std::uint32_t> files;
-    llvm::SmallVector<std::pair<std::uint32_t, std::uint32_t>> nodes;
-    llvm::DenseSet<std::pair<std::uint32_t, std::uint32_t>> seen{};
-
-    void visit_node(std::uint32_t tree, std::uint32_t node) {
-        auto file = reach.facts.trees[tree].files[node];
-        if(file == none || reach.emptied(home, file)) {
-            return;
-        }
-        if(!reach.contextual(file)) {
-            files.push_back(file);
-        } else if(seen.insert({tree, node}).second) {
-            closure.insert(file);
-            nodes.emplace_back(tree, node);
-        }
-    }
-
-    void run(std::uint32_t user) {
-        if(reach.contextual(user)) {
-            for(auto [tree, node]: reach.nodes_of[user]) {
-                visit_node(tree, node);
-            }
-        } else {
-            files.push_back(user);
-        }
-        while(!files.empty() || !nodes.empty()) {
-            if(!files.empty()) {
-                auto current = files.pop_back_val();
-                if(!closure.insert(current).second) {
-                    continue;
-                }
-                for(auto included: reach.facts.files[current].includes) {
-                    if(reach.emptied(home, included)) {
-                        continue;
-                    }
-                    auto entered = false;
-                    if(reach.contextual(included)) {
-                        for(auto [tree, node]: reach.nodes_of[included]) {
-                            auto parent = reach.facts.trees[tree].parents[node];
-                            if(parent != none && reach.facts.trees[tree].files[parent] == current &&
-                               !reach.facts.trees[tree].skipped[node]) {
-                                visit_node(tree, node);
-                                entered = true;
-                            }
-                        }
-                    }
-                    if(!entered) {
-                        files.push_back(included);
-                    }
-                }
-                continue;
-            }
-            auto [tree, node] = nodes.pop_back_val();
-            for(auto child: reach.children[tree][node]) {
-                visit_node(tree, child);
-            }
-        }
-    }
-};
-
-bool IncludeReach::reaches(std::uint32_t user, std::uint32_t target, bool every_reading) {
-    if(contextual(target) && !every_reading) {
-        return user == target || ranges::contains(facts.files[user].includes, target);
-    }
-    auto [it, inserted] = closures.try_emplace(user);
-    auto& closure = it->second;
-    if(!inserted) {
-        return closure.contains(target);
-    }
-    ClosureWalk{.reach = *this, .home = partition.module_of[user], .closure = closure}.run(user);
-    return closure.contains(target);
-}
 
 InterfaceHeader interface_header(const Facts& facts,
                                  const Partition& partition,

@@ -6,35 +6,9 @@ import :project.project;
 import :support.logging;
 import :syntax.include_resolver;
 import :vfs.file_system;
-import :vfs.file_table;
 import :vfs.path;
 
 namespace clice {
-
-static std::optional<ResolveResult>
-    resolve_chain_include(FileTable& files,
-                          const ResolvedSearchConfig& config,
-                          vfs::Scope& scope,
-                          const ScanResult::IncludeInfo& include,
-                          llvm::StringRef includer_dir,
-                          std::optional<unsigned> includer_found_dir) {
-    auto result = resolve_include(include.path,
-                                  include.is_angled,
-                                  &scope.list(includer_dir),
-                                  includer_dir,
-                                  include.is_include_next,
-                                  includer_found_dir,
-                                  config,
-                                  scope);
-    if(!result) {
-        return std::nullopt;
-    }
-    // Chain files are named by the build's spelling of each, so a
-    // resolution matches the next one exactly when it is that file.
-    auto found = files.intern(Spelling::absolute(result->path));
-    result->path = files.spelling(found).str();
-    return result;
-}
 
 Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
                                                     const Host& host,
@@ -113,15 +87,26 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
     auto synthesized = synthesize_context(
         entries,
         files.spelling(header),
-        [&](const ScanResult::IncludeInfo& include,
+        [&files, &resolved_config, &scope](
+            const ScanResult::IncludeInfo& include,
             llvm::StringRef includer_dir,
-            std::optional<unsigned> includer_found_dir) {
-            return resolve_chain_include(files,
-                                         resolved_config,
-                                         scope,
-                                         include,
-                                         includer_dir,
-                                         includer_found_dir);
+            std::optional<unsigned> includer_found_dir) -> std::optional<ResolveResult> {
+            auto result = resolve_include(include.path,
+                                          include.is_angled,
+                                          &scope.list(includer_dir),
+                                          includer_dir,
+                                          include.is_include_next,
+                                          includer_found_dir,
+                                          resolved_config,
+                                          scope);
+            if(!result) {
+                return std::nullopt;
+            }
+            // Chain files are named by the build's spelling of each, so a
+            // resolution matches the next one exactly when it is that file.
+            auto found = files.intern(Spelling::absolute(result->path));
+            result->path = files.spelling(found).str();
+            return result;
         },
         target_content);
     if(!synthesized) {

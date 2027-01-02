@@ -124,136 +124,6 @@ const Bitmap& subtree_of(std::uint32_t container,
     return subtrees.try_emplace(container, std::move(below)).first->second;
 }
 
-void walk_scope_tree(std::uint32_t root,
-                     llvm::ArrayRef<Node> nodes,
-                     llvm::ArrayRef<std::uint32_t> child_ends,
-                     llvm::ArrayRef<std::uint32_t> children,
-                     std::vector<bool>& walked,
-                     std::vector<std::uint32_t>& pending,
-                     std::vector<std::uint32_t>& order) {
-    pending.push_back(root);
-    while(!pending.empty()) {
-        auto at = pending.back();
-        pending.pop_back();
-        if(walked[at]) {
-            continue;
-        }
-        walked[at] = true;
-        if(nodes[at].offered) {
-            order.push_back(at);
-        }
-        for(auto i = child_ends[at + 1]; i > child_ends[at]; i -= 1) {
-            pending.push_back(children[i - 1]);
-        }
-    }
-}
-
-/// Whether each file is among the query's paths, judged once a file.
-struct PathFilter {
-    llvm::ArrayRef<std::string> wanted_paths;
-
-    llvm::function_ref<llvm::StringRef(std::uint32_t)> path_of;
-
-    llvm::DenseMap<std::uint32_t, bool> wanted{};
-
-    bool is_wanted(std::uint32_t file) {
-        auto [it, inserted] = wanted.try_emplace(file);
-        if(inserted) {
-            auto path = path_of(file);
-            bool matched = false;
-            for(const auto& each: wanted_paths) {
-                if(path_matches(each, path)) {
-                    matched = true;
-                    break;
-                }
-            }
-            it->second = matched;
-        }
-        return it->second;
-    }
-};
-
-template <typename Segment, typename IsHidden>
-struct SegmentScanner {
-    const std::vector<std::unique_ptr<Segment>>& segments;
-
-    const std::vector<std::optional<Bitmap>>& filters;
-
-    std::vector<Bitmap>& ranked;
-
-    llvm::ArrayRef<std::uint32_t> open;
-
-    NameRanker& ranker;
-
-    TopHits& top;
-
-    IsHidden is_hidden;
-
-    bool allowed(std::uint32_t at, std::uint32_t entry) const {
-        auto& filter = filters[at];
-        return entry < segments[at]->count() && (!filter || filter->contains(entry)) &&
-               !is_hidden(*segments[at], entry);
-    }
-
-    void consider(std::uint32_t at, std::uint32_t entry, bool lenient) {
-        auto& segment = *segments[at];
-        auto name = segment.name(entry);
-        auto args = segment.arguments(entry);
-        if(auto rank = ranker.rank(name, args, segment.columns->qualities[entry], lenient)) {
-            ranked[at].add(entry);
-            top.push({.rank = *rank,
-                      .name = name,
-                      .args = args,
-                      .hash = segment.columns->hashes[entry],
-                      .file = segment.local_file(entry)});
-        }
-    }
-
-    // A segment's entries come in quality order, and no name score exceeds
-    // 1 past the exact tier, so once an entry's quality cannot enter the
-    // held set, no later entry of its segment can either.
-    void scan(std::uint32_t at, const Bitmap& candidates, bool lenient) {
-        auto& segment = *segments[at];
-        for(auto entry: candidates) {
-            if(entry >= segment.count()) {
-                break;
-            }
-            if(!allowed(at, entry) || ranked[at].contains(entry)) {
-                continue;
-            }
-            if(!top.admits({.tier = static_cast<std::uint8_t>(lenient ? 3 : 2),
-                            .score = segment.columns->qualities[entry]})) {
-                top.overflowed = true;
-                break;
-            }
-            consider(at, entry, lenient);
-        }
-    }
-
-    void scan_everything(bool lenient) {
-        for(auto at: open) {
-            if(auto& filter = filters[at]) {
-                scan(at, *filter, lenient);
-            } else {
-                Bitmap all;
-                all.addRange(0, segments[at]->count());
-                scan(at, all, lenient);
-            }
-        }
-    }
-
-    void consider_named(llvm::StringRef name) {
-        auto lower = name.lower();
-        for(auto at: open) {
-            for(auto entry: segments[at]->lower_range(lower)) {
-                if(allowed(at, entry)) {
-                    consider(at, entry, false);
-                }
-            }
-        }
-    }
-};
-
 /// Encode one segment offering `offered`, the nodes of a slice of the
 /// run, with the scopes above them it does not hold.
 std::vector<std::byte> encode_segment(llvm::ArrayRef<Node> nodes,
@@ -596,14 +466,31 @@ std::vector<std::vector<std::byte>> build_search_segments(const SearchSnapshot& 
     std::vector<std::uint32_t> order;
     std::vector<bool> walked(nodes.size());
     std::vector<std::uint32_t> pending;
+    auto walk = [&nodes, &child_ends, &children, &walked, &pending, &order](std::uint32_t root) {
+        pending.push_back(root);
+        while(!pending.empty()) {
+            auto at = pending.back();
+            pending.pop_back();
+            if(walked[at]) {
+                continue;
+            }
+            walked[at] = true;
+            if(nodes[at].offered) {
+                order.push_back(at);
+            }
+            for(auto i = child_ends[at + 1]; i > child_ends[at]; i -= 1) {
+                pending.push_back(children[i - 1]);
+            }
+        }
+    };
     for(auto root: roots) {
-        walk_scope_tree(root, nodes, child_ends, children, walked, pending, order);
+        walk(root);
     }
     // Scopes linked in a cycle, which only corrupt parent columns form,
     // lead to no root.
     for(std::uint32_t i = 0; i < nodes.size(); i += 1) {
         if(placed[i] && !walked[i]) {
-            walk_scope_tree(i, nodes, child_ends, children, walked, pending, order);
+            walk(i);
         }
     }
 
@@ -1196,6 +1083,85 @@ bool SearchIndex::damaged() const {
     return ranges::any_of(segments, &Segment::damaged);
 }
 
+struct SearchIndex::Scanner {
+    const SearchIndex& index;
+
+    const std::vector<std::optional<Bitmap>>& filters;
+
+    std::vector<Bitmap>& ranked;
+
+    llvm::ArrayRef<std::uint32_t> open;
+
+    NameRanker& ranker;
+
+    TopHits& top;
+
+    bool allowed(std::uint32_t at, std::uint32_t entry) const {
+        auto& segment = *index.segments[at];
+        auto& filter = filters[at];
+        return entry < segment.count() && (!filter || filter->contains(entry)) &&
+               !index.hidden(segment, entry);
+    }
+
+    void consider(std::uint32_t at, std::uint32_t entry, bool lenient) {
+        auto& segment = *index.segments[at];
+        auto name = segment.name(entry);
+        auto args = segment.arguments(entry);
+        if(auto rank = ranker.rank(name, args, segment.columns->qualities[entry], lenient)) {
+            ranked[at].add(entry);
+            top.push({.rank = *rank,
+                      .name = name,
+                      .args = args,
+                      .hash = segment.columns->hashes[entry],
+                      .file = segment.local_file(entry)});
+        }
+    }
+
+    // A segment's entries come in quality order, and no name score exceeds
+    // 1 past the exact tier, so once an entry's quality cannot enter the
+    // held set, no later entry of its segment can either.
+    void scan(std::uint32_t at, const Bitmap& candidates, bool lenient) {
+        auto& segment = *index.segments[at];
+        for(auto entry: candidates) {
+            if(entry >= segment.count()) {
+                break;
+            }
+            if(!allowed(at, entry) || ranked[at].contains(entry)) {
+                continue;
+            }
+            if(!top.admits({.tier = static_cast<std::uint8_t>(lenient ? 3 : 2),
+                            .score = segment.columns->qualities[entry]})) {
+                top.overflowed = true;
+                break;
+            }
+            consider(at, entry, lenient);
+        }
+    }
+
+    void scan_everything(bool lenient) {
+        for(auto at: open) {
+            if(auto& filter = filters[at]) {
+                scan(at, *filter, lenient);
+            } else {
+                Bitmap all;
+                all.addRange(0, index.segments[at]->count());
+                scan(at, all, lenient);
+            }
+        }
+    }
+
+    void consider_named(llvm::StringRef name) {
+        auto lower = name.lower();
+        for(auto at: open) {
+            for(auto entry: index.segments[at]->lower_range(lower)) {
+                if(allowed(at, entry)) {
+                    consider(at, entry, false);
+                }
+            }
+        }
+    }
+};
+
 SearchResult SearchIndex::search(const Locator& query,
                                  std::uint32_t limit,
                                  llvm::function_ref<llvm::StringRef(std::uint32_t)> path_of) const {
@@ -1203,7 +1169,7 @@ SearchResult SearchIndex::search(const Locator& query,
         return {};
     }
 
-    PathFilter paths{.wanted_paths = query.paths, .path_of = path_of};
+    llvm::DenseMap<std::uint32_t, bool> wanted;
     llvm::DenseMap<std::uint32_t, bool> headers;
 
     // Per segment, everything a hit must satisfy besides its name — the
@@ -1236,7 +1202,18 @@ SearchResult SearchIndex::search(const Locator& query,
         if(!query.paths.empty()) {
             Bitmap allowed;
             for(std::uint32_t i = 0; i < segment.columns->paths.size(); i += 1) {
-                if(paths.is_wanted(segment.columns->paths[i])) {
+                auto file = segment.columns->paths[i];
+                auto [it, inserted] = wanted.try_emplace(file, false);
+                if(inserted) {
+                    auto path = path_of(file);
+                    for(const auto& each: query.paths) {
+                        if(path_matches(each, path)) {
+                            it->second = true;
+                            break;
+                        }
+                    }
+                }
+                if(it->second) {
                     allowed |= segment.file(i);
                 }
             }
@@ -1309,14 +1286,13 @@ SearchResult SearchIndex::search(const Locator& query,
 
     NameRanker ranker(query);
     TopHits top{.limit = limit};
-    SegmentScanner scanner{
-        segments,
-        filters,
-        ranked,
-        open,
-        ranker,
-        top,
-        [this](const Segment& segment, std::uint32_t entry) { return hidden(segment, entry); },
+    Scanner scanner{
+        .index = *this,
+        .filters = filters,
+        .ranked = ranked,
+        .open = open,
+        .ranker = ranker,
+        .top = top,
     };
 
     switch(query.mode) {

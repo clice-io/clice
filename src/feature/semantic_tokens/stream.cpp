@@ -858,13 +858,6 @@ private:
         emit(range, {classified, user_literal});
     }
 
-    void
-        emit_doc(std::uint32_t base, std::size_t begin, std::size_t end, Kind kind, bool semantic) {
-        TokenClass classified{.kind = kind, .modifiers = mask(Modifier::Documentation)};
-        emit({base + static_cast<std::uint32_t>(begin), base + static_cast<std::uint32_t>(end)},
-             {classified, semantic});
-    }
-
     /// A comment; a documentation comment's commands as keywords and the
     /// names `@param` and `@tparam` document as what they name.
     void comment(LocalSourceRange range) {
@@ -880,17 +873,25 @@ private:
             emit(range, {{.kind = Kind::Comment}, false});
             return;
         }
+        auto mark = [this, base = range.begin](std::size_t begin,
+                                               std::size_t end,
+                                               Kind kind,
+                                               bool semantic) {
+            TokenClass classified{.kind = kind, .modifiers = mask(Modifier::Documentation)};
+            emit({base + static_cast<std::uint32_t>(begin), base + static_cast<std::uint32_t>(end)},
+                 {classified, semantic});
+        };
         std::size_t segment = 0;
         for(auto& part: doc_commands.scan(text)) {
             using PartKind = DocCommandScanner::Part::Kind;
-            emit_doc(range.begin, segment, part.begin, Kind::Comment, false);
+            mark(segment, part.begin, Kind::Comment, false);
             auto kind = part.kind == PartKind::Command     ? Kind::Keyword
                         : part.kind == PartKind::Parameter ? Kind::Parameter
                                                            : Kind::TypeParameter;
-            emit_doc(range.begin, part.begin, part.end, kind, part.kind != PartKind::Command);
+            mark(part.begin, part.end, kind, part.kind != PartKind::Command);
             segment = part.end;
         }
-        emit_doc(range.begin, segment, text.size(), Kind::Comment, false);
+        mark(segment, text.size(), Kind::Comment, false);
     }
 
     /// Whether `range` overlaps an inactive span. Emitted ranges ascend, so

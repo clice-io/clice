@@ -186,28 +186,6 @@ const Token* token_before(llvm::ArrayRef<Token> tokens, std::uint32_t offset) {
     return nullptr;
 }
 
-void close_directive(llvm::StringRef content,
-                     std::optional<LocalSourceRange>& directive,
-                     llvm::StringRef directive_name,
-                     llvm::SmallVectorImpl<std::pair<std::uint32_t, std::uint32_t>>& conditionals,
-                     TextSteps& text) {
-    using enum LexicalInfo::Directive::Kind;
-    text.ranges.push_back(*directive);
-    auto kind = directive_kind(directive_name, {});
-    if(kind == If) {
-        conditionals.emplace_back(directive->begin, directive->end);
-    } else if(!conditionals.empty() && (kind == Else || kind == EndIf)) {
-        auto& [begin, branch] = conditionals.back();
-        text.loose.push_back(trimmed(content, {branch, directive->begin}));
-        branch = directive->end;
-        if(kind == EndIf) {
-            text.loose.push_back({begin, directive->end});
-            conditionals.pop_back();
-        }
-    }
-    directive.reset();
-}
-
 /// `skipped` flags the tokens the preprocessor skipped, when known.
 TextSteps scan_text(llvm::StringRef content,
                     llvm::ArrayRef<Token> tokens,
@@ -228,6 +206,24 @@ TextSteps scan_text(llvm::StringRef content,
             text.loose.push_back(*comments);
         }
         comments.reset();
+    };
+
+    auto close_directive = [content, &directive, &directive_name, &conditionals, &text] {
+        using enum LexicalInfo::Directive::Kind;
+        text.ranges.push_back(*directive);
+        auto kind = directive_kind(directive_name, {});
+        if(kind == If) {
+            conditionals.emplace_back(directive->begin, directive->end);
+        } else if(!conditionals.empty() && (kind == Else || kind == EndIf)) {
+            auto& [begin, branch] = conditionals.back();
+            text.loose.push_back(trimmed(content, {branch, directive->begin}));
+            branch = directive->end;
+            if(kind == EndIf) {
+                text.loose.push_back({begin, directive->end});
+                conditionals.pop_back();
+            }
+        }
+        directive.reset();
     };
 
     for(std::size_t i = 0; i < tokens.size(); i += 1) {
@@ -257,7 +253,7 @@ TextSteps scan_text(llvm::StringRef content,
         auto open = brackets.visit(token, !skipped.empty() && skipped[i]);
         if(token.is_eod()) {
             if(directive) {
-                close_directive(content, directive, directive_name, conditionals, text);
+                close_directive();
             }
             continue;
         }
@@ -329,7 +325,7 @@ TextSteps scan_text(llvm::StringRef content,
     }
     close_comments();
     if(directive) {
-        close_directive(content, directive, directive_name, conditionals, text);
+        close_directive();
     }
     return text;
 }

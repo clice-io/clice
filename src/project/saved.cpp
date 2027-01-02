@@ -141,19 +141,6 @@ bool sources_healthy(const Project& project,
     return true;
 }
 
-/// Deps persist as (spelling, hash) pairs so they self-heal against any
-/// index state. A version-less dep (missing or unhashable at capture)
-/// writes hash 0 and reloads as one.
-void dump_deps(const FileTable& file_table,
-               PathTable& table,
-               const Inputs& snap,
-               std::vector<SavedInput>& out) {
-    for(auto& dep: snap) {
-        auto hash = dep.version.valid() ? file_table.version(dep.version).content_hash : 0;
-        out.push_back({table.add(dep.file), hash, dep.absent});
-    }
-}
-
 Inputs load_deps(FileTable& file_table,
                  const PathTable& table,
                  llvm::ArrayRef<SavedInput> dep_entries) {
@@ -799,6 +786,16 @@ std::string Project::serialize_precompiled_records() {
     data.trials_scoring = self_containment_rule;
     PathTable table(index, file_table, data.paths);
 
+    // Deps persist as (spelling, hash) pairs so they self-heal against any
+    // index state. A version-less dep (missing or unhashable at capture)
+    // writes hash 0 and reloads as one.
+    auto dump_deps = [this, &table](const Inputs& snap, std::vector<SavedInput>& out) {
+        for(auto& dep: snap) {
+            auto hash = dep.version.valid() ? file_table.version(dep.version).content_hash : 0;
+            out.push_back({table.add(dep.file), hash, dep.absent});
+        }
+    };
+
     for(auto& e: pchs) {
         auto& st = e.second;
         // One a save asked to look again builds again after a restart too.
@@ -809,7 +806,7 @@ std::string Project::serialize_precompiled_records() {
         entry.blob = st.blob;
         entry.bound = st.bound;
         entry.whole_file = st.whole_file;
-        dump_deps(file_table, table, st.inputs, entry.deps);
+        dump_deps(st.inputs, entry.deps);
         if(!st.base.empty()) {
             entry.base = st.base;
             entry.base_blob = st.base_blob;
@@ -828,7 +825,7 @@ std::string Project::serialize_precompiled_records() {
             entry.context = context;
         }
         entry.module_name = module_name_of(module.file()).str();
-        dump_deps(file_table, table, st.inputs, entry.deps);
+        dump_deps(st.inputs, entry.deps);
         data.pcm.push_back(std::move(entry));
     }
 
@@ -840,7 +837,7 @@ std::string Project::serialize_precompiled_records() {
             .text = file_table.version(entry.result.text).content_hash,
             .disk = file_table.version(entry.result.disk).content_hash,
         };
-        dump_deps(file_table, table, entry.inputs, saved.deps);
+        dump_deps(entry.inputs, saved.deps);
         data.trials.push_back(std::move(saved));
     });
 

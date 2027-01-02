@@ -147,26 +147,24 @@ vfs::DiskState::CheckResult FileTable::check_version(VersionID vid) {
     return disk.check(version.fid, version.content_hash);
 }
 
-static bool input_changed(FileTable& files, const Input& dep) {
-    // Gone at build time: reappearing is the change; still-missing
-    // stays unchanged (see intern_inputs).
-    if(dep.absent) {
-        return files.disk.present(dep.file);
-    }
-    // No version names the consumed bytes: rebuild once to converge.
-    if(!dep.version.valid()) {
-        return true;
-    }
-    // Missing means gone now — a change, since the build saw the file.
-    // Unreadable cannot prove the disk unchanged and counts as changed
-    // — conservative, retried by the rebuild's capture.
-    return files.check_version(dep.version) != vfs::DiskState::CheckResult::Fresh;
-}
-
 bool inputs_hold(FileTable& files, const Inputs& snap, Fid any_text) {
     bool all_hold = true;
     for(const auto& dep: snap) {
-        if(input_changed(files, dep) && (dep.absent || dep.file != any_text)) {
+        bool changed = false;
+        if(dep.absent) {
+            // Gone at build time: reappearing is the change; still-missing
+            // stays unchanged (see intern_inputs).
+            changed = files.disk.present(dep.file);
+        } else if(!dep.version.valid()) {
+            // No version names the consumed bytes: rebuild once to converge.
+            changed = true;
+        } else {
+            // Missing means gone now — a change, since the build saw the file.
+            // Unreadable cannot prove the disk unchanged and counts as changed
+            // — conservative, retried by the rebuild's capture.
+            changed = files.check_version(dep.version) != vfs::DiskState::CheckResult::Fresh;
+        }
+        if(changed && (dep.absent || dep.file != any_text)) {
             all_hold = false;
         }
     }

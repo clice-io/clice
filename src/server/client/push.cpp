@@ -62,24 +62,6 @@ void publish_diagnostics(ipc::JSONPeer& peer, const protocol::PublishDiagnostics
     }
 }
 
-std::optional<feature::NoteFile> read_note_file(FileTable& files,
-                                                llvm::StringMap<std::optional<SourceText>>& disk,
-                                                llvm::StringRef note_path) {
-    auto [it, inserted] = disk.try_emplace(note_path);
-    if(inserted) {
-        if(auto text = vfs::read_text(note_path)) {
-            it->second.emplace(std::move(*text));
-        }
-    }
-    if(!it->second) {
-        return std::nullopt;
-    }
-    // The compile names a file by its identity; the editor knows it by
-    // the name it opened it or its folder under.
-    return feature::NoteFile{.shown = files.display_identity(note_path),
-                             .positions = it->second->positions()};
-}
-
 /// Compile the open documents a change left stale. On the loop's next turn:
 /// the change may still be cascading (a request's own check invalidates the
 /// document once more after the change it found), and would overtake a
@@ -123,17 +105,29 @@ std::vector<protocol::Diagnostic>
     // shown, as the compile read it from the disk; one that changed since
     // places the note off.
     llvm::StringMap<std::optional<SourceText>> disk;
+    auto note_file = [this, &disk](llvm::StringRef note_path) -> std::optional<feature::NoteFile> {
+        auto [it, inserted] = disk.try_emplace(note_path);
+        if(inserted) {
+            if(auto text = vfs::read_text(note_path)) {
+                it->second.emplace(std::move(*text));
+            }
+        }
+        if(!it->second) {
+            return std::nullopt;
+        }
+        // The compile names a file by its identity; the editor knows it by
+        // the name it opened it or its folder under.
+        return feature::NoteFile{.shown = server.files.display_identity(note_path),
+                                 .positions = it->second->positions()};
+    };
     std::vector<protocol::Diagnostic> shaped;
     for(const auto& diagnostic: diagnostics) {
-        shaped.push_back(
-            feature::to_protocol(diagnostic,
-                                 related_information,
-                                 server.position_encoding,
-                                 path,
-                                 positions,
-                                 [&](llvm::StringRef note_path) {
-                                     return read_note_file(server.files, disk, note_path);
-                                 }));
+        shaped.push_back(feature::to_protocol(diagnostic,
+                                              related_information,
+                                              server.position_encoding,
+                                              path,
+                                              positions,
+                                              note_file));
     }
     return shaped;
 }

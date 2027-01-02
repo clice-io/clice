@@ -565,36 +565,6 @@ std::vector<std::byte> emit_blob(const MergedEntries<MaskT>& merged,
 }
 
 template <typename MaskT>
-std::vector<RelationEntry<MaskT>>
-    decode_old_relation_group(const RelationTable& table,
-                              MaskEncoding encoding,
-                              const StoredGroup& group,
-                              RelationTable::Cursor& cursor,
-                              llvm::ArrayRef<std::int64_t> id_map,
-                              llvm::function_ref<bool(std::uint32_t)> within,
-                              const llvm::DenseSet<SymbolHash>& named) {
-    auto entries = decode_relation_group<MaskT>(
-        table,
-        group.begin_entry,
-        group.end_entry,
-        cursor,
-        [&](std::uint32_t entry) {
-            return remap_mask<MaskT>(encoding, table.masks, entry, id_map);
-        });
-    if(within) {
-        std::erase_if(entries, [&](const auto& entry) {
-            // A relation between two symbols has no place of its own:
-            // it goes with the symbols the kept occurrences name.
-            if(!entry.relation.range.valid()) {
-                return !named.contains(group.hash) && !named.contains(entry.relation.target);
-            }
-            return !within(entry.relation.range.begin);
-        });
-    }
-    return entries;
-}
-
-template <typename MaskT>
 std::vector<std::byte> write_merged(const Root* old_root,
                                     llvm::ArrayRef<std::int64_t> id_map,
                                     llvm::ArrayRef<Shard> fresh,
@@ -682,39 +652,39 @@ std::vector<std::byte> write_merged(const Root* old_root,
     auto lhs = old_groups.begin();
     auto rhs = fresh_groups.begin();
     while(lhs != old_groups.end() || rhs != fresh_groups.end()) {
-        if(rhs == fresh_groups.end() || (lhs != old_groups.end() && lhs->hash < rhs->symbol)) {
-            auto entries = decode_old_relation_group<MaskT>(*old_table,
-                                                            old_encoding,
-                                                            *lhs,
-                                                            old_cursor,
-                                                            id_map,
-                                                            within,
-                                                            named);
-            if(!entries.empty()) {
-                merged.relations.push_back({lhs->hash, std::move(entries)});
-            }
-            lhs += 1;
-        } else if(lhs == old_groups.end() || rhs->symbol < lhs->hash) {
+        if(lhs == old_groups.end() || (rhs != fresh_groups.end() && rhs->symbol < lhs->hash)) {
             merged.relations.push_back(std::move(*rhs));
             rhs += 1;
-        } else {
+            continue;
+        }
+        auto entries = decode_relation_group<MaskT>(
+            *old_table,
+            lhs->begin_entry,
+            lhs->end_entry,
+            old_cursor,
+            [&](std::uint32_t entry) {
+                return remap_mask<MaskT>(old_encoding, old_table->masks, entry, id_map);
+            });
+        if(within) {
+            std::erase_if(entries, [&](const auto& entry) {
+                // A relation between two symbols has no place of its own:
+                // it goes with the symbols the kept occurrences name.
+                if(!entry.relation.range.valid()) {
+                    return !named.contains(lhs->hash) && !named.contains(entry.relation.target);
+                }
+                return !within(entry.relation.range.begin);
+            });
+        }
+        if(rhs != fresh_groups.end() && lhs->hash == rhs->symbol) {
             std::vector<RelationEntry<MaskT>> combined;
-            merge_sorted(decode_old_relation_group<MaskT>(*old_table,
-                                                          old_encoding,
-                                                          *lhs,
-                                                          old_cursor,
-                                                          id_map,
-                                                          within,
-                                                          named),
-                         std::move(rhs->entries),
-                         relation_key,
-                         combined);
-            if(!combined.empty()) {
-                merged.relations.push_back({lhs->hash, std::move(combined)});
-            }
-            lhs += 1;
+            merge_sorted(std::move(entries), std::move(rhs->entries), relation_key, combined);
+            entries = std::move(combined);
             rhs += 1;
         }
+        if(!entries.empty()) {
+            merged.relations.push_back({lhs->hash, std::move(entries)});
+        }
+        lhs += 1;
     }
 
     // Local names union: every input blob is self-contained, so the merge
