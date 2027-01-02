@@ -1141,6 +1141,66 @@ private:
     bool in_ctor_help = false;
 };
 
+struct Runner {
+    std::unique_ptr<CompilationUnit> run(CompilationParams run_params,
+                                         const SynthesizedMacro* synth,
+                                         bool* completed) {
+        items.clear();
+        includes = false;
+        more_names = false;
+        if(!macro) {
+            whole_buffer.emplace(run_params);
+        } else {
+            whole_buffer.reset();
+        }
+        run_params.completion.consumer = [this, synth, completed](CompilationUnit& compiled) {
+            auto& source = orig_source ? *orig_source : compiled.focus_file().text();
+            return std::make_unique<Builder>(
+                Completing{
+                    .unit = compiled,
+                    .source = source,
+                    .text = source.text(),
+                    .offset = offset,
+                    .encoding = encoding,
+                    .options = options,
+                    .client = client,
+                    .names = names,
+                    .macro = macro,
+                    .synthesized = synth,
+                    .includes_pending = includes,
+                    .more_names = more_names,
+                },
+                items,
+                whole_buffer ? &*whole_buffer : nullptr,
+                /*allow_typed_names=*/true,
+                completed);
+        };
+        return compile(std::move(run_params));
+    }
+
+    SourceText* orig_source;
+
+    const MacroBody* macro;
+
+    std::uint32_t offset;
+
+    PositionEncoding encoding;
+
+    const CodeCompletionOptions& options;
+
+    const CompletionClient& client;
+
+    const CompileCompletion& names;
+
+    std::optional<WholeBuffer> whole_buffer;
+
+    std::vector<Item> items;
+
+    bool includes = false;
+
+    bool more_names = false;
+};
+
 }  // namespace
 
 auto code_complete(CompilationParams params,
@@ -1168,50 +1228,20 @@ auto code_complete(CompilationParams params,
         }
     }
 
-    std::optional<WholeBuffer> whole_buffer;
-    std::vector<Item> items;
-    bool includes = false;
-    bool more_names = false;
+    Runner runner{
+        .orig_source = orig_source ? &*orig_source : nullptr,
+        .macro = macro ? &*macro : nullptr,
+        .offset = offset,
+        .encoding = encoding,
+        .options = options,
+        .client = client,
+        .names = names,
+    };
     std::unique_ptr<CompilationUnit> unit;
     Timer compiling;
 
-    auto run_compile =
-        [&](CompilationParams run_params, const SynthesizedMacro* synth, bool* completed) {
-            items.clear();
-            includes = false;
-            more_names = false;
-            if(!macro) {
-                whole_buffer.emplace(run_params);
-            } else {
-                whole_buffer.reset();
-            }
-            run_params.completion.consumer = [&](CompilationUnit& compiled) {
-                auto& source = orig_source ? *orig_source : compiled.focus_file().text();
-                return std::make_unique<Builder>(
-                    Completing{
-                        .unit = compiled,
-                        .source = source,
-                        .text = source.text(),
-                        .offset = offset,
-                        .encoding = encoding,
-                        .options = options,
-                        .client = client,
-                        .names = names,
-                        .macro = macro ? &*macro : nullptr,
-                        .synthesized = synth,
-                        .includes_pending = includes,
-                        .more_names = more_names,
-                    },
-                    items,
-                    whole_buffer ? &*whole_buffer : nullptr,
-                    /*allow_typed_names=*/true,
-                    completed);
-            };
-            return compile(std::move(run_params));
-        };
-
     if(!macro) {
-        unit = run_compile(std::move(params), nullptr, nullptr);
+        unit = runner.run(std::move(params), nullptr, nullptr);
     } else {
         const auto& dialect = orig_source->dialect();
         bool completed = false;
@@ -1223,7 +1253,7 @@ auto code_complete(CompilationParams params,
                 .completion = {.offset = offset},
                 .stop = params.stop,
             };
-            unit = run_compile(std::move(native_params), nullptr, &completed);
+            unit = runner.run(std::move(native_params), nullptr, &completed);
         }
         if(!completed && !params.stop->load(std::memory_order_relaxed)) {
             synthesized =
@@ -1236,13 +1266,17 @@ auto code_complete(CompilationParams params,
                 params.input.buffers[params.input.focus] = synthesized->bytes;
                 params.input.suffix.clear();
                 params.completion.offset = synthesized->offset;
-                unit = run_compile(std::move(params), &*synthesized, nullptr);
+                unit = runner.run(std::move(params), &*synthesized, nullptr);
             } else if(!unit) {
                 return {};
             }
         }
     }
     auto compile_ms = compiling.precise_ms();
+    auto& whole_buffer = runner.whole_buffer;
+    auto& items = runner.items;
+    bool includes = runner.includes;
+    bool more_names = runner.more_names;
 
     // An item's documentation costs most: those the list leaves out get
     // none. Where an item waits for its #include, the server cuts the list.
@@ -1305,17 +1339,15 @@ auto code_complete(CompilationParams params,
     };
     if(includes) {
         auto insertion =
-            orig_source ? action::include_insertion(
-                              orig_source->text(),
-                              orig_source->lexical(),
-                              unit->is_named_module() &&
-                                  ranges::any_of(
-                                      orig_source->lexical().modules,
-                                      [](const auto& m) {
-                                          return m.kind ==
-                                                 LexicalInfo::ModuleDeclaration::Kind::Declaration;
-                                      }))
-                        : action::include_insertion(*unit);
+            orig_source
+                ? action::include_insertion(
+                      orig_source->text(),
+                      orig_source->lexical(),
+                      unit->is_named_module() &&
+                          ranges::contains(orig_source->lexical().modules,
+                                           LexicalInfo::ModuleDeclaration::Kind::Declaration,
+                                           &LexicalInfo::ModuleDeclaration::kind))
+                : action::include_insertion(*unit);
         if(orig_source && macro && insertion.offset > macro->directive_begin &&
            insertion.offset == orig_source->text().size() && !orig_source->text().ends_with('\n')) {
             insertion.offset = macro->directive_begin;

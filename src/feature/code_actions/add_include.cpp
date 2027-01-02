@@ -239,9 +239,12 @@ bool is_type_qualifier(FocusFile& focus, llvm::ArrayRef<Token> tokens, std::size
             auto k = focus.kind(tokens[*i]);
             if(k == clang::tok::r_paren) {
                 depth += 1;
-            } else if(k == clang::tok::l_paren && --depth == 0) {
-                auto before = code_before(tokens, *i);
-                return before && focus.kind(tokens[*before]) == clang::tok::kw_decltype;
+            } else if(k == clang::tok::l_paren) {
+                depth -= 1;
+                if(depth == 0) {
+                    auto before = code_before(tokens, *i);
+                    return before && focus.kind(tokens[*before]) == clang::tok::kw_decltype;
+                }
             }
         }
         return false;

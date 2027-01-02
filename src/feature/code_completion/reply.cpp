@@ -821,6 +821,32 @@ bool has_prior_declaration(CompilationUnit& unit, bool named_module, std::uint32
     return false;
 }
 
+std::vector<WrittenDesignator> current_designators(const Completing& completing,
+                                                   const clang::LangOptions& lang,
+                                                   llvm::StringRef text,
+                                                   llvm::StringRef focus_content,
+                                                   const Prefix& prefix) {
+    if(completing.synthesized) {
+        auto end = completing.synthesized->offset -
+                   std::min<std::uint32_t>(completing.synthesized->offset,
+                                           static_cast<std::uint32_t>(prefix.spelling.size()));
+        return written_designators(focus_content, end, lang);
+    }
+    if(completing.macro && prefix.typed.begin >= completing.macro->body_begin) {
+        auto body = text.substr(completing.macro->body_begin);
+        auto result =
+            written_designators(body, prefix.typed.begin - completing.macro->body_begin, lang);
+        if(completing.macro->function_like) {
+            std::erase_if(result, [&](const WrittenDesignator& d) {
+                return ranges::contains(completing.macro->params, d.field) ||
+                       (completing.macro->variadic && d.field == "__VA_ARGS__");
+            });
+        }
+        return result;
+    }
+    return written_designators(text, prefix.typed.begin, lang);
+}
+
 }  // namespace
 
 protocol::CompletionItemLabelDetails bundle_details(std::size_t count) {
@@ -868,24 +894,27 @@ Reply::Reply(Completing& completing,
             }
         }
     }
-    auto has_braced_initializer = [&] {
-        if(!constructor_initializers() || !after.starts_with("{")) {
-            return false;
-        }
+    if(after.starts_with("(")) {
+        follows = Follows::Parenthesis;
+    } else if(after.starts_with("<")) {
+        follows = Follows::Angle;
+    } else if(after.starts_with(":")) {
+        follows = Follows::Colon;
+    } else if(constructor_initializers() && after.starts_with("{")) {
+        bool braced = false;
         if(completing.macro) {
             std::string copy(after);
-            return braced_initializer(copy,
-                                      sema.getLangOpts(),
-                                      /*at_macro_end=*/true,
-                                      /*adjacent=*/rest.starts_with("{"));
+            braced = braced_initializer(copy,
+                                        sema.getLangOpts(),
+                                        /*at_macro_end=*/true,
+                                        /*adjacent=*/rest.starts_with("{"));
+        } else {
+            braced = braced_initializer(after, sema.getLangOpts());
         }
-        return braced_initializer(after, sema.getLangOpts());
-    };
-    follows = after.starts_with("(")     ? Follows::Parenthesis
-              : after.starts_with("<")   ? Follows::Angle
-              : after.starts_with(":")   ? Follows::Colon
-              : has_braced_initializer() ? Follows::BracedInitializer
-                                         : Follows::Nothing;
+        follows = braced ? Follows::BracedInitializer : Follows::Nothing;
+    } else {
+        follows = Follows::Nothing;
+    }
 
     auto* module = sema.getCurrentModule();
     bool named_module = module && module->isNamedModule();
@@ -899,29 +928,8 @@ Reply::Reply(Completing& completing,
     if(completing.designating) {
         auto& [order, may_follow, classes] = designators;
         auto& ast = sema.getASTContext();
-        auto written = [&] {
-            if(completing.synthesized) {
-                auto end =
-                    completing.synthesized->offset -
-                    std::min<std::uint32_t>(completing.synthesized->offset,
-                                            static_cast<std::uint32_t>(prefix.spelling.size()));
-                return written_designators(focus.content(), end, sema.getLangOpts());
-            }
-            if(completing.macro && prefix.typed.begin >= completing.macro->body_begin) {
-                auto body = text.substr(completing.macro->body_begin);
-                auto result = written_designators(body,
-                                                  prefix.typed.begin - completing.macro->body_begin,
-                                                  sema.getLangOpts());
-                if(completing.macro->function_like) {
-                    std::erase_if(result, [&](const WrittenDesignator& d) {
-                        return ranges::contains(completing.macro->params, d.field) ||
-                               (completing.macro->variadic && d.field == "__VA_ARGS__");
-                    });
-                }
-                return result;
-            }
-            return written_designators(text, prefix.typed.begin, sema.getLangOpts());
-        }();
+        auto written =
+            current_designators(completing, sema.getLangOpts(), text, focus.content(), prefix);
         llvm::SmallVector<clang::QualType, 2> aggregates(completing.aggregates);
         if(aggregates.empty()) {
             aggregates.push_back(context.getBaseType());
