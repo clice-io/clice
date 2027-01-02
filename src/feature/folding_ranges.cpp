@@ -255,7 +255,7 @@ private:
             return;
         }
         std::uint32_t depth = 0;
-        for(const auto& token: llvm::reverse(tokens)) {
+        for(const auto& token: views::reverse(tokens)) {
             if(token.kind() == clang::tok::r_brace) {
                 depth += 1;
             } else if(token.kind() == clang::tok::l_brace) {
@@ -1128,9 +1128,7 @@ auto folding_ranges(SourceText& source,
         return std::tuple(lhs.range.begin, lhs.range.end, !lhs.kind, lhs.kind) <
                std::tuple(rhs.range.begin, rhs.range.end, !rhs.kind, rhs.kind);
     });
-    auto duplicates = ranges::unique(ranges, [](const FoldingRange& lhs, const FoldingRange& rhs) {
-        return lhs.range == rhs.range;
-    });
+    auto duplicates = ranges::unique(ranges, {}, &FoldingRange::range);
     ranges.erase(duplicates.begin(), duplicates.end());
 
     return ranges;

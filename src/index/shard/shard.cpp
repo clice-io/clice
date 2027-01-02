@@ -231,9 +231,6 @@ CheckResult relations_ok(const Root& root) {
     auto bounds = [](LocalSourceRange range) {
         return std::pair(range.begin, range.end);
     };
-    auto spanned = [&](LocalSourceRange range) {
-        return ranges::binary_search(spans, bounds(range), {}, bounds);
-    };
 
     // Entries of one relation group two-way merge under the full (kind,
     // begin, end, payload) key with equal-key entries combined at write time,
@@ -270,7 +267,7 @@ CheckResult relations_ok(const Root& root) {
                     return std::unexpected("explicit relation range past its column");
                 }
                 range = range_of(table.explicit_ranges, at->index);
-                if(spanned(range)) {
+                if(ranges::binary_search(spans, bounds(range), {}, bounds)) {
                     return std::unexpected("explicit relation range is not the canonical one");
                 }
                 break;
@@ -327,6 +324,26 @@ CheckResult relations_ok(const Root& root) {
     return {};
 }
 
+// The few locals with arguments or a signature: ascending positions,
+// each text non-empty — an empty one is the absent entry's to spell.
+CheckResult local_texts_ok(const IdColumnView& of,
+                           std::string_view text,
+                           const IdColumnView& ends,
+                           std::uint32_t local_count) {
+    if(auto ok = ascending_ids_ok(of, of.size(), local_count, true); !ok) {
+        return ok;
+    }
+    if(auto ok = ends_ok(ends, of.size(), text.size()); !ok) {
+        return ok;
+    }
+    for(std::uint32_t i = 0; i < of.size(); i += 1) {
+        if(ends.slice(text, i).empty()) {
+            return std::unexpected("an empty local argument or signature stored");
+        }
+    }
+    return {};
+}
+
 CheckResult locals_ok(const Root& root) {
     auto table = LocalTable::of(root);
     auto count = table.size();
@@ -344,28 +361,12 @@ CheckResult locals_ok(const Root& root) {
     if(auto ok = ends_ok(table.name_ends, count, root.local_names.size()); !ok) {
         return ok;
     }
-    // The few locals with arguments or a signature: ascending positions,
-    // each text non-empty — an empty one is the absent entry's to spell.
-    auto texts_ok = [&](const IdColumnView& of,
-                        std::string_view text,
-                        const IdColumnView& ends) -> CheckResult {
-        if(auto ok = ascending_ids_ok(of, of.size(), count, true); !ok) {
-            return ok;
-        }
-        if(auto ok = ends_ok(ends, of.size(), text.size()); !ok) {
-            return ok;
-        }
-        for(std::uint32_t i = 0; i < of.size(); i += 1) {
-            if(ends.slice(text, i).empty()) {
-                return std::unexpected("an empty local argument or signature stored");
-            }
-        }
-        return {};
-    };
-    if(auto ok = texts_ok(table.args_of, root.local_args, table.args_ends); !ok) {
+    if(auto ok = local_texts_ok(table.args_of, root.local_args, table.args_ends, count); !ok) {
         return ok;
     }
-    if(auto ok = texts_ok(table.signatures_of, root.local_signatures, table.signature_ends); !ok) {
+    if(auto ok =
+           local_texts_ok(table.signatures_of, root.local_signatures, table.signature_ends, count);
+       !ok) {
         return ok;
     }
     if(auto ok = ids_ok(table.parents, count, table_size + 1); !ok) {
@@ -395,7 +396,7 @@ CheckResult masks_ok(const Root& root) {
         {&root.relation_masks,   root.relation_kinds.size()   },
     };
     for(auto [side, count]: sides) {
-        auto expected = [&](MaskEncoding column) -> std::uint32_t {
+        auto expected = [encoding, count](MaskEncoding column) -> std::uint32_t {
             if(column != encoding) {
                 return 0;
             }

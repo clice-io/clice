@@ -11,12 +11,16 @@ ProjectIndex::ProjectIndex(ProjectIndex&&) noexcept = default;
 
 std::uint32_t ProjectIndex::pending_shard_writes() const {
     auto stored = [](const auto& records) {
-        return ranges::count_if(records,
-                                [](const auto& entry) { return entry.second.has_value(); });
+        std::uint32_t count = 0;
+        for(const auto& entry: records) {
+            if(entry.second.has_value()) {
+                count += 1;
+            }
+        }
+        return count;
     };
-    return static_cast<std::uint32_t>(
-        stored(shard_records.changed) + stored(shard_records.written) +
-        stored(instantiation_records.changed) + stored(instantiation_records.written));
+    return stored(shard_records.changed) + stored(shard_records.written) +
+           stored(instantiation_records.changed) + stored(instantiation_records.written);
 }
 
 bool ProjectIndex::has_unsaved_state() const {

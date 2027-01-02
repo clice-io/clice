@@ -32,7 +32,7 @@ void prefer_own_macro(std::vector<index::Site>& sites,
                       const std::optional<index::SymbolInfo>& info,
                       Fid anchor) {
     if(info && info->kind == SymbolKind::Macro &&
-       ranges::any_of(sites, [&](const index::Site& site) { return site.file == anchor; })) {
+       ranges::contains(sites, anchor, &index::Site::file)) {
         std::erase_if(sites, [&](const index::Site& site) { return site.file != anchor; });
     }
 }
@@ -61,10 +61,14 @@ std::vector<index::Site> mismatched_declarations(const index::IndexQuery& index,
             index::IndexQuery::Order::DiskFirst,
             {},
             [&](const index::IndexSource& source, const index::Relation& relation) {
-                auto extent = index::extent_of(source, relation);
-                in_class = extent && ranges::any_of(defined, [&](const index::Site& site) {
-                               return index::covers(*extent, site);
-                           });
+                if(auto extent = index::extent_of(source, relation)) {
+                    for(const auto& site: defined) {
+                        if(index::covers(*extent, site)) {
+                            in_class = true;
+                            break;
+                        }
+                    }
+                }
                 return !in_class;
             });
         if(in_class) {
@@ -90,8 +94,7 @@ std::vector<index::Site> mismatched_declarations(const index::IndexQuery& index,
         for(auto& site: index.sites(other.hash, namesake.site.file, RelationKind::Declaration)) {
             // Two files' internal functions are never one.
             if(info->scope == index::SymbolScope::External ||
-               ranges::any_of(defined,
-                              [&](const index::Site& own) { return own.path == site.path; })) {
+               ranges::contains(defined, site.path, &index::Site::path)) {
                 result.push_back(std::move(site));
             }
         }
@@ -175,6 +178,15 @@ std::optional<index::Site> first_block(const index::IndexQuery& index,
     return first;
 }
 
+bool any_covers(llvm::ArrayRef<index::Site> sites, const index::Site& inner) {
+    for(const auto& site: sites) {
+        if(index::covers(site, inner)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// definition in one project's index.
 std::vector<index::Site> project_definition(const index::IndexQuery& index,
                                             const index::IndexQuery::Cursor& cursor) {
@@ -192,12 +204,8 @@ std::vector<index::Site> project_definition(const index::IndexQuery& index,
         // At its own declaration, a virtual function nothing defines, a pure
         // one, is defined by its overrides; a use of it still reaches the
         // declaration.
-        auto at_declaration = [&] {
-            return ranges::any_of(
-                index.sites(symbol, anchor, RelationKind::Declaration),
-                [&](const index::Site& site) { return index::covers(site, cursor.site); });
-        };
-        if(found.empty() && info && index::is_function(info->kind) && at_declaration()) {
+        if(found.empty() && info && index::is_function(info->kind) &&
+           any_covers(index.sites(symbol, anchor, RelationKind::Declaration), cursor.site)) {
             for(auto target:
                 index.transitive_targets(symbol, anchor, RelationKind::Implementation)) {
                 if(auto located = index.resolve(target.symbol, target.anchor)) {
@@ -205,9 +213,7 @@ std::vector<index::Site> project_definition(const index::IndexQuery& index,
                 }
             }
         }
-        if(found.empty() || ranges::any_of(found, [&](const index::Site& site) {
-               return index::covers(site, cursor.site);
-           })) {
+        if(found.empty() || any_covers(found, cursor.site)) {
             found.append_range(index.sites(symbol, anchor, RelationKind::Declaration));
             // A specialization leads on to the template it specializes.
             for(auto& primary: index.located_targets(symbol, anchor, RelationKind::Primary)) {
@@ -276,7 +282,8 @@ std::vector<Highlight>
                llvm::ArrayRef<index::SymbolHash> symbols,
                llvm::function_ref<std::optional<SymbolKind>(index::SymbolHash)> kind_of) {
     std::vector<Highlight> result;
-    auto add = [&](index::SymbolHash symbol, RelationKind relation, HighlightKind kind) {
+    auto add = [shards,
+                &result](index::SymbolHash symbol, RelationKind relation, HighlightKind kind) {
         for(auto* shard: shards) {
             shard->relations_of(symbol, relation, [&](const index::Relation& found) {
                 result.push_back({.range = found.range, .kind = kind});
@@ -569,9 +576,7 @@ std::vector<index::Site> definition(const index::IndexQuery& query,
                 return definition_sites(from, named, file);
             });
         prefer_own_macro(defined, info, file);
-        if(defined.empty() || ranges::any_of(defined, [&](const index::Site& site) {
-               return index::covers(site, cursor.site);
-           })) {
+        if(defined.empty() || any_covers(defined, cursor.site)) {
             defined = query.gather(
                 symbol,
                 file,

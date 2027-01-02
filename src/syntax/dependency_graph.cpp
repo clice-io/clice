@@ -34,7 +34,7 @@ Fid nearest_provider(const FileTable& files, llvm::ArrayRef<Fid> providers, Fid 
 
 void DependencyGraph::add_module(llvm::StringRef module_name, Fid path_id, bool internal) {
     auto& ids = module_to_path[module_name];
-    if(ranges::find(ids, path_id) == ids.end()) {
+    if(!ranges::contains(ids, path_id)) {
         ids.push_back(path_id);
     }
     module_by_path[path_id] = module_name.str();
@@ -118,8 +118,7 @@ void DependencyGraph::set_includes(Fid path_id,
             auto still_included = get_all_includes(path_id);
             for(auto edge: dropped) {
                 if(!ranges::contains(still_included, edge.fid) &&
-                   ranges::none_of(included,
-                                   [&](IncludeEdge kept) { return kept.fid == edge.fid; })) {
+                   !ranges::contains(included, edge.fid, &IncludeEdge::fid)) {
                     unlink(path_id, edge.fid);
                 }
             }
@@ -130,7 +129,7 @@ void DependencyGraph::set_includes(Fid path_id,
     }
     includes[key] = std::move(included);
     auto& configs = file_configs[path_id];
-    if(std::find(configs.begin(), configs.end(), config_id) == configs.end()) {
+    if(!ranges::contains(configs, config_id)) {
         configs.push_back(config_id);
     }
 }
@@ -439,7 +438,7 @@ std::vector<Fid> DependencyGraph::find_include_chain(Fid host_path_id, Fid targe
         node = prev[node];
     }
     chain.push_back(host_path_id);
-    std::reverse(chain.begin(), chain.end());
+    ranges::reverse(chain);
     return chain;
 }
 
@@ -826,8 +825,7 @@ struct FullScan {
                 it->second = graph.add_group(unit);
             }
             auto& contexts = unit_contexts[unit.file];
-            if(ranges::any_of(contexts,
-                              [&](ScanContext known) { return known.group == it->second; })) {
+            if(ranges::contains(contexts, it->second, &ScanContext::group)) {
                 continue;
             }
             ScanContext context{.group = it->second, .unit = true};
@@ -913,6 +911,33 @@ struct FullScan {
     vfs::StatusBatch statuses;
 };
 
+void rescan_file(FileScanner& scanner,
+                 Fid fid,
+                 llvm::ArrayRef<ScanContext> contexts,
+                 llvm::SmallVectorImpl<std::pair<Fid, ScanContext>>& reached) {
+    auto& files = scanner.files;
+    auto& graph = scanner.graph;
+    auto observed = vfs::read_observed(files.resolve(fid));
+    if(!observed) {
+        return;
+    }
+    files.disk.observe(fid, observed->obs);
+    auto declared = scanner.record(
+        fid,
+        graph.quick_scans.scan_of(fid, observed->obs.hash, observed->text),
+        observed->obs.hash,
+        contexts,
+        [&](Fid target, ScanContext context) { reached.push_back({target, context}); });
+    // A unit provides what its commands declare, as on the full scan;
+    // a name it keeps declaring keeps its place among the providers.
+    if(ranges::any_of(contexts, &ScanContext::unit)) {
+        graph.update_module_decl(fid, declared.empty() ? "" : declared.front().name);
+        for(auto& module: declared) {
+            graph.add_module(module.name, fid, module.internal);
+        }
+    }
+}
+
 }  // namespace
 
 // Public sync entry point
@@ -935,39 +960,17 @@ void rescan_dependency_graph(CompilationDatabase& cdb,
                              Toolchain& toolchain,
                              DependencyGraph& graph,
                              Fid path_id) {
-    auto& files = cdb.files();
     FileScanner scanner(cdb, toolchain, graph);
     llvm::SmallVector<std::pair<Fid, ScanContext>> reached;
-    auto reach = [&](Fid fid, ScanContext context) {
-        reached.push_back({fid, context});
-    };
-    auto scan = [&](Fid fid, llvm::ArrayRef<ScanContext> contexts) {
-        auto observed = vfs::read_observed(files.resolve(fid));
-        if(!observed) {
-            return;
-        }
-        files.disk.observe(fid, observed->obs);
-        auto declared =
-            scanner.record(fid,
-                           graph.quick_scans.scan_of(fid, observed->obs.hash, observed->text),
-                           observed->obs.hash,
-                           contexts,
-                           reach);
-        // A unit provides what its commands declare, as on the full scan;
-        // a name it keeps declaring keeps its place among the providers.
-        if(ranges::any_of(contexts, [](ScanContext context) { return context.unit; })) {
-            graph.update_module_decl(fid, declared.empty() ? "" : declared.front().name);
-            for(auto& module: declared) {
-                graph.add_module(module.name, fid, module.internal);
-            }
-        }
-    };
 
     graph.clear_includes(path_id);
-    scan(path_id, ranges::to<llvm::SmallVector<ScanContext>>(graph.contexts(path_id)));
+    rescan_file(scanner,
+                path_id,
+                ranges::to<llvm::SmallVector<ScanContext>>(graph.contexts(path_id)),
+                reached);
     while(!reached.empty()) {
         auto [fid, context] = reached.pop_back_val();
-        scan(fid, context);
+        rescan_file(scanner, fid, context, reached);
     }
 }
 

@@ -622,17 +622,30 @@ StatsResult collect_stats(Project& project) {
     return stats;
 }
 
+/// Field by field, largest first; framing is what the fields leave of the
+/// blobs' size.
+void print_fields(llvm::StringRef title, const index::FieldBytes& bytes, std::uint64_t whole) {
+    auto print_line = [whole](llvm::StringRef name, std::uint64_t size) {
+        double share =
+            whole != 0 ? 100.0 * static_cast<double>(size) / static_cast<double>(whole) : 0.0;
+        driver::println("  {:<32} {:>10}  {:>5.1f}%", name, format_bytes(size), share);
+    };
+    auto sorted = bytes.fields;
+    ranges::stable_sort(sorted, ranges::greater{}, &std::pair<std::string, std::uint64_t>::second);
+    std::uint64_t measured = 0;
+    driver::println();
+    driver::println("{} by field ({}):", title, format_bytes(whole));
+    for(auto& [name, size]: sorted) {
+        measured += size;
+        if(size != 0) {
+            print_line(name, size);
+        }
+    }
+    print_line("(framing)", whole > measured ? whole - measured : 0);
+}
+
 void print_stats(const Project& project, const StatsResult& stats, std::uint32_t top) {
     auto& project_index = project.index;
-    auto share = [](std::uint64_t bytes, std::uint64_t whole) {
-        return whole != 0 ? 100.0 * static_cast<double>(bytes) / static_cast<double>(whole) : 0.0;
-    };
-    auto column = [&](llvm::StringRef name, std::uint64_t bytes, std::uint64_t whole) {
-        driver::println("  {:<32} {:>10}  {:>5.1f}%",
-                        name,
-                        format_bytes(bytes),
-                        share(bytes, whole));
-    };
 
     auto configuration = project.rules.configuration();
     driver::println("Index cache: {}",
@@ -689,29 +702,11 @@ void print_stats(const Project& project, const StatsResult& stats, std::uint32_t
         driver::println("  {:<24} {:>10}  {:>7}", label, format_bytes(stored.bytes), stored.count);
     }
 
-    // Field by field, largest first; framing is what the fields leave of
-    // the blobs' size.
-    auto fields = [&](llvm::StringRef title, const index::FieldBytes& bytes, std::uint64_t whole) {
-        auto sorted = bytes.fields;
-        ranges::stable_sort(sorted, ranges::greater{}, [](const auto& field) {
-            return field.second;
-        });
-        std::uint64_t measured = 0;
-        driver::println();
-        driver::println("{} by field ({}):", title, format_bytes(whole));
-        for(auto& [name, size]: sorted) {
-            measured += size;
-            if(size != 0) {
-                column(name, size, whole);
-            }
-        }
-        column("(framing)", whole > measured ? whole - measured : 0, whole);
-    };
-    fields("File shards", stats.shard_fields, stats.shard_bytes);
-    fields("Instantiation shards", stats.instantiation_fields, stats.instantiation_bytes);
-    fields("Manifests", stats.manifest_fields, stats.manifest_bytes);
-    fields("Symbol records", stats.symbol_fields, stats.symbol_bytes);
-    fields("Search segments", stats.search_fields, stats.search_bytes);
+    print_fields("File shards", stats.shard_fields, stats.shard_bytes);
+    print_fields("Instantiation shards", stats.instantiation_fields, stats.instantiation_bytes);
+    print_fields("Manifests", stats.manifest_fields, stats.manifest_bytes);
+    print_fields("Symbol records", stats.symbol_fields, stats.symbol_bytes);
+    print_fields("Search segments", stats.search_fields, stats.search_bytes);
 
     driver::println();
     driver::println("Symbols by reference file count:");
@@ -905,20 +900,27 @@ int run_show_symbol(Project& project, llvm::StringRef text) {
         // records' reference files, which a file-local symbol has none of.
         std::map<std::string, Counts> per_file;
         project.index.for_each_indexed_file([&](Fid path_id, std::uint64_t) {
-            auto* indexed = project.index.shard(path_id);
-            if(!indexed) {
+            auto* shard = project.index.shard(path_id);
+            if(!shard) {
                 return;
             }
-            auto& shard = *indexed;
-            auto count = [&](RelationKind kind, std::size_t Counts::* field) {
-                shard.relations_of(hash, kind, [&](const index::Relation&) {
-                    per_file[project.file_table.display(path_id)].*field += 1;
+            Counts counts;
+            for(auto [kind, total]: {
+                    std::pair{RelationKind::Definition,  &counts.definitions },
+                    std::pair{RelationKind::Declaration, &counts.declarations},
+                    std::pair{RelationKind::Reference,   &counts.references  },
+            }) {
+                shard->relations_of(hash, kind, [total](const index::Relation&) {
+                    *total += 1;
                     return true;
                 });
-            };
-            count(RelationKind::Definition, &Counts::definitions);
-            count(RelationKind::Declaration, &Counts::declarations);
-            count(RelationKind::Reference, &Counts::references);
+            }
+            if(counts.definitions != 0 || counts.declarations != 0 || counts.references != 0) {
+                auto& entry = per_file[project.file_table.display(path_id)];
+                entry.definitions += counts.definitions;
+                entry.declarations += counts.declarations;
+                entry.references += counts.references;
+            }
         });
         for(auto& [path, counts]: per_file) {
             driver::println("  {}: definitions={} declarations={} references={}",
@@ -1007,6 +1009,34 @@ int run_show_file(Project& project, llvm::StringRef argument) {
     return 0;
 }
 
+std::string version_path(const FileTable& files, VersionID version) {
+    return files.display(files.version(version).fid);
+}
+
+std::size_t print_include_node(const FileTable& files,
+                               llvm::StringRef unit,
+                               const index::TUManifest& manifest,
+                               llvm::ArrayRef<std::vector<std::uint32_t>> children,
+                               std::uint32_t node,
+                               std::size_t depth) {
+    std::size_t printed = 1;
+    auto& entry = manifest.nodes[node];
+    auto includer = entry.parent == index::no_node
+                        ? std::string(unit)
+                        : version_path(files, VersionID{manifest.nodes[entry.parent].file});
+    driver::println("    {:{}}{}  {} at {}:{}",
+                    "",
+                    depth * 2,
+                    version_path(files, VersionID{entry.file}),
+                    entry.skipped ? "skipped" : "included",
+                    includer,
+                    entry.line);
+    for(auto child: children[node]) {
+        printed += print_include_node(files, unit, manifest, children, child, depth + 1);
+    }
+    return printed;
+}
+
 int run_show_tu(Project& project, llvm::StringRef argument) {
     Spelling path(argument, Spelling::cwd());
     auto& files = project.file_table;
@@ -1018,9 +1048,6 @@ int run_show_tu(Project& project, llvm::StringRef argument) {
         return 1;
     }
     auto& manifest = *found;
-    auto version_path = [&](VersionID version) {
-        return files.display(files.version(version).fid);
-    };
     auto unit = files.display(tu);
     driver::println("translation unit {}", unit);
     driver::println("  built at {}  content hash={}",
@@ -1029,7 +1056,7 @@ int run_show_tu(Project& project, llvm::StringRef argument) {
 
     driver::println("  contributions={}", manifest.contributions.size());
     for(auto& [version, hash]: manifest.contributions) {
-        driver::println("    {}  {}", format_hash(hash), version_path(version));
+        driver::println("    {}  {}", format_hash(hash), version_path(files, version));
     }
 
     // The include tree, children under their parent in node order; a
@@ -1041,25 +1068,8 @@ int run_show_tu(Project& project, llvm::StringRef argument) {
         children[parent == index::no_node ? manifest.nodes.size() : parent].push_back(i);
     }
     std::size_t printed = 0;
-    auto print = [&](auto& self, std::uint32_t node, std::size_t depth) -> void {
-        printed += 1;
-        auto& entry = manifest.nodes[node];
-        auto includer = entry.parent == index::no_node
-                            ? unit
-                            : version_path(VersionID{manifest.nodes[entry.parent].file});
-        driver::println("    {:{}}{}  {} at {}:{}",
-                        "",
-                        depth * 2,
-                        version_path(VersionID{entry.file}),
-                        entry.skipped ? "skipped" : "included",
-                        includer,
-                        entry.line);
-        for(auto child: children[node]) {
-            self(self, child, depth + 1);
-        }
-    };
     for(auto root: children.back()) {
-        print(print, root, 0);
+        printed += print_include_node(files, unit, manifest, children, root, 0);
     }
     // A manifest is accepted with in-range parents only; a cycle hangs off
     // no root and would otherwise vanish from the listing.

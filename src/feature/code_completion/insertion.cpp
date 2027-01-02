@@ -69,6 +69,23 @@ std::optional<std::string> include_for(const index::IndexQuery& query,
     return std::nullopt;
 }
 
+bool exports_header(llvm::ArrayRef<std::string> exports,
+                    llvm::StringRef exporter_path,
+                    llvm::StringRef header_path) {
+    for(llvm::StringRef name: exports) {
+        auto beside = path::join(path::parent(exporter_path), name);
+        path::normalize(beside);
+        if(header_path == beside) {
+            return true;
+        }
+        if(header_path.size() > name.size() && header_path.ends_with(name) &&
+           path::is_separator(header_path[header_path.size() - name.size() - 1])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 std::optional<bool> IncludeDelimiters::angled_for(llvm::StringRef path) const {
@@ -145,18 +162,7 @@ std::optional<std::string> IncludeArguments::follow(Fid header,
     // An export names the private header as its includer wrote it:
     // beside the includer, or under a search directory.
     for(auto includer: graph.get_includers(header)) {
-        llvm::StringRef exporter_path = files.resolve(includer);
-        bool exports = ranges::any_of(pragmas_of(includer).exports, [&](llvm::StringRef name) {
-            llvm::StringRef spelled = path;
-            auto beside = path::join(path::parent(exporter_path), name);
-            path::normalize(beside);
-            if(spelled == beside) {
-                return true;
-            }
-            return spelled.size() > name.size() && spelled.ends_with(name) &&
-                   path::is_separator(spelled[spelled.size() - name.size() - 1]);
-        });
-        if(exports) {
+        if(exports_header(pragmas_of(includer).exports, files.resolve(includer), path)) {
             if(auto argument = follow(includer, exclude_toolchain, visited)) {
                 return argument;
             }
@@ -177,28 +183,26 @@ auto finish_completion(protocol::CompletionList list,
     IncludeInsertion insertion{.opens_fragment = include.opens_fragment};
     vfs::Scope scope(query.file_table().dirs);
     IncludeArguments arguments(query.file_table(), graph, file, search, scope, delimiters);
-    std::erase_if(list.items, [&](protocol::CompletionItem& item) {
-        auto symbol = data_symbol(item.data);
-        if(!symbol) {
-            return false;
+    std::vector<protocol::CompletionItem> kept;
+    kept.reserve(list.items.size());
+    for(auto& item: list.items) {
+        if(auto symbol = data_symbol(item.data)) {
+            item.data.reset();
+            auto candidate = ranges::find(candidates, *symbol, &ScopeCandidate::symbol);
+            assert(candidate != candidates.end() && "the worker names a candidate it was given");
+            auto header = include_for(query, *candidate, include.c, file, arguments);
+            if(!header) {
+                continue;
+            }
+            protocol::TextEdit edit{
+                .range = {include.position, include.position},
+                .new_text = insertion.text(*header),
+            };
+            item.additional_text_edits = std::vector{std::move(edit)};
         }
-        item.data.reset();
-        auto candidate = ranges::find_if(candidates, [&](const ScopeCandidate& each) {
-            return each.symbol == *symbol;
-        });
-        assert(candidate != candidates.end() && "the worker names a candidate it was given");
-        auto header = include_for(query, *candidate, include.c, file, arguments);
-        if(!header) {
-            return true;
-        }
-        protocol::TextEdit edit{
-            .range = {include.position, include.position},
-            .new_text = insertion.text(*header),
-        };
-        item.additional_text_edits = std::vector{std::move(edit)};
-        return false;
-    });
-    auto limited = completion_list(std::move(list.items), limit);
+        kept.push_back(std::move(item));
+    }
+    auto limited = completion_list(std::move(kept), limit);
     limited.is_incomplete = limited.is_incomplete || list.is_incomplete;
     return limited;
 }

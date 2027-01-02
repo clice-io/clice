@@ -108,25 +108,30 @@ std::optional<Declaration> declaration(CompilationUnit& unit,
                        .moves = expr->getType()->getAsCXXRecordDecl() && moved(body, expr)};
 }
 
+bool has_jump_target(const clang::Stmt* stmt, bool own_switch) {
+    if(llvm::isa<clang::LabelStmt>(stmt) || (!own_switch && llvm::isa<clang::SwitchCase>(stmt))) {
+        return true;
+    }
+    bool in_switch = own_switch || llvm::isa<clang::SwitchStmt>(stmt);
+    for(const auto* child: stmt->children()) {
+        if(child && !llvm::isa<clang::LambdaExpr>(child) && has_jump_target(child, in_switch)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Whether a jump from elsewhere may land among the statements of `block`
 /// from `statement` on, past a declaration placed before it: at a label,
 /// or a `case` of a switch around them.
 bool entered_by_jump(const clang::CompoundStmt* block, const clang::Stmt* statement) {
-    bool entered = false;
-    auto find = [&](this auto& self, const clang::Stmt* stmt, bool own_switch) -> void {
-        entered |= llvm::isa<clang::LabelStmt>(stmt) ||
-                   (!own_switch && llvm::isa<clang::SwitchCase>(stmt));
-        for(const auto* child: stmt->children()) {
-            if(child && !llvm::isa<clang::LambdaExpr>(child)) {
-                self(child, own_switch || llvm::isa<clang::SwitchStmt>(stmt));
-            }
-        }
-    };
     auto statements = block->body();
     for(const auto* next: llvm::make_range(ranges::find(statements, statement), statements.end())) {
-        find(next, false);
+        if(has_jump_target(next, false)) {
+            return true;
+        }
     }
-    return entered;
+    return false;
 }
 
 /// Whether the variables `expr` names are declared before `statement`, or
@@ -174,6 +179,29 @@ std::optional<TextReplacement> placed_before(CompilationUnit& unit,
     };
 }
 
+void find_occurrences(const clang::ASTContext& context,
+                      const clang::Stmt* stmt,
+                      clang::Stmt::StmtClass kind,
+                      const llvm::FoldingSetNodeID& profile,
+                      std::vector<const clang::Expr*>& found) {
+    if(llvm::isa<clang::LambdaExpr>(stmt)) {
+        return;
+    }
+    if(auto* other = llvm::dyn_cast<clang::Expr>(stmt); other && other->getStmtClass() == kind) {
+        llvm::FoldingSetNodeID id;
+        other->Profile(id, context, true);
+        if(id == profile) {
+            found.push_back(other);
+            return;
+        }
+    }
+    for(const auto* child: stmt->children()) {
+        if(child) {
+            find_occurrences(context, child, kind, profile, found);
+        }
+    }
+}
+
 /// Each expression under `block` equal to `expr`, in source order, outside
 /// the lambdas there; nullopt when one lies in text a macro writes.
 std::optional<std::vector<const clang::Expr*>> occurrences(CompilationUnit& unit,
@@ -184,26 +212,7 @@ std::optional<std::vector<const clang::Expr*>> occurrences(CompilationUnit& unit
     llvm::FoldingSetNodeID profile;
     expr->Profile(profile, context, true);
     std::vector<const clang::Expr*> found;
-    auto search = [&](this auto& self, const clang::Stmt* stmt) -> void {
-        if(llvm::isa<clang::LambdaExpr>(stmt)) {
-            return;
-        }
-        if(auto* other = llvm::dyn_cast<clang::Expr>(stmt);
-           other && other->getStmtClass() == expr->getStmtClass()) {
-            llvm::FoldingSetNodeID id;
-            other->Profile(id, context, true);
-            if(id == profile) {
-                found.push_back(other);
-                return;
-            }
-        }
-        for(const auto* child: stmt->children()) {
-            if(child) {
-                self(child);
-            }
-        }
-    };
-    search(block);
+    find_occurrences(context, block, expr->getStmtClass(), profile, found);
     if(!ranges::all_of(found, [&](const clang::Expr* other) {
            return replaceable_range(unit, body, other).has_value();
        })) {
@@ -243,7 +252,6 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     }
 
     auto focus = unit.focus_file();
-    auto content = focus.content();
     auto scope = focus.written_range(function->getSourceRange());
     if(!scope) {
         return;
@@ -259,13 +267,15 @@ void extract_variable(const Context& ctx, std::vector<CodeAction>& out) {
     bool comma = (op && op->isCommaOp()) || (call && call->getOperator() == clang::OO_Comma);
 
     // The variable takes the text of the occurrence it is declared before.
-    auto edits = [&](llvm::ArrayRef<const clang::Expr*> replaced,
+    auto edits = [&unit, &body, block = hoisting->block, &declared, &name, at, comma](
+                     llvm::ArrayRef<const clang::Expr*> replaced,
                      const clang::Stmt* first) -> std::optional<std::vector<TextReplacement>> {
+        auto content = unit.focus_file().content();
         auto source = *replaceable_range(unit, body, replaced.front());
         auto text = content.substr(source.begin, source.length());
         auto line =
             std::format("{} = {};", declared->head, comma ? std::format("({})", text) : text.str());
-        auto insertion = placed_before(unit, hoisting->block, first, line);
+        auto insertion = placed_before(unit, block, first, line);
         if(!insertion) {
             return std::nullopt;
         }

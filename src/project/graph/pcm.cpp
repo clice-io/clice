@@ -234,36 +234,41 @@ ModuleCompatibility compatibility(Project& project, const Rendered& command) {
     return it->second;
 }
 
+void add_module_context(Project& project,
+                        CommandID command,
+                        std::optional<SourceID> source,
+                        llvm::SmallVectorImpl<ModuleContexts::Context>& listed,
+                        llvm::SmallVectorImpl<std::uint64_t>& hashes) {
+    auto hash = project.commands.command_hash(command);
+    if(auto known = ranges::find(hashes, hash); known != hashes.end()) {
+        if(source) {
+            auto& databases = listed[known - hashes.begin()].databases;
+            if(!ranges::contains(databases, *source)) {
+                databases.push_back(*source);
+            }
+        }
+        return;
+    }
+    hashes.push_back(hash);
+    auto& ctx =
+        listed.emplace_back(ModuleContexts::Context{.id = listed.empty() ? 0 : context_id(hash)});
+    if(source) {
+        ctx.databases.push_back(*source);
+    }
+}
+
 /// ModuleContexts::listed of a module unit, from its database entries (or
 /// synthesized std-module commands when no database lists it).
 llvm::SmallVector<ModuleContexts::Context, 2> list_module_contexts(Project& project, Fid unit) {
     llvm::SmallVector<ModuleContexts::Context, 2> listed;
     llvm::SmallVector<std::uint64_t, 2> hashes;
-    auto add = [&](CommandID command, std::optional<SourceID> source) {
-        auto hash = project.commands.command_hash(command);
-        if(auto known = ranges::find(hashes, hash); known != hashes.end()) {
-            if(source) {
-                auto& databases = listed[known - hashes.begin()].databases;
-                if(!ranges::contains(databases, *source)) {
-                    databases.push_back(*source);
-                }
-            }
-            return;
-        }
-        hashes.push_back(hash);
-        auto& ctx = listed.emplace_back(
-            ModuleContexts::Context{.id = listed.empty() ? 0 : context_id(hash)});
-        if(source) {
-            ctx.databases.push_back(*source);
-        }
-    };
     if(auto entries = project.entries(unit); !entries.empty()) {
         for(auto& entry: entries) {
-            add(entry.command, entry.source);
+            add_module_context(project, entry.command, entry.source, listed, hashes);
         }
     } else {
         for(auto& candidate: project.candidates(unit)) {
-            add(candidate.base, std::nullopt);
+            add_module_context(project, candidate.base, std::nullopt, listed, hashes);
         }
     }
     if(listed.size() < 2) {
@@ -466,7 +471,9 @@ async::task<Result> build_module(Project& project, Attempt& attempt, NodeId node
         why,
         std::move(known),
         before,
-        [&](FailureRecord record, Inputs inputs, const worker::PrecompiledBuildResult* built) {
+        [&project, node, &pcm_key, &bp](FailureRecord record,
+                                        Inputs inputs,
+                                        const worker::PrecompiledBuildResult* built) {
             // A build whose imports left the disk under it failed on the
             // missing file: the next wait builds them again, and the module
             // with them.

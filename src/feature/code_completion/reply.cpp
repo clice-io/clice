@@ -249,27 +249,34 @@ auto designator_order(const clang::RecordDecl* record) -> llvm::StringMap<std::u
     return order;
 }
 
+const clang::CXXRecordDecl* base_record(clang::QualType type) {
+    if(!type->isDependentType()) {
+        return type->getAsCXXRecordDecl();
+    }
+    if(auto* specialization = type->getAs<clang::TemplateSpecializationType>()) {
+        if(auto* primary = llvm::dyn_cast_or_null<clang::ClassTemplateDecl>(
+               specialization->getTemplateName().getAsTemplateDecl())) {
+            return primary->getTemplatedDecl();
+        }
+    }
+    return nullptr;
+}
+
 /// The most open access along the paths of bases from `derived` to `base`;
 /// none when `base` is not one of them. A dependent base is followed to its
 /// primary template, as Sema's lookup of visible members follows it.
 auto base_access(const clang::CXXRecordDecl* derived, const clang::CXXRecordDecl* base)
     -> std::optional<clang::AccessSpecifier> {
     auto* target = base->getCanonicalDecl();
-    auto reaches = [&](const clang::CXXBaseSpecifier* specifier, clang::CXXBasePath&) {
-        auto type = specifier->getType();
-        const clang::CXXRecordDecl* record = nullptr;
-        if(!type->isDependentType()) {
-            record = type->getAsCXXRecordDecl();
-        } else if(auto* specialization = type->getAs<clang::TemplateSpecializationType>()) {
-            if(auto* primary = llvm::dyn_cast_or_null<clang::ClassTemplateDecl>(
-                   specialization->getTemplateName().getAsTemplateDecl())) {
-                record = primary->getTemplatedDecl();
-            }
-        }
-        return record && record->getCanonicalDecl() == target;
-    };
     clang::CXXBasePaths paths;
-    if(!derived->lookupInBases(reaches, paths, /*LookupInDependent=*/true)) {
+    bool found = derived->lookupInBases(
+        [target](const clang::CXXBaseSpecifier* specifier, clang::CXXBasePath&) {
+            auto* record = base_record(specifier->getType());
+            return record && record->getCanonicalDecl() == target;
+        },
+        paths,
+        /*LookupInDependent=*/true);
+    if(!found) {
         return std::nullopt;
     }
     return ranges::min_element(paths, {}, &clang::CXXBasePath::Access)->Access;
@@ -375,6 +382,28 @@ bool overrides_alike(const clang::CXXMethodDecl& lhs, const clang::CXXMethodDecl
     });
 }
 
+void append_bases(const clang::CXXRecordDecl& derived,
+                  llvm::SmallPtrSetImpl<const clang::CXXRecordDecl*>& seen,
+                  llvm::SmallVectorImpl<const clang::CXXRecordDecl*>& bases) {
+    for(const auto& base: derived.bases()) {
+        const auto* decl = base.getType()->getAsCXXRecordDecl();
+        decl = decl ? decl->getDefinition() : nullptr;
+        if(decl && seen.insert(decl).second) {
+            bases.push_back(decl);
+            append_bases(*decl, seen, bases);
+        }
+    }
+}
+
+void mark_overridden(const clang::CXXMethodDecl& method,
+                     llvm::SmallPtrSetImpl<const clang::CXXMethodDecl*>& overridden) {
+    for(const auto* base: method.overridden_methods()) {
+        if(overridden.insert(base->getCanonicalDecl()).second) {
+            mark_overridden(*base, overridden);
+        }
+    }
+}
+
 /// The virtual functions of `record`'s bases, direct or not, an override
 /// declaration in its body may name: none that it, or a class between it and
 /// the base, overrides, and none final or deleted, nor one a final function
@@ -384,32 +413,15 @@ auto overridable(const clang::CXXRecordDecl& record)
     -> llvm::SmallVector<const clang::CXXMethodDecl*> {
     llvm::SmallVector<const clang::CXXRecordDecl*> bases;
     llvm::SmallPtrSet<const clang::CXXRecordDecl*, 8> seen;
-    auto collect = [&](this auto& self, const clang::CXXRecordDecl& derived) -> void {
-        for(const auto& base: derived.bases()) {
-            const auto* decl = base.getType()->getAsCXXRecordDecl();
-            decl = decl ? decl->getDefinition() : nullptr;
-            if(decl && seen.insert(decl).second) {
-                bases.push_back(decl);
-                self(*decl);
-            }
-        }
-    };
-    collect(record);
+    append_bases(record, seen, bases);
 
     llvm::SmallPtrSet<const clang::CXXMethodDecl*, 16> overridden;
-    auto close = [&](this auto& self, const clang::CXXMethodDecl& method) -> void {
-        for(const auto* base: method.overridden_methods()) {
-            if(overridden.insert(base->getCanonicalDecl()).second) {
-                self(*base);
-            }
-        }
-    };
     for(const auto* method: record.methods()) {
-        close(*method);
+        mark_overridden(*method, overridden);
     }
     for(const auto* base: bases) {
         for(const auto* method: base->methods()) {
-            close(*method);
+            mark_overridden(*method, overridden);
         }
     }
 
@@ -589,22 +601,8 @@ auto dedup_priority(protocol::CompletionItemKind kind, bool is_macro) -> int {
     }
 }
 
-/// Extract the function signature (parameter list) from a CodeCompletionString,
-/// followed by the function's qualifiers when `qualifiers` is set. Returns
-/// something like "(int x, float y = 1) const" for display in
-/// labelDetails.detail; parameters with a default show it. `parameters`, when
-/// given, receives where the parameter list opens, after the template
-/// arguments a call must write (`<typename U>(U value)`); npos for none.
-auto extract_signature(const clang::CodeCompletionString& ccs,
-                       bool qualifiers,
-                       std::size_t* parameters = nullptr) -> std::string {
-    std::string signature;
-    std::size_t opened = std::string::npos;
-    bool in_parens = false;
-    bool in_angles = false;
-    bool closed = false;
-
-    auto extract = [&](this auto& self, const clang::CodeCompletionString& chunks) -> void {
+struct SignatureBuilder {
+    void append(const clang::CodeCompletionString& chunks) {
         for(const auto& chunk: chunks) {
             using CK = clang::CodeCompletionString::ChunkKind;
             switch(chunk.Kind) {
@@ -633,7 +631,7 @@ auto extract_signature(const clang::CodeCompletionString& ccs,
                     // A defaulted template parameter's placeholder leaves
                     // its default out: shown, it would read as required.
                     if(!in_angles) {
-                        self(*chunk.Optional);
+                        append(*chunk.Optional);
                     }
                     break;
                 case CK::CK_Informative: {
@@ -674,13 +672,36 @@ auto extract_signature(const clang::CodeCompletionString& ccs,
                 default: break;
             }
         }
-    };
-    extract(ccs);
-
-    if(parameters) {
-        *parameters = opened;
     }
-    return signature;
+
+    bool qualifiers = false;
+
+    std::string signature;
+
+    std::size_t opened = std::string::npos;
+
+    bool in_parens = false;
+
+    bool in_angles = false;
+
+    bool closed = false;
+};
+
+/// Extract the function signature (parameter list) from a CodeCompletionString,
+/// followed by the function's qualifiers when `qualifiers` is set. Returns
+/// something like "(int x, float y = 1) const" for display in
+/// labelDetails.detail; parameters with a default show it. `parameters`, when
+/// given, receives where the parameter list opens, after the template
+/// arguments a call must write (`<typename U>(U value)`); npos for none.
+auto extract_signature(const clang::CodeCompletionString& ccs,
+                       bool qualifiers,
+                       std::size_t* parameters = nullptr) -> std::string {
+    SignatureBuilder builder{.qualifiers = qualifiers};
+    builder.append(ccs);
+    if(parameters) {
+        *parameters = builder.opened;
+    }
+    return std::move(builder.signature);
 }
 
 /// Build a snippet string from a CodeCompletionString.
@@ -783,6 +804,49 @@ auto selector_rest(const clang::ObjCMethodDecl& method, unsigned start) -> std::
     return rest;
 }
 
+bool has_prior_declaration(CompilationUnit& unit, bool named_module, std::uint32_t offset) {
+    auto focus = unit.focus_file();
+    auto completion_loc = focus.location(offset);
+    for(const clang::Decl* decl:
+        unit.sema().getASTContext().getTranslationUnitDecl()->noload_decls()) {
+        if(decl->isImplicit() || llvm::isa<clang::ImportDecl>(decl)) {
+            continue;
+        }
+        bool in_scope = named_module ? decl->isInNamedModule()
+                                     : focus.written_offset(decl->getLocation()).has_value();
+        if(in_scope && unit.before(decl->getLocation(), completion_loc)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<WrittenDesignator> current_designators(const Completing& completing,
+                                                   const clang::LangOptions& lang,
+                                                   llvm::StringRef text,
+                                                   llvm::StringRef focus_content,
+                                                   const Prefix& prefix) {
+    if(completing.synthesized) {
+        auto end = completing.synthesized->offset -
+                   std::min<std::uint32_t>(completing.synthesized->offset,
+                                           static_cast<std::uint32_t>(prefix.spelling.size()));
+        return written_designators(focus_content, end, lang);
+    }
+    if(completing.macro && prefix.typed.begin >= completing.macro->body_begin) {
+        auto body = text.substr(completing.macro->body_begin);
+        auto result =
+            written_designators(body, prefix.typed.begin - completing.macro->body_begin, lang);
+        if(completing.macro->function_like) {
+            std::erase_if(result, [&](const WrittenDesignator& d) {
+                return ranges::contains(completing.macro->params, d.field) ||
+                       (completing.macro->variadic && d.field == "__VA_ARGS__");
+            });
+        }
+        return result;
+    }
+    return written_designators(text, prefix.typed.begin, lang);
+}
+
 }  // namespace
 
 protocol::CompletionItemLabelDetails bundle_details(std::size_t count) {
@@ -830,38 +894,33 @@ Reply::Reply(Completing& completing,
             }
         }
     }
-    auto has_braced_initializer = [&] {
-        if(!constructor_initializers() || !after.starts_with("{")) {
-            return false;
-        }
+    if(after.starts_with("(")) {
+        follows = Follows::Parenthesis;
+    } else if(after.starts_with("<")) {
+        follows = Follows::Angle;
+    } else if(after.starts_with(":")) {
+        follows = Follows::Colon;
+    } else if(constructor_initializers() && after.starts_with("{")) {
+        bool braced = false;
         if(completing.macro) {
             std::string copy(after);
-            return braced_initializer(copy,
-                                      sema.getLangOpts(),
-                                      /*at_macro_end=*/true,
-                                      /*adjacent=*/rest.starts_with("{"));
+            braced = braced_initializer(copy,
+                                        sema.getLangOpts(),
+                                        /*at_macro_end=*/true,
+                                        /*adjacent=*/rest.starts_with("{"));
+        } else {
+            braced = braced_initializer(after, sema.getLangOpts());
         }
-        return braced_initializer(after, sema.getLangOpts());
-    };
-    follows = after.starts_with("(")     ? Follows::Parenthesis
-              : after.starts_with("<")   ? Follows::Angle
-              : after.starts_with(":")   ? Follows::Colon
-              : has_braced_initializer() ? Follows::BracedInitializer
-                                         : Follows::Nothing;
+        follows = braced ? Follows::BracedInitializer : Follows::Nothing;
+    } else {
+        follows = Follows::Nothing;
+    }
 
     auto* module = sema.getCurrentModule();
     bool named_module = module && module->isNamedModule();
     auto focus = completing.unit.focus_file();
     auto focus_offset = completing.synthesized ? completing.synthesized->offset : completing.offset;
-    auto completion_loc = focus.location(focus_offset);
-    auto declared = ranges::any_of(
-        sema.getASTContext().getTranslationUnitDecl()->noload_decls(),
-        [&](const clang::Decl* decl) {
-            return !decl->isImplicit() && !llvm::isa<clang::ImportDecl>(decl) &&
-                   (named_module ? decl->isInNamedModule()
-                                 : focus.written_offset(decl->getLocation()).has_value()) &&
-                   completing.unit.before(decl->getLocation(), completion_loc);
-        });
+    bool declared = has_prior_declaration(completing.unit, named_module, focus_offset);
     imports = named_module ? !declared
                            : !in_global_fragment(text, prefix.typed.begin, sema.getLangOpts());
     exports = named_module ? module->isModuleInterfaceUnit() : !declared;
@@ -869,29 +928,8 @@ Reply::Reply(Completing& completing,
     if(completing.designating) {
         auto& [order, may_follow, classes] = designators;
         auto& ast = sema.getASTContext();
-        auto written = [&] {
-            if(completing.synthesized) {
-                auto end =
-                    completing.synthesized->offset -
-                    std::min<std::uint32_t>(completing.synthesized->offset,
-                                            static_cast<std::uint32_t>(prefix.spelling.size()));
-                return written_designators(focus.content(), end, sema.getLangOpts());
-            }
-            if(completing.macro && prefix.typed.begin >= completing.macro->body_begin) {
-                auto body = text.substr(completing.macro->body_begin);
-                auto result = written_designators(body,
-                                                  prefix.typed.begin - completing.macro->body_begin,
-                                                  sema.getLangOpts());
-                if(completing.macro->function_like) {
-                    std::erase_if(result, [&](const WrittenDesignator& d) {
-                        return ranges::contains(completing.macro->params, d.field) ||
-                               (completing.macro->variadic && d.field == "__VA_ARGS__");
-                    });
-                }
-                return result;
-            }
-            return written_designators(text, prefix.typed.begin, sema.getLangOpts());
-        }();
+        auto written =
+            current_designators(completing, sema.getLangOpts(), text, focus.content(), prefix);
         llvm::SmallVector<clang::QualType, 2> aggregates(completing.aggregates);
         if(aggregates.empty()) {
             aggregates.push_back(context.getBaseType());
@@ -1281,9 +1319,7 @@ void Reply::add_initializer(const clang::CodeCompletionResult& candidate, std::u
         .order = order,
     };
     auto fields = llvm::cast<clang::CXXConstructorDecl>(sema.CurContext)->getParent()->fields();
-    if(auto field = ranges::find_if(
-           fields,
-           [&](const clang::FieldDecl* field) { return field->getName() == item.label; });
+    if(auto field = ranges::find(fields, item.label, &clang::FieldDecl::getName);
        field != fields.end()) {
         // A member's candidate carries its class, or the member itself when
         // its type is no class. A base the member's name hides cannot be

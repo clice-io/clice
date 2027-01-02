@@ -537,7 +537,8 @@ std::vector<std::string> Normalizer::expand_response_files(kotatsu::string_list_
                                                            unsigned depth) {
     /// The text of the file `name`, which is among the load's inputs, read
     /// or not.
-    auto read = [&](kotatsu::buffer_ref out, std::string_view name) -> std::error_code {
+    auto read = [this, &directory](kotatsu::buffer_ref out,
+                                   std::string_view name) -> std::error_code {
         auto file = files.intern(spelled(name, directory, mounts));
         auto observed = vfs::read_observed(files.resolve(file));
         if(observed) {

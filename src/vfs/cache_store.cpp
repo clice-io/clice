@@ -160,6 +160,25 @@ bool remove_layouts_unused(llvm::StringRef dir, llvm::StringRef lock_path) {
     return true;
 }
 
+void write_marker(llvm::StringRef path, llvm::StringRef content) {
+    // create_new makes creation the existence check, so a marker that
+    // appears concurrently is never overwritten either.
+    auto file = fs::File::open(path, {.write = true, .create_new = true});
+    if(!file) {
+        if(file.error() != std::errc::file_exists) {
+            LOG_WARN("Cannot write {}: {}", path, file.error().message());
+        }
+        return;
+    }
+    if(auto error = file->write(content)) {
+        LOG_WARN("Cannot write {}: {}", path, error.message());
+        // create_new proved this call created the file, so removing
+        // the partial marker clobbers no concurrent writer and lets a
+        // later session retry.
+        fs::remove(path);
+    }
+}
+
 }  // namespace
 
 struct CacheStore::State {
@@ -378,24 +397,6 @@ void CacheStore::write_ignore_markers(llvm::StringRef root) {
     if(!fs::create_directories(root)) {
         return;
     }
-    auto write_marker = [](llvm::StringRef path, llvm::StringRef content) {
-        // create_new makes creation the existence check, so a marker that
-        // appears concurrently is never overwritten either.
-        auto file = fs::File::open(path, {.write = true, .create_new = true});
-        if(!file) {
-            if(file.error() != std::errc::file_exists) {
-                LOG_WARN("Cannot write {}: {}", path, file.error().message());
-            }
-            return;
-        }
-        if(auto error = file->write(content)) {
-            LOG_WARN("Cannot write {}: {}", path, error.message());
-            // create_new proved this call created the file, so removing
-            // the partial marker clobbers no concurrent writer and lets a
-            // later session retry.
-            fs::remove(path);
-        }
-    };
     auto gitignore = path::join(root, ".gitignore");
     // The marker of a root from before the project's file there was named
     // clice.toml would hide it.

@@ -62,8 +62,20 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
     // index with any other hash — the file behind a PCM whose disk moved
     // on under a preserved or backdated mtime — would keep the baseline
     // fresh while queries serve another generation's index.
-    llvm::SmallVector<std::uint64_t> consumed_hashes(view.path_count(), 0);
-    auto record_consumed = [&](std::uint32_t local_id, std::uint64_t content_hash) {
+    llvm::SmallVector<std::uint64_t> recorded(view.path_count(), 0);
+    // The hash of what the unit read of a path through its precompiled
+    // header or a module: it has no buffer in the parse to hash, so the
+    // unit read the copy their build read, whose hash the build's inputs
+    // record.
+    llvm::DenseMap<Fid, std::uint64_t> precompiled;
+    for(auto& dep: imports) {
+        if(dep.version.valid()) {
+            precompiled.try_emplace(dep.file, files.version(dep.version).content_hash);
+        }
+    }
+    auto record_consumed =
+        [this, &view, &file_ids_map, &recorded, tu_path](std::uint32_t local_id,
+                                                         std::uint64_t content_hash) -> bool {
         auto compiled_hash = view.content_hash(local_id);
         if(compiled_hash != 0 && compiled_hash != content_hash) {
             LOG_WARN(
@@ -72,28 +84,21 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
                 files.resolve(file_ids_map[local_id]));
             return false;
         }
-        consumed_hashes[local_id] = content_hash;
+        recorded[local_id] = content_hash;
         return true;
     };
     // The hash of what the unit read of a path. The section's own record
     // wins: for a hashless path it is the only hash naming the bytes the
-    // index describes. A file the unit reads through its precompiled header
-    // or a module has no buffer in the parse to hash: the unit read the copy
-    // their build read, whose hash the build's inputs record.
-    llvm::DenseMap<Fid, std::uint64_t> precompiled_reads;
-    for(auto& dep: imports) {
-        if(dep.version.valid()) {
-            precompiled_reads.try_emplace(dep.file, files.version(dep.version).content_hash);
-        }
-    }
-    auto read_hash = [&](std::uint32_t local_id) -> std::uint64_t {
-        if(consumed_hashes[local_id] != 0) {
-            return consumed_hashes[local_id];
+    // index describes.
+    auto read_hash =
+        [&view, &file_ids_map, &recorded, &precompiled](std::uint32_t local_id) -> std::uint64_t {
+        if(recorded[local_id] != 0) {
+            return recorded[local_id];
         }
         if(auto hash = view.content_hash(local_id)) {
             return hash;
         }
-        return precompiled_reads.lookup(file_ids_map[local_id]);
+        return precompiled.lookup(file_ids_map[local_id]);
     };
     for(std::uint32_t section = 0; section < view.section_count(); section += 1) {
         auto local_id = view.section_path(section);
@@ -315,8 +320,8 @@ std::expected<IndexReport, MergeError> ProjectIndex::merge(llvm::StringRef tu_in
     for(auto [local_id, variant]: section_contributions) {
         manifest.contributions.emplace_back(version_of[local_id], variant);
     }
-    for(auto [local_id, use]:
-        views::transform(unit_uses, [](auto& entry) -> auto& { return entry.second; })) {
+    for(auto& [_, entry]: unit_uses) {
+        auto [local_id, use] = entry;
         manifest.instantiations.push_back({.file = version_of[local_id], .use = use});
     }
 
@@ -451,14 +456,6 @@ std::vector<std::uint64_t>
     expected.erase(tu);
 
     llvm::DenseMap<std::pair<std::uint64_t, std::uint64_t>, bool> holds;
-    auto walk_holds = [&](const Producer& producer) {
-        auto [it, inserted] = holds.try_emplace(std::pair(producer.unit, producer.run));
-        if(inserted) {
-            auto unit = find_unit(producer.unit);
-            it->second = unit && *unit != tu && current_run(producer) && !outdated.contains(*unit);
-        }
-        return it->second;
-    };
     std::vector<std::uint64_t> known;
     for(auto file: expected) {
         auto* record = file_record(file);
@@ -467,7 +464,14 @@ std::vector<std::uint64_t>
             continue;
         }
         held->for_each_key([&](const InstantiationShard::Key& key) {
-            if(walk_holds(*key.producer)) {
+            auto& producer = *key.producer;
+            auto [it, inserted] = holds.try_emplace(std::pair(producer.unit, producer.run));
+            if(inserted) {
+                auto unit = find_unit(producer.unit);
+                it->second =
+                    unit && *unit != tu && current_run(producer) && !outdated.contains(*unit);
+            }
+            if(it->second) {
                 known.push_back(known_at(files.resolve(file), key.key));
             }
             return true;

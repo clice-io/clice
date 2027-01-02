@@ -212,24 +212,417 @@ struct Associated {
             }
         }
     }
+
+    /// A friend declared only in a class is visible to the lookup through
+    /// that class alone.
+    bool visible(const clang::FunctionDecl* function) const {
+        for(const clang::FunctionDecl* redecl: function->redecls()) {
+            if(redecl->getFriendObjectKind() == clang::Decl::FOK_None) {
+                return true;
+            }
+            const auto* befriending =
+                llvm::dyn_cast<clang::CXXRecordDecl>(redecl->getLexicalDeclContext());
+            if(befriending && classes.contains(befriending->getCanonicalDecl())) {
+                return true;
+            }
+        }
+        return false;
+    }
 };
 
 /// Whether instantiating a class from one of `patterns` may befriend a
 /// function named `name` or give it bases.
 bool instantiation_adds(llvm::ArrayRef<const clang::CXXRecordDecl*> patterns,
                         clang::DeclarationName name) {
-    return ranges::any_of(patterns, [&](const clang::CXXRecordDecl* pattern) {
+    for(const clang::CXXRecordDecl* pattern: patterns) {
         const auto* definition = pattern->getDefinition();
-        return definition &&
-               (definition->getNumBases() != 0 ||
-                ranges::any_of(definition->friends(), [&](const clang::FriendDecl* befriending) {
-                    const auto* befriended = befriending->getFriendDecl();
-                    return befriended && befriended->getDeclName() == name;
-                }));
-    });
+        if(!definition) {
+            continue;
+        }
+        if(definition->getNumBases() != 0) {
+            return true;
+        }
+        for(const clang::FriendDecl* befriending: definition->friends()) {
+            const auto* befriended = befriending->getFriendDecl();
+            if(befriended && befriended->getDeclName() == name) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
+struct ObjectRanker {
+    clang::ASTContext& context;
+
+    unsigned quals;
+
+    bool rvalue;
+
+    const static clang::CXXMethodDecl* method_of(const clang::NamedDecl* decl) {
+        auto* method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(as_function(decl));
+        return method && method->isImplicitObjectMemberFunction() ? method : nullptr;
+    }
+
+    bool alike(const clang::CXXMethodDecl* lhs, const clang::CXXMethodDecl* rhs) const {
+        if(!lhs->getDescribedFunctionTemplate() != !rhs->getDescribedFunctionTemplate()) {
+            return false;
+        }
+        auto left = lhs->parameters();
+        auto right = rhs->parameters();
+        if(left.size() != right.size()) {
+            return false;
+        }
+        for(auto [l, r]: views::zip(left, right)) {
+            if(!context.hasSameType(l->getType(), r->getType())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// How well the method binds the object, lower better; -1 when it
+    /// cannot.
+    int rank(const clang::CXXMethodDecl* method) const {
+        auto method_quals = method->getMethodQualifiers().getCVRQualifiers();
+        auto ref = method->getRefQualifier();
+        if((method_quals & quals) != quals ||
+           (rvalue ? ref == clang::RQ_LValue && !(method_quals & clang::Qualifiers::Const)
+                   : ref == clang::RQ_RValue)) {
+            return -1;
+        }
+        return std::popcount(method_quals & ~quals) * 2 +
+               (rvalue && ref == clang::RQ_LValue ? 1 : 0);
+    }
+
+    bool outranked(const clang::NamedDecl* decl,
+                   llvm::ArrayRef<const clang::NamedDecl*> candidates,
+                   bool bindable) const {
+        auto* method = method_of(decl);
+        if(!method) {
+            return false;
+        }
+        auto score = rank(method);
+        bool siblings = false;
+        for(auto* other: candidates) {
+            auto* sibling = method_of(other);
+            if(!sibling || sibling == method || !alike(method, sibling)) {
+                continue;
+            }
+            siblings = true;
+            if(auto other_score = rank(sibling); other_score >= 0 && other_score < score) {
+                return true;
+            }
+        }
+        return score < 0 && (bindable || siblings);
+    }
+
+    void select(llvm::SmallVectorImpl<const clang::NamedDecl*>& candidates) const {
+        bool bindable = false;
+        for(const auto* decl: candidates) {
+            if(auto* method = method_of(decl); method && rank(method) >= 0) {
+                bindable = true;
+                break;
+            }
+        }
+        llvm::SmallVector<const clang::NamedDecl*, 4> kept;
+        for(auto* candidate: candidates) {
+            if(!outranked(candidate, candidates, bindable)) {
+                kept.push_back(candidate);
+            }
+        }
+        candidates.assign(kept.begin(), kept.end());
+    }
+};
+
 }  // namespace
+
+struct PseudoInstantiator::ExactMatcher {
+    /// How an argument converts to its parameter at the rank of an exact
+    /// match ([over.ics.rank]).
+    struct Conversion {
+        /// Binds a reference rather than initializing a value.
+        bool binds = false;
+
+        /// Adds qualifiers to what the reference binds or the pointer points
+        /// to.
+        bool qualifies = false;
+    };
+
+    using Ranks = llvm::SmallVector<Conversion, 4>;
+
+    struct Candidate {
+        const clang::NamedDecl* decl;
+        Ranks ranks;
+    };
+
+    PseudoInstantiator& instantiator;
+
+    llvm::ArrayRef<CallArgument> arguments;
+
+    bool member_call;
+
+    bool waits = false;
+
+    /// Those an argument cannot initialize their parameter with once
+    /// deduction made it concrete (`const U&&` takes no lvalue), whose
+    /// constraints fail, or a parameter of which nothing deduces.
+    llvm::SmallPtrSet<const clang::NamedDecl*, 4> unviable;
+
+    static std::optional<Conversion> qualified_conversion(clang::QualType to,
+                                                          clang::QualType from,
+                                                          bool binds) {
+        if((from.getCVRQualifiers() & ~to.getCVRQualifiers()) != 0) {
+            return std::nullopt;
+        }
+        return Conversion{.binds = binds,
+                          .qualifies = to.getCVRQualifiers() != from.getCVRQualifiers()};
+    }
+
+    /// None when the argument needs more than an exact match.
+    std::optional<Conversion> rank(clang::QualType parameter, clang::QualType type) const {
+        auto& context = instantiator.context;
+        auto target = parameter.getNonReferenceType();
+        if(parameter->isReferenceType()) {
+            return context.hasSameUnqualifiedType(target, type)
+                       ? qualified_conversion(target, type, true)
+                       : std::nullopt;
+        }
+        if(context.hasSameUnqualifiedType(target, type)) {
+            return Conversion{};
+        }
+        auto decayed = context.getAdjustedParameterType(type);
+        if(target->isPointerType() && decayed->isPointerType() &&
+           context.hasSameUnqualifiedType(target->getPointeeType(), decayed->getPointeeType())) {
+            return qualified_conversion(target->getPointeeType(), decayed->getPointeeType(), false);
+        }
+        return context.hasSameUnqualifiedType(target, decayed) ? std::optional(Conversion{})
+                                                               : std::nullopt;
+    }
+
+    /// Below zero when the first converts the argument better: a pointer's
+    /// qualification conversion loses to none, and of two references the
+    /// one adding qualifiers loses. The rest are indistinguishable.
+    static int compare(const Conversion& lhs, const Conversion& rhs) {
+        bool lhs_pointer_quals = !lhs.binds && lhs.qualifies;
+        bool rhs_pointer_quals = !rhs.binds && rhs.qualifies;
+        if(lhs_pointer_quals != rhs_pointer_quals) {
+            return lhs_pointer_quals ? 1 : -1;
+        }
+        if(lhs.binds && rhs.binds && lhs.qualifies != rhs.qualifies) {
+            return lhs.qualifies ? 1 : -1;
+        }
+        return 0;
+    }
+
+    /// One no worse for any argument is better when it is better for some,
+    /// or when it is no template specialization and the other is.
+    static bool better(const Candidate& lhs, const Candidate& rhs) {
+        bool some = false;
+        for(auto [left, right]: views::zip(lhs.ranks, rhs.ranks)) {
+            auto order = compare(left, right);
+            if(order > 0) {
+                return false;
+            }
+            some |= order < 0;
+        }
+        bool lhs_specialized = as_function(lhs.decl)->getDescribedFunctionTemplate() != nullptr;
+        bool rhs_specialized = as_function(rhs.decl)->getDescribedFunctionTemplate() != nullptr;
+        return some || (!lhs_specialized && rhs_specialized);
+    }
+
+    bool deduce_template(const clang::NamedDecl* decl,
+                         clang::FunctionTemplateDecl* FTD,
+                         const clang::FunctionDecl* FD) {
+        if(leaves_undeduced(instantiator.context, FTD)) {
+            unviable.insert(decl);
+            return false;
+        }
+        /// Deduction from the call does not take an explicit object.
+        if(auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(FD);
+           method && method->isExplicitObjectMemberFunction()) {
+            waits = true;
+            return false;
+        }
+        auto deduced = instantiator.deduce_call(FTD, FD, arguments);
+        if(deduced.empty()) {
+            return false;
+        }
+        auto* params = FTD->getTemplateParameters();
+        instantiator.stack.push(FTD, params, deduced);
+        /// One still naming a parameter deduction left free reads its
+        /// default where the template's frame holds it.
+        auto cannot_form = [this, params](clang::QualType type) {
+            return mentions_parameters(type, params) ? instantiator.member_absent(type)
+                                                     : instantiator.unformable(type);
+        };
+        /// A default deduction leaves decides whether the template is a
+        /// candidate (`class = typename U::type`, `enable_if_t<B, int> =
+        /// 0`): one that cannot form drops it, one not known to form
+        /// leaves the set as it is.
+        for(auto [index, param]: views::enumerate(*params)) {
+            if(static_cast<std::size_t>(index) < deduced.size() && !deduced[index].isNull()) {
+                continue;
+            }
+            clang::QualType type;
+            if(auto* TTPD = llvm::dyn_cast<clang::TemplateTypeParmDecl>(param);
+               TTPD && TTPD->hasDefaultArgument()) {
+                type = TTPD->getDefaultArgument().getArgument().getAsType();
+            } else if(auto* NTTPD = llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(param);
+                      NTTPD && NTTPD->hasDefaultArgument()) {
+                type = NTTPD->getType();
+            }
+            if(type.isNull()) {
+                continue;
+            }
+            type = instantiator.substitute(type);
+            if(cannot_form(type)) {
+                unviable.insert(decl);
+                return false;
+            }
+            if(instantiator.resolve(type)->isDependentType()) {
+                waits = true;
+                return false;
+            }
+        }
+        /// So do the return type and the type of a parameter the call
+        /// leaves out (`enable_if_t<B, R>`, `typename U::type* =
+        /// nullptr`), when one cannot form.
+        llvm::SmallVector<clang::QualType, 4> formed = {FD->getReturnType()};
+        auto skipped = std::min<std::size_t>(FD->getNumParams(),
+                                             passed(FD, 0, member_call) + arguments.size());
+        for(auto* parameter: FD->parameters().drop_front(skipped)) {
+            if(!parameter->isParameterPack()) {
+                formed.push_back(parameter->getType());
+            }
+        }
+        for(auto type: formed) {
+            if(mentions_parameters(type, params) && cannot_form(instantiator.substitute(type))) {
+                unviable.insert(decl);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// How `decl` converts each argument at the rank of an exact match;
+    /// none when one needs more or that waits for instantiation, which
+    /// `waits` tells. A function template's parameters are read with what
+    /// deduction gives them; an argument the C-style ellipsis takes is the
+    /// worst match there is.
+    std::optional<Ranks> match(const clang::NamedDecl* decl) {
+        auto* FD = as_function(decl);
+        if(!FD) {
+            waits = true;
+            return std::nullopt;
+        }
+        /// A member defined out of line is written in its own template
+        /// parameters, its declaration in the class in the class's.
+        FD = FD->getCanonicalDecl();
+        auto frames = instantiator.stack.size();
+        auto read = llvm::make_scope_exit([&] { instantiator.stack.truncate(frames); });
+        llvm::SmallVector<clang::AssociatedConstraint, 2> constraints;
+        if(auto* FTD = FD->getDescribedFunctionTemplate()) {
+            if(!deduce_template(decl, FTD, FD)) {
+                return std::nullopt;
+            }
+            FTD->getAssociatedConstraints(constraints);
+        } else {
+            FD->getAssociatedConstraints(constraints);
+        }
+        /// Its constraints decide whether it is a candidate at all: one
+        /// that fails drops it, one not decided leaves the set as it is.
+        for(auto& constraint: constraints) {
+            auto satisfied = instantiator.evaluate(constraint.ConstraintExpr);
+            if(!satisfied) {
+                waits = true;
+                return std::nullopt;
+            }
+            if(satisfied->isZero()) {
+                unviable.insert(decl);
+                return std::nullopt;
+            }
+        }
+        Ranks ranks;
+        auto parameters = FD->parameters().drop_front(passed(FD, 0, member_call));
+        for(auto [index, argument]: views::enumerate(arguments)) {
+            if(static_cast<std::size_t>(index) >= parameters.size()) {
+                return std::nullopt;
+            }
+            auto* parameter = parameters[index];
+            if(parameter->isParameterPack()) {
+                /// One last takes every argument left, each initializing
+                /// what substitution makes of its element.
+                auto elements =
+                    parameter == parameters.back()
+                        ? instantiator.expand_pack_pattern(parameter->getType()
+                                                               ->castAs<clang::PackExpansionType>()
+                                                               ->getPattern(),
+                                                           Policy::Substitute)
+                        : std::nullopt;
+                auto rest = arguments.drop_front(index);
+                if(!elements || elements->size() != rest.size()) {
+                    break;
+                }
+                for(auto [element, taking]: views::zip(*elements, rest)) {
+                    auto taken = rank(element.getAsType(), taking.type);
+                    if(!taken) {
+                        return std::nullopt;
+                    }
+                    ranks.push_back(*taken);
+                }
+                break;
+            }
+            auto type = instantiator.substitute(parameter->getType());
+            if(type.isNull() || type->isDependentType()) {
+                waits = true;
+                return std::nullopt;
+            }
+            /// An argument clang typed is checked as written, where a null
+            /// pointer constant or a braced list shows.
+            if(argument.expr && !argument.expr->isTypeDependent()
+                   ? never_initializes(instantiator.context, *argument.expr, type)
+                   : never_initializes(instantiator.context,
+                                       argument.type,
+                                       argument.lvalue,
+                                       type)) {
+                unviable.insert(decl);
+                return std::nullopt;
+            }
+            auto taken = rank(type, argument.type);
+            if(!taken) {
+                return std::nullopt;
+            }
+            ranks.push_back(*taken);
+        }
+        ranks.resize(arguments.size());
+        return ranks;
+    }
+
+    void prefer(llvm::SmallVectorImpl<const clang::NamedDecl*>& candidates) {
+        llvm::SmallVector<Candidate, 4> exacts;
+        for(auto* candidate: candidates) {
+            if(auto taken = match(candidate)) {
+                exacts.push_back({candidate, std::move(*taken)});
+            }
+        }
+        llvm::erase_if(candidates,
+                       [&](const clang::NamedDecl* decl) { return unviable.contains(decl); });
+        if(waits) {
+            return;
+        }
+        llvm::SmallVector<const clang::NamedDecl*, 4> best;
+        for(auto& candidate: exacts) {
+            if(ranges::none_of(exacts,
+                               [&](const Candidate& other) { return better(other, candidate); })) {
+                best.push_back(candidate.decl);
+            }
+        }
+        if(best.size() == 1) {
+            candidates.assign({best.front()});
+        }
+    }
+};
 
 std::optional<llvm::SmallVector<const clang::NamedDecl*, 4>>
     PseudoInstantiator::argument_dependent_lookup(clang::DeclarationName name,
@@ -241,35 +634,23 @@ std::optional<llvm::SmallVector<const clang::NamedDecl*, 4>>
         }
         associated.add(argument.type);
     }
-    if(ranges::any_of(associated.uninstantiated, [&](const auto* specialization) {
-           auto* CTD = specialization->getSpecializedTemplate();
-           auto partials = seen_partials(CTD);
-           llvm::SmallVector<const clang::CXXRecordDecl*, 4> patterns(partials.begin(),
-                                                                      partials.end());
-           patterns.push_back(CTD->getTemplatedDecl());
-           return instantiation_adds(patterns, name);
-       })) {
-        return std::nullopt;
+    for(const auto* specialization: associated.uninstantiated) {
+        auto* CTD = specialization->getSpecializedTemplate();
+        auto partials = seen_partials(CTD);
+        llvm::SmallVector<const clang::CXXRecordDecl*, 4> patterns(partials.begin(),
+                                                                   partials.end());
+        patterns.push_back(CTD->getTemplatedDecl());
+        if(instantiation_adds(patterns, name)) {
+            return std::nullopt;
+        }
     }
 
-    /// A friend declared only in a class is visible to the lookup through
-    /// that class alone.
-    auto visible = [&](const clang::FunctionDecl* function) {
-        return ranges::any_of(function->redecls(), [&](const clang::FunctionDecl* redecl) {
-            if(redecl->getFriendObjectKind() == clang::Decl::FOK_None) {
-                return true;
-            }
-            const auto* befriending =
-                llvm::dyn_cast<clang::CXXRecordDecl>(redecl->getLexicalDeclContext());
-            return befriending && associated.classes.contains(befriending->getCanonicalDecl());
-        });
-    };
     llvm::SmallVector<const clang::NamedDecl*, 4> found;
     llvm::SmallPtrSet<const clang::Decl*, 8> listed;
     for(const auto* scope: associated.namespaces) {
         for(auto* decl: scope->lookup(name)) {
             const auto* function = as_function(decl);
-            if(function && visible(function) &&
+            if(function && associated.visible(function) &&
                arity_viable(function, arguments.size(), /*member_call=*/false) &&
                may_take(function, arguments, /*member_call=*/false) &&
                listed.insert(decl->getCanonicalDecl()).second) {
@@ -325,257 +706,12 @@ void PseudoInstantiator::prefer_exact(llvm::SmallVectorImpl<const clang::NamedDe
     if(candidates.size() < 2) {
         return;
     }
-    /// How an argument converts to its parameter at the rank of an exact
-    /// match ([over.ics.rank]).
-    struct Conversion {
-        /// Binds a reference rather than initializing a value.
-        bool binds = false;
-
-        /// Adds qualifiers to what the reference binds or the pointer points
-        /// to.
-        bool qualifies = false;
-    };
-    /// None when the argument needs more than an exact match.
-    auto rank = [&](clang::QualType parameter, clang::QualType type) -> std::optional<Conversion> {
-        auto target = parameter.getNonReferenceType();
-        auto qualified =
-            [](clang::QualType to, clang::QualType from, bool binds) -> std::optional<Conversion> {
-            if((from.getCVRQualifiers() & ~to.getCVRQualifiers()) != 0) {
-                return std::nullopt;
-            }
-            return Conversion{.binds = binds,
-                              .qualifies = to.getCVRQualifiers() != from.getCVRQualifiers()};
-        };
-        if(parameter->isReferenceType()) {
-            return context.hasSameUnqualifiedType(target, type) ? qualified(target, type, true)
-                                                                : std::nullopt;
-        }
-        if(context.hasSameUnqualifiedType(target, type)) {
-            return Conversion{};
-        }
-        auto decayed = context.getAdjustedParameterType(type);
-        if(target->isPointerType() && decayed->isPointerType() &&
-           context.hasSameUnqualifiedType(target->getPointeeType(), decayed->getPointeeType())) {
-            return qualified(target->getPointeeType(), decayed->getPointeeType(), false);
-        }
-        return context.hasSameUnqualifiedType(target, decayed) ? std::optional(Conversion{})
-                                                               : std::nullopt;
-    };
-    /// Below zero when the first converts the argument better: a pointer's
-    /// qualification conversion loses to none, and of two references the
-    /// one adding qualifiers loses. The rest are indistinguishable.
-    auto compare = [](const Conversion& lhs, const Conversion& rhs) {
-        auto converts = [](const Conversion& conversion) {
-            return !conversion.binds && conversion.qualifies;
-        };
-        if(converts(lhs) != converts(rhs)) {
-            return converts(lhs) ? 1 : -1;
-        }
-        if(lhs.binds && rhs.binds && lhs.qualifies != rhs.qualifies) {
-            return lhs.qualifies ? 1 : -1;
-        }
-        return 0;
-    };
-    /// How `decl` converts each argument at the rank of an exact match;
-    /// none when one needs more or that waits for instantiation, which
-    /// `waits` tells. A function template's parameters are read with what
-    /// deduction gives them; an argument the C-style ellipsis takes is the
-    /// worst match there is.
-    using Ranks = llvm::SmallVector<Conversion, 4>;
-    bool waits = false;
-    /// Those an argument cannot initialize their parameter with once
-    /// deduction made it concrete (`const U&&` takes no lvalue), whose
-    /// constraints fail, or a parameter of which nothing deduces.
-    llvm::SmallPtrSet<const clang::NamedDecl*, 4> unviable;
-    auto exact = [&](const clang::NamedDecl* decl) -> std::optional<Ranks> {
-        auto* FD = as_function(decl);
-        if(!FD) {
-            waits = true;
-            return std::nullopt;
-        }
-        /// A member defined out of line is written in its own template
-        /// parameters, its declaration in the class in the class's.
-        FD = FD->getCanonicalDecl();
-        auto frames = stack.size();
-        auto read = llvm::make_scope_exit([&] { stack.truncate(frames); });
-        llvm::SmallVector<clang::AssociatedConstraint, 2> constraints;
-        if(auto* FTD = FD->getDescribedFunctionTemplate()) {
-            if(leaves_undeduced(context, FTD)) {
-                unviable.insert(decl);
-                return std::nullopt;
-            }
-            /// Deduction from the call does not take an explicit object.
-            if(auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(FD);
-               method && method->isExplicitObjectMemberFunction()) {
-                waits = true;
-                return std::nullopt;
-            }
-            auto deduced = deduce_call(FTD, FD, arguments);
-            if(deduced.empty()) {
-                return std::nullopt;
-            }
-            stack.push(FTD, FTD->getTemplateParameters(), deduced);
-            /// One still naming a parameter deduction left free reads its
-            /// default where the template's frame holds it.
-            auto cannot_form = [&](clang::QualType type) {
-                return mentions_parameters(type, FTD->getTemplateParameters()) ? member_absent(type)
-                                                                               : unformable(type);
-            };
-            /// A default deduction leaves decides whether the template is a
-            /// candidate (`class = typename U::type`, `enable_if_t<B, int> =
-            /// 0`): one that cannot form drops it, one not known to form
-            /// leaves the set as it is.
-            for(auto [index, param]: views::enumerate(*FTD->getTemplateParameters())) {
-                if(static_cast<std::size_t>(index) < deduced.size() && !deduced[index].isNull()) {
-                    continue;
-                }
-                clang::QualType type;
-                if(auto* TTPD = llvm::dyn_cast<clang::TemplateTypeParmDecl>(param);
-                   TTPD && TTPD->hasDefaultArgument()) {
-                    type = TTPD->getDefaultArgument().getArgument().getAsType();
-                } else if(auto* NTTPD = llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(param);
-                          NTTPD && NTTPD->hasDefaultArgument()) {
-                    type = NTTPD->getType();
-                }
-                if(type.isNull()) {
-                    continue;
-                }
-                type = substitute(type);
-                if(cannot_form(type)) {
-                    unviable.insert(decl);
-                    return std::nullopt;
-                }
-                if(resolve(type)->isDependentType()) {
-                    waits = true;
-                    return std::nullopt;
-                }
-            }
-            /// So do the return type and the type of a parameter the call
-            /// leaves out (`enable_if_t<B, R>`, `typename U::type* =
-            /// nullptr`), when one cannot form.
-            llvm::SmallVector<clang::QualType, 4> formed = {FD->getReturnType()};
-            auto skipped = std::min<std::size_t>(FD->getNumParams(),
-                                                 passed(FD, 0, member_call) + arguments.size());
-            for(auto* parameter: FD->parameters().drop_front(skipped)) {
-                if(!parameter->isParameterPack()) {
-                    formed.push_back(parameter->getType());
-                }
-            }
-            for(auto type: formed) {
-                if(mentions_parameters(type, FTD->getTemplateParameters()) &&
-                   cannot_form(substitute(type))) {
-                    unviable.insert(decl);
-                    return std::nullopt;
-                }
-            }
-            FTD->getAssociatedConstraints(constraints);
-        } else {
-            FD->getAssociatedConstraints(constraints);
-        }
-        /// Its constraints decide whether it is a candidate at all: one
-        /// that fails drops it, one not decided leaves the set as it is.
-        for(auto& constraint: constraints) {
-            auto satisfied = evaluate(constraint.ConstraintExpr);
-            if(!satisfied) {
-                waits = true;
-                return std::nullopt;
-            }
-            if(satisfied->isZero()) {
-                unviable.insert(decl);
-                return std::nullopt;
-            }
-        }
-        Ranks ranks;
-        auto parameters = FD->parameters().drop_front(passed(FD, 0, member_call));
-        for(auto [index, argument]: views::enumerate(arguments)) {
-            if(static_cast<std::size_t>(index) >= parameters.size()) {
-                return std::nullopt;
-            }
-            auto* parameter = parameters[index];
-            if(parameter->isParameterPack()) {
-                /// One last takes every argument left, each initializing
-                /// what substitution makes of its element.
-                auto elements = parameter == parameters.back()
-                                    ? expand_pack_pattern(parameter->getType()
-                                                              ->castAs<clang::PackExpansionType>()
-                                                              ->getPattern(),
-                                                          Policy::Substitute)
-                                    : std::nullopt;
-                auto rest = arguments.drop_front(index);
-                if(!elements || elements->size() != rest.size()) {
-                    break;
-                }
-                for(auto [element, taking]: views::zip(*elements, rest)) {
-                    auto taken = rank(element.getAsType(), taking.type);
-                    if(!taken) {
-                        return std::nullopt;
-                    }
-                    ranks.push_back(*taken);
-                }
-                break;
-            }
-            auto type = substitute(parameter->getType());
-            if(type.isNull() || type->isDependentType()) {
-                waits = true;
-                return std::nullopt;
-            }
-            /// An argument clang typed is checked as written, where a null
-            /// pointer constant or a braced list shows.
-            if(argument.expr && !argument.expr->isTypeDependent()
-                   ? never_initializes(context, *argument.expr, type)
-                   : never_initializes(context, argument.type, argument.lvalue, type)) {
-                unviable.insert(decl);
-                return std::nullopt;
-            }
-            auto taken = rank(type, argument.type);
-            if(!taken) {
-                return std::nullopt;
-            }
-            ranks.push_back(*taken);
-        }
-        ranks.resize(arguments.size());
-        return ranks;
-    };
-    struct Exact {
-        const clang::NamedDecl* decl;
-        Ranks ranks;
-    };
-    llvm::SmallVector<Exact, 4> exacts;
-    for(auto* candidate: candidates) {
-        if(auto taken = exact(candidate)) {
-            exacts.push_back({candidate, std::move(*taken)});
-        }
+    ExactMatcher{
+        .instantiator = *this,
+        .arguments = arguments,
+        .member_call = member_call,
     }
-    llvm::erase_if(candidates,
-                   [&](const clang::NamedDecl* decl) { return unviable.contains(decl); });
-    if(waits) {
-        return;
-    }
-    auto specialized = [](const clang::NamedDecl* decl) {
-        return as_function(decl)->getDescribedFunctionTemplate() != nullptr;
-    };
-    /// One no worse for any argument is better when it is better for some,
-    /// or when it is no template specialization and the other is.
-    auto better = [&](const Exact& lhs, const Exact& rhs) {
-        bool some = false;
-        for(auto [left, right]: views::zip(lhs.ranks, rhs.ranks)) {
-            auto order = compare(left, right);
-            if(order > 0) {
-                return false;
-            }
-            some |= order < 0;
-        }
-        return some || (!specialized(lhs.decl) && specialized(rhs.decl));
-    };
-    llvm::SmallVector<const clang::NamedDecl*, 4> best;
-    for(auto& candidate: exacts) {
-        if(ranges::none_of(exacts, [&](const Exact& other) { return better(other, candidate); })) {
-            best.push_back(candidate.decl);
-        }
-    }
-    if(best.size() == 1) {
-        candidates.assign({best.front()});
-    }
+        .prefer(candidates);
 }
 
 bool PseudoInstantiator::member_absent(clang::QualType type) {
@@ -593,63 +729,12 @@ void
     if(object.isNull() || candidates.size() < 2) {
         return;
     }
-    auto method_of = [](const clang::NamedDecl* decl) -> const clang::CXXMethodDecl* {
-        auto* method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(as_function(decl));
-        return method && method->isImplicitObjectMemberFunction() ? method : nullptr;
-    };
-    auto alike = [&](const clang::CXXMethodDecl* lhs, const clang::CXXMethodDecl* rhs) {
-        return !lhs->getDescribedFunctionTemplate() == !rhs->getDescribedFunctionTemplate() &&
-               ranges::equal(lhs->parameters(),
-                             rhs->parameters(),
-                             [&](const clang::ParmVarDecl* left, const clang::ParmVarDecl* right) {
-                                 return context.hasSameType(left->getType(), right->getType());
-                             });
-    };
-
-    auto quals = resolve_object(object).getCVRQualifiers();
-    /// How well the method binds the object, lower better; -1 when it
-    /// cannot.
-    auto rank = [&](const clang::CXXMethodDecl* method) {
-        auto method_quals = method->getMethodQualifiers().getCVRQualifiers();
-        auto ref = method->getRefQualifier();
-        if((method_quals & quals) != quals ||
-           (rvalue ? ref == clang::RQ_LValue && !(method_quals & clang::Qualifiers::Const)
-                   : ref == clang::RQ_RValue)) {
-            return -1;
-        }
-        return std::popcount(method_quals & ~quals) * 2 +
-               (rvalue && ref == clang::RQ_LValue ? 1 : 0);
-    };
-    bool bindable = ranges::any_of(candidates, [&](const clang::NamedDecl* decl) {
-        auto* method = method_of(decl);
-        return method && rank(method) >= 0;
-    });
-    auto outranked = [&](const clang::NamedDecl* decl) {
-        auto* method = method_of(decl);
-        if(!method) {
-            return false;
-        }
-        auto score = rank(method);
-        bool siblings = false;
-        for(auto* other: candidates) {
-            auto* sibling = method_of(other);
-            if(!sibling || sibling == method || !alike(method, sibling)) {
-                continue;
-            }
-            siblings = true;
-            if(auto other_score = rank(sibling); other_score >= 0 && other_score < score) {
-                return true;
-            }
-        }
-        return score < 0 && (bindable || siblings);
-    };
-    llvm::SmallVector<const clang::NamedDecl*, 4> kept;
-    for(auto* candidate: candidates) {
-        if(!outranked(candidate)) {
-            kept.push_back(candidate);
-        }
+    ObjectRanker{
+        .context = context,
+        .quals = resolve_object(object).getCVRQualifiers(),
+        .rvalue = rvalue,
     }
-    candidates.assign(kept.begin(), kept.end());
+        .select(candidates);
 }
 
 llvm::SmallVector<const clang::NamedDecl*, 4>
@@ -764,7 +849,8 @@ Callees PseudoInstantiator::callee_candidates(
     /// what it names there, beside the class's own overloads.
     llvm::SmallVector<const clang::NamedDecl*, 4> named;
     llvm::DenseMap<const clang::Decl*, const clang::Decl*> reached_through;
-    auto add = [&](const clang::NamedDecl* decl, const clang::Decl* used) {
+    auto add = [&named, &reached_through, &callees](const clang::NamedDecl* decl,
+                                                    const clang::Decl* used) {
         auto [found, added] = reached_through.try_emplace(decl->getCanonicalDecl(), used);
         if(added) {
             named.push_back(decl);

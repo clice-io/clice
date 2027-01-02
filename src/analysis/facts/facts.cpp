@@ -97,10 +97,15 @@ std::expected<LoadedFacts, LoadError> load_facts(Project& project,
     }
 
     auto facts = collect(project, [&](llvm::StringRef path) {
-        if(!globs.empty()) {
-            return ranges::any_of(globs, [&](auto& glob) { return glob.match(path); });
+        if(globs.empty()) {
+            return !path::is_absolute(path) && !path.starts_with(".") && !path.contains("/.");
         }
-        return !path::is_absolute(path) && !path.starts_with(".") && !path.contains("/.");
+        for(const auto& glob: globs) {
+            if(glob.match(path)) {
+                return true;
+            }
+        }
+        return false;
     });
     if(project.index.damaged()) {
         return std::unexpected(LoadError{.message = project.damaged_index_error()});

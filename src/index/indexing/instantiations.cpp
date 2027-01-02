@@ -59,8 +59,10 @@ const clang::NamedDecl* Builder::in_pattern(const clang::NamedDecl* decl) {
     return found->second;
 }
 
+namespace {
+
 /// The declaration whose place is the home of `decl` (Builder::home_of).
-const static clang::Decl* pattern_of(const clang::Decl* decl) {
+const clang::Decl* pattern_of(const clang::Decl* decl) {
     const clang::Decl* pattern = nullptr;
     if(const auto* function = llvm::dyn_cast<clang::FunctionDecl>(decl)) {
         if(const auto* found = function->getTemplateInstantiationPattern()) {
@@ -81,6 +83,48 @@ const static clang::Decl* pattern_of(const clang::Decl* decl) {
     }
     return pattern ? pattern : decl;
 }
+
+using ExpansionRecords =
+    llvm::MapVector<clang::FileID, std::pair<clang::FileID, std::vector<InstantiationRecord>>>;
+
+void add_expansion_record(CompilationUnit& unit,
+                          ExpansionRecords& expansions,
+                          clang::SourceLocation location,
+                          SymbolHash target,
+                          InstantiationKind kind) {
+    auto expansion = location;
+    while(location.isMacroID()) {
+        expansion = location;
+        location = unit.expansion_level(location).spelling;
+    }
+    auto level = unit.expansion_level(expansion);
+    if(level.argument || unit.concatenated(location)) {
+        return;
+    }
+    // A library's own macros: those of a file whose bodies the index leaves
+    // out, by a name reserved for the implementation (`__glibcxx_assert`).
+    if(!unit.indexes_bodies(location) &&
+       clang::isReservedInAllContexts(unit.context()
+                                          .Idents.get(unit.token_spelling(level.start))
+                                          .isReserved(unit.lang_options()))) {
+        return;
+    }
+    auto [fid, offset] = unit.written_at(location);
+    if(!fid.isValid() || unit.from_context(fid)) {
+        return;
+    }
+    auto length = unit.token_length(location);
+    auto& [home, records] = expansions[unit.file_id(expansion)];
+    home = fid;
+    records.push_back({
+        .range = {offset, offset + length},
+        .kind = kind,
+        .target = target,
+        .expansion = true,
+    });
+}
+
+}  // namespace
 
 clang::FileID Builder::home_of(const clang::Decl* decl) {
     return unit.seen_at(pattern_of(decl)->getLocation()).file;
@@ -313,50 +357,17 @@ void Builder::project_bases(const clang::CXXRecordDecl* record) {
 void Builder::project_expansions() {
     auto& entities = unit.get<EntityTable>();
 
-    // A library's own macros: those of a file whose bodies the index leaves
-    // out, by a name reserved for the implementation (`__glibcxx_assert`).
-    auto library_macro = [&](clang::SourceLocation invocation, clang::SourceLocation body) {
-        if(unit.indexes_bodies(body)) {
-            return false;
-        }
-        auto name = unit.token_spelling(invocation);
-        return clang::isReservedInAllContexts(
-            unit.context().Idents.get(name).isReserved(unit.lang_options()));
-    };
-
     // By the expansion the body token came out of; an argument or a
     // pasted token is spelled in no body.
-    llvm::MapVector<clang::FileID, std::pair<clang::FileID, std::vector<InstantiationRecord>>>
-        expansions;
-    auto add = [&](clang::SourceLocation location, SymbolHash target, InstantiationKind kind) {
-        auto expansion = location;
-        while(location.isMacroID()) {
-            expansion = location;
-            location = unit.expansion_level(location).spelling;
-        }
-        auto level = unit.expansion_level(expansion);
-        if(level.argument || unit.concatenated(location) || library_macro(level.start, location)) {
-            return;
-        }
-        auto [fid, offset] = unit.written_at(location);
-        if(!resolves_in(fid)) {
-            return;
-        }
-        auto length = unit.token_length(location);
-        auto& [home, records] = expansions[unit.file_id(expansion)];
-        home = fid;
-        records.push_back({
-            .range = {offset, offset + length},
-            .kind = kind,
-            .target = target,
-            .expansion = true
-        });
-    };
-    for(auto& directive:
-        views::transform(unit.directives(), [](auto& entry) -> auto& { return entry.second; })) {
+    ExpansionRecords expansions;
+    for(auto& [_, directive]: unit.directives()) {
         for(auto& macro: directive.macros) {
             if(macro.kind == MacroRef::Ref && macro.loc.isMacroID()) {
-                add(macro.loc, entities.entity(macro.macro), InstantiationKind::Reference);
+                add_expansion_record(unit,
+                                     expansions,
+                                     macro.loc,
+                                     entities.entity(macro.macro),
+                                     InstantiationKind::Reference);
             }
         }
     }
@@ -373,7 +384,11 @@ void Builder::project_expansions() {
             kind = InstantiationKind::Implied;
         }
         if(kind) {
-            add(name.location, ensure_symbol(decls::normalize(name.decl)), *kind);
+            add_expansion_record(unit,
+                                 expansions,
+                                 name.location,
+                                 ensure_symbol(decls::normalize(name.decl)),
+                                 *kind);
         }
     }
     for(auto& [home, records]: views::values(expansions)) {

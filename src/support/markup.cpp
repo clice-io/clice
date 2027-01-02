@@ -70,7 +70,7 @@ bool needs_leading_escape(char c, llvm::StringRef before, llvm::StringRef after,
             return 0;
         }
         llvm::StringRef rest = after.rtrim();
-        return ranges::all_of(rest, [c](char d) { return c == d; }) ? 1 + rest.size() : 0;
+        return rest.ltrim(c).empty() ? static_cast<unsigned>(1 + rest.size()) : 0;
     };
 
     auto is_bullet = [&]() {

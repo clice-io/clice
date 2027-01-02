@@ -61,7 +61,7 @@ Result<std::optional<Fid>> indexed_file(Context& ctx, const Spelling& path) {
 /// noted. A path filter spelling a path names its file or directory by
 /// identity, a relative one from the current directory.
 Result<bool> anchor_paths(Context& ctx, index::Locator& query) {
-    auto anchor = [&](std::string& path) -> Result<bool> {
+    auto anchor = [&ctx](std::string& path) -> Result<bool> {
         Spelling spelled(path, ctx.cwd);
         auto file = indexed_file(ctx, spelled);
         if(!file) {
@@ -127,6 +127,27 @@ SymbolEntry symbol_entry(Context& ctx, const index::IndexQuery::Located& located
     return entry;
 }
 
+bool matches_filters(const index::IndexQuery& index,
+                     const index::Locator& query,
+                     const index::IndexQuery::Located& hit) {
+    if(!query.kinds.empty() && !ranges::contains(query.kinds, hit.symbol.kind)) {
+        return false;
+    }
+    if(query.handle || query.paths.empty()) {
+        return true;
+    }
+    if(!hit.site.file.valid()) {
+        return false;
+    }
+    auto path = index.file_table().resolve(hit.site.file);
+    for(const auto& wanted: query.paths) {
+        if(index::path_matches(wanted, path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// The symbols a locator names, a macro no file defines among them, held
 /// to its filters: an id or a place names its symbols outright, which a
 /// pattern's lookup filters itself. An id's paths name the file holding
@@ -140,15 +161,7 @@ std::vector<index::IndexQuery::Located> located_by(Context& ctx, const index::Lo
         return located;
     }
     std::erase_if(located, [&](const index::IndexQuery::Located& hit) {
-        if(!query.kinds.empty() && !ranges::contains(query.kinds, hit.symbol.kind)) {
-            return true;
-        }
-        return !query.handle && !query.paths.empty() &&
-               ranges::none_of(query.paths, [&](const std::string& wanted) {
-                   return hit.site.file.valid() &&
-                          index::path_matches(wanted,
-                                              ctx.query.file_table().resolve(hit.site.file));
-               });
+        return !matches_filters(ctx.query, query, hit);
     });
     return located;
 }
@@ -285,12 +298,16 @@ Result<RenameTarget> target_of(Context& ctx, index::Locator locator) {
     for(auto& candidate: *candidates) {
         // A constructor of a class found, a macro's linked definition: the
         // target found renames it already.
-        if(ranges::any_of(targets, [&](const RenameTarget& known) {
-               return ranges::contains(
-                   known.group,
-                   candidate.symbol.hash,
-                   [](const index::IndexQuery::Located& member) { return member.symbol.hash; });
-           })) {
+        bool covered = false;
+        for(const auto& known: targets) {
+            if(ranges::any_of(known.group, [&](const index::IndexQuery::Located& member) {
+                   return member.symbol.hash == candidate.symbol.hash;
+               })) {
+                covered = true;
+                break;
+            }
+        }
+        if(covered) {
             continue;
         }
         auto target = rename_target(ctx.query, candidate);
@@ -360,6 +377,31 @@ std::vector<GraphEntry> graph_entries(llvm::ArrayRef<CallEdge> edges) {
     }
     sort_by_place(entries);
     return entries;
+}
+
+void append_document_symbols(const index::IndexQuery& query,
+                             Fid file,
+                             const index::IndexSource& source,
+                             const llvm::DenseMap<std::uint32_t, index::SymbolHash>& declared,
+                             llvm::ArrayRef<DocumentSymbol> symbols,
+                             std::vector<DocumentSymbolEntry>& out) {
+    for(const auto& symbol: symbols) {
+        auto hash =
+            symbol.entity != 0 ? symbol.entity : declared.lookup(symbol.selection_range.begin);
+        if(auto info = hash != 0 ? query.symbol_info(hash, file) : std::nullopt) {
+            auto extent = source.site(symbol.range);
+            auto name = source.site(symbol.selection_range);
+            auto lines = lines_of(*extent);
+            out.push_back({
+                .name = symbol.name,
+                .kind = kind_name(symbol.kind),
+                .start_line = lines.start,
+                .end_line = lines.end,
+                .symbol = symbol_of({.symbol = *info, .site = *name, .extent = *extent}),
+            });
+        }
+        append_document_symbols(query, file, source, declared, symbol.children, out);
+    }
 }
 
 }  // namespace
@@ -451,26 +493,7 @@ Result<DocumentSymbolsResult>
             declared.try_emplace(decl.range.begin, decl.symbol);
         }
     }
-    auto list = [&](this auto& self, llvm::ArrayRef<DocumentSymbol> symbols) -> void {
-        for(const auto& symbol: symbols) {
-            auto hash =
-                symbol.entity != 0 ? symbol.entity : declared.lookup(symbol.selection_range.begin);
-            if(auto info = hash != 0 ? resolve(hash) : std::nullopt) {
-                auto extent = source->site(symbol.range);
-                auto name = source->site(symbol.selection_range);
-                auto lines = lines_of(*extent);
-                result.symbols.push_back({
-                    .name = symbol.name,
-                    .kind = kind_name(symbol.kind),
-                    .start_line = lines.start,
-                    .end_line = lines.end,
-                    .symbol = symbol_of({.symbol = *info, .site = *name, .extent = *extent}),
-                });
-            }
-            self(symbol.children);
-        }
-    };
-    list(outline);
+    append_document_symbols(ctx.query, **file, *source, declared, outline, result.symbols);
     return result;
 }
 

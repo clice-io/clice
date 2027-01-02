@@ -92,7 +92,7 @@ std::expected<StdModuleManifest, std::string>
                 .source_path = resolve_path(source, base),
             };
             if(simdjson::dom::object local; !mod["local-arguments"].get_object().get(local)) {
-                auto collect_dirs = [&](const char* key, std::vector<std::string>& out) {
+                auto append_dirs = [&local, &base](const char* key, std::vector<std::string>& out) {
                     if(simdjson::dom::array dirs; !local[key].get_array().get(dirs)) {
                         for(auto dir: dirs) {
                             if(std::string_view sv; !dir.get_string().get(sv) && !sv.empty()) {
@@ -101,8 +101,8 @@ std::expected<StdModuleManifest, std::string>
                         }
                     }
                 };
-                collect_dirs("include-directories", entry.include_dirs);
-                collect_dirs("system-include-directories", entry.system_include_dirs);
+                append_dirs("include-directories", entry.include_dirs);
+                append_dirs("system-include-directories", entry.system_include_dirs);
                 if(simdjson::dom::array defs; !local["definitions"].get_array().get(defs)) {
                     for(auto def_item: defs) {
                         simdjson::dom::object def;
@@ -226,16 +226,39 @@ async::task<std::expected<std::string, std::string>>
     co_return CanonicalPath(candidate).str();
 }
 
+struct StdlibMatcher {
+    llvm::StringRef dir;
+
+    llvm::StringRef sysroot;
+
+    const char* base_directory = nullptr;
+
+    bool matches(llvm::StringRef value) const {
+        if(dir.empty()) {
+            return false;
+        }
+        if(value == dir) {
+            return true;
+        }
+        if(value.starts_with('=') && !sysroot.empty()) {
+            auto base_dir = base_directory && *base_directory ? Spelling::absolute(base_directory)
+                                                              : Spelling::cwd();
+            return Spelling(sysroot.str() + value.substr(1).str(), base_dir).str() == dir;
+        }
+        return false;
+    }
+};
+
 bool keep_std_option(unsigned id,
                      std::optional<ArgClass> cls,
                      bool custom_stdlib,
                      llvm::ArrayRef<const char*> values,
-                     llvm::function_ref<bool(llvm::StringRef)> matches_stdlib_dir) {
+                     const StdlibMatcher& stdlib) {
     if(!cls) {
         return false;
     }
     bool keep_stdlib_i = id == clang_options::OPT_I &&
-                         (custom_stdlib || (values.size() == 1 && matches_stdlib_dir(values[0])));
+                         (custom_stdlib || (values.size() == 1 && stdlib.matches(values[0])));
     bool keep_search =
         id == clang_options::OPT_isystem || id == clang_options::OPT_idirafter || keep_stdlib_i;
     if(*cls != ArgClass::Semantic && !keep_search) {
@@ -261,11 +284,11 @@ void mark_passed_std_args(llvm::ArrayRef<Arg> args,
                           unsigned through,
                           unsigned visibility,
                           bool custom_stdlib,
-                          llvm::function_ref<bool(llvm::StringRef)> matches_stdlib_dir,
+                          const StdlibMatcher& stdlib,
                           std::vector<bool>& keep) {
     llvm::SmallVector<std::size_t> indices;
     llvm::SmallVector<std::string_view> passed;
-    for(std::size_t i = 0; i < args.size(); ++i) {
+    for(std::size_t i = 0; i < args.size(); i += 1) {
         if(args[i].opt_id == through && !args[i].values.empty()) {
             indices.push_back(i);
             passed.push_back(args[i].values[0]);
@@ -291,8 +314,8 @@ void mark_passed_std_args(llvm::ArrayRef<Arg> args,
                            classify_option(parsed->id, values),
                            custom_stdlib,
                            values,
-                           matches_stdlib_dir)) {
-            for(auto k = parsed->index; k < parsed->next_index; ++k) {
+                           stdlib)) {
+            for(auto k = parsed->index; k < parsed->next_index; k += 1) {
                 keep[indices[k]] = true;
             }
         }
@@ -320,37 +343,24 @@ std::vector<LocalArg> semantic_std_args(const Command& base, llvm::StringRef std
     if(!isysroot.empty()) {
         sysroot = isysroot;
     }
-    auto matches_stdlib_dir = [&](llvm::StringRef value) {
-        if(stdlib_dir.empty()) {
-            return false;
-        }
-        if(value == stdlib_dir) {
-            return true;
-        }
-        if(value.starts_with('=') && !sysroot.empty()) {
-            auto base_dir = base.directory && *base.directory ? Spelling::absolute(base.directory)
-                                                              : Spelling::cwd();
-            return Spelling(sysroot.str() + value.substr(1).str(), base_dir).str() == stdlib_dir;
-        }
-        return false;
-    };
+    StdlibMatcher stdlib{.dir = stdlib_dir, .sysroot = sysroot, .base_directory = base.directory};
     std::vector<bool> keep_passed(base.args.size(), false);
     mark_passed_std_args(base.args,
                          clang_options::OPT_Xclang,
                          clang_options::CC1Option,
                          custom_stdlib,
-                         matches_stdlib_dir,
+                         stdlib,
                          keep_passed);
     mark_passed_std_args(base.args,
                          clang_options::OPT__SLASH_clang,
                          family_visibility(CompilerFamily::Clang),
                          custom_stdlib,
-                         matches_stdlib_dir,
+                         stdlib,
                          keep_passed);
     bool has_tp = false;
     std::vector<LocalArg> args;
     args.reserve(base.args.size() + 4);
-    for(std::size_t i = 0; i < base.args.size(); ++i) {
+    for(std::size_t i = 0; i < base.args.size(); i += 1) {
         const auto& arg = base.args[i];
         if(arg.cls == ArgClass::Input) {
             if(cl_mode(option_family(base)) && !has_tp) {
@@ -365,11 +375,7 @@ std::vector<LocalArg> semantic_std_args(const Command& base, llvm::StringRef std
             if(!keep_passed[i]) {
                 continue;
             }
-        } else if(!keep_std_option(arg.opt_id,
-                                   arg.cls,
-                                   custom_stdlib,
-                                   arg.values,
-                                   matches_stdlib_dir)) {
+        } else if(!keep_std_option(arg.opt_id, arg.cls, custom_stdlib, arg.values, stdlib)) {
             continue;
         }
         if(arg.opt_id == clang_options::OPT__SLASH_TP) {
@@ -518,12 +524,14 @@ CommandID synthesize_std_command(CommandTable& commands,
         cmd.directory = commands.intern(path::parent(entry.source_path)).data();
     }
     auto args = semantic_std_args(base, stdlib_dir);
-    auto add = [&](unsigned opt_id, llvm::StringRef value, bool dedupe = false) {
-        if(dedupe && ranges::any_of(args, [&](const LocalArg& existing) {
-               return existing.opt_id == opt_id && existing.values.size() == 1 &&
-                      llvm::StringRef(existing.values[0]) == value;
-           })) {
-            return;
+    auto add = [&commands, &args](unsigned opt_id, llvm::StringRef value, bool dedupe = false) {
+        if(dedupe) {
+            for(const auto& existing: args) {
+                if(existing.opt_id == opt_id && existing.values.size() == 1 &&
+                   llvm::StringRef(existing.values[0]) == value) {
+                    return;
+                }
+            }
         }
         args.push_back({
             .opt_id = opt_id,

@@ -310,11 +310,16 @@ bool names_result(const clang::CallExpr* call, clang::QualType type) {
     while(!arguments.empty() && arguments.back().getIsDefaulted()) {
         arguments = arguments.drop_back();
     }
-    return !arguments.empty() &&
-           ranges::all_of(arguments, [&](const clang::TemplateArgument& argument) {
-               return argument.getKind() == clang::TemplateArgument::Type &&
-                      ranges::contains(written, named_core(argument.getAsType()));
-           });
+    if(arguments.empty()) {
+        return false;
+    }
+    for(const auto& argument: arguments) {
+        if(argument.getKind() != clang::TemplateArgument::Type ||
+           !ranges::contains(written, named_core(argument.getAsType()))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 struct Callee {
@@ -1039,19 +1044,16 @@ private:
         SpelledNames spelled;
         spelled.qualifier(display::restored_scope(type, display_options));
         spelled.walk(type);
-        // Once elision has cut a name out, a namesake of another declaration
-        // can take its place in the search: such names stay plain.
-        auto ambiguous = [&](llvm::StringRef name, const clang::NamedDecl* decl) {
-            return text.contains("…") &&
-                   ranges::any_of(spelled.names, [&](const SpelledName& other) {
-                       return other.name == name &&
-                              other.decl->getCanonicalDecl() != decl->getCanonicalDecl();
-                   });
-        };
+        bool elided = text.contains("…");
         std::vector<InlayHintPart> label;
         std::size_t cursor = 0;
         for(const auto& [name, decl]: spelled.names) {
-            if(ambiguous(name, decl)) {
+            // Once elision has cut a name out, a namesake of another declaration
+            // can take its place in the search: such names stay plain.
+            if(elided && ranges::any_of(spelled.names, [&](const SpelledName& other) {
+                   return other.name == name &&
+                          other.decl->getCanonicalDecl() != decl->getCanonicalDecl();
+               })) {
                 continue;
             }
             for(auto at = text.find(name, cursor); at != llvm::StringRef::npos;
@@ -1795,6 +1797,50 @@ private:
     std::uint32_t current = Semantics::invalid;
 };
 
+struct TargetLocator {
+    const PositionMap& map;
+    PositionEncoding encoding;
+    const index::IndexQuery& query;
+    FileTable& files;
+    Fid file;
+
+    // A reply names the same few types and parameters over and over.
+    llvm::DenseMap<std::pair<index::SymbolHash, Fid>, std::optional<protocol::Location>> located{};
+
+    std::optional<protocol::Location> locate(const InlayHintPart& part) {
+        if(part.target) {
+            auto position = map.position(*part.target, encoding);
+            if(!position) {
+                return std::nullopt;
+            }
+            return protocol::Location{
+                .uri = to_uri(files.display(file)),
+                .range = {*position, *position},
+            };
+        }
+        auto anchor = part.anchor.empty() ? file : files.intern(Spelling::absolute(part.anchor));
+        auto [it, inserted] = located.try_emplace({part.symbol, anchor});
+        if(!inserted) {
+            return it->second;
+        }
+        auto sites =
+            query.gather(part.symbol,
+                         anchor,
+                         [anchor](const index::IndexQuery& from, index::SymbolHash named) {
+                             for(auto kind: {RelationKind::Declaration, RelationKind::Definition}) {
+                                 if(auto site = from.first_site(named, anchor, kind)) {
+                                     return std::vector{std::move(*site)};
+                                 }
+                             }
+                             return std::vector<index::Site>{};
+                         });
+        if(!sites.empty()) {
+            it->second = to_location(sites.front(), encoding);
+        }
+        return it->second;
+    }
+};
+
 }  // namespace
 
 auto inlay_hints(CompilationUnit& unit, LocalSourceRange target, const InlayHintsOptions& options)
@@ -1897,42 +1943,16 @@ auto to_protocol(llvm::ArrayRef<InlayHint> hints,
                  PositionEncoding encoding,
                  const index::IndexQuery& query,
                  Fid file) -> std::vector<protocol::InlayHint> {
-    auto& files = query.file_table();
-    // A reply names the same few types and parameters over and over.
-    llvm::DenseMap<std::pair<index::SymbolHash, Fid>, std::optional<protocol::Location>> located;
-    auto locate = [&](const InlayHintPart& part) -> std::optional<protocol::Location> {
-        if(part.target) {
-            auto position = map.position(*part.target, encoding);
-            if(!position) {
-                return std::nullopt;
-            }
-            return protocol::Location{
-                .uri = to_uri(files.display(file)),
-                .range = {*position, *position},
-            };
-        }
-        auto anchor = part.anchor.empty() ? file : files.intern(Spelling::absolute(part.anchor));
-        auto [it, inserted] = located.try_emplace({part.symbol, anchor});
-        if(!inserted) {
-            return it->second;
-        }
-        auto sites =
-            query.gather(part.symbol,
-                         anchor,
-                         [&](const index::IndexQuery& from, index::SymbolHash named) {
-                             for(auto kind: {RelationKind::Declaration, RelationKind::Definition}) {
-                                 if(auto site = from.first_site(named, anchor, kind)) {
-                                     return std::vector{std::move(*site)};
-                                 }
-                             }
-                             return std::vector<index::Site>{};
-                         });
-        if(!sites.empty()) {
-            it->second = to_location(sites.front(), encoding);
-        }
-        return it->second;
+    TargetLocator locator{
+        .map = map,
+        .encoding = encoding,
+        .query = query,
+        .files = query.file_table(),
+        .file = file,
     };
-    return to_protocol(hints, map, encoding, locate);
+    return to_protocol(hints, map, encoding, [&](const InlayHintPart& part) {
+        return locator.locate(part);
+    });
 }
 
 }  // namespace clice::feature

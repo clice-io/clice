@@ -78,8 +78,7 @@ llvm::ArrayRef<llvm::StringRef> TypedNames::matching() {
             scored.emplace_back(*score, name);
         }
     }
-    ranges::stable_sort(scored,
-                        [](const auto& lhs, const auto& rhs) { return lhs.first > rhs.first; });
+    ranges::stable_sort(scored, ranges::greater{}, &std::pair<float, llvm::StringRef>::first);
     matched.emplace();
     matched->reserve(scored.size());
     for(auto& [score, name]: scored) {

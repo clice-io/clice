@@ -60,6 +60,93 @@ bool declares_alias(const Text& text, std::uint32_t line, llvm::StringRef name) 
     return false;
 }
 
+bool specialization_names_owned(FactsBuilder& builder,
+                                llvm::ArrayRef<std::uint32_t> owned,
+                                index::SymbolHash specialization,
+                                std::uint32_t file) {
+    auto it = builder.sites.find(specialization);
+    if(it == builder.sites.end()) {
+        return false;
+    }
+    for(const auto& site: it->second) {
+        if(site.file != file) {
+            continue;
+        }
+        // From the name to the body: the arguments and the bases.
+        const auto& text = builder.text_of(file);
+        auto from = ranges::lower_bound(text.tokens, site.offset, {}, [](const Token& token) {
+            return token.range.begin;
+        });
+        auto head =
+            ranges::subrange(from, ranges::find_if(from, text.tokens.end(), [](const Token& token) {
+                                 return token.kind == clang::tok::l_brace ||
+                                        token.kind == clang::tok::semi;
+                             }));
+        for(auto entity: owned) {
+            // The specialization and its members are no arguments.
+            if(builder.facts.entities[entity].hash == specialization ||
+               builder.parents[entity] == specialization) {
+                continue;
+            }
+            llvm::StringRef name = builder.facts.entities[entity].name;
+            auto separator = name.rfind("::");
+            auto last = separator == llvm::StringRef::npos ? name : name.substr(separator + 2);
+            for(const auto& token: head) {
+                if(token.is_identifier() && token.text(text.content) == last) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Expanded anywhere, the macro breaks the header compiled alone;
+// only tested, it silently changes how the header reads.
+void report_context_macro(FactsBuilder& builder,
+                          std::uint32_t file,
+                          const llvm::DenseSet<Fid>& closure,
+                          const index::Shard* shard,
+                          index::SymbolHash hash,
+                          llvm::StringRef name,
+                          Fid definition) {
+    if(closure.contains(definition)) {
+        return;
+    }
+    auto tested = none;
+    auto expanded = none;
+    for(auto& [offset, used]: builder.use_sites[file]) {
+        if(used != hash) {
+            continue;
+        }
+        auto line = line_of(*shard, offset);
+        auto& text = builder.text_of(file);
+        if(auto start = line <= text.lines.size() ? text.directive_line(line - 1) : std::nullopt) {
+            using enum LexicalInfo::Directive::Kind;
+            auto directive = text.keywords[*start];
+            // Naming it there needs no definition.
+            if(directive == "define" || directive == "undef") {
+                continue;
+            }
+            if(auto kind = text.directive_kind(*start); kind == If || kind == Else) {
+                tested = std::min(tested, line);
+                continue;
+            }
+        }
+        expanded = std::min(expanded, line);
+    }
+    if(tested == none && expanded == none) {
+        return;
+    }
+    builder.facts.context_macros.push_back({
+        .name = name.str(),
+        .definition = builder.display(definition),
+        .file = file,
+        .line = expanded != none ? expanded : tested,
+        .in_condition = expanded == none,
+    });
+}
+
 }  // namespace
 
 void for_each_identifier(const std::string& code, llvm::function_ref<void(llvm::StringRef)> visit) {
@@ -91,25 +178,6 @@ std::uint32_t FactsBuilder::id_of(Fid fid) const {
 }
 
 void FactsBuilder::list_files() {
-    auto add = [&](Fid fid) {
-        auto [it, inserted] = ids.try_emplace(fid, none);
-        if(!inserted) {
-            return;
-        }
-        auto path = display(fid);
-        if(!in_scope(path)) {
-            return;
-        }
-        it->second = static_cast<std::uint32_t>(facts.files.size());
-        facts.file_ids[path] = it->second;
-        facts.files.push_back({
-            .path = path,
-            // A header the database lists has a manifest too.
-            .source = index.indexed(fid) && !is_header_path(path),
-            .fragment = is_context_header_path(path),
-        });
-        fids.push_back(fid);
-    };
     index.for_each_unit([&](Fid tu) {
         if(auto manifest = index.manifest(tu)) {
             manifests.emplace_back(tu, std::move(*manifest));
@@ -132,8 +200,20 @@ void FactsBuilder::list_files() {
         }
     }
     ranges::sort(paths);
-    for(auto fid: views::values(paths)) {
-        add(fid);
+    for(auto& [path, fid]: paths) {
+        auto [it, inserted] = ids.try_emplace(fid, none);
+        if(!inserted || !in_scope(path)) {
+            continue;
+        }
+        it->second = static_cast<std::uint32_t>(facts.files.size());
+        facts.file_ids[path] = it->second;
+        facts.files.push_back({
+            .path = path,
+            // A header the database lists has a manifest too.
+            .source = index.indexed(fid) && !is_header_path(path),
+            .fragment = is_context_header_path(path),
+        });
+        fids.push_back(fid);
     }
     ranges::sort(manifests, {}, [&](const auto& unit) { return display(unit.first); });
 
@@ -318,6 +398,15 @@ std::string FactsBuilder::export_name_of(index::SymbolHash hash,
 }
 
 void FactsBuilder::read_shards() {
+    auto use_of = [](const index::Relation& relation) {
+        return RelationKind(relation.kind)
+            .is_one_of(RelationKind::Reference,
+                       RelationKind::Candidate,
+                       RelationKind::Guess,
+                       RelationKind::Read,
+                       RelationKind::Write,
+                       RelationKind::Pasted);
+    };
     raw.resize(facts.files.size());
     pasted_lines.resize(facts.files.size());
     use_sites.resize(facts.files.size());
@@ -328,25 +417,6 @@ void FactsBuilder::read_shards() {
             continue;
         }
         auto& shard = *found;
-        auto names = [](const index::Shard& from,
-                        llvm::function_ref<void(index::SymbolHash, const index::Relation&)> visit) {
-            from.for_each_relation([&](index::SymbolHash hash, const index::Relation& relation) {
-                visit(hash, relation);
-                return true;
-            });
-        };
-        auto use_of = [](const index::Relation& relation) {
-            return RelationKind(relation.kind)
-                .is_one_of(RelationKind::Reference,
-                           RelationKind::Candidate,
-                           RelationKind::Guess,
-                           RelationKind::Read,
-                           RelationKind::Write,
-                           RelationKind::Pasted);
-        };
-        auto declaration_of = [](const index::Relation& relation) {
-            return RelationKind(relation.kind).declares();
-        };
 
         // A file the index holds several variants of carries, in only some
         // of them, what the including context decides. Those uses still
@@ -359,13 +429,15 @@ void FactsBuilder::read_shards() {
             for(auto variant: live) {
                 variant_view.set_live({variant});
                 llvm::DenseSet<index::SymbolHash> named, declares;
-                names(variant_view, [&](index::SymbolHash hash, const index::Relation& relation) {
-                    if(use_of(relation)) {
-                        named.insert(hash);
-                    } else if(declaration_of(relation)) {
-                        declares.insert(hash);
-                    }
-                });
+                variant_view.for_each_relation(
+                    [&](index::SymbolHash hash, const index::Relation& relation) {
+                        if(use_of(relation)) {
+                            named.insert(hash);
+                        } else if(RelationKind(relation.kind).declares()) {
+                            declares.insert(hash);
+                        }
+                        return true;
+                    });
                 for(auto hash: named) {
                     carried[hash] += 1;
                 }
@@ -394,8 +466,8 @@ void FactsBuilder::read_shards() {
             unstable.erase(ranges::unique(unstable).begin(), unstable.end());
         }
 
-        names(shard, [&](index::SymbolHash hash, const index::Relation& relation) {
-            if(declaration_of(relation)) {
+        shard.for_each_relation([&](index::SymbolHash hash, const index::Relation& relation) {
+            if(RelationKind(relation.kind).declares()) {
                 sites[hash].push_back({
                     .file = id,
                     .line = line_of(shard, relation.range.begin),
@@ -422,6 +494,7 @@ void FactsBuilder::read_shards() {
                     weak_sites[id].emplace_back(relation.range.begin, hash);
                 }
             }
+            return true;
         });
     }
 
@@ -737,32 +810,54 @@ void FactsBuilder::classify(index::SymbolHash hash) {
         linkage = kind == SymbolKind::Variable ? InternalLinkage::Const : InternalLinkage::Static;
         // A parent skips an anonymous namespace, as a qualified name
         // does; its definition still encloses the declaration.
-        if(site != scoped.end() &&
-           ranges::any_of(definitions[declared_in], [&](const auto& definition) {
-               auto scope = find_symbol(definition.second, owner_shard);
-               return definition.first.begin <= site->offset &&
-                      site->offset < definition.first.end && scope &&
-                      scope->kind == SymbolKind::Namespace &&
-                      index::has_flag(scope->flags, index::SymbolFlags::Unnamed);
-           })) {
-            linkage = InternalLinkage::AnonymousNamespace;
-        } else if(linkage == InternalLinkage::Const && writes(declared_in, line, "static")) {
+        if(site != scoped.end()) {
+            for(const auto& [range, scope_hash]: definitions[declared_in]) {
+                if(range.begin > site->offset || site->offset >= range.end) {
+                    continue;
+                }
+                auto scope = find_symbol(scope_hash, owner_shard);
+                if(scope && scope->kind == SymbolKind::Namespace &&
+                   index::has_flag(scope->flags, index::SymbolFlags::Unnamed)) {
+                    linkage = InternalLinkage::AnonymousNamespace;
+                    break;
+                }
+            }
+        }
+        if(linkage == InternalLinkage::Const && writes(declared_in, line, "static")) {
             linkage = InternalLinkage::Static;
         }
     }
     bool constant = kind == SymbolKind::Variable &&
                     (writes(declared_in, line, "const") || writes(declared_in, line, "constexpr"));
 
-    // The index names a C-linkage function without its namespace, one
-    // entity across all of them; C++ code names it by the namespace
-    // declaring it (CRoaring's roaring::internal under __cplusplus).
-    auto c_linkage_name = [&](std::string name) {
-        if(name.empty() || llvm::StringRef(name).contains("::") || site == scoped.end()) {
-            return name;
+    auto units = declaring_units.lookup({declared_in, hash});
+    ranges::sort(units);
+    units.erase(ranges::unique(units).begin(), units.end());
+
+    // A hidden friend has no name lookup finds; argument dependent
+    // lookup reaches it through its class.
+    bool hidden_friend =
+        ranges::contains(std::array<SymbolKind, 5>{SymbolKind::Function,
+                                                   SymbolKind::Operator,
+                                                   SymbolKind::Class,
+                                                   SymbolKind::Struct,
+                                                   SymbolKind::Union},
+                         kind) &&
+        ranges::all_of(scoped, [&](const Site& site) { return friend_site(site, identity->name); });
+    std::string export_name;
+    if(!hidden_friend) {
+        export_name = export_name_of(hash, *identity, owner_shard);
+        // The index names a C-linkage function without its namespace, one
+        // entity across all of them; C++ code names it by the namespace
+        // declaring it (CRoaring's roaring::internal under __cplusplus).
+        if(!export_name.empty() && !llvm::StringRef(export_name).contains("::") &&
+           site != scoped.end()) {
+            if(auto scope = namespace_at(declared_in, site->offset, hash);
+               scope && !scope->empty()) {
+                export_name = *scope + "::" + export_name;
+            }
         }
-        auto scope = namespace_at(declared_in, site->offset, hash);
-        return scope && !scope->empty() ? *scope + "::" + name : name;
-    };
+    }
 
     auto id = static_cast<std::uint32_t>(facts.entities.size());
     it->second = id;
@@ -780,28 +875,10 @@ void FactsBuilder::classify(index::SymbolHash hash) {
                      (declared_in != owner ? raw[declared_in].lookup(hash).count : 0),
         .self_line = raw[owner].lookup(hash).line,
         .constant = constant,
-        .units =
-            [&] {
-                auto units = declaring_units.lookup({declared_in, hash});
-                ranges::sort(units);
-                units.erase(ranges::unique(units).begin(), units.end());
-                return std::vector<std::uint32_t>(units.begin(), units.end());
-            }(),
-        .partial = partially_declared.contains({declared_in, hash}),
-        // A hidden friend has no name lookup finds; argument dependent
-        // lookup reaches it through its class.
-        .export_name = ranges::contains(std::array<SymbolKind, 5>{SymbolKind::Function,
-                                                                  SymbolKind::Operator,
-                                                                  SymbolKind::Class,
-                                                                  SymbolKind::Struct,
-                                                                  SymbolKind::Union},
-                                        kind) &&
-                               ranges::all_of(scoped,
-                                              [&](const Site& site) {
-                                                  return friend_site(site, identity->name);
-                                              })
-                           ? std::string()
-                           : c_linkage_name(export_name_of(hash, *identity, owner_shard)),
+        .units = {units.begin(), units.end()},
+        .partial = partially_declared.contains({declared_in,   hash       }
+          ),
+        .export_name = std::move(export_name),
         .directive = kind == SymbolKind::Macro ? directive_text(declared_in, line) : std::string(),
         .undefined = undefined.contains(hash),
     });
@@ -864,44 +941,11 @@ void FactsBuilder::read_specializations() {
             owned[facts.entities[entity].owner].push_back(entity);
         }
     }
-    auto names_owned = [&](index::SymbolHash specialization, std::uint32_t file) {
-        auto it = sites.find(specialization);
-        return it != sites.end() && ranges::any_of(it->second, [&](const Site& site) {
-                   if(site.file != file) {
-                       return false;
-                   }
-                   // From the name to the body: the arguments and the bases.
-                   auto& text = text_of(file);
-                   auto from =
-                       ranges::lower_bound(text.tokens, site.offset, {}, [](const Token& token) {
-                           return token.range.begin;
-                       });
-                   auto head = ranges::subrange(
-                       from,
-                       std::find_if(from, text.tokens.end(), [](const Token& token) {
-                           return token.kind == clang::tok::l_brace ||
-                                  token.kind == clang::tok::semi;
-                       }));
-                   return ranges::any_of(owned[file], [&](std::uint32_t entity) {
-                       // The specialization and its members are no arguments.
-                       if(facts.entities[entity].hash == specialization ||
-                          parents[entity] == specialization) {
-                           return false;
-                       }
-                       llvm::StringRef name = facts.entities[entity].name;
-                       auto separator = name.rfind("::");
-                       auto last =
-                           separator == llvm::StringRef::npos ? name : name.substr(separator + 2);
-                       return ranges::any_of(head, [&](const Token& token) {
-                           return token.is_identifier() && token.text(text.content) == last;
-                       });
-                   });
-               });
-    };
     for(auto& [specialization, primary, file]: raw_specializations) {
         auto entity = entity_of(primary);
         if(entity == none) {
-            if(facts.files[file].source || names_owned(specialization, file)) {
+            if(facts.files[file].source ||
+               specialization_names_owned(*this, owned[file], specialization, file)) {
                 continue;
             }
             if(auto name = qualified_name(primary, index.shard(fids[file]));
@@ -915,9 +959,7 @@ void FactsBuilder::read_specializations() {
         }
         std::uint32_t line = 0;
         if(auto it = sites.find(specialization); it != sites.end()) {
-            if(auto site =
-                   ranges::find_if(it->second, [&](const Site& site) { return site.file == file; });
-               site != it->second.end()) {
+            if(auto site = ranges::find(it->second, file, &Site::file); site != it->second.end()) {
                 line = site->line;
             }
         }
@@ -955,9 +997,15 @@ void FactsBuilder::read_uses() {
     // needs no other file for it.
     auto defines = [&](std::uint32_t file, index::SymbolHash hash) {
         auto it = sites.find(hash);
-        return it != sites.end() && ranges::any_of(it->second, [&](const Site& site) {
-                   return site.file == file && site.definition;
-               });
+        if(it == sites.end()) {
+            return false;
+        }
+        for(const auto& site: it->second) {
+            if(site.file == file && site.definition) {
+                return true;
+            }
+        }
+        return false;
     };
     facts.uses.resize(facts.files.size());
     facts.macro_uses.resize(facts.files.size());
@@ -966,7 +1014,7 @@ void FactsBuilder::read_uses() {
         // closure came from what the including unit included first, as
         // llvm's std::swap overloads reach a template calling std::swap.
         std::optional<llvm::DenseSet<Fid>> closure;
-        auto visible = [&](index::SymbolHash hash) {
+        auto visible = [this, id, &closure](index::SymbolHash hash) {
             if(facts.files[id].fragment) {
                 return true;
             }
@@ -974,9 +1022,15 @@ void FactsBuilder::read_uses() {
                 closure = include_closure(id);
             }
             auto it = sites.find(hash);
-            return it != sites.end() && ranges::any_of(it->second, [&](const Site& site) {
-                       return closure->contains(fids[site.file]);
-                   });
+            if(it == sites.end()) {
+                return false;
+            }
+            for(const auto& site: it->second) {
+                if(closure->contains(fids[site.file])) {
+                    return true;
+                }
+            }
+            return false;
         };
         for(auto& [hash, use]: raw[id]) {
             auto entity = entity_of(hash);
@@ -1073,54 +1127,26 @@ void FactsBuilder::find_context_macros() {
             continue;
         }
         auto closure = include_closure(id);
-        // Expanded anywhere, the macro breaks the header compiled alone;
-        // only tested, it silently changes how the header reads.
         auto* shard = index.shard(fids[id]);
-        auto report = [&](index::SymbolHash hash, llvm::StringRef name, Fid definition) {
-            if(closure.contains(definition)) {
-                return;
-            }
-            auto tested = none;
-            auto expanded = none;
-            for(auto& [offset, used]: use_sites[id]) {
-                if(used != hash) {
-                    continue;
-                }
-                auto line = line_of(*shard, offset);
-                auto& text = text_of(id);
-                if(auto start =
-                       line <= text.lines.size() ? text.directive_line(line - 1) : std::nullopt) {
-                    using enum LexicalInfo::Directive::Kind;
-                    auto directive = text.keywords[*start];
-                    // Naming it there needs no definition.
-                    if(directive == "define" || directive == "undef") {
-                        continue;
-                    }
-                    if(auto kind = text.directive_kind(*start); kind == If || kind == Else) {
-                        tested = std::min(tested, line);
-                        continue;
-                    }
-                }
-                expanded = std::min(expanded, line);
-            }
-            if(tested == none && expanded == none) {
-                return;
-            }
-            facts.context_macros.push_back({
-                .name = name.str(),
-                .definition = display(definition),
-                .file = id,
-                .line = expanded != none ? expanded : tested,
-                .in_condition = expanded == none,
-            });
-        };
         for(auto& use: facts.macro_uses[id]) {
             auto& macro = facts.entities[use.entity];
-            report(macro.hash, macro.name, fids[macro.owner]);
+            report_context_macro(*this,
+                                 id,
+                                 closure,
+                                 shard,
+                                 macro.hash,
+                                 macro.name,
+                                 fids[macro.owner]);
         }
-        for(auto& entry: raw[id]) {
-            if(auto it = foreign_macros.find(entry.first); it != foreign_macros.end()) {
-                report(entry.first, it->second.second, it->second.first);
+        for(auto& [hash, _]: raw[id]) {
+            if(auto it = foreign_macros.find(hash); it != foreign_macros.end()) {
+                report_context_macro(*this,
+                                     id,
+                                     closure,
+                                     shard,
+                                     hash,
+                                     it->second.second,
+                                     it->second.first);
             }
         }
     }

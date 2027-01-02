@@ -129,6 +129,15 @@ const clang::ArrayType* single_array_field(clang::Sema& sema,
     return sema.getASTContext().getAsArrayType(it->getType());
 }
 
+bool has_field(const clang::RecordDecl& record, const clang::IdentifierInfo* name) {
+    for(const auto* member: record.lookup(name)) {
+        if(llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(member)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// The element type of a class's unambiguous public `std::initializer_list`
 /// constructor when every element written so far converts to it.
 clang::QualType initializer_list_element(clang::Sema& sema,
@@ -193,12 +202,7 @@ clang::QualType initializer_list_element(clang::Sema& sema,
                     for(auto* item: init->inits()) {
                         if(auto* desig = llvm::dyn_cast<clang::DesignatedInitExpr>(item);
                            desig && desig->getDesignator(0)->isFieldDesignator() &&
-                           ranges::none_of(
-                               target->lookup(desig->getDesignator(0)->getFieldName()),
-                               [](const clang::NamedDecl* member) {
-                                   return llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(
-                                       member);
-                               })) {
+                           !has_field(*target, desig->getDesignator(0)->getFieldName())) {
                             return {};
                         }
                     }
@@ -530,21 +534,7 @@ public:
                     calling.reset();
                     if(arguments.size() > before_args) {
                         auto& types = arguments.back().types;
-                        bool other_aggregate =
-                            ranges::any_of(types, [&](clang::QualType candidate) {
-                                if(candidate->isLValueReferenceType() &&
-                                   !candidate.getNonReferenceType().isConstQualified()) {
-                                    return false;
-                                }
-                                auto unwrapped =
-                                    candidate.getNonReferenceType().getUnqualifiedType();
-                                if(ast.hasSameUnqualifiedType(unwrapped, element)) {
-                                    return false;
-                                }
-                                auto* agg = class_of(sema, loc, unwrapped->getAsTagDecl());
-                                return agg && agg->isAggregate() && !agg->field_empty();
-                            });
-                        if(other_aggregate) {
+                        if(has_other_aggregate(sema, loc, types, element)) {
                             if(!element->isRecordType() && !sema_expected.isNull()) {
                                 expected = sema_expected;
                                 return true;
@@ -581,10 +571,9 @@ public:
         auto& argument = arguments.emplace_back(Argument{.before = call->before, .index = current});
         // An aggregate's braced initializer initializes its members: its
         // copy and move constructors, candidates beside it, take no part.
-        using enum clang::CodeCompleteConsumer::OverloadCandidate::CandidateKind;
-        bool aggregate = ranges::any_of(overloads, [](const auto& overload) {
-            return overload.getKind() == CK_Aggregate;
-        });
+        using Candidate = clang::CodeCompleteConsumer::OverloadCandidate;
+        using enum Candidate::CandidateKind;
+        bool aggregate = ranges::contains(overloads, CK_Aggregate, &Candidate::getKind);
         for(const auto& overload: overloads) {
             if(auto type = overload.getParamType(current);
                !type.isNull() && (!aggregate || overload.getKind() == CK_Aggregate)) {
@@ -661,6 +650,28 @@ private:
                                           clang::TagDecl* tag) {
         return tag ? llvm::dyn_cast_or_null<clang::CXXRecordDecl>(definition(sema, loc, tag))
                    : nullptr;
+    }
+
+    static bool has_other_aggregate(clang::Sema& sema,
+                                    clang::SourceLocation loc,
+                                    llvm::ArrayRef<clang::QualType> types,
+                                    clang::QualType element) {
+        auto& ast = sema.getASTContext();
+        for(clang::QualType candidate: types) {
+            if(candidate->isLValueReferenceType() &&
+               !candidate.getNonReferenceType().isConstQualified()) {
+                continue;
+            }
+            auto unwrapped = candidate.getNonReferenceType().getUnqualifiedType();
+            if(ast.hasSameUnqualifiedType(unwrapped, element)) {
+                continue;
+            }
+            auto* agg = class_of(sema, loc, unwrapped->getAsTagDecl());
+            if(agg && agg->isAggregate() && !agg->field_empty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// What `->` reaches after a `.` on `object`, its pointee or through
@@ -777,9 +788,7 @@ private:
             auto* record = class_of(sema, loc, type->getAsTagDecl());
             if(record && record->isAggregate() && seen.insert(record->getCanonicalDecl()).second &&
                ranges::all_of(designated, [&](const clang::IdentifierInfo* name) {
-                   return ranges::any_of(record->lookup(name), [](const clang::NamedDecl* found) {
-                       return llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(found);
-                   });
+                   return has_field(*record, name);
                })) {
                 kept.emplace_back(type, record);
             }
@@ -1132,6 +1141,66 @@ private:
     bool in_ctor_help = false;
 };
 
+struct Runner {
+    std::unique_ptr<CompilationUnit> run(CompilationParams run_params,
+                                         const SynthesizedMacro* synth,
+                                         bool* completed) {
+        items.clear();
+        includes = false;
+        more_names = false;
+        if(!macro) {
+            whole_buffer.emplace(run_params);
+        } else {
+            whole_buffer.reset();
+        }
+        run_params.completion.consumer = [this, synth, completed](CompilationUnit& compiled) {
+            auto& source = orig_source ? *orig_source : compiled.focus_file().text();
+            return std::make_unique<Builder>(
+                Completing{
+                    .unit = compiled,
+                    .source = source,
+                    .text = source.text(),
+                    .offset = offset,
+                    .encoding = encoding,
+                    .options = options,
+                    .client = client,
+                    .names = names,
+                    .macro = macro,
+                    .synthesized = synth,
+                    .includes_pending = includes,
+                    .more_names = more_names,
+                },
+                items,
+                whole_buffer ? &*whole_buffer : nullptr,
+                /*allow_typed_names=*/true,
+                completed);
+        };
+        return compile(std::move(run_params));
+    }
+
+    SourceText* orig_source;
+
+    const MacroBody* macro;
+
+    std::uint32_t offset;
+
+    PositionEncoding encoding;
+
+    const CodeCompletionOptions& options;
+
+    const CompletionClient& client;
+
+    const CompileCompletion& names;
+
+    std::optional<WholeBuffer> whole_buffer;
+
+    std::vector<Item> items;
+
+    bool includes = false;
+
+    bool more_names = false;
+};
+
 }  // namespace
 
 auto code_complete(CompilationParams params,
@@ -1159,50 +1228,20 @@ auto code_complete(CompilationParams params,
         }
     }
 
-    std::optional<WholeBuffer> whole_buffer;
-    std::vector<Item> items;
-    bool includes = false;
-    bool more_names = false;
+    Runner runner{
+        .orig_source = orig_source ? &*orig_source : nullptr,
+        .macro = macro ? &*macro : nullptr,
+        .offset = offset,
+        .encoding = encoding,
+        .options = options,
+        .client = client,
+        .names = names,
+    };
     std::unique_ptr<CompilationUnit> unit;
     Timer compiling;
 
-    auto run_compile =
-        [&](CompilationParams run_params, const SynthesizedMacro* synth, bool* completed) {
-            items.clear();
-            includes = false;
-            more_names = false;
-            if(!macro) {
-                whole_buffer.emplace(run_params);
-            } else {
-                whole_buffer.reset();
-            }
-            run_params.completion.consumer = [&](CompilationUnit& compiled) {
-                auto& source = orig_source ? *orig_source : compiled.focus_file().text();
-                return std::make_unique<Builder>(
-                    Completing{
-                        .unit = compiled,
-                        .source = source,
-                        .text = source.text(),
-                        .offset = offset,
-                        .encoding = encoding,
-                        .options = options,
-                        .client = client,
-                        .names = names,
-                        .macro = macro ? &*macro : nullptr,
-                        .synthesized = synth,
-                        .includes_pending = includes,
-                        .more_names = more_names,
-                    },
-                    items,
-                    whole_buffer ? &*whole_buffer : nullptr,
-                    /*allow_typed_names=*/true,
-                    completed);
-            };
-            return compile(std::move(run_params));
-        };
-
     if(!macro) {
-        unit = run_compile(std::move(params), nullptr, nullptr);
+        unit = runner.run(std::move(params), nullptr, nullptr);
     } else {
         const auto& dialect = orig_source->dialect();
         bool completed = false;
@@ -1214,7 +1253,7 @@ auto code_complete(CompilationParams params,
                 .completion = {.offset = offset},
                 .stop = params.stop,
             };
-            unit = run_compile(std::move(native_params), nullptr, &completed);
+            unit = runner.run(std::move(native_params), nullptr, &completed);
         }
         if(!completed && !params.stop->load(std::memory_order_relaxed)) {
             synthesized =
@@ -1227,13 +1266,17 @@ auto code_complete(CompilationParams params,
                 params.input.buffers[params.input.focus] = synthesized->bytes;
                 params.input.suffix.clear();
                 params.completion.offset = synthesized->offset;
-                unit = run_compile(std::move(params), &*synthesized, nullptr);
+                unit = runner.run(std::move(params), &*synthesized, nullptr);
             } else if(!unit) {
                 return {};
             }
         }
     }
     auto compile_ms = compiling.precise_ms();
+    auto& whole_buffer = runner.whole_buffer;
+    auto& items = runner.items;
+    bool includes = runner.includes;
+    bool more_names = runner.more_names;
 
     // An item's documentation costs most: those the list leaves out get
     // none. Where an item waits for its #include, the server cuts the list.
@@ -1296,17 +1339,15 @@ auto code_complete(CompilationParams params,
     };
     if(includes) {
         auto insertion =
-            orig_source ? action::include_insertion(
-                              orig_source->text(),
-                              orig_source->lexical(),
-                              unit->is_named_module() &&
-                                  ranges::any_of(
-                                      orig_source->lexical().modules,
-                                      [](const auto& m) {
-                                          return m.kind ==
-                                                 LexicalInfo::ModuleDeclaration::Kind::Declaration;
-                                      }))
-                        : action::include_insertion(*unit);
+            orig_source
+                ? action::include_insertion(
+                      orig_source->text(),
+                      orig_source->lexical(),
+                      unit->is_named_module() &&
+                          ranges::contains(orig_source->lexical().modules,
+                                           LexicalInfo::ModuleDeclaration::Kind::Declaration,
+                                           &LexicalInfo::ModuleDeclaration::kind))
+                : action::include_insertion(*unit);
         if(orig_source && macro && insertion.offset > macro->directive_begin &&
            insertion.offset == orig_source->text().size() && !orig_source->text().ends_with('\n')) {
             insertion.offset = macro->directive_begin;

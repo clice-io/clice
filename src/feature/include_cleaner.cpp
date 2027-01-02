@@ -453,6 +453,27 @@ bool overlaps_error(CompilationUnit& unit, LocalSourceRange range) {
     });
 }
 
+void add_includes(ic::Includes& includes,
+                  FocusFile focus,
+                  clang::FileManager& fm,
+                  llvm::ArrayRef<include_cleaner::Include> list) {
+    auto content = focus.content();
+    for(const auto& rec: list) {
+        if(rec.hash_offset >= content.size()) {
+            continue;
+        }
+        ic::Include inc;
+        inc.Spelled = rec.spelled;
+        if(!rec.resolved.empty()) {
+            inc.Resolved = fm.getOptionalFileRef(rec.resolved);
+        }
+        inc.HashLocation = focus.location(rec.hash_offset);
+        inc.Line = rec.line;
+        inc.Angled = rec.angled;
+        includes.add(inc);
+    }
+}
+
 }  // namespace
 
 auto analyze_includes(CompilationUnit& unit,
@@ -505,27 +526,11 @@ auto analyze_includes(CompilationUnit& unit,
         }
     }
 
-    auto add_includes = [&](llvm::ArrayRef<include_cleaner::Include> list) {
-        for(const auto& rec: list) {
-            if(rec.hash_offset >= content.size()) {
-                continue;
-            }
-            ic::Include inc;
-            inc.Spelled = rec.spelled;
-            if(!rec.resolved.empty()) {
-                inc.Resolved = fm.getOptionalFileRef(rec.resolved);
-            }
-            inc.HashLocation = focus.location(rec.hash_offset);
-            inc.Line = rec.line;
-            inc.Angled = rec.angled;
-            includes.add(inc);
-        }
-    };
     if(preamble) {
-        add_includes(preamble->includes);
+        add_includes(includes, focus, fm, preamble->includes);
     }
     if(body) {
-        add_includes(body->includes);
+        add_includes(includes, focus, fm, body->includes);
     }
 
     // Evaluate deduced associated header (`foo.cpp` -> first `#include "foo.h"`)

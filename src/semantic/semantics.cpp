@@ -2479,9 +2479,7 @@ llvm::SmallVector<Reference, 2> resolve_references(const Semantics& semantics,
     /// ^~~~ the class gives way to the constructor its name calls
     auto calls = named_calls(semantics, index);
     for(auto& reference: out) {
-        reference.outranked = ranges::any_of(calls, [&](const Reference& call) {
-            return call.location == reference.location;
-        });
+        reference.outranked = ranges::contains(calls, reference.location, &Reference::location);
     }
     if(const auto* construct = entry.node.get<clang::CXXConstructExpr>();
        construct && calling_name(semantics, index).isValid()) {
@@ -2575,7 +2573,8 @@ bool is_written(const Semantics& semantics, std::uint32_t index) {
     }
 
     // The statement enclosing node `at` past parentheses and implicit casts.
-    auto enclosing = [&](std::uint32_t at) -> std::pair<const clang::Stmt*, std::uint32_t> {
+    auto enclosing =
+        [&semantics](std::uint32_t at) -> std::pair<const clang::Stmt*, std::uint32_t> {
         for(auto i = semantics.node(at).parent; i != Semantics::invalid;
             i = semantics.node(i).parent) {
             const auto* stmt = semantics.node(i).node.get<clang::Stmt>();
@@ -2589,46 +2588,50 @@ bool is_written(const Semantics& semantics, std::uint32_t index) {
     if(!parent) {
         return false;
     }
-    auto is_expr = [&](const clang::Expr* operand) {
-        return operand->IgnoreParenImpCasts() == expr;
-    };
     // A template parameter may turn const in an instantiation, and a
     // function is no object a callee could modify.
     auto is_mutable = [](clang::QualType type) {
         return !type.isConstQualified() && !type->isDependentType() && !type->isFunctionType();
     };
-    auto to_mutable = [&](clang::QualType type) {
-        return type->isPointerType() && is_mutable(type->getPointeeType());
-    };
 
     if(auto* op = llvm::dyn_cast<clang::BinaryOperator>(parent)) {
-        return op->isAssignmentOp() && is_expr(op->getLHS());
+        return op->isAssignmentOp() && op->getLHS()->IgnoreParenImpCasts() == expr;
     }
     if(auto* op = llvm::dyn_cast<clang::UnaryOperator>(parent)) {
         if(op->getOpcode() != clang::UO_AddrOf) {
             return op->isIncrementDecrementOp();
         }
         const auto* call = enclosing(parent_index).first;
-        return call && ranges::any_of(decls::parameter_bindings(call),
-                                      [&](const decls::ParameterBinding& binding) {
-                                          return binding.argument->IgnoreParenImpCasts() == op &&
-                                                 to_mutable(binding.forwarded->getType());
-                                      });
+        if(!call) {
+            return false;
+        }
+        for(const auto& binding: decls::parameter_bindings(call)) {
+            auto type = binding.forwarded->getType();
+            if(binding.argument->IgnoreParenImpCasts() == op && type->isPointerType() &&
+               is_mutable(type->getPointeeType())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     if(auto* call = llvm::dyn_cast<clang::CXXOperatorCallExpr>(parent);
-       call && is_expr(call->getArg(0))) {
+       call && call->getArg(0)->IgnoreParenImpCasts() == expr) {
         auto op = call->getOperator();
         return call->isAssignmentOp() || op == clang::OO_PlusPlus || op == clang::OO_MinusMinus;
     }
-    return ranges::any_of(
-        decls::parameter_bindings(parent),
-        [&](const decls::ParameterBinding& binding) {
-            auto type = binding.forwarded->getType();
-            return is_expr(binding.argument) &&
-                   ((binding.mutable_reference() && is_mutable(type.getNonReferenceType())) ||
-                    (expr->getType()->isArrayType() && to_mutable(type)));
-        });
+    for(const auto& binding: decls::parameter_bindings(parent)) {
+        if(binding.argument->IgnoreParenImpCasts() != expr) {
+            continue;
+        }
+        auto type = binding.forwarded->getType();
+        if((binding.mutable_reference() && is_mutable(type.getNonReferenceType())) ||
+           (expr->getType()->isArrayType() && type->isPointerType() &&
+            is_mutable(type->getPointeeType()))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool NameOccurrence::owns_whole_name() const {

@@ -44,6 +44,12 @@ SearchEntry search_entry(std::uint32_t path, const InternalName& name) {
     };
 }
 
+void append_internals(SearchSnapshot& snapshot, std::uint32_t path, const Internals& names) {
+    for(auto& name: names) {
+        snapshot.entries.push_back(search_entry(path, name));
+    }
+}
+
 }  // namespace
 
 void ProjectIndex::search_file_changed(Fid file) {
@@ -120,20 +126,15 @@ SearchSnapshot ProjectIndex::full_search_snapshot() {
     // The symbols of internal linkage are in no symbol record but the
     // internals records of the files declaring them; those of the files
     // merged since the last save are only in their shards yet.
-    auto add_internals = [&](std::uint32_t path, const Internals& names) {
-        for(auto& name: names) {
-            snapshot.entries.push_back(search_entry(path, name));
-        }
-    };
     scan(internal_records, decode_internals, [&](llvm::StringRef key, const Internals& names) {
         auto* record = read(file_records, key, decode_file);
         if(record && !internals_changed.contains(fid_of(record->path))) {
-            add_internals(record->path, names);
+            append_internals(snapshot, record->path, names);
         }
         return true;
     });
     for(auto file: internals_changed) {
-        add_internals(path_id(file), internal_names(file));
+        append_internals(snapshot, path_id(file), internal_names(file));
     }
     return snapshot;
 }
@@ -149,15 +150,10 @@ SearchSnapshot ProjectIndex::search_snapshot(llvm::ArrayRef<SymbolHash> symbols,
     for(auto file: files) {
         auto path = path_id(file);
         snapshot.covered.push_back(path);
-        auto add = [&](const Internals& names) {
-            for(auto& name: names) {
-                snapshot.entries.push_back(search_entry(path, name));
-            }
-        };
         if(internals_changed.contains(file)) {
-            add(internal_names(file));
+            append_internals(snapshot, path, internal_names(file));
         } else if(auto* names = read(internal_records, file_key(file), decode_internals)) {
-            add(*names);
+            append_internals(snapshot, path, *names);
         }
     }
     ranges::sort(snapshot.covered);
@@ -168,18 +164,15 @@ SearchSnapshot ProjectIndex::search_snapshot(llvm::ArrayRef<SymbolHash> symbols,
     for(auto& entry: snapshot.entries) {
         known.insert(entry.hash);
     }
-    auto climb = [&](SymbolHash parent) {
-        while(parent != 0 && known.insert(parent).second) {
+    for(std::size_t i = 0; i < snapshot.entries.size(); i += 1) {
+        for(auto parent = snapshot.entries[i].parent; parent != 0 && known.insert(parent).second;) {
             auto* found = symbol(parent);
             if(!found) {
-                return;
+                break;
             }
             snapshot.scopes.push_back(search_entry(parent, *found));
             parent = found->parent;
         }
-    };
-    for(std::size_t i = 0; i < snapshot.entries.size(); i += 1) {
-        climb(snapshot.entries[i].parent);
     }
     return snapshot;
 }
@@ -191,8 +184,7 @@ void ProjectIndex::drop_search_runs(std::uint32_t runs) {
     for(auto id: llvm::ArrayRef(header.search_segments).drop_front(first)) {
         auto key = number_key(id);
         // A segment no batch committed yet is only in memory.
-        auto it = ranges::find_if(search.writes,
-                                  [&](const BlobDatabase::Blob& blob) { return blob.key == key; });
+        auto it = ranges::find(search.writes, key, &BlobDatabase::Blob::key);
         if(it != search.writes.end()) {
             search.writes.erase(it);
         } else {

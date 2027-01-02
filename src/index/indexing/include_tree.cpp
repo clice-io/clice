@@ -8,10 +8,12 @@ import :vfs.file_system;
 
 namespace clice::index {
 
-static std::uint32_t add_include_chain(CompilationUnit& unit,
-                                       clang::FileID fid,
-                                       IncludeTree& tree,
-                                       llvm::StringMap<std::uint32_t>& path_table) {
+namespace {
+
+std::uint32_t add_include_chain(CompilationUnit& unit,
+                                clang::FileID fid,
+                                IncludeTree& tree,
+                                llvm::StringMap<std::uint32_t>& path_table) {
     auto include_loc = unit.include_location(fid);
     if(include_loc.isInvalid()) {
         return no_node;
@@ -48,6 +50,31 @@ static std::uint32_t add_include_chain(CompilationUnit& unit,
     return index;
 }
 
+// Where the user sees the argument, as the links the AST gives.
+void add_directive_link(CompilationUnit& unit,
+                        clang::FileID fid,
+                        clang::SourceLocation location,
+                        clang::OptionalFileEntryRef target,
+                        llvm::SmallVectorImpl<std::pair<clang::FileID, IncludeTree::Link>>& links) {
+    auto seen = unit.seen_at(location);
+    auto position = target && seen.file == fid
+                        ? unit.positions(fid).position(seen.offset, PositionEncoding::UTF8)
+                        : std::nullopt;
+    if(!position) {
+        return;
+    }
+    links.push_back({
+        fid,
+        {
+          .line = position->line + 1,
+          .column = position->character,
+          .target = unit.file_path(*target).str(),
+          },
+    });
+}
+
+}  // namespace
+
 IncludeTree IncludeTree::from(CompilationUnit& unit, llvm::ArrayRef<clang::FileID> indexed_fids) {
     llvm::StringMap<std::uint32_t> path_table;
     IncludeTree tree;
@@ -59,7 +86,7 @@ IncludeTree IncludeTree::from(CompilationUnit& unit, llvm::ArrayRef<clang::FileI
     auto& directives = unit.directives();
     llvm::SmallVector<clang::FileID> directive_fids;
     directive_fids.reserve(directives.size());
-    for(auto fid: views::transform(directives, [](auto& entry) -> auto& { return entry.first; })) {
+    for(auto& [fid, _]: directives) {
         directive_fids.push_back(fid);
     }
     ranges::sort(directive_fids);
@@ -114,32 +141,14 @@ IncludeTree IncludeTree::from(CompilationUnit& unit, llvm::ArrayRef<clang::FileI
             continue;
         }
         auto& written = directives.find(fid)->second;
-        // Where the user sees the argument, as the links the AST gives.
-        auto add = [&](clang::SourceLocation location, clang::OptionalFileEntryRef target) {
-            auto seen = unit.seen_at(location);
-            auto position = target && seen.file == fid
-                                ? unit.positions(fid).position(seen.offset, PositionEncoding::UTF8)
-                                : std::nullopt;
-            if(!position) {
-                return;
-            }
-            links.push_back({
-                fid,
-                {
-                  .line = position->line + 1,
-                  .column = position->character,
-                  .target = unit.file_path(*target).str(),
-                  }
-            });
-        };
         for(auto& has_include: written.has_includes) {
-            add(has_include.location, has_include.file);
+            add_directive_link(unit, fid, has_include.location, has_include.file, links);
         }
         for(auto& embed: written.embeds) {
-            add(embed.loc, embed.file);
+            add_directive_link(unit, fid, embed.loc, embed.file, links);
         }
         for(auto& has_embed: written.has_embeds) {
-            add(has_embed.loc, has_embed.file);
+            add_directive_link(unit, fid, has_embed.loc, has_embed.file, links);
         }
         if(!links.empty() && links.back().first == fid) {
             tree.file_nodes[fid] = add_include_chain(unit, fid, tree, path_table);
@@ -166,7 +175,7 @@ IncludeTree IncludeTree::from(CompilationUnit& unit, llvm::ArrayRef<clang::FileI
     // loaded here (preamble header behind a PCH) contributes no hash and
     // its consumers stay conservative.
     tree.content_hashes.assign(tree.paths.size(), 0);
-    auto hash_fid = [&](clang::FileID fid, std::uint32_t path_id) {
+    auto hash_fid = [&unit, &tree](clang::FileID fid, std::uint32_t path_id) {
         if(tree.content_hashes[path_id] != 0) {
             return;
         }

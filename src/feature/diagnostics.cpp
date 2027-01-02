@@ -653,35 +653,37 @@ FileDiagnostic index_unavailable(llvm::StringRef cause) {
         cause));
 }
 
+/// The work that crashed, and the feature it stops.
+static std::pair<llvm::StringRef, llvm::StringRef> crashed_work(RequestKind kind) {
+    switch(kind) {
+        case RequestKind::Compile: return {"compiling", "Semantic features are"};
+        case RequestKind::Tidy: return {"running clang-tidy on", "clang-tidy is"};
+        case RequestKind::PCH:
+            return {"building the precompiled preamble of", "Semantic features are"};
+        case RequestKind::PCM: return {"building a module imported by", "The module is"};
+        case RequestKind::DocumentLink:
+            return {"computing document links for", "Document links are"};
+        case RequestKind::FoldingRange:
+            return {"computing folding ranges for", "Folding ranges are"};
+        case RequestKind::DocumentSymbol:
+            return {"computing document symbols for", "Document symbols are"};
+        case RequestKind::InlayHint: return {"computing inlay hints for", "Inlay hints are"};
+        case RequestKind::CodeAction: return {"computing code actions for", "Code actions are"};
+        case RequestKind::SelectionRange:
+            return {"computing selection ranges for", "Selection ranges are"};
+        case RequestKind::Completion: return {"completing code in", "Code completion is"};
+        case RequestKind::SignatureHelp:
+            return {"computing signature help in", "Signature help is"};
+        case RequestKind::Format: return {"formatting", "Formatting is"};
+        case RequestKind::SemanticTokens:
+            return {"computing semantic highlighting for", "Semantic highlighting is"};
+        case RequestKind::Hover: return {"computing hover for", "Hover is"};
+    }
+    std::unreachable();
+}
+
 FileDiagnostic crash_note(const CrashNote& note, llvm::StringRef reports) {
-    // The work that crashed, and the feature it stops.
-    auto [work, stopped] = [&]() -> std::pair<llvm::StringRef, llvm::StringRef> {
-        switch(note.kind) {
-            case RequestKind::Compile: return {"compiling", "Semantic features are"};
-            case RequestKind::Tidy: return {"running clang-tidy on", "clang-tidy is"};
-            case RequestKind::PCH:
-                return {"building the precompiled preamble of", "Semantic features are"};
-            case RequestKind::PCM: return {"building a module imported by", "The module is"};
-            case RequestKind::DocumentLink:
-                return {"computing document links for", "Document links are"};
-            case RequestKind::FoldingRange:
-                return {"computing folding ranges for", "Folding ranges are"};
-            case RequestKind::DocumentSymbol:
-                return {"computing document symbols for", "Document symbols are"};
-            case RequestKind::InlayHint: return {"computing inlay hints for", "Inlay hints are"};
-            case RequestKind::CodeAction: return {"computing code actions for", "Code actions are"};
-            case RequestKind::SelectionRange:
-                return {"computing selection ranges for", "Selection ranges are"};
-            case RequestKind::Completion: return {"completing code in", "Code completion is"};
-            case RequestKind::SignatureHelp:
-                return {"computing signature help in", "Signature help is"};
-            case RequestKind::Format: return {"formatting", "Formatting is"};
-            case RequestKind::SemanticTokens:
-                return {"computing semantic highlighting for", "Semantic highlighting is"};
-            case RequestKind::Hover: return {"computing hover for", "Hover is"};
-        }
-        std::unreachable();
-    }();
+    auto [work, stopped] = crashed_work(note.kind);
     llvm::StringRef retry = note.save_only
                                 ? "until you save this file"
                                 : "until this file or a header it includes changes, or until you "
@@ -811,14 +813,18 @@ static bool counts_as_error(DiagnosticSource source, std::uint32_t id, Diagnosti
 
 std::size_t count_errors(CompilationUnit& unit) {
     auto focus = unit.focus_file();
-    return ranges::count_if(unit.diagnostics(), [&](const Diagnostic& diagnostic) {
+    std::size_t count = 0;
+    for(const auto& diagnostic: unit.diagnostics()) {
         bool raised_warning =
             diagnostic.id.level == DiagnosticLevel::Error && !diagnostic.error_by_default;
         bool skipped_unused = unit.skips_bodies() &&
                               ranges::contains(unused_declaration_warnings, diagnostic.id.value);
-        return counts_as_error(diagnostic.id.source, diagnostic.id.value, diagnostic.id.level) &&
-               !(raised_warning && !focus.contains(diagnostic.fid)) && !skipped_unused;
-    });
+        if(counts_as_error(diagnostic.id.source, diagnostic.id.value, diagnostic.id.level) &&
+           !(raised_warning && !focus.contains(diagnostic.fid)) && !skipped_unused) {
+            count += 1;
+        }
+    }
+    return count;
 }
 
 std::size_t count_errors(llvm::ArrayRef<FileDiagnostic> diagnostics) {

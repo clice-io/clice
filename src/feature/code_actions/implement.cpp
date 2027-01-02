@@ -148,9 +148,7 @@ void implement_pure_virtuals(const Context& ctx, std::vector<CodeAction>& out) {
     if(members.empty()) {
         return;
     }
-    ranges::stable_sort(members, [](const Member& left, const Member& right) {
-        return left.access < right.access;
-    });
+    ranges::stable_sort(members, {}, &Member::access);
     if(auto edit = insert_members(unit, record, members)) {
         CodeAction action{
             .title = std::format("Implement pure virtual methods of '{}'", record->getName()),

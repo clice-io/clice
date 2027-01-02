@@ -113,12 +113,24 @@ void park_at_gate(llvm::StringRef tag) {
     it->parked = true;
     auto id = it->id;
     it->relay.send([id] { worker_gates.peer->send_notification(worker::GateParkedParams{id}); });
-    auto find = [id] {
-        return ranges::find_if(worker_gates.standing,
-                               [id](const WorkerGate& gate) { return gate.id == id; });
-    };
-    gates.changed.wait(lock, [&] { return find()->released; });
-    erase_gate(find());
+    gates.changed.wait(lock, [id] {
+        return ranges::find(worker_gates.standing, id, &WorkerGate::id)->released;
+    });
+    erase_gate(ranges::find(worker_gates.standing, id, &WorkerGate::id));
+}
+
+async::task<> release_worker_gate(std::uint64_t id) {
+    auto& gates = worker_gates;
+    std::lock_guard lock(gates.mutex);
+    auto it = ranges::find(gates.standing, id, &WorkerGate::id);
+    assert(it != gates.standing.end());
+    if(!it->parked) {
+        erase_gate(it);
+        co_return;
+    }
+    it->released = true;
+    it->relay = {};
+    gates.changed.notify_all();
 }
 
 }  // namespace
@@ -188,7 +200,7 @@ std::optional<std::uint64_t> TestHooks::sending(llvm::StringRef tag,
 }
 
 void TestHooks::gate_parked(std::uint64_t id) {
-    auto it = ranges::find_if(standing, [&](const Gate& gate) { return gate.id == id; });
+    auto it = ranges::find(standing, id, &Gate::id);
     if(it == standing.end()) {
         return;
     }
@@ -197,7 +209,7 @@ void TestHooks::gate_parked(std::uint64_t id) {
 }
 
 void TestHooks::answered(std::uint64_t id) {
-    auto it = ranges::find_if(standing, [&](const Gate& gate) { return gate.id == id; });
+    auto it = ranges::find(standing, id, &Gate::id);
     if(it != standing.end() && !it->parked) {
         release_gate(*it);
         standing.erase(it);
@@ -205,13 +217,12 @@ void TestHooks::answered(std::uint64_t id) {
 }
 
 bool TestHooks::release(std::uint64_t id) {
-    if(auto it = ranges::find_if(standing, [&](const Gate& gate) { return gate.id == id; });
-       it != standing.end()) {
+    if(auto it = ranges::find(standing, id, &Gate::id); it != standing.end()) {
         release_gate(*it);
         standing.erase(it);
         return true;
     }
-    auto it = ranges::find_if(placed, [&](const Hold& hold) { return hold.id == id; });
+    auto it = ranges::find(placed, id, &Hold::id);
     if(it == placed.end()) {
         return false;
     }
@@ -264,20 +275,7 @@ void install_test_hooks(ipc::BincodePeer& peer, async::event_loop& loop) {
     // this read's dispatch has suspended: released on the loop's next turn, the
     // work resumes with the stop flag a cancel sent first has tripped.
     peer.on_notification([&loop](const worker::GateReleaseParams& params) {
-        loop.schedule([](std::uint64_t id) -> async::task<> {
-            auto& gates = worker_gates;
-            std::lock_guard lock(gates.mutex);
-            auto it = ranges::find_if(gates.standing,
-                                      [&](const WorkerGate& gate) { return gate.id == id; });
-            assert(it != gates.standing.end());
-            if(!it->parked) {
-                erase_gate(it);
-                co_return;
-            }
-            it->released = true;
-            it->relay = {};
-            gates.changed.notify_all();
-        }(params.id));
+        loop.schedule(release_worker_gate(params.id));
     });
 }
 

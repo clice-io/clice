@@ -351,6 +351,27 @@ private:
         }
     }
 
+    void mark_format(const clang::Expr* argument, FormatStyle style) {
+        const auto* literal = format_literal(argument);
+        if(!literal) {
+            return;
+        }
+        // LIMITATION: each piece of a concatenated literal is read on its
+        // own: a placeholder split across pieces (`"%" PRId64`, `"{" "}"`)
+        // shows as plain string text.
+        for(unsigned i = 0; i < literal->getNumConcatenated(); i += 1) {
+            // A macro's replacement list stays lexical: one written
+            // there formats only where the macro expands.
+            auto location = literal->getStrTokenLoc(i);
+            if(location.isMacroID() && !unit.expansion_level(location).argument) {
+                continue;
+            }
+            if(auto offset = token_at(location)) {
+                facts.formats.try_emplace(*offset, style);
+            }
+        }
+    }
+
     /// The format strings a call passes: to a format string parameter
     /// (`std::format`), or where the callee's format attribute says
     /// (`printf`).
@@ -359,33 +380,13 @@ private:
         if(!call) {
             return;
         }
-        auto mark = [&](const clang::Expr* argument, FormatStyle style) {
-            const auto* literal = format_literal(argument);
-            if(!literal) {
-                return;
-            }
-            // LIMITATION: each piece of a concatenated literal is read on its
-            // own: a placeholder split across pieces (`"%" PRId64`, `"{" "}"`)
-            // shows as plain string text.
-            for(unsigned i = 0; i < literal->getNumConcatenated(); i += 1) {
-                // A macro's replacement list stays lexical: one written
-                // there formats only where the macro expands.
-                auto location = literal->getStrTokenLoc(i);
-                if(location.isMacroID() && !unit.expansion_level(location).argument) {
-                    continue;
-                }
-                if(auto offset = token_at(location)) {
-                    facts.formats.try_emplace(*offset, style);
-                }
-            }
-        };
         const auto* callee = call->getDirectCallee();
         if(!callee) {
             return;
         }
         for(const auto& binding: decls::parameter_bindings(call)) {
             if(is_format_string(binding.forwarded->getType())) {
-                mark(binding.argument, FormatStyle::Std);
+                mark_format(binding.argument, FormatStyle::Std);
             }
         }
         for(const auto* attr: callee->specific_attrs<clang::FormatAttr>()) {
@@ -405,7 +406,7 @@ private:
                 argument -= 1;
             }
             if(argument >= 0 && static_cast<unsigned>(argument) < call->getNumArgs()) {
-                mark(call->getArg(argument), *style);
+                mark_format(call->getArg(argument), *style);
             }
         }
     }
@@ -426,11 +427,6 @@ private:
                 continue;
             }
             const auto& macro = *ref->macro;
-            auto used = [&](const clang::IdentifierInfo* parameter) {
-                return ranges::any_of(macro.tokens(), [&](const clang::Token& token) {
-                    return token.getIdentifierInfo() == parameter;
-                });
-            };
             // Each argument's first and last token; past the last named
             // parameter, a variadic macro's arguments are one.
             std::uint32_t parameter = 0;
@@ -444,9 +440,14 @@ private:
                             (kind == clang::tok::r_paren ||
                              (kind == clang::tok::comma && parameter + 1 < macro.getNumParams()));
                 if(ends) {
-                    if(first && parameter < macro.getNumParams() &&
-                       !used(macro.params()[parameter])) {
-                        dropped.emplace_back(spelled[*first].range.begin, spelled[last].range.end);
+                    if(first && parameter < macro.getNumParams()) {
+                        const auto* param = macro.params()[parameter];
+                        if(ranges::none_of(macro.tokens(), [param](const clang::Token& token) {
+                               return token.getIdentifierInfo() == param;
+                           })) {
+                            dropped.emplace_back(spelled[*first].range.begin,
+                                                 spelled[last].range.end);
+                        }
                     }
                     if(kind == clang::tok::r_paren) {
                         break;

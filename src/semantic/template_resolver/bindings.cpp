@@ -44,6 +44,30 @@ void visit_template_decl_contexts(clang::Decl* decl, const Callback& callback) {
     }
 }
 
+std::string format_deduced(const clang::TemplateParameterList* list,
+                           llvm::ArrayRef<clang::TemplateArgument> deduced) {
+    std::string mapping;
+    for(unsigned j = 0; j < deduced.size(); j += 1) {
+        if(j > 0) {
+            mapping += ", ";
+        }
+        if(j < list->size()) {
+            mapping += list->getParam(j)->getNameAsString();
+            mapping += "=";
+        }
+        if(deduced[j].getKind() == clang::TemplateArgument::Type) {
+            mapping += "'";
+            mapping += deduced[j].getAsType().getAsString();
+            mapping += "'";
+        } else if(deduced[j].getKind() == clang::TemplateArgument::Pack) {
+            mapping += "<pack>";
+        } else {
+            mapping += "<non-type>";
+        }
+    }
+    return mapping;
+}
+
 }  // namespace
 
 unsigned PseudoInstantiator::push_parameters(clang::TemplateDecl* TD, TemplateArguments arguments) {
@@ -281,32 +305,13 @@ Deduction PseudoInstantiator::push_deduction(clang::Decl* decl,
                                          enclosing.emplace_back(decl, params);
                                      }
                                  });
-    for(auto [outer, params]: llvm::reverse(enclosing)) {
+    for(auto [outer, params]: views::reverse(enclosing)) {
         stack.push(outer, params, params->getInjectedTemplateArgs(context));
     }
 
     stack.push(decl, list, deduced);
 
-    LOG_DEBUG("{}deduce {}: {{{}}}", pad(), kind, [&] {
-        std::string mapping;
-        for(unsigned j = 0; j < deduced.size(); j += 1) {
-            if(j > 0)
-                mapping += ", ";
-            if(j < list->size()) {
-                mapping += list->getParam(j)->getNameAsString();
-                mapping += "=";
-            }
-            if(deduced[j].getKind() == clang::TemplateArgument::Type) {
-                mapping += "'";
-                mapping += deduced[j].getAsType().getAsString();
-                mapping += "'";
-            } else if(deduced[j].getKind() == clang::TemplateArgument::Pack)
-                mapping += "<pack>";
-            else
-                mapping += "<non-type>";
-        }
-        return mapping;
-    }());
+    LOG_DEBUG("{}deduce {}: {{{}}}", pad(), kind, format_deduced(list, deduced));
 
     return deduction;
 }
@@ -416,6 +421,36 @@ bool PseudoInstantiator::names_only_free_parameters(const clang::Type* type) {
     return true;
 }
 
+/// What deduction matches against a parameter's pattern for `argument`.
+static clang::QualType deduction_argument(clang::ASTContext& context,
+                                          clang::QualType parameter,
+                                          unsigned depth,
+                                          const CallArgument& argument) {
+    auto type = argument.type.getNonReferenceType();
+    if(auto* reference = parameter->getAs<clang::ReferenceType>()) {
+        auto pointee = reference->getPointeeType();
+        /// `T&&` with `T` a parameter of the template, unqualified.
+        if(llvm::isa<clang::RValueReferenceType>(reference)) {
+            auto* TTPT = pointee->getAs<clang::TemplateTypeParmType>();
+            if(TTPT && TTPT->getDepth() == depth && !pointee.getCanonicalType().hasQualifiers()) {
+                return argument.lvalue ? context.getLValueReferenceType(type) : type;
+            }
+        }
+        /// A reference binds an argument less qualified than what it
+        /// refers to.
+        return context.getQualifiedType(type, pointee.getCanonicalType().getQualifiers());
+    }
+    auto decayed = context.getAdjustedParameterType(type).getUnqualifiedType();
+    /// A pointer converts to one to a more qualified type.
+    if(auto* pointer = parameter.getCanonicalType()->getAs<clang::PointerType>();
+       pointer && decayed->isPointerType()) {
+        return context.getPointerType(
+            context.getQualifiedType(decayed->getPointeeType(),
+                                     pointer->getPointeeType().getQualifiers()));
+    }
+    return decayed;
+}
+
 llvm::SmallVector<clang::TemplateArgument, 4>
     PseudoInstantiator::deduce_call(clang::FunctionTemplateDecl* FTD,
                                     const clang::FunctionDecl* function,
@@ -425,46 +460,13 @@ llvm::SmallVector<clang::TemplateArgument, 4>
         return {};
     }
     auto* params = FTD->getTemplateParameters();
-    /// `T&&` with `T` a parameter of the template, unqualified.
-    auto forwarding = [&](clang::QualType parameter) {
-        auto* reference = parameter->getAs<clang::RValueReferenceType>();
-        if(!reference) {
-            return false;
-        }
-        auto pointee = reference->getPointeeType();
-        auto* TTPT = pointee->getAs<clang::TemplateTypeParmType>();
-        return TTPT && TTPT->getDepth() == params->getDepth() &&
-               !pointee.getCanonicalType().hasQualifiers();
-    };
+    auto depth = params->getDepth();
     /// The type deduction matches a parameter's arguments against.
-    auto pattern_of = [&](clang::QualType parameter) {
+    auto pattern_of = [](clang::QualType parameter) {
         if(auto* reference = parameter->getAs<clang::ReferenceType>()) {
             return reference->getPointeeType();
         }
         return parameter.getUnqualifiedType();
-    };
-    /// What deduction matches against that pattern for `argument`.
-    auto argument_for = [&](clang::QualType parameter, const CallArgument& argument) {
-        auto type = argument.type.getNonReferenceType();
-        if(forwarding(parameter)) {
-            return argument.lvalue ? context.getLValueReferenceType(type) : type;
-        }
-        /// A reference binds an argument less qualified than what it
-        /// refers to.
-        if(parameter->isReferenceType()) {
-            return context.getQualifiedType(
-                type,
-                pattern_of(parameter).getCanonicalType().getQualifiers());
-        }
-        auto decayed = context.getAdjustedParameterType(type).getUnqualifiedType();
-        /// A pointer converts to one to a more qualified type.
-        if(auto* pointer = parameter.getCanonicalType()->getAs<clang::PointerType>();
-           pointer && decayed->isPointerType()) {
-            return context.getPointerType(
-                context.getQualifiedType(decayed->getPointeeType(),
-                                         pointer->getPointeeType().getQualifiers()));
-        }
-        return decayed;
     };
 
     llvm::SmallVector<clang::TemplateArgument, 4> patterns;
@@ -480,7 +482,7 @@ llvm::SmallVector<clang::TemplateArgument, 4>
             }
             auto element = expansion->getPattern();
             for(; index < arguments.size(); index += 1) {
-                types.emplace_back(argument_for(element, arguments[index]));
+                types.emplace_back(deduction_argument(context, element, depth, arguments[index]));
             }
             patterns.emplace_back(context.getPackExpansionType(pattern_of(element), std::nullopt));
             break;
@@ -493,7 +495,7 @@ llvm::SmallVector<clang::TemplateArgument, 4>
         /// its argument converts.
         if(mentions_parameters(type, params)) {
             patterns.emplace_back(pattern_of(type));
-            types.emplace_back(argument_for(type, arguments[index]));
+            types.emplace_back(deduction_argument(context, type, depth, arguments[index]));
         }
         index += 1;
     }

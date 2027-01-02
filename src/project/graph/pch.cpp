@@ -306,6 +306,38 @@ async::task<Result> build_pair(Project& project, Attempt& attempt, PCHRequest re
     co_return Result::Success;
 }
 
+PCHRequest declared_request(Project& project, const CommandRef& command) {
+    auto rendered = project.render(command);
+    PCHRequest request{
+        .params = {.file = std::string(project.file_table.resolve(command.file)),
+                   .directory = std::move(rendered.directory),
+                   .arguments = std::move(rendered.arguments),
+                   .hidden = std::move(rendered.hidden),
+                   .whole_file = true},
+    };
+    auto& params = request.params;
+    request.pch_key = cache_key({clang::getClangFullVersion(),
+                                 pch_build_rule(false, false),
+                                 body_rules_key(project.rules),
+                                 project.database_key.str(),
+                                 params.directory,
+                                 params.file,
+                                 canonicalize(params.arguments)});
+    return request;
+}
+
+/// Through depend, the attempt's edge to the PCH makes a staleness
+/// discovery on the shared pair cascade to the document.
+async::task<Result> wait_pch(Project& project, Attempt* attempt, PCHRequest request) {
+    auto id = pch_node(request.pch_key);
+    if(attempt) {
+        co_return co_await attempt->depend(id, project.pch_work(std::move(request)));
+    }
+    co_return co_await project.graph.join(id,
+                                          project.pch_work(std::move(request)),
+                                          {.foreground = true, .retry = [] { return true; }});
+}
+
 }  // namespace
 
 std::shared_ptr<worker::PreambleIndex> PCHEntry::load_index() {
@@ -344,29 +376,10 @@ PCHRequest Project::declared_pch_request(const CommandRef& unit) {
     // code of its own after the header, or a through-header with no guard,
     // reports redefinitions. CMake's PCHs force their header in (`/FI`) and
     // guard it, and so do Visual Studio's stdafx.h and pch.h.
-    auto declared = [&](const CommandRef& command) {
-        auto rendered = render(command);
-        PCHRequest request{
-            .params = {.file = std::string(file_table.resolve(command.file)),
-                       .directory = std::move(rendered.directory),
-                       .arguments = std::move(rendered.arguments),
-                       .hidden = std::move(rendered.hidden),
-                       .whole_file = true},
-        };
-        auto& params = request.params;
-        request.pch_key = cache_key({clang::getClangFullVersion(),
-                                     pch_build_rule(false, false),
-                                     body_rules_key(rules),
-                                     database_key.str(),
-                                     params.directory,
-                                     params.file,
-                                     canonicalize(params.arguments)});
-        return request;
-    };
-    auto request = declared(unit);
+    auto request = declared_request(*this, unit);
     // A consumer's rules may edit the writing unit's command otherwise than
     // the unit's own do: that build is no compile of the unit.
-    if(declared(select_command(unit.file).ref).pch_key == request.pch_key) {
+    if(declared_request(*this, select_command(unit.file).ref).pch_key == request.pch_key) {
         request.writer = PCHRequest::Writer{unit.file, command_identity(unit.file)};
     }
     return request;
@@ -529,8 +542,7 @@ PreamblePCH Project::preamble_pch(Fid path_id,
 
 bool Project::pch_reads(llvm::StringRef key, Fid file) const {
     auto* entry = built_pch(key);
-    return entry &&
-           ranges::any_of(entry->inputs, [&](const Input& input) { return input.file == file; });
+    return entry && ranges::contains(entry->inputs, file, &Input::file);
 }
 
 Work Project::pch_work(PCHRequest request) {
@@ -551,18 +563,6 @@ async::task<std::optional<BuiltPCH>> Project::build_pch(Fid file,
     if(rules.readonly(rule_path(file_table, file)) == ReadonlyMode::On) {
         co_return built;
     }
-    // Through depend, the attempt's edge to the PCH makes a staleness
-    // discovery on the shared pair cascade to the document.
-    auto wait = [&](PCHRequest request) -> async::task<Result> {
-        auto id = pch_node(request.pch_key);
-        if(options.attempt) {
-            co_return co_await options.attempt->depend(id, pch_work(std::move(request)));
-        }
-        co_return co_await graph.join(id,
-                                      pch_work(std::move(request)),
-                                      {.foreground = true, .retry = [] { return true; }});
-    };
-
     // The precompiled header the build declares for the command: the
     // preamble's PCH is built over it, and with none the parse loads it
     // itself. One that did not build leaves the header the command forces
@@ -579,7 +579,7 @@ async::task<std::optional<BuiltPCH>> Project::build_pch(Fid file,
     // diagnostics.
     if(declared && (declared->writer || imports.modular())) {
         auto key = declared->pch_key;
-        switch(co_await wait(std::move(*declared))) {
+        switch(co_await wait_pch(*this, options.attempt, std::move(*declared))) {
             case Result::Success:
                 if(!pch_reads(key, file)) {
                     built.base = std::move(key);
@@ -618,7 +618,7 @@ async::task<std::optional<BuiltPCH>> Project::build_pch(Fid file,
                     it->second.built_index.reset();
                 }
             });
-            built.result = co_await wait(std::move(*plan.request));
+            built.result = co_await wait_pch(*this, options.attempt, std::move(*plan.request));
             if(built.result == Result::Stale) {
                 co_return std::nullopt;
             }

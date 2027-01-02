@@ -120,11 +120,13 @@ async::task<Route> LSPClient::pick_route(const ResolvedDoc& document,
     co_return route;
 }
 
+namespace {
+
 /// The card the index gives for the symbol at a position of the document's
 /// serving source (feature::hover_info).
-static std::optional<feature::HoverInfo> index_hover_card(ServedProject& project,
-                                                          const Session& session,
-                                                          const protocol::Position& at) {
+std::optional<feature::HoverInfo> index_hover_card(ServedProject& project,
+                                                   const Session& session,
+                                                   const protocol::Position& at) {
     auto cursor = project.cursor_at(session.path_id, at);
     if(!cursor) {
         return std::nullopt;
@@ -138,9 +140,9 @@ static std::optional<feature::HoverInfo> index_hover_card(ServedProject& project
 /// holds the entries of the file's other contexts there and the buffer is
 /// not too large to lex again: the index completes the AST's answer there,
 /// `source` set to it. Empty otherwise.
-static llvm::ArrayRef<std::uint32_t> other_contexts(const ServedProject& served,
-                                                    const Session& session,
-                                                    std::optional<index::IndexSource>& source) {
+llvm::ArrayRef<std::uint32_t> other_contexts(const ServedProject& served,
+                                             const Session& session,
+                                             std::optional<index::IndexSource>& source) {
     if(session.text().size() > max_lexed_buffer) {
         return {};
     }
@@ -151,6 +153,8 @@ static llvm::ArrayRef<std::uint32_t> other_contexts(const ServedProject& served,
     source = served.query().serving(session.path_id);
     return skipped.regions;
 }
+
+}  // namespace
 
 LSPClient::RawResult LSPClient::send_tokens(ResolvedDoc document,
                                             async::cancellation_token token,
@@ -245,7 +249,8 @@ void LSPClient::register_document_requests() {
             offset &&
             feature::on_directive_line(session->text(), *offset, project.dialect(path_id));
         auto directive_card =
-            [&](llvm::ArrayRef<feature::DocumentLink> links) -> std::optional<codec::raw_value> {
+            [this, &session, &project, offset, encoding](
+                llvm::ArrayRef<feature::DocumentLink> links) -> std::optional<codec::raw_value> {
             auto* link = feature::link_at(links, *offset);
             if(!link) {
                 return std::nullopt;
@@ -442,105 +447,99 @@ void LSPClient::register_document_requests() {
 
     // One chain of selection ranges per position: from the AST, or for a
     // document without one from the raw lex of its text.
-    on_document<protocol::SelectionRangeParams>([this](RequestContext& ctx,
-                                                       const auto& params,
-                                                       ResolvedDoc document) -> RawResult {
-        auto& [path, path_id, served, version, ticket] = document;
-        auto& session = ticket.session;
-        auto encoding = server.position_encoding;
-        std::vector<std::uint32_t> offsets;
-        auto map = session->positions();
-        for(const auto& position: params.positions) {
-            offsets.push_back(map.offset_clamped(position, encoding));
-        }
-        auto convert = [&](llvm::ArrayRef<std::vector<LocalSourceRange>> chains) {
+    on_document<protocol::SelectionRangeParams>(
+        [this](RequestContext& ctx, const auto& params, ResolvedDoc document) -> RawResult {
+            auto& [path, path_id, served, version, ticket] = document;
+            auto& session = ticket.session;
+            auto encoding = server.position_encoding;
+            std::vector<std::uint32_t> offsets;
+            auto map = session->positions();
+            for(const auto& position: params.positions) {
+                offsets.push_back(map.offset_clamped(position, encoding));
+            }
+
+            std::vector<std::vector<LocalSourceRange>> chains;
+            switch(co_await pick_route(document, {})) {
+                case Route::Outdated: co_await async::fail(content_modified());
+                case Route::Index:
+                case Route::Empty: break;
+                case Route::AST:
+                    chains = co_await served
+                                 ->ast_request(ticket,
+                                               feature::RequestKind::SelectionRange,
+                                               worker::SelectionRangeParams{.offsets = offsets},
+                                               ctx.cancellation)
+                                 .or_fail();
+                    break;
+            }
+            if(chains.empty()) {
+                if(session->text().size() > max_lexed_buffer) {
+                    for(auto offset: offsets) {
+                        chains.push_back({
+                            {offset, offset}
+                        });
+                    }
+                } else {
+                    chains = feature::lexical_selection_ranges(served->text_of(*session), offsets);
+                }
+            }
             std::vector<protocol::SelectionRange> result;
             for(const auto& chain: chains) {
                 result.push_back(feature::to_protocol(chain, session->positions(), encoding));
             }
-            return to_raw(result);
-        };
-        auto lexical = [&] {
-            if(session->text().size() > max_lexed_buffer) {
-                std::vector<std::vector<LocalSourceRange>> points;
-                for(auto offset: offsets) {
-                    points.push_back({
-                        {offset, offset}
-                    });
-                }
-                return convert(points);
-            }
-            return convert(feature::lexical_selection_ranges(served->text_of(*session), offsets));
-        };
-
-        switch(co_await pick_route(document, {})) {
-            case Route::Outdated: co_await async::fail(content_modified());
-            case Route::Index:
-            case Route::Empty: co_return lexical();
-            case Route::AST: break;
-        }
-        auto chains = co_await served
-                          ->ast_request(ticket,
-                                        feature::RequestKind::SelectionRange,
-                                        worker::SelectionRangeParams{.offsets = offsets},
-                                        ctx.cancellation)
-                          .or_fail();
-        if(chains.empty()) {
-            co_return lexical();
-        }
-        co_return convert(chains);
-    });
+            co_return to_raw(result);
+        });
 
     // A flat reply places every symbol at the document's URI as the request
     // names it.
-    on_document<protocol::DocumentSymbolParams>([this](RequestContext& ctx,
-                                                       const auto& params,
-                                                       ResolvedDoc document) -> RawResult {
-        auto& [path, path_id, served, version, ticket] = document;
-        auto& session = ticket.session;
-        auto encoding = server.position_encoding;
-        auto convert = [&](llvm::ArrayRef<feature::DocumentSymbol> symbols) {
+    on_document<protocol::DocumentSymbolParams>(
+        [this](RequestContext& ctx, const auto& params, ResolvedDoc document) -> RawResult {
+            auto& [path, path_id, served, version, ticket] = document;
+            auto& session = ticket.session;
+            auto encoding = server.position_encoding;
+            std::optional<index::IndexSource> source;
+            auto from_index = [&] {
+                return feature::document_symbols(served->text_of(*session),
+                                                 served->query(),
+                                                 *source,
+                                                 served->project.settings.document_symbols);
+            };
+            std::vector<feature::DocumentSymbol> symbols;
+            switch(co_await pick_route(document,
+                                       {.lexes_whole_buffer = true, .waits_for_index = true},
+                                       &source)) {
+                case Route::Outdated: co_await async::fail(content_modified());
+                case Route::Index: symbols = from_index(); break;
+                case Route::Empty: co_return codec::raw_value{"[]"};
+                case Route::AST: {
+                    auto ast = co_await served
+                                   ->ast_request(ticket,
+                                                 feature::RequestKind::DocumentSymbol,
+                                                 worker::DocumentSymbolParams{
+                                                     .settings = served->project.settings,
+                                                 },
+                                                 ctx.cancellation)
+                                   .or_fail();
+                    if(!ast) {
+                        co_return codec::raw_value{"null"};
+                    }
+                    symbols = std::move(*ast);
+                    if(auto skipped = other_contexts(*served, *session, source); !skipped.empty()) {
+                        symbols = feature::merge(std::move(symbols), from_index(), skipped);
+                    }
+                    break;
+                }
+            }
             if(symbol_client.hierarchical) {
-                return to_raw(
+                co_return to_raw(
                     feature::to_protocol(symbols, session->positions(), encoding, symbol_client));
             }
-            return to_raw(feature::to_symbol_information(symbols,
-                                                         session->positions(),
-                                                         encoding,
-                                                         symbol_client,
-                                                         params.text_document.uri));
-        };
-        std::optional<index::IndexSource> source;
-        auto from_index = [&] {
-            return feature::document_symbols(served->text_of(*session),
-                                             served->query(),
-                                             *source,
-                                             served->project.settings.document_symbols);
-        };
-        switch(co_await pick_route(document,
-                                   {.lexes_whole_buffer = true, .waits_for_index = true},
-                                   &source)) {
-            case Route::Outdated: co_await async::fail(content_modified());
-            case Route::Index: co_return convert(from_index());
-            case Route::Empty: co_return codec::raw_value{"[]"};
-            case Route::AST: break;
-        }
-        auto symbols = co_await served
-                           ->ast_request(ticket,
-                                         feature::RequestKind::DocumentSymbol,
-                                         worker::DocumentSymbolParams{
-                                             .settings = served->project.settings,
-                                         },
-                                         ctx.cancellation)
-                           .or_fail();
-        if(!symbols) {
-            co_return codec::raw_value{"null"};
-        }
-        if(auto skipped = other_contexts(*served, *session, source); !skipped.empty()) {
-            co_return convert(feature::merge(std::move(*symbols), from_index(), skipped));
-        }
-        co_return convert(*symbols);
-    });
+            co_return to_raw(feature::to_symbol_information(symbols,
+                                                            session->positions(),
+                                                            encoding,
+                                                            symbol_client,
+                                                            params.text_document.uri));
+        });
 
     // The worker's focus-file links merged behind the PCH's cached preamble
     // links.

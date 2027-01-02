@@ -49,15 +49,17 @@ namespace {
 llvm::SmallVector<Spelling> nearby_sources(const Project& project,
                                            llvm::ArrayRef<Spelling> nearby) {
     CanonicalRef root = project.root;
-    auto sources =
-        ranges::to<llvm::SmallVector<Spelling>>(views::filter(nearby, [&](const Spelling& source) {
-            // Where the database sits, as the walks below the root spell
-            // it, not what it links to: a compile_commands.json or a build
-            // directory symlinked to a tree outside still belongs to the
-            // root, unless a directory on the way is a project of its own.
-            return path::is_within(llvm::StringRef(source), llvm::StringRef(root)) &&
-                   nested_project(root, CanonicalPath(source)).empty();
-        }));
+    llvm::SmallVector<Spelling> sources;
+    for(auto& source: nearby) {
+        // Where the database sits, as the walks below the root spell
+        // it, not what it links to: a compile_commands.json or a build
+        // directory symlinked to a tree outside still belongs to the
+        // root, unless a directory on the way is a project of its own.
+        if(path::is_within(llvm::StringRef(source), llvm::StringRef(root)) &&
+           nested_project(root, CanonicalPath(source)).empty()) {
+            sources.push_back(source);
+        }
+    }
     ranges::sort(sources, {}, [](const Spelling& source) {
         return discovery_rank(llvm::StringRef(source));
     });

@@ -41,65 +41,56 @@ struct RankedHits {
     bool exhausted = true;
 };
 
-RankedHits ranked_search(const IndexQuery& index, const Locator& query, std::uint32_t limit) {
-    const auto& project = index.project();
-    auto& files = index.file_table();
-    std::vector<Ranked> hits;
-    llvm::DenseSet<SymbolHash> seen;
-    auto indexed = project.search_index().search(query, limit, [&](std::uint32_t path) {
-        auto file = project.fid_of(path);
-        return file.valid() ? files.resolve(file) : llvm::StringRef();
-    });
-    // A damaged index answers incompletely, a missing one not at all:
-    // until a full build every symbol record is judged one by one instead.
-    // LIMITATION: so before a new project's first save, each unqualified
-    // completion scores every symbol (about three times as slow on fmt).
-    bool scan_records = project.search_index().damaged() || !project.search_index().loaded();
-    bool exhausted = scan_records || indexed.exhausted;
-    if(!scan_records) {
-        for(auto& hit: indexed.hits) {
-            // A symbol whose record changed since the newest run's snapshot is
-            // read from its record below, not from the index's stale copy.
-            if(project.search_pending().contains(hit.hash)) {
-                continue;
-            }
-            Fid anchor;
-            if(hit.file != no_file) {
-                anchor = project.fid_of(hit.file);
-                // Read from the file's shard below.
-                if(project.search_pending_files().contains(anchor)) {
-                    continue;
-                }
-            }
-            auto info = index.symbol_info(hit.hash, anchor);
-            if(info && seen.insert(hit.hash).second) {
-                hits.push_back({.rank = hit.rank, .symbol = std::move(*info), .anchor = anchor});
-            }
+bool matches_any_path(llvm::ArrayRef<std::string> wanted, llvm::StringRef path) {
+    for(const auto& pattern: wanted) {
+        if(path_matches(pattern, path)) {
+            return true;
         }
     }
+    return false;
+}
 
-    // What the index does not file — the symbols merged since its newest
-    // run's snapshot, and the open sessions' — is judged symbol by symbol
-    // against the same query.
-    NameRanker ranker(query);
-    bool scoped = query.absolute || !query.scope.empty() || query.mode == Locator::Mode::Members;
+struct CandidateRanker {
+    const IndexQuery& index;
+
+    const ProjectIndex& project;
+
+    FileTable& files;
+
+    const Locator& query;
+
+    NameRanker ranker;
+
+    bool scoped;
+
+    std::vector<Ranked> hits;
+
+    llvm::DenseSet<SymbolHash> seen{};
+
     // Candidates share their containers: each is looked up once per
     // search, not once per candidate through every open session's table.
-    llvm::DenseMap<SymbolHash, std::optional<SymbolInfo>> scopes;
-    auto scope_info = [&](SymbolHash scope, Fid anchor) {
+    llvm::DenseMap<SymbolHash, std::optional<SymbolInfo>> scopes{};
+
+    CandidateRanker(const IndexQuery& index, const Locator& query) :
+        index(index), project(index.project()), files(index.file_table()), query(query),
+        ranker(query),
+        scoped(query.absolute || !query.scope.empty() || query.mode == Locator::Mode::Members) {}
+
+    std::optional<SymbolInfo> scope_info(SymbolHash scope, Fid anchor) {
         auto [it, inserted] = scopes.try_emplace(scope);
         if(inserted) {
             it->second = index.symbol_info(scope, anchor);
         }
         return it->second;
-    };
+    }
+
     // `declared`: the files declaring the symbol, the one file of a symbol
     // below external scope.
-    auto consider = [&](SymbolHash hash,
-                        const SymbolView& identity,
-                        llvm::ArrayRef<llvm::StringRef> declared,
-                        std::uint32_t reference_files,
-                        Fid anchor) {
+    void consider(SymbolHash hash,
+                  const SymbolView& identity,
+                  llvm::ArrayRef<llvm::StringRef> declared,
+                  std::uint32_t reference_files,
+                  Fid anchor) {
         if(!searchable(identity.kind, identity.name, identity.flags) || seen.contains(hash) ||
            (query.nameable_only && identity.scope != SymbolScope::External &&
             ranges::none_of(declared, is_header_path))) {
@@ -108,10 +99,8 @@ RankedHits ranked_search(const IndexQuery& index, const Locator& query, std::uin
         if(!query.kinds.empty() && !ranges::contains(query.kinds, identity.kind)) {
             return;
         }
-        if(!query.paths.empty() && ranges::none_of(declared, [&](llvm::StringRef path) {
-               return ranges::any_of(query.paths, [&](const std::string& wanted) {
-                   return path_matches(wanted, path);
-               });
+        if(!query.paths.empty() && ranges::none_of(declared, [this](llvm::StringRef path) {
+               return matches_any_path(query.paths, path);
            })) {
             return;
         }
@@ -142,30 +131,69 @@ RankedHits ranked_search(const IndexQuery& index, const Locator& query, std::uin
         seen.insert(hash);
         hits.push_back(
             {.rank = *rank, .symbol = SymbolInfo::from(hash, identity), .anchor = anchor});
-    };
-    auto references_of = [&](SymbolHash hash) -> std::uint32_t {
-        return project.reference_count(hash);
-    };
-    auto consider_symbol =
-        [&](SymbolHash hash, const SymbolView& symbol, std::uint32_t references) {
-            llvm::SmallVector<llvm::StringRef, 4> declared;
-            if(!query.paths.empty()) {
-                project.for_each_file(hash, SymbolFiles::Declaring, [&](Fid file) {
-                    declared.push_back(files.resolve(file));
-                });
+    }
+
+    void consider_symbol(SymbolHash hash, const SymbolView& symbol, std::uint32_t references) {
+        llvm::SmallVector<llvm::StringRef, 4> declared;
+        if(!query.paths.empty()) {
+            project.for_each_file(hash, SymbolFiles::Declaring, [&](Fid file) {
+                declared.push_back(files.resolve(file));
+            });
+        }
+        consider(hash, symbol, declared, references, {});
+    }
+};
+
+RankedHits ranked_search(const IndexQuery& index, const Locator& query, std::uint32_t limit) {
+    const auto& project = index.project();
+    auto& files = index.file_table();
+    CandidateRanker state(index, query);
+    auto indexed = project.search_index().search(query, limit, [&](std::uint32_t path) {
+        auto file = project.fid_of(path);
+        return file.valid() ? files.resolve(file) : llvm::StringRef();
+    });
+    // A damaged index answers incompletely, a missing one not at all:
+    // until a full build every symbol record is judged one by one instead.
+    // LIMITATION: so before a new project's first save, each unqualified
+    // completion scores every symbol (about three times as slow on fmt).
+    bool scan_records = project.search_index().damaged() || !project.search_index().loaded();
+    bool exhausted = scan_records || indexed.exhausted;
+    if(!scan_records) {
+        for(auto& hit: indexed.hits) {
+            // A symbol whose record changed since the newest run's snapshot is
+            // read from its record below, not from the index's stale copy.
+            if(project.search_pending().contains(hit.hash)) {
+                continue;
             }
-            consider(hash, symbol, declared, references, {});
-        };
+            Fid anchor;
+            if(hit.file != no_file) {
+                anchor = project.fid_of(hit.file);
+                // Read from the file's shard below.
+                if(project.search_pending_files().contains(anchor)) {
+                    continue;
+                }
+            }
+            auto info = index.symbol_info(hit.hash, anchor);
+            if(info && state.seen.insert(hit.hash).second) {
+                state.hits.push_back(
+                    {.rank = hit.rank, .symbol = std::move(*info), .anchor = anchor});
+            }
+        }
+    }
+
+    // What the index does not file — the symbols merged since its newest
+    // run's snapshot, and the open sessions' — is judged symbol by symbol
+    // against the same query.
     if(scan_records) {
         project.for_each_symbol(
             [&](SymbolHash hash, const SymbolView& symbol, std::uint32_t references) {
-                consider_symbol(hash, symbol, references);
+                state.consider_symbol(hash, symbol, references);
                 return true;
             });
     } else {
         for(auto hash: project.search_pending()) {
             if(auto symbol = project.find_symbol(hash)) {
-                consider_symbol(hash, *symbol, project.reference_count(hash));
+                state.consider_symbol(hash, *symbol, project.reference_count(hash));
             }
         }
     }
@@ -179,14 +207,14 @@ RankedHits ranked_search(const IndexQuery& index, const Locator& query, std::uin
         if(auto* shard = index.declaring_shard(file)) {
             shard->for_each_local_symbol([&](SymbolHash hash, const SymbolView& identity) {
                 if(identity.scope == SymbolScope::Internal && shard->declares(hash)) {
-                    consider(hash, identity, {path}, 0, file);
+                    state.consider(hash, identity, {path}, 0, file);
                 }
                 return true;
             });
         }
     }
-    index.for_each_session_index([&](const TUIndex& state) {
-        state.for_each_symbol(
+    index.for_each_session_index([&](const TUIndex& session) {
+        session.for_each_symbol(
             [&](SymbolHash hash, const SymbolView& identity, llvm::ArrayRef<std::uint32_t>) {
                 // The index judged the symbols it holds already, under
                 // the same name.
@@ -196,9 +224,9 @@ RankedHits ranked_search(const IndexQuery& index, const Locator& query, std::uin
                 }
                 llvm::SmallVector<llvm::StringRef, 1> declared;
                 if(identity.file != no_file) {
-                    declared.push_back(state.path(identity.file));
+                    declared.push_back(session.path(identity.file));
                 }
-                consider(hash, identity, declared, references_of(hash), {});
+                state.consider(hash, identity, declared, project.reference_count(hash), {});
                 return true;
             });
         return true;
@@ -217,9 +245,7 @@ RankedHits ranked_search(const IndexQuery& index, const Locator& query, std::uin
         }
         for(auto file: candidates) {
             llvm::StringRef path = files.resolve(file);
-            if(ranges::none_of(query.paths, [&](const std::string& wanted) {
-                   return path_matches(wanted, path);
-               })) {
+            if(!matches_any_path(query.paths, path)) {
                 continue;
             }
             auto* shard = index.declaring_shard(file);
@@ -228,19 +254,19 @@ RankedHits ranked_search(const IndexQuery& index, const Locator& query, std::uin
             }
             shard->for_each_local_symbol([&](SymbolHash hash, const SymbolView& identity) {
                 if(shard->declares(hash)) {
-                    consider(hash, identity, {path}, 0, file);
+                    state.consider(hash, identity, {path}, 0, file);
                 }
                 return true;
             });
         }
     }
 
-    ranges::sort(hits, ranked_before);
-    if(hits.size() > limit) {
-        hits.resize(limit);
+    ranges::sort(state.hits, ranked_before);
+    if(state.hits.size() > limit) {
+        state.hits.resize(limit);
         exhausted = false;
     }
-    return {.hits = std::move(hits), .exhausted = exhausted};
+    return {.hits = std::move(state.hits), .exhausted = exhausted};
 }
 
 }  // namespace
@@ -508,7 +534,7 @@ std::vector<IndexQuery::Located> locate(const IndexQuery& index, const Locator& 
 
 std::vector<IndexQuery::Located> predefined_macros(const IndexQuery& index, const Locator& query) {
     std::vector<IndexQuery::Located> macros;
-    auto add = [&](std::optional<SymbolInfo> symbol) {
+    auto add = [&macros](std::optional<SymbolInfo> symbol) {
         if(auto site = symbol ? predefined_site(*symbol) : std::nullopt) {
             macros.push_back({.symbol = std::move(*symbol), .site = *site, .extent = *site});
         }

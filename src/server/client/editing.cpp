@@ -21,15 +21,17 @@ import :worker.protocol;
 
 namespace clice {
 
+namespace {
+
 /// A request the server cannot carry out, and why.
-static ipc::Error request_failed(std::string message) {
+ipc::Error request_failed(std::string message) {
     return ipc::Error{static_cast<protocol::integer>(protocol::LSPErrorCodes::RequestFailed),
                       std::move(message)};
 }
 
 /// Fold versioned document changes into the plain `changes` map for a
 /// client without documentChanges support.
-static void unversion(protocol::WorkspaceEdit& edit) {
+void unversion(protocol::WorkspaceEdit& edit) {
     if(!edit.document_changes) {
         return;
     }
@@ -53,10 +55,10 @@ static void unversion(protocol::WorkspaceEdit& edit) {
 /// A source action running `command` with `params`, the parameters of the
 /// request it stands for.
 template <typename Params>
-static protocol::CodeAction source_action(std::string title,
-                                          std::string_view kind,
-                                          std::string_view command,
-                                          const Params& params) {
+protocol::CodeAction source_action(std::string title,
+                                   std::string_view kind,
+                                   std::string_view command,
+                                   const Params& params) {
     auto argument = codec::dyn::to_dyn<ipc::lsp_format>(params);
     assert(argument && "the parameters of a request encode");
     return {
@@ -73,9 +75,9 @@ static protocol::CodeAction source_action(std::string title,
 /// Helix): every other context of the listing's first page, and the
 /// automatic one while the user's choice (`current`) is in force; none
 /// when the listing offers no choice.
-static std::vector<protocol::CodeAction> context_actions(llvm::StringRef uri,
-                                                         const ext::CurrentContextResult& current,
-                                                         const ext::QueryContextResult& listing) {
+std::vector<protocol::CodeAction> context_actions(llvm::StringRef uri,
+                                                  const ext::CurrentContextResult& current,
+                                                  const ext::QueryContextResult& listing) {
     std::vector<protocol::CodeAction> actions;
     if(listing.total <= 1 && current.automatic) {
         return actions;
@@ -108,8 +110,8 @@ static std::vector<protocol::CodeAction> context_actions(llvm::StringRef uri,
 
 /// Source actions choosing every other build configuration for the next
 /// start.
-static std::vector<protocol::CodeAction>
-    configuration_actions(llvm::StringRef uri, const ext::ListConfigurationsResult& list) {
+std::vector<protocol::CodeAction> configuration_actions(llvm::StringRef uri,
+                                                        const ext::ListConfigurationsResult& list) {
     std::vector<protocol::CodeAction> actions;
     auto next = list.selected.empty() ? list.active : list.selected;
     for(auto& name: list.configurations) {
@@ -129,7 +131,7 @@ static std::vector<protocol::CodeAction>
 /// no folder holds it; a file open in any project read as the editor holds
 /// it.
 template <typename Use>
-static auto with_rename_scope(MasterServer& server, ServedProject& served, Fid self, Use use) {
+auto with_rename_scope(MasterServer& server, ServedProject& served, Fid self, Use use) {
     auto& project = served.project;
     bool outside_folders = project.root.empty();
     auto sources = project.editable_files();
@@ -151,6 +153,230 @@ static auto with_rename_scope(MasterServer& server, ServedProject& served, Fid s
         .outside_folders = outside_folders,
     });
 }
+
+/// Whole-document formatting, or a range's, on a stateless worker. Pauses
+/// background indexing for the request's span.
+async::task<codec::raw_value, ipc::Error> format_document(std::shared_ptr<ServedProject> project,
+                                                          Ticket ticket,
+                                                          std::optional<protocol::Range> range,
+                                                          async::cancellation_token token,
+                                                          PositionEncoding encoding) {
+    auto pause = ScopedPause(project->project.background_index);
+    auto result = co_await project->format(ticket, range, token).or_fail();
+    if(!result) {
+        co_return codec::raw_value{"null"};
+    }
+    if(!result->error.empty()) {
+        co_await async::fail(request_failed(std::move(result->error)));
+    }
+    auto edits = feature::to_protocol(result->edits, ticket.session->positions(), encoding);
+    assert(edits && "the edits are of the text the ticket was taken on");
+    co_return to_raw(*edits);
+}
+
+struct ActionResolver {
+    ActionResolver(MasterServer& server, ServedProject& project, Fid path_id) :
+        server(server), project(project), files(project.project.file_table), path_id(path_id),
+        shown(files.display(path_id)), host(project.host_of(path_id)),
+        query(project.editing_query()), scope(files.dirs) {}
+
+    /// How the other files the actions edit show, and format: a closed
+    /// one as the build spells it.
+    feature::OtherFile other(llvm::StringRef identity) {
+        auto file = files.intern(Spelling::absolute(identity));
+        auto display = files.display(file);
+        auto style = server.find_session(file) ? display : files.spelling(file).str();
+        return {.shown = std::move(display), .style_path = std::move(style)};
+    }
+
+    std::vector<feature::ModuleUnit> module_units(llvm::StringRef module) {
+        feature::query::Context context{
+            .query = query,
+            .root = project.project.root,
+            .documentation = project.project.settings.documentation,
+        };
+        return feature::module_units(context,
+                                     project.project.dep_graph,
+                                     project.project.members(),
+                                     path_id,
+                                     module);
+    }
+
+    SourceText* text_of(Fid file) {
+        if(auto open = server.find_session(file)) {
+            return &project.text_of(*open);
+        }
+        auto read = vfs::read_text(files.display(file));
+        if(!read) {
+            return nullptr;
+        }
+        auto& text = disk_texts.emplace_back(std::move(*read));
+        text.set_dialect(project.dialect(file));
+        return &text;
+    }
+
+    bool has_std_module(llvm::StringRef module) const {
+        // Only offer toolchain-discovered `std` / `std.compat` when
+        // the project already uses them: otherwise a module unit
+        // that intentionally uses `#include` (or defines its own
+        // `std.cppm` in the CDB) stays on its own headers/modules.
+        return !project.project.external_std_modules.empty() &&
+               ranges::contains(project.std_module_candidates(path_id),
+                                module,
+                                &std::pair<std::string, Fid>::first);
+    }
+
+    std::optional<std::string> include_argument(Fid header, bool exclude_toolchain) {
+        if(!arguments) {
+            search = project.search_of(path_id);
+            arguments.emplace(files,
+                              project.project.dep_graph,
+                              path_id,
+                              *search,
+                              scope,
+                              project.project.settings.include_delimiters);
+        }
+        return arguments->of(header, exclude_toolchain);
+    }
+
+    std::optional<feature::EditedFile> edited_file(llvm::StringRef identity) {
+        auto file = files.intern(Spelling::absolute(identity));
+        auto* text = text_of(file);
+        if(!text) {
+            return std::nullopt;
+        }
+        auto open = server.find_session(file);
+        return feature::EditedFile{
+            .document = {.uri = feature::to_uri(files.display(file)),
+                         .version = open ? std::optional(open->version) : std::nullopt},
+            .text = text,
+        };
+    }
+
+    std::vector<feature::ResolvedAction> resolve(std::vector<feature::CodeAction> actions,
+                                                 llvm::ArrayRef<protocol::CodeActionKind> only,
+                                                 llvm::StringRef content,
+                                                 bool check_pending,
+                                                 const feature::RenameScope* rename_scope) {
+        // A change of signature is measured against the focus file as
+        // its shard read it, before the edit.
+        auto before_edit = query.closing(path_id);
+        return feature::resolve_actions(
+            std::move(actions),
+            only,
+            {
+                .query = &query,
+                .before_edit = rename_scope ? &before_edit : nullptr,
+                .files = &files,
+                .scope = rename_scope,
+                .graph = &project.project.dep_graph,
+                .file = path_id,
+                .path = shown,
+                .content = content,
+                .host = host,
+                .module_units = [this](llvm::StringRef module) { return module_units(module); },
+                .other = [this](llvm::StringRef identity) { return other(identity); },
+                .has_std_module = [this](llvm::StringRef module) { return has_std_module(module); },
+                .include_argument =
+                    [this](Fid header, bool exclude_toolchain) {
+                        return include_argument(header, exclude_toolchain);
+                    },
+                .units_pending = check_pending && project.project.units_pending([this](Fid unit) {
+                    return query.serving(unit).has_value();
+                }),
+                .text_of = [this](Fid file) { return text_of(file); },
+            });
+    }
+
+    std::vector<protocol::CodeAction> to_protocol(std::vector<feature::CodeAction> actions,
+                                                  llvm::ArrayRef<protocol::CodeActionKind> only,
+                                                  const Session& session,
+                                                  llvm::StringRef path,
+                                                  std::optional<int> version,
+                                                  PositionEncoding encoding) {
+        bool asks_uses = ranges::any_of(actions, [](const feature::CodeAction& action) {
+            return action.index && std::holds_alternative<feature::UsesRequest>(*action.index);
+        });
+        bool changes_signature = ranges::any_of(actions, [](const feature::CodeAction& action) {
+            return action.index && std::holds_alternative<feature::SignatureRequest>(*action.index);
+        });
+        bool check_pending = asks_uses || changes_signature;
+        auto resolved =
+            changes_signature
+                ? with_rename_scope(server,
+                                    project,
+                                    path_id,
+                                    [&](const feature::RenameScope& rename_scope) {
+                                        return resolve(std::move(actions),
+                                                       only,
+                                                       session.text(),
+                                                       check_pending,
+                                                       &rename_scope);
+                                    })
+                : resolve(std::move(actions), only, session.text(), check_pending, nullptr);
+        return feature::to_protocol(
+            std::move(resolved),
+            session.positions(),
+            encoding,
+            {.uri = feature::to_uri(path), .version = version},
+            [this](llvm::StringRef identity) { return edited_file(identity); });
+    }
+
+    MasterServer& server;
+
+    ServedProject& project;
+
+    FileTable& files;
+
+    Fid path_id;
+
+    std::string shown;
+
+    Fid host;
+
+    index::IndexQuery query;
+
+    std::optional<SearchConfig> search;
+
+    vfs::Scope scope;
+
+    std::optional<feature::IncludeArguments> arguments;
+
+    /// The other files the actions edit or read, as they are now.
+    std::deque<SourceText> disk_texts;
+};
+
+NavigationReply prepare_rename(MasterServer& server,
+                               ServedProject& project,
+                               Fid path_id,
+                               const index::IndexQuery::Cursor& cursor,
+                               PositionEncoding encoding) {
+    auto renamed = feature::rename_at(project.query(), cursor);
+    if(!renamed) {
+        return std::unexpected(request_failed(std::move(renamed.error())));
+    }
+    // Outside every folder, a rename's plan is one file's:
+    // a change it would make elsewhere refuses it before a
+    // name is typed.
+    if(project.project.root.empty()) {
+        auto refused =
+            with_rename_scope(server, project, path_id, [&](const feature::RenameScope& scope) {
+                return feature::outside_refusal(project.editing_query(),
+                                                project.project.file_table,
+                                                renamed->target,
+                                                scope);
+            });
+        if(refused) {
+            return std::unexpected(request_failed(std::move(*refused)));
+        }
+    }
+    return to_raw(protocol::PrepareRenamePlaceholder{
+        .range = feature::to_range(renamed->token, encoding),
+        .placeholder = renamed->target.symbol.symbol.name,
+    });
+}
+
+}  // namespace
 
 void LSPClient::register_editing() {
     // Code completion. Serves preamble contexts (include/import) locally
@@ -203,7 +429,7 @@ void LSPClient::register_editing() {
             .open_units =
                 [&] {
                     std::vector<feature::OpenUnit> open;
-                    for(auto& [file, opened]: server.documents) {
+                    for(const auto& [file, opened]: server.documents) {
                         if(file != path_id && opened.owner == &project &&
                            project.project.is_unit(file)) {
                             open.push_back({.file = file, .text = opened.session->text()});
@@ -287,33 +513,21 @@ void LSPClient::register_editing() {
                 ctx.cancellation);
         });
 
-    // Whole-document formatting, or a range's, on a stateless worker. Pauses
-    // background indexing for the request's span.
-    auto format = [this](ResolvedDoc document,
-                         std::optional<protocol::Range> range,
-                         async::cancellation_token token) -> RawResult {
-        auto& project = *document.project;
-        auto pause = ScopedPause(project.project.background_index);
-        auto result = co_await project.format(document.ticket, range, token).or_fail();
-        if(!result) {
-            co_return codec::raw_value{"null"};
-        }
-        if(!result->error.empty()) {
-            co_await async::fail(request_failed(std::move(result->error)));
-        }
-        auto edits = feature::to_protocol(result->edits,
-                                          document.ticket.session->positions(),
-                                          server.position_encoding);
-        assert(edits && "the edits are of the text the ticket was taken on");
-        co_return to_raw(*edits);
-    };
     on_document<protocol::DocumentFormattingParams>(
-        [format](RequestContext& ctx, const auto& params, ResolvedDoc document) {
-            return format(std::move(document), std::nullopt, ctx.cancellation);
+        [this](RequestContext& ctx, const auto& params, ResolvedDoc document) {
+            return format_document(std::move(document.project),
+                                   std::move(document.ticket),
+                                   std::nullopt,
+                                   ctx.cancellation,
+                                   server.position_encoding);
         });
     on_document<protocol::DocumentRangeFormattingParams>(
-        [format](RequestContext& ctx, const auto& params, ResolvedDoc document) {
-            return format(std::move(document), params.range, ctx.cancellation);
+        [this](RequestContext& ctx, const auto& params, ResolvedDoc document) {
+            return format_document(std::move(document.project),
+                                   std::move(document.ticket),
+                                   params.range,
+                                   ctx.cancellation,
+                                   server.position_encoding);
         });
 
     // Code actions on a range of the buffer: the worker computes them
@@ -361,130 +575,9 @@ void LSPClient::register_editing() {
                         ctx.cancellation)
                     .or_fail();
 
-            auto shown = files.display(path_id);
-            Fid host = project.host_of(path_id);
-            auto query = project.editing_query();
-            // How the other files the actions edit show, and format: a closed
-            // one as the build spells it.
-            auto other = [&](llvm::StringRef identity) {
-                auto file = files.intern(Spelling::absolute(identity));
-                auto display = files.display(file);
-                auto style = server.find_session(file) ? display : files.spelling(file).str();
-                return feature::OtherFile{.shown = std::move(display),
-                                          .style_path = std::move(style)};
-            };
-            auto module_units = [&](llvm::StringRef module) {
-                feature::query::Context context{
-                    .query = query,
-                    .root = project.project.root,
-                    .documentation = project.project.settings.documentation,
-                };
-                return feature::module_units(context,
-                                             project.project.dep_graph,
-                                             project.project.members(),
-                                             path_id,
-                                             module);
-            };
-            std::optional<SearchConfig> search;
-            std::optional<feature::IncludeArguments> arguments;
-            vfs::Scope scope(files.dirs);
-            // The other files the actions edit or read, as they are now.
-            std::deque<SourceText> disk_texts;
-            auto text_of = [&](Fid file) -> SourceText* {
-                if(auto open = server.find_session(file)) {
-                    return &project.text_of(*open);
-                }
-                auto read = vfs::read_text(files.display(file));
-                if(!read) {
-                    return nullptr;
-                }
-                auto& text = disk_texts.emplace_back(std::move(*read));
-                text.set_dialect(project.dialect(file));
-                return &text;
-            };
-            bool asks_uses = ranges::any_of(actions, [](const feature::CodeAction& action) {
-                return action.index && std::holds_alternative<feature::UsesRequest>(*action.index);
-            });
-            bool changes_signature = ranges::any_of(actions, [](const feature::CodeAction& action) {
-                return action.index &&
-                       std::holds_alternative<feature::SignatureRequest>(*action.index);
-            });
-            auto resolve = [&](const feature::RenameScope* rename_scope) {
-                // A change of signature is measured against the focus file as
-                // its shard read it, before the edit.
-                auto before_edit = query.closing(path_id);
-                return feature::resolve_actions(
-                    std::move(actions),
-                    only,
-                    {
-                        .query = &query,
-                        .before_edit = rename_scope ? &before_edit : nullptr,
-                        .files = &files,
-                        .scope = rename_scope,
-                        .graph = &project.project.dep_graph,
-                        .file = path_id,
-                        .path = shown,
-                        .content = session->text(),
-                        .host = host,
-                        .module_units = module_units,
-                        .other = other,
-                        .has_std_module =
-                            [&](llvm::StringRef module) {
-                                // Only offer toolchain-discovered `std` / `std.compat` when
-                                // the project already uses them: otherwise a module unit
-                                // that intentionally uses `#include` (or defines its own
-                                // `std.cppm` in the CDB) stays on its own headers/modules.
-                                return !project.project.external_std_modules.empty() &&
-                                       ranges::contains(project.std_module_candidates(path_id),
-                                                        module,
-                                                        &std::pair<std::string, Fid>::first);
-                            },
-                        .include_argument =
-                            [&](Fid header, bool exclude_toolchain) {
-                                if(!arguments) {
-                                    search = project.search_of(path_id);
-                                    arguments.emplace(files,
-                                                      project.project.dep_graph,
-                                                      path_id,
-                                                      *search,
-                                                      scope,
-                                                      project.project.settings.include_delimiters);
-                                }
-                                return arguments->of(header, exclude_toolchain);
-                            },
-                        .units_pending = (asks_uses || changes_signature) &&
-                                         project.project.units_pending([&](Fid unit) {
-                                             return query.serving(unit).has_value();
-                                         }),
-                        .text_of = text_of,
-                    });
-            };
-            auto resolved = changes_signature
-                                ? with_rename_scope(server,
-                                                    project,
-                                                    path_id,
-                                                    [&](const feature::RenameScope& rename_scope) {
-                                                        return resolve(&rename_scope);
-                                                    })
-                                : resolve(nullptr);
-            result = feature::to_protocol(
-                std::move(resolved),
-                session->positions(),
-                encoding,
-                {.uri = feature::to_uri(path), .version = version},
-                [&](llvm::StringRef identity) -> std::optional<feature::EditedFile> {
-                    auto file = files.intern(Spelling::absolute(identity));
-                    auto* text = text_of(file);
-                    if(!text) {
-                        return std::nullopt;
-                    }
-                    auto open = server.find_session(file);
-                    return feature::EditedFile{
-                        .document = {.uri = feature::to_uri(files.display(file)),
-                                     .version = open ? std::optional(open->version) : std::nullopt},
-                        .text = text,
-                    };
-                });
+            ActionResolver resolver(server, project, path_id);
+            result =
+                resolver.to_protocol(std::move(actions), only, *session, path, version, encoding);
             if(!disabled_actions) {
                 std::erase_if(result, [](const protocol::CodeAction& action) {
                     return action.disabled.has_value();
@@ -522,40 +615,18 @@ void LSPClient::register_editing() {
     on_document<protocol::PrepareRenameParams>(
         [this](RequestContext& ctx, const auto& params, ResolvedDoc document) -> RawResult {
             auto& project = *document.project;
-            co_return co_await navigate(
-                project,
-                document.ticket,
-                document.path_id,
-                params.position,
-                "null",
-                [&](const index::IndexQuery::Cursor& cursor) -> NavigationReply {
-                    auto renamed = feature::rename_at(project.query(), cursor);
-                    if(!renamed) {
-                        return std::unexpected(request_failed(std::move(renamed.error())));
-                    }
-                    // Outside every folder, a rename's plan is one file's:
-                    // a change it would make elsewhere refuses it before a
-                    // name is typed.
-                    if(project.project.root.empty()) {
-                        auto refused = with_rename_scope(server,
-                                                         project,
-                                                         document.path_id,
-                                                         [&](const feature::RenameScope& scope) {
-                                                             return feature::outside_refusal(
-                                                                 project.editing_query(),
-                                                                 project.project.file_table,
-                                                                 renamed->target,
-                                                                 scope);
-                                                         });
-                        if(refused) {
-                            return std::unexpected(request_failed(std::move(*refused)));
-                        }
-                    }
-                    return to_raw(protocol::PrepareRenamePlaceholder{
-                        .range = feature::to_range(renamed->token, server.position_encoding),
-                        .placeholder = renamed->target.symbol.symbol.name,
-                    });
-                });
+            co_return co_await navigate(project,
+                                        document.ticket,
+                                        document.path_id,
+                                        params.position,
+                                        "null",
+                                        [&](const index::IndexQuery::Cursor& cursor) {
+                                            return prepare_rename(server,
+                                                                  project,
+                                                                  document.path_id,
+                                                                  cursor,
+                                                                  server.position_encoding);
+                                        });
         },
         {.closed = true});
 

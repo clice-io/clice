@@ -20,6 +20,41 @@ std::uint32_t stored_count(const Records& records) {
         ranges::count_if(records, [](const auto& entry) { return entry.second.has_value(); }));
 }
 
+template <typename RecordsMap>
+async::task<> rebind_records(RecordsMap& records,
+                             BlobDatabase& db,
+                             async::event_loop& loop,
+                             bool at_once,
+                             bool& damage) {
+    constexpr std::uint32_t rebind_batch = 512;
+    std::vector<std::string> resident;
+    for(auto& entry: records.cached) {
+        if(entry.second) {
+            resident.push_back(entry.getKey().str());
+        }
+    }
+    for(std::uint32_t i = 0; i < resident.size() && !db.corrupted(); i += 1) {
+        if(!at_once && i != 0 && i % rebind_batch == 0) {
+            co_await async::yield(loop);
+        }
+        // A save between the batches may have replaced or retired it.
+        auto it = records.cached.find(resident[i]);
+        if(it == records.cached.end() || !it->second) {
+            continue;
+        }
+        auto blob = db.read(records.kind, resident[i]);
+        if(!blob || !it->second->rebind(std::move(blob.buffer))) {
+            LOG_ERROR(
+                "The index database's {} record {} does not match the one it "
+                "saved; the database is discarded and the project indexed again",
+                records.kind,
+                llvm::toHex(resident[i]));
+            damage = true;
+            break;
+        }
+    }
+}
+
 }  // namespace
 
 void ProjectIndex::begin_save(SaveBatch& batch, IndexReport& report) {
@@ -148,7 +183,7 @@ void ProjectIndex::begin_save(SaveBatch& batch, IndexReport& report) {
     auto& blobs = batch.blobs;
     batch.shards =
         stored_count(shard_records.changed) + stored_count(instantiation_records.changed);
-    auto take = [&]<typename Value>(Records<Value>& records, auto&& encode_value) {
+    auto take = [&batch, &blobs]<typename Value>(Records<Value>& records, auto&& encode_value) {
         for(auto& entry: records.changed) {
             auto key = entry.getKey().str();
             if(entry.second) {
@@ -167,7 +202,8 @@ void ProjectIndex::begin_save(SaveBatch& batch, IndexReport& report) {
     auto stored_bytes = [](const auto& value) {
         return copy_bytes(value.bytes());
     };
-    take(manifest_records, [&](const TUManifest& manifest) { return encode_manifest(manifest); });
+    take(manifest_records,
+         [this](const TUManifest& manifest) { return encode_manifest(manifest); });
     take(shard_records, stored_bytes);
     take(instantiation_records, stored_bytes);
     take(file_records, encode_value);
@@ -196,7 +232,7 @@ void ProjectIndex::begin_save(SaveBatch& batch, IndexReport& report) {
 void ProjectIndex::abandon_save(SaveBatch& batch) {
     // A merge across the await may have changed a record the batch carried:
     // what it did stands.
-    auto restore = [&]<typename Value>(Records<Value>& records) {
+    auto restore = []<typename Value>(Records<Value>& records) {
         for(auto& entry: records.written) {
             records.changed.try_emplace(entry.getKey(), std::move(entry.second));
         }
@@ -253,7 +289,7 @@ async::task<bool> ProjectIndex::migrate_views(BlobDatabase& db,
             co_return !db.corrupted();
         }
     }
-    auto drop_written = [&]<typename Value>(Records<Value>& records) {
+    auto drop_written = []<typename Value>(Records<Value>& records) {
         records.written.clear();
         records.cached.clear();
     };
@@ -270,7 +306,7 @@ async::task<bool> ProjectIndex::migrate_views(BlobDatabase& db,
     // before.
     saved_shards =
         stored_count(shard_records.written) + stored_count(instantiation_records.written);
-    auto keep_written = [&]<typename Value>(Records<Value>& records) {
+    auto keep_written = []<typename Value>(Records<Value>& records) {
         for(auto& entry: records.written) {
             records.cached[entry.getKey()] = std::move(entry.second);
         }
@@ -290,44 +326,14 @@ async::task<bool> ProjectIndex::rebind_views(BlobDatabase& db,
     // alone byte-identical. Both snapshots stay valid across the yields, so
     // queries between batches may observe a mix of old and new pointers
     // with identical meaning.
-    constexpr std::uint32_t rebind_batch = 512;
-    auto rebind = [&]<typename Value>(Records<Value>& records) -> async::task<> {
-        std::vector<std::string> resident;
-        for(auto& entry: records.cached) {
-            if(entry.second) {
-                resident.push_back(entry.getKey().str());
-            }
-        }
-        for(std::uint32_t i = 0; i < resident.size() && !db.corrupted(); i += 1) {
-            if(!at_once && i != 0 && i % rebind_batch == 0) {
-                co_await async::yield(loop);
-            }
-            // A save between the batches may have replaced or retired it.
-            auto it = records.cached.find(resident[i]);
-            if(it == records.cached.end() || !it->second) {
-                continue;
-            }
-            auto blob = db.read(records.kind, resident[i]);
-            if(!blob || !it->second->rebind(std::move(blob.buffer))) {
-                LOG_ERROR(
-                    "The index database's {} record {} does not match the one it "
-                    "saved; the database is discarded and the project indexed again",
-                    records.kind,
-                    llvm::toHex(resident[i]));
-                damage = true;
-                break;
-            }
-        }
-    };
-    co_await rebind(shard_records);
-    co_await rebind(instantiation_records);
+    co_await rebind_records(shard_records, db, loop, at_once, damage);
+    co_await rebind_records(instantiation_records, db, loop, at_once, damage);
     // The search index borrows the snapshot, but for the segments no batch
     // committed yet, which own their bytes.
     if(search.index.loaded()) {
         for(std::uint32_t i = 0; i < header.search_segments.size() && !damage; i += 1) {
             auto key = number_key(header.search_segments[i]);
-            if(ranges::any_of(search.writes,
-                              [&](const BlobDatabase::Blob& blob) { return blob.key == key; })) {
+            if(ranges::contains(search.writes, key, &BlobDatabase::Blob::key)) {
                 continue;
             }
             auto blob = db.read(BlobKind::SearchSegment, key);

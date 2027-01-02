@@ -57,8 +57,13 @@ std::optional<std::string> git_dir(llvm::StringRef root) {
 
 /// The hashes of the database's last load.
 InputHashes loaded_hashes(const Project& project, SourceID id) {
-    return ranges::to<InputHashes>(
-        views::transform(project.cdb.inputs(id), [](auto& input) { return input.hash; }));
+    auto inputs = project.cdb.inputs(id);
+    InputHashes hashes;
+    hashes.reserve(inputs.size());
+    for(auto& input: inputs) {
+        hashes.push_back(input.hash);
+    }
+    return hashes;
 }
 
 /// Watch the response files the database's last load read, besides the
@@ -103,14 +108,17 @@ llvm::SmallVector<Fid> shared_files(const Project& project, SourceID id) {
 /// none for a file the build no longer compiles.
 llvm::SmallVector<std::optional<SourceID>> default_sources(const Project& project,
                                                            llvm::ArrayRef<Fid> files) {
-    return ranges::to<llvm::SmallVector<std::optional<SourceID>>>(
-        views::transform(files, [&](Fid file) -> std::optional<SourceID> {
-            auto entries = project.entries(file);
-            if(entries.empty()) {
-                return std::nullopt;
-            }
-            return entries.front().source;
-        }));
+    llvm::SmallVector<std::optional<SourceID>> sources;
+    sources.reserve(files.size());
+    for(auto file: files) {
+        auto entries = project.entries(file);
+        if(entries.empty()) {
+            sources.push_back(std::nullopt);
+        } else {
+            sources.push_back(entries.front().source);
+        }
+    }
+    return sources;
 }
 
 /// The files whose default entry moved between two rankings, into
@@ -131,8 +139,11 @@ void push_moved(llvm::ArrayRef<Fid> files,
 /// `force`), it reloads.
 void look_at_database(Project& project, WatchedDatabase& database, bool force, CDBDiff& delta) {
     auto& cdb = project.cdb;
-    auto current = ranges::to<InputHashes>(
-        views::transform(database.inputs, [](auto& input) { return input->hash; }));
+    InputHashes current;
+    current.reserve(database.inputs.size());
+    for(auto& input: database.inputs) {
+        current.push_back(input->hash);
+    }
     if(!force) {
         if(current == database.applied) {
             database.pending.reset();
@@ -470,8 +481,7 @@ bool Project::databases_moved() const {
 void Project::watch_databases() {
     for(std::size_t i = 0; i < cdb.source_count(); i += 1) {
         auto id = SourceID(i);
-        if(ranges::none_of(disk_watch.databases,
-                           [&](const WatchedDatabase& watched) { return watched.id == id; })) {
+        if(!ranges::contains(disk_watch.databases, id, &WatchedDatabase::id)) {
             watch_database(*this, id);
         }
     }
@@ -501,8 +511,7 @@ void Project::reload_database_if_changed(SourceID id, CDBDiff& delta) {
     if(!changed) {
         return;
     }
-    if(auto it = ranges::find_if(disk_watch.databases,
-                                 [&](const WatchedDatabase& watched) { return watched.id == id; });
+    if(auto it = ranges::find(disk_watch.databases, id, &WatchedDatabase::id);
        it != disk_watch.databases.end()) {
         file_table.disk.look_flags();
         look_at_database(*this, *it, /*force=*/true, delta);
@@ -623,8 +632,8 @@ std::vector<CanonicalPath> Project::configuration_dirs(llvm::ArrayRef<Fid> open)
     for(auto& subdirectory: direct_subdirectories(root)) {
         dirs.emplace_back(subdirectory);
     }
-    auto down_to = [&](CanonicalRef path) {
-        path::walk_ancestors(path.parent(), [&](CanonicalRef dir) {
+    auto down_to = [root, &dirs](CanonicalRef path) {
+        path::walk_ancestors(path.parent(), [root, &dirs](CanonicalRef dir) {
             if(dir == root || !path::is_within(dir, root)) {
                 return false;
             }

@@ -172,6 +172,40 @@ int answer(const std::expected<T, std::string>& result) {
     return 0;
 }
 
+std::optional<Failure> move_declarations(Project& project,
+                                         analysis::Facts& facts,
+                                         llvm::ArrayRef<std::string> moves) {
+    auto ctx = query_context(project);
+    for(llvm::StringRef move: moves) {
+        auto [text, path] = move.rsplit('=');
+        if(text.empty() || path.empty()) {
+            return Failure{.error = std::format("--move-entity {}: expected <locator>=<header>",
+                                                std::string_view(move))};
+        }
+        auto locator = index::Locator::parse(text);
+        if(!locator) {
+            return Failure{
+                .error =
+                    std::format("--move-entity {}: {}", std::string_view(move), locator.error())};
+        }
+        auto symbols = feature::query::declaration(ctx, std::move(*locator));
+        if(!symbols) {
+            Failure failure{
+                .error =
+                    std::format("--move-entity {}: {}", std::string_view(move), symbols.error()),
+                .stale = std::move(ctx.unindexed)};
+            if(!ctx.candidates.empty()) {
+                failure.candidates = std::move(ctx.candidates);
+            }
+            return failure;
+        }
+        if(auto moved = analysis::move_entities(facts, move, *symbols, path); !moved) {
+            return Failure{.error = std::move(moved.error())};
+        }
+    }
+    return std::nullopt;
+}
+
 /// Build the report `model` describes and hand it to `view`. Only the
 /// views weighing by annotations take `weights`: git history is not free.
 template <typename View>
@@ -191,55 +225,20 @@ int run_view(const ModelOptions& model, const WeightOptions* weights, View view)
     if(!spec) {
         return fail(spec.error());
     }
-    std::vector<feature::query::SymbolEntry> candidates;
-    std::vector<std::string> unindexed;
-    auto move_declarations = [&](Project& project,
-                                 analysis::Facts& facts) -> std::expected<void, std::string> {
-        auto ctx = query_context(project);
-        for(llvm::StringRef move: model.move_entity) {
-            auto [text, path] = move.rsplit('=');
-            if(text.empty() || path.empty()) {
-                return std::unexpected(std::format("--move-entity {}: expected <locator>=<header>",
-                                                   std::string_view(move)));
-            }
-            auto locator = index::Locator::parse(text);
-            if(!locator) {
-                return std::unexpected(
-                    std::format("--move-entity {}: {}", std::string_view(move), locator.error()));
-            }
-            auto symbols = feature::query::declaration(ctx, std::move(*locator));
-            if(!symbols) {
-                candidates = std::move(ctx.candidates);
-                unindexed = std::move(ctx.unindexed);
-                return std::unexpected(
-                    std::format("--move-entity {}: {}", std::string_view(move), symbols.error()));
-            }
-            if(auto moved = analysis::move_entities(facts, move, *symbols, path); !moved) {
-                return moved;
-            }
-        }
-        return {};
-    };
     auto opened = open_for_analysis(model.where);
     if(!opened) {
         return fail(std::move(opened.error()));
     }
     auto& project = (*opened)->project;
     auto loaded = analysis::load_facts(project, model.scope);
-    // The locators resolve against the index the facts were read from.
-    if(loaded) {
-        if(auto moved = move_declarations(project, loaded->facts); !moved) {
-            loaded = std::unexpected(analysis::LoadError{.message = std::move(moved.error())});
-        }
-    }
     if(!loaded) {
-        Failure failure{.error = std::move(loaded.error().message),
-                        .stale = std::move(loaded.error().dropped)};
-        failure.stale.insert(failure.stale.end(), unindexed.begin(), unindexed.end());
-        if(!candidates.empty()) {
-            failure.candidates = std::move(candidates);
-        }
-        print_json(failure);
+        print_json(Failure{.error = std::move(loaded.error().message),
+                           .stale = std::move(loaded.error().dropped)});
+        return project.index.damaged() ? 2 : 1;
+    }
+    // The locators resolve against the index the facts were read from.
+    if(auto failure = move_declarations(project, loaded->facts, model.move_entity)) {
+        print_json(*failure);
         return project.index.damaged() ? 2 : 1;
     }
     auto& facts = loaded->facts;

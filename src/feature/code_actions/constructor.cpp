@@ -62,7 +62,8 @@ bool callable(const clang::CXXConstructorDecl* ctor, const clang::CXXRecordDecl*
     if(ctor->getAccess() == clang::AS_public) {
         return true;
     }
-    return ranges::any_of(ctor->getParent()->friends(), [&](const clang::FriendDecl* friend_decl) {
+    const auto* canonical_caller = caller->getCanonicalDecl();
+    for(const auto* friend_decl: ctor->getParent()->friends()) {
         const clang::CXXRecordDecl* befriended = nullptr;
         if(const auto* type = friend_decl->getFriendType()) {
             befriended = type->getType()->getAsCXXRecordDecl();
@@ -70,8 +71,11 @@ bool callable(const clang::CXXConstructorDecl* ctor, const clang::CXXRecordDecl*
                       friend_decl->getFriendDecl())) {
             befriended = pattern->getTemplatedDecl();
         }
-        return befriended && befriended->getCanonicalDecl() == caller->getCanonicalDecl();
-    });
+        if(befriended && befriended->getCanonicalDecl() == canonical_caller) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// Whether a `const T&` argument copy-constructs the class. One not yet

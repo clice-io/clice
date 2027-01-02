@@ -190,72 +190,30 @@ static std::optional<std::uint64_t> parse_size(llvm::StringRef text) {
     return number << shift;
 }
 
-std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
+namespace {
+
+struct Finalizer {
+    CanonicalRef root;
+
     std::vector<codec::rich_error> problems;
-    auto problem = [&](std::string message, std::vector<codec::rich_error::path_segment> path) {
+
+    void problem(std::string message, std::vector<codec::rich_error::path_segment> path) {
         auto& error = problems.emplace_back(std::move(message));
         error.path = std::move(path);
-    };
+    }
 
-    // Zero workers or a zero limit is never a runnable setting: an error,
-    // and the field's born-valid default meanwhile.
-    WorkersSettings workers_defaults;
-    if(workers.foreground == 0) {
-        problem("a worker count must be at least 1", {"workers", "foreground"});
-        workers.foreground = workers_defaults.foreground;
-    }
-    for(auto [name, count]: {
-            std::pair{"background", &workers.background},
-            {"max",        &workers.max       }
-    }) {
-        if(auto* number = std::get_if<std::uint32_t>(count); number && *number == 0) {
-            problem(R"(a worker count must be at least 1, or "auto")", {"workers", name});
-            *count = Automatic::Auto;
-        }
-    }
-    for(auto [name, size, bytes]: {
-            std::tuple{"pch_size", &CacheSettings::pch_size, &CacheSettings::pch_bytes},
-            {"pcm_size", &CacheSettings::pcm_size, &CacheSettings::pcm_bytes}
-    }) {
-        auto parsed = parse_size(cache.*size);
-        if(!parsed) {
-            problem(R"(a size is a whole number above 0 followed by K, M, G or T, as "4G")",
-                    {"cache", name});
-            cache.*size = CacheSettings().*size;
-            parsed = parse_size(cache.*size);
-        }
-        cache.*bytes = *parsed;
-    }
-    auto reject_zero = [&](Limit& limit,
-                           const Limit& fallback,
-                           std::vector<codec::rich_error::path_segment> path) {
+    void reject_zero(Limit& limit,
+                     const Limit& fallback,
+                     std::vector<codec::rich_error::path_segment> path) {
         if(auto* number = std::get_if<std::uint32_t>(&limit); number && *number == 0) {
             problem(R"(a limit must be at least 1; "unlimited" lifts it)", std::move(path));
             limit = fallback;
         }
-    };
-    reject_zero(references.limit, ReferencesSettings().limit, {"references", "limit"});
-    reject_zero(code_completion.limit,
-                feature::CodeCompletionOptions().limit,
-                {"code_completion", "limit"});
-    feature::InlayHintLengths lengths;
-    reject_zero(inlay_hints.max_length.types,
-                lengths.types,
-                {"inlay_hints", "max_length", "types"});
-    reject_zero(inlay_hints.max_length.default_arguments,
-                lengths.default_arguments,
-                {"inlay_hints", "max_length", "default_arguments"});
-    reject_zero(inlay_hints.max_length.block_end,
-                lengths.block_end,
-                {"inlay_hints", "max_length", "block_end"});
-    reject_zero(inlay_hints.max_length.endif,
-                lengths.endif,
-                {"inlay_hints", "max_length", "endif"});
+    }
 
-    include_delimiters = {};
-    auto compile_globs = [&](llvm::StringRef key,
-                             llvm::ArrayRef<std::string> written,
-                             std::vector<kotatsu::GlobPattern>& globs) {
+    void compile_globs(llvm::StringRef key,
+                       llvm::ArrayRef<std::string> written,
+                       std::vector<kotatsu::GlobPattern>& globs) {
         for(auto [element, pattern]: views::enumerate(written)) {
             auto glob = compile_glob(pattern, pattern);
             if(!glob) {
@@ -265,26 +223,11 @@ std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
             }
             globs.push_back(std::move(*glob));
         }
-    };
-    compile_globs("quoted_includes", code_completion.quoted_includes, include_delimiters.quoted);
-    compile_globs("angled_includes", code_completion.angled_includes, include_delimiters.angled);
-    for(auto [element, pattern]: views::enumerate(diagnostics.include_cleaner.ignore)) {
-        if(auto glob = compile_glob(pattern, pattern); !glob) {
-            problem(
-                std::move(glob.error()),
-                {"diagnostics", "include_cleaner", "ignore", static_cast<std::size_t>(element)});
-        }
     }
 
-    CanonicalRef root = project_root;
-
-    if(cache_dir.empty() && !root.empty()) {
-        cache_dir = path::join(root, ".clice");
-        cache_dir_defaulted = true;
-    }
     // The file table's name for a directory is the one kept, whatever the
     // user wrote.
-    auto resolve_dir = [&](llvm::StringRef name, std::string& dir) {
+    void resolve_dir(llvm::StringRef name, std::string& dir) {
         auto substituted = substitute(dir, root);
         if(!substituted) {
             problem(std::move(substituted.error()), {name.str()});
@@ -304,17 +247,106 @@ std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
             return;
         }
         dir = CanonicalPath(*spelled).str();
-    };
+    }
+
+    void expand_args(std::vector<std::string>& args,
+                     std::vector<codec::rich_error::path_segment> path) {
+        for(auto& arg: args) {
+            auto substituted = substitute(arg, root);
+            if(!substituted) {
+                problem(std::move(substituted.error()), path);
+                args.clear();
+                return;
+            }
+            arg = std::move(*substituted);
+        }
+    }
+};
+
+}  // namespace
+
+std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
+    Finalizer finalizer{.root = project_root};
+
+    // Zero workers or a zero limit is never a runnable setting: an error,
+    // and the field's born-valid default meanwhile.
+    WorkersSettings workers_defaults;
+    if(workers.foreground == 0) {
+        finalizer.problem("a worker count must be at least 1", {"workers", "foreground"});
+        workers.foreground = workers_defaults.foreground;
+    }
+    for(auto [name, count]: {
+            std::pair{"background", &workers.background},
+            {"max",        &workers.max       }
+    }) {
+        if(auto* number = std::get_if<std::uint32_t>(count); number && *number == 0) {
+            finalizer.problem(R"(a worker count must be at least 1, or "auto")", {"workers", name});
+            *count = Automatic::Auto;
+        }
+    }
+    for(auto [name, size, bytes]: {
+            std::tuple{"pch_size", &CacheSettings::pch_size, &CacheSettings::pch_bytes},
+            {"pcm_size", &CacheSettings::pcm_size, &CacheSettings::pcm_bytes}
+    }) {
+        auto parsed = parse_size(cache.*size);
+        if(!parsed) {
+            finalizer.problem(
+                R"(a size is a whole number above 0 followed by K, M, G or T, as "4G")",
+                {"cache", name});
+            cache.*size = CacheSettings().*size;
+            parsed = parse_size(cache.*size);
+        }
+        cache.*bytes = *parsed;
+    }
+    finalizer.reject_zero(references.limit, ReferencesSettings().limit, {"references", "limit"});
+    finalizer.reject_zero(code_completion.limit,
+                          feature::CodeCompletionOptions().limit,
+                          {"code_completion", "limit"});
+    feature::InlayHintLengths lengths;
+    finalizer.reject_zero(inlay_hints.max_length.types,
+                          lengths.types,
+                          {"inlay_hints", "max_length", "types"});
+    finalizer.reject_zero(inlay_hints.max_length.default_arguments,
+                          lengths.default_arguments,
+                          {"inlay_hints", "max_length", "default_arguments"});
+    finalizer.reject_zero(inlay_hints.max_length.block_end,
+                          lengths.block_end,
+                          {"inlay_hints", "max_length", "block_end"});
+    finalizer.reject_zero(inlay_hints.max_length.endif,
+                          lengths.endif,
+                          {"inlay_hints", "max_length", "endif"});
+
+    include_delimiters = {};
+    finalizer.compile_globs("quoted_includes",
+                            code_completion.quoted_includes,
+                            include_delimiters.quoted);
+    finalizer.compile_globs("angled_includes",
+                            code_completion.angled_includes,
+                            include_delimiters.angled);
+    for(auto [element, pattern]: views::enumerate(diagnostics.include_cleaner.ignore)) {
+        if(auto glob = compile_glob(pattern, pattern); !glob) {
+            finalizer.problem(
+                std::move(glob.error()),
+                {"diagnostics", "include_cleaner", "ignore", static_cast<std::size_t>(element)});
+        }
+    }
+
+    CanonicalRef root = project_root;
+
+    if(cache_dir.empty() && !root.empty()) {
+        cache_dir = path::join(root, ".clice");
+        cache_dir_defaulted = true;
+    }
     if(!cache_dir.empty()) {
-        resolve_dir("cache_dir", cache_dir);
+        finalizer.resolve_dir("cache_dir", cache_dir);
     }
     if(!precompiled_dir.empty()) {
-        resolve_dir("precompiled_dir", precompiled_dir);
+        finalizer.resolve_dir("precompiled_dir", precompiled_dir);
     } else if(!cache_dir.empty()) {
         precompiled_dir = path::join(cache_dir, "precompiled");
     }
     if(!logging_dir.empty()) {
-        resolve_dir("logging_dir", logging_dir);
+        finalizer.resolve_dir("logging_dir", logging_dir);
     } else if(!cache_dir.empty()) {
         logging_dir = path::join(cache_dir, "logs");
     }
@@ -332,22 +364,14 @@ std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
     }
     for(auto [index, rule]:
         views::enumerate(root.empty() ? llvm::ArrayRef<Rule>() : llvm::ArrayRef(rules))) {
-        auto at = [&](std::string key) {
-            return std::vector<codec::rich_error::path_segment>{"rules",
-                                                                static_cast<std::size_t>(index),
-                                                                std::move(key)};
-        };
-        auto at_element = [&](std::string key, std::size_t element) {
-            auto path = at(std::move(key));
-            path.push_back(element);
-            return path;
-        };
+        auto rule_index = static_cast<std::size_t>(index);
         CompiledRule compiled;
         for(auto [element, pattern]: views::enumerate(rule.patterns)) {
             auto compiled_pattern = compile_pattern(pattern, root);
             if(!compiled_pattern) {
-                problem(std::move(compiled_pattern.error()),
-                        at_element("patterns", static_cast<std::size_t>(element)));
+                finalizer.problem(
+                    std::move(compiled_pattern.error()),
+                    {"rules", rule_index, "patterns", static_cast<std::size_t>(element)});
                 continue;
             }
             compiled.patterns.push_back(std::move(*compiled_pattern));
@@ -359,8 +383,9 @@ std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
         for(auto [element, database]: views::enumerate(rule.compile_commands)) {
             auto substituted = substitute(database, root);
             if(!substituted) {
-                problem(std::move(substituted.error()),
-                        at_element("compile_commands", static_cast<std::size_t>(element)));
+                finalizer.problem(
+                    std::move(substituted.error()),
+                    {"rules", rule_index, "compile_commands", static_cast<std::size_t>(element)});
                 continue;
             }
             auto full = *setting_path(std::move(*substituted), root);
@@ -380,23 +405,11 @@ std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
         } else {
             compiled.default_command = std::get<std::vector<std::string>>(rule.default_command);
         }
-        auto expand = [&](std::vector<std::string>& args,
-                          std::vector<codec::rich_error::path_segment> path) {
-            for(auto& arg: args) {
-                auto substituted = substitute(arg, root);
-                if(!substituted) {
-                    problem(std::move(substituted.error()), path);
-                    args.clear();
-                    return;
-                }
-                arg = std::move(*substituted);
-            }
-        };
-        expand(compiled.default_command, at("default_command"));
+        finalizer.expand_args(compiled.default_command, {"rules", rule_index, "default_command"});
         compiled.append = rule.append;
         compiled.remove = rule.remove;
-        expand(compiled.append, at("append"));
-        expand(compiled.remove, at("remove"));
+        finalizer.expand_args(compiled.append, {"rules", rule_index, "append"});
+        finalizer.expand_args(compiled.remove, {"rules", rule_index, "remove"});
         compiled.query_toolchain = rule.query_toolchain;
         compiled.background_index = rule.background_index;
         compiled.skip_function_body = rule.skip_function_body;
@@ -413,14 +426,15 @@ std::vector<codec::rich_error> Settings::finalize(CanonicalRef project_root) {
     }
     if(!root.empty() && !default_configuration.empty() && !declares(default_configuration)) {
         auto tags = configurations();
-        problem(tags.empty() ? std::format("{} names a configuration, but no rule declares one",
-                                           default_configuration)
-                             : std::format("{} names no rule's configuration ({})",
-                                           default_configuration,
-                                           llvm::join(tags, ", ")),
-                {"default_configuration"});
+        finalizer.problem(tags.empty()
+                              ? std::format("{} names a configuration, but no rule declares one",
+                                            default_configuration)
+                              : std::format("{} names no rule's configuration ({})",
+                                            default_configuration,
+                                            llvm::join(tags, ", ")),
+                          {"default_configuration"});
     }
-    return problems;
+    return std::move(finalizer.problems);
 }
 
 bool CompiledRule::has_default_command() const {
@@ -435,12 +449,18 @@ bool CompiledRule::matches(const RulePath& path) const {
     if(unmatchable) {
         return false;
     }
+    if(patterns.empty()) {
+        return true;
+    }
     auto names = path.names();
-    return patterns.empty() || ranges::any_of(patterns, [&](const Pattern& pattern) {
-               return ranges::any_of(names, [&](llvm::StringRef name) {
-                   return pattern.glob.match(name);
-               });
-           });
+    for(const auto& pattern: patterns) {
+        for(llvm::StringRef name: names) {
+            if(pattern.glob.match(name)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 bool CompiledRule::active_under(llvm::StringRef configuration) const {
@@ -473,7 +493,7 @@ llvm::StringRef Settings::fallback_configuration() const {
 /// innermost one: an array of tables starts where its first table does.
 static std::optional<toml::source_position> end_at(const toml::node& node,
                                                    const toml::source_position& begin) {
-    auto at = [&](const toml::node& child) -> std::optional<toml::source_position> {
+    auto at = [&begin](const toml::node& child) -> std::optional<toml::source_position> {
         if(auto end = end_at(child, begin)) {
             return end;
         }
@@ -583,9 +603,7 @@ static SettingsIssue make_issue(SettingsIssue::Severity severity,
 }
 
 bool has_error(llvm::ArrayRef<SettingsIssue> issues) {
-    return ranges::any_of(issues, [](const SettingsIssue& issue) {
-        return issue.severity == SettingsIssue::Severity::Error;
-    });
+    return ranges::contains(issues, SettingsIssue::Severity::Error, &SettingsIssue::severity);
 }
 
 bool LoadedSettings::broken() const {
@@ -701,30 +719,38 @@ static std::size_t index_in_layer(const auto& rules, std::size_t index) {
     return index - first;
 }
 
+static void check_shadowed_field(llvm::ArrayRef<CompiledRule> rules,
+                                 std::size_t later,
+                                 llvm::StringRef name,
+                                 auto field,
+                                 llvm::function_ref<void(codec::rich_error)> report) {
+    const auto& rule = rules[later];
+    if(!written(rule.*field)) {
+        return;
+    }
+    for(auto [earlier, other]: views::enumerate(rules.take_front(later))) {
+        if(other.layer == rule.layer && other.patterns.empty() && !other.unmatchable &&
+           other.active_under(rule.configuration) && written(other.*field)) {
+            codec::rich_error error(std::format(
+                "never applies: rules[{}], a rule for every file, sets {} first; a rule "
+                "for some files goes before the rule for all",
+                index_in_layer(rules, static_cast<std::size_t>(earlier)),
+                name));
+            error.path = {"rules", later, name.str()};
+            report(std::move(error));
+            return;
+        }
+    }
+}
+
 /// Report each field a rule writes that an earlier rule of its layer for
 /// every file, active whenever it is, writes too: the earlier one decides
 /// every file. A higher layer deciding over a lower one is what it is for.
 static void report_shadowed(llvm::ArrayRef<CompiledRule> rules,
                             llvm::function_ref<void(codec::rich_error)> report) {
-    for(auto [later, rule]: views::enumerate(rules)) {
-        auto check = [&](llvm::StringRef name, auto field) {
-            if(!written(rule.*field)) {
-                return;
-            }
-            for(auto [earlier, other]:
-                views::enumerate(rules.take_front(static_cast<std::size_t>(later)))) {
-                if(other.layer == rule.layer && other.patterns.empty() && !other.unmatchable &&
-                   other.active_under(rule.configuration) && written(other.*field)) {
-                    codec::rich_error error(std::format(
-                        "never applies: rules[{}], a rule for every file, sets {} first; a rule "
-                        "for some files goes before the rule for all",
-                        index_in_layer(rules, static_cast<std::size_t>(earlier)),
-                        name));
-                    error.path = {"rules", static_cast<std::size_t>(later), name.str()};
-                    report(std::move(error));
-                    return;
-                }
-            }
+    for(std::size_t later = 0; later < rules.size(); later += 1) {
+        auto check = [rules, later, report](llvm::StringRef name, auto field) {
+            check_shadowed_field(rules, later, name, field, report);
         };
         check("default_command", &CompiledRule::default_command);
         check("query_toolchain", &CompiledRule::query_toolchain);
@@ -889,7 +915,7 @@ std::optional<DecodedFile> decode_file(const SettingsFile& file,
     for(auto& entry: unknown.entries) {
         report_unknown(
             entry,
-            [&](llvm::StringRef section) {
+            [&table](llvm::StringRef section) {
                 std::vector<std::string> keys;
                 if(auto* node = table->get(section); node && node->as_table()) {
                     for(auto& [key, _]: *node->as_table()) {
@@ -949,7 +975,7 @@ bool lay_overlay(const codec::dyn::Value& overlay,
     for(auto& entry: unknown.entries) {
         report_unknown(
             entry,
-            [&](llvm::StringRef name) {
+            [&overlay](llvm::StringRef name) {
                 std::vector<std::string> keys;
                 auto* object = overlay.get_object();
                 auto* section = object ? object->find(name) : nullptr;

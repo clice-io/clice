@@ -206,7 +206,7 @@ std::optional<List> read_list(llvm::StringRef text,
     List list{.open = open};
     std::uint32_t item_begin = first.range.end;
     std::optional<std::uint32_t> item_end;
-    auto finish_item = [&] {
+    auto finish_item = [rest, open, &list, &item_begin, &item_end] {
         if(!item_end) {
             return false;
         }
@@ -537,6 +537,8 @@ private:
 
     bool match_parameters();
 
+    bool parameters_unchanged(llvm::StringRef text) const;
+
     /// The default argument of new parameter `j` for the function `symbol`.
     std::optional<std::string> new_default(index::SymbolHash symbol, std::size_t j);
 
@@ -827,6 +829,23 @@ bool Planner::match_parameters() {
         if(!from[j] && !taken[j]) {
             from[j] = j;
             taken[j] = true;
+        }
+    }
+    return true;
+}
+
+bool Planner::parameters_unchanged(llvm::StringRef text) const {
+    if(old.size() != request.parameters.size()) {
+        return false;
+    }
+    for(std::size_t j = 0; j < old.size(); j += 1) {
+        auto range = old[j].item;
+        auto& written = request.parameters[j];
+        auto now = written.default_argument.empty()
+                       ? written.written.text
+                       : written.written.text + " = " + written.default_argument;
+        if(from[j] != j || normalized(text.slice(range.begin, range.end)) != normalized(now)) {
+            return false;
         }
     }
     return true;
@@ -1154,16 +1173,7 @@ std::optional<SignatureChange> Planner::run() {
         return finish();
     }
     auto& text = indexed->text;
-    if(old.size() == request.parameters.size() &&
-       ranges::all_of(views::iota(std::size_t(0), old.size()), [&](std::size_t j) {
-           auto range = old[j].item;
-           auto& written = request.parameters[j];
-           auto now = written.default_argument.empty()
-                          ? written.written.text
-                          : written.written.text + " = " + written.default_argument;
-           return from[j] == j && normalized(llvm::StringRef(text).slice(range.begin, range.end)) ==
-                                      normalized(now);
-       })) {
+    if(parameters_unchanged(text)) {
         return std::nullopt;
     }
 

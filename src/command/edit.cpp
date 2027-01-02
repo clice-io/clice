@@ -13,7 +13,7 @@ namespace clice {
 
 std::string CommandEdits::key() const {
     std::string key;
-    auto append_section = [&](llvm::ArrayRef<std::string> section) {
+    auto append_section = [&key](llvm::ArrayRef<std::string> section) {
         for(auto& item: section) {
             key += item;
             key += '\0';
@@ -45,124 +45,147 @@ CommandID EditedCommands::apply(CommandID command, const CommandEdits& edits) {
     return it->second;
 }
 
-CommandID
-    apply_edits(CommandTable& commands, FileTable& files, CommandID id, const CommandEdits& edits) {
-    if(edits.empty()) {
-        return id;
+namespace {
+
+/// One remove pattern: the option it names, and whether a `*` joined
+/// to the option's name takes every option spelled with that prefix
+/// (`-W*` takes -Wall and -Wextra, options of their own).
+struct RemovePattern {
+    cli::ParsedArg option;
+
+    bool prefix = false;
+};
+
+/// Whether a remove pattern names `arg` (a base Arg or an appended
+/// LocalArg).
+bool removes_arg(const RemovePattern& wanted, const auto& arg) {
+    auto& remove = wanted.option;
+    // Among options of the remove's kind: `-W*` takes every warning,
+    // not the preprocessor's `-Wp,-D...`.
+    if(wanted.prefix && arg.cls == classify_option(remove.id, {})) {
+        // As the argument renders: its option's name, with the value
+        // joined to it when the option joins one (`-Wno-unused`).
+        Arg view;
+        if constexpr(requires { arg.view(); }) {
+            view = arg.view();
+        } else {
+            view = arg;
+        }
+        std::string start;
+        render_arg(view, [&](std::string_view fragment) {
+            if(start.empty()) {
+                start = fragment;
+            }
+        });
+        if(llvm::StringRef(start).starts_with(remove.spelling)) {
+            return true;
+        }
     }
+    if(remove.id != arg.opt_id) {
+        return false;
+    }
+    /// All unknown options share one id; their identity is the
+    /// spelling (NVCC query flags persist as unknown tokens). A
+    /// trailing `=*` wildcards the value part, mirroring the
+    /// known-option value wildcard below.
+    if(arg.opt_id == clang_options::OPT_UNKNOWN) {
+        llvm::StringRef pattern = remove.spelling;
+        bool wildcard = pattern.consume_back("*") && pattern.ends_with("=");
+        return wildcard ? llvm::StringRef(arg.spelling).starts_with(pattern)
+                        : arg.spelling == llvm::StringRef(remove.spelling);
+    }
+    if(remove.values.size() == 1 && remove.values[0] == "*") {
+        return true;
+    }
+    if(arg.values.size() != remove.values.size()) {
+        return false;
+    }
+    for(auto&& [a, b]: views::zip(arg.values, remove.values)) {
+        if(std::string_view(a) != b) {
+            return false;
+        }
+    }
+    return true;
+}
 
-    const auto& base = commands.get(id);
-    bool is_nvcc = base.family == CompilerFamily::NVCC;
+bool matches_any_remove(llvm::ArrayRef<RemovePattern> removes, const auto& arg) {
+    for(auto& remove: removes) {
+        if(removes_arg(remove, arg)) {
+            return true;
+        }
+    }
+    return false;
+}
 
-    Normalizer normalizer{.commands = commands, .files = files};
+struct Parser {
+    CommandTable& commands;
 
-    auto family = option_family(base);
-    auto remove_parse_options = cli::ParseOptions{.visibility = family_visibility(family)};
+    const Command& base;
 
-    /// One remove pattern: the option it names, and whether a `*` joined
-    /// to the option's name takes every option spelled with that prefix
-    /// (`-W*` takes -Wall and -Wextra, options of their own).
-    struct RemovePattern {
-        cli::ParsedArg option;
-        bool prefix = false;
-    };
+    Normalizer normalizer;
+
+    bool is_nvcc;
+
+    CompilerFamily family;
+
+    cli::ParseOptions parse_options;
+
+    std::deque<std::vector<std::string>> remove_storage;
+
+    void add_remove(std::vector<RemovePattern>& removes,
+                    const cli::ParsedArg& parsed,
+                    llvm::StringRef written,
+                    const Spelling& anchor) {
+        auto& remove = removes.emplace_back(RemovePattern{
+            .option = parsed,
+            .prefix = written.consume_back("*") && written == parsed.spelling,
+        });
+        // A command keeps its module output without the path
+        // (CommandTable::local_arg).
+        if(remove.option.id == clang_options::OPT_fmodule_output_EQ) {
+            remove.option.id = clang_options::OPT_fmodule_output;
+            remove.option.values.clear();
+        }
+        // Anchored like the base command's paths, so a relative value
+        // names the file the rule's configuration means; the `*`
+        // wildcard stays a wildcard.
+        for(auto& value: remove.option.values) {
+            if(value != "*") {
+                value = anchored(commands, remove.option.id, value, anchor);
+            }
+        }
+    }
 
     /// Parse one rule's remove list into option patterns. The parsed
     /// patterns view the translated spellings, which therefore outlive
     /// every match below.
-    std::deque<std::vector<std::string>> remove_storage;
-    auto parse_removes = [&](llvm::ArrayRef<std::string> flags, const Spelling& anchor) {
+    std::vector<RemovePattern> parse_removes(llvm::ArrayRef<std::string> flags,
+                                             const Spelling& anchor) {
         auto& remove_flags = remove_storage.emplace_back(
             is_nvcc ? translate_nvcc_removes(normalizer, base, flags, anchor)
                     : std::vector<std::string>(flags.begin(), flags.end()));
         std::vector<RemovePattern> removes;
-        auto add = [&](const cli::ParsedArg& parsed, llvm::StringRef written) {
-            auto& remove = removes.emplace_back(RemovePattern{
-                .option = parsed,
-                .prefix = written.consume_back("*") && written == parsed.spelling,
-            });
-            // A command keeps its module output without the path
-            // (CommandTable::local_arg).
-            if(remove.option.id == clang_options::OPT_fmodule_output_EQ) {
-                remove.option.id = clang_options::OPT_fmodule_output;
-                remove.option.values.clear();
-            }
-            // Anchored like the base command's paths, so a relative value
-            // names the file the rule's configuration means; the `*`
-            // wildcard stays a wildcard.
-            for(auto& value: remove.option.values) {
-                if(value != "*") {
-                    value = anchored(commands, remove.option.id, value, anchor);
-                }
-            }
-        };
-        for(auto parsed: parse_arguments(remove_flags, family, remove_parse_options)) {
+        for(auto parsed: parse_arguments(remove_flags, family, parse_options)) {
             if(!parsed.has_value()) {
                 // An option written without its value, last in the list
                 // (`-include`), removes it with every value.
                 auto& wildcard = remove_storage.emplace_back(
                     std::vector<std::string>{remove_flags[parsed.error().begin], "*"});
-                auto retried = parse_arguments(wildcard, family, remove_parse_options)[0];
+                auto retried = parse_arguments(wildcard, family, parse_options)[0];
                 if(!retried) {
                     LOG_WARN("A rule removes {}, which takes several values: write them",
                              wildcard[0]);
                     continue;
                 }
-                add(*retried, wildcard[0]);
+                add_remove(removes, *retried, wildcard[0], anchor);
             } else if(parsed->id == clang_options::OPT_INPUT) {
                 LOG_WARN("A rule removes {}, which names no option", remove_flags[parsed->index]);
             } else {
-                add(*parsed, remove_flags[parsed->index]);
+                add_remove(removes, *parsed, remove_flags[parsed->index], anchor);
             }
         }
         return removes;
-    };
-
-    /// Whether a remove pattern names `arg` (a base Arg or an appended
-    /// LocalArg).
-    auto removes_arg = [](const RemovePattern& wanted, const auto& arg) {
-        auto& remove = wanted.option;
-        // Among options of the remove's kind: `-W*` takes every warning,
-        // not the preprocessor's `-Wp,-D...`.
-        if(wanted.prefix && arg.cls == classify_option(remove.id, {})) {
-            // As the argument renders: its option's name, with the value
-            // joined to it when the option joins one (`-Wno-unused`).
-            Arg view;
-            if constexpr(requires { arg.view(); }) {
-                view = arg.view();
-            } else {
-                view = arg;
-            }
-            std::string start;
-            render_arg(view, [&](std::string_view fragment) {
-                if(start.empty()) {
-                    start = fragment;
-                }
-            });
-            if(llvm::StringRef(start).starts_with(remove.spelling)) {
-                return true;
-            }
-        }
-        if(remove.id != arg.opt_id) {
-            return false;
-        }
-        /// All unknown options share one id; their identity is the
-        /// spelling (NVCC query flags persist as unknown tokens). A
-        /// trailing `=*` wildcards the value part, mirroring the
-        /// known-option value wildcard below.
-        if(arg.opt_id == clang_options::OPT_UNKNOWN) {
-            llvm::StringRef pattern = remove.spelling;
-            bool wildcard = pattern.consume_back("*") && pattern.ends_with("=");
-            return wildcard ? llvm::StringRef(arg.spelling).starts_with(pattern)
-                            : arg.spelling == llvm::StringRef(remove.spelling);
-        }
-        if(remove.values.size() == 1 && remove.values[0] == "*") {
-            return true;
-        }
-        return ranges::equal(arg.values, remove.values, [](const char* a, std::string_view b) {
-            return std::string_view(a) == b;
-        });
-    };
+    }
 
     /// Parse an edit list into structured args, anchoring path values at
     /// `anchor` like the load pipeline. Unknown tokens keep the user's
@@ -170,11 +193,11 @@ CommandID
     /// including input-classified ones: an edit cannot name the entry's
     /// input, so such a token is really the separate value of an option the
     /// table does not know.
-    auto parse_edit = [&](llvm::ArrayRef<std::string> edit_flags,
-                          const Spelling& anchor,
-                          std::vector<LocalArg>& out) {
+    void parse_edit(llvm::ArrayRef<std::string> edit_flags,
+                    const Spelling& anchor,
+                    std::vector<LocalArg>& out) {
         std::vector<std::string> flags(edit_flags.begin(), edit_flags.end());
-        for(auto& parsed: parse_arguments(flags, family, remove_parse_options)) {
+        for(auto& parsed: parse_arguments(flags, family, parse_options)) {
             auto added = commands.local_arg(parsed, flags);
             if(!added) {
                 continue;
@@ -187,51 +210,60 @@ CommandID
                 value = anchored(commands, local.opt_id, value, anchor).data();
             }
         }
+    }
+};
+
+}  // namespace
+
+CommandID
+    apply_edits(CommandTable& commands, FileTable& files, CommandID id, const CommandEdits& edits) {
+    if(edits.empty()) {
+        return id;
+    }
+
+    const auto& base = commands.get(id);
+    auto family = option_family(base);
+    Parser parser{
+        .commands = commands,
+        .base = base,
+        .normalizer = {.commands = commands, .files = files},
+        .is_nvcc = base.family == CompilerFamily::NVCC,
+        .family = family,
+        .parse_options = {.visibility = family_visibility(family)},
     };
 
     std::vector<RemovePattern> remove_args;
     std::vector<LocalArg> append_args;
     for(auto& edit: edits.edits) {
         if(edit.kind == CommandEdit::Kind::Remove) {
-            auto removes = parse_removes(edit.flags, edit.directory);
+            auto removes = parser.parse_removes(edit.flags, edit.directory);
             // A remove reaches the appends before it, so a later rule can
             // take back what an earlier one added.
             std::erase_if(append_args, [&](const LocalArg& local) {
-                return ranges::any_of(removes, [&](const RemovePattern& remove) {
-                    return removes_arg(remove, local);
-                });
+                return matches_any_remove(removes, local);
             });
             remove_args.insert(remove_args.end(), removes.begin(), removes.end());
         } else {
-            auto flags = is_nvcc ? translate_nvcc_flags(normalizer,
-                                                        base,
-                                                        edit.flags,
-                                                        edit.directory,
-                                                        /*edit=*/true)
-                                 : edit.flags;
-            parse_edit(flags, edit.directory, append_args);
+            auto flags = parser.is_nvcc ? translate_nvcc_flags(parser.normalizer,
+                                                               base,
+                                                               edit.flags,
+                                                               edit.directory,
+                                                               /*edit=*/true)
+                                        : edit.flags;
+            parser.parse_edit(flags, edit.directory, append_args);
         }
     }
     auto entry_directory = Spelling::absolute(base.directory);
     if(!edits.extra.remove.empty()) {
-        auto removes = parse_removes(edits.extra.remove, entry_directory);
-        std::erase_if(append_args, [&](const LocalArg& local) {
-            return ranges::any_of(removes, [&](const RemovePattern& remove) {
-                return removes_arg(remove, local);
-            });
-        });
+        auto removes = parser.parse_removes(edits.extra.remove, entry_directory);
+        std::erase_if(append_args,
+                      [&](const LocalArg& local) { return matches_any_remove(removes, local); });
         remove_args.insert(remove_args.end(), removes.begin(), removes.end());
     }
-    parse_edit(edits.extra.append, entry_directory, append_args);
+    parser.parse_edit(edits.extra.append, entry_directory, append_args);
 
     std::vector<LocalArg> prepend_args;
-    parse_edit(edits.extra.prepend, entry_directory, prepend_args);
-
-    auto matches_remove = [&](const Arg& arg) {
-        return ranges::any_of(remove_args, [&](const RemovePattern& remove) {
-            return removes_arg(remove, arg);
-        });
-    };
+    parser.parse_edit(edits.extra.prepend, entry_directory, prepend_args);
 
     /// Rebuild the sequence: prepends first, base args with removes
     /// cancelled, appends, then the input slot — so an append always takes
@@ -250,7 +282,7 @@ CommandID
             after_slot = true;
             continue;
         }
-        if(matches_remove(arg)) {
+        if(matches_any_remove(remove_args, arg)) {
             continue;
         }
         auto& into = after_slot && arg.opt_id == clang_options::OPT_x ? trailing_selectors : edited;
@@ -268,7 +300,7 @@ CommandID
 
     /// An appended -gencode adds its architecture next to the base's, the
     /// way nvcc itself accumulates them — resolve them to the newest.
-    if(is_nvcc) {
+    if(parser.is_nvcc) {
         collapse_gpu_arch_args(edited);
     }
 

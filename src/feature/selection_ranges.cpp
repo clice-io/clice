@@ -208,7 +208,7 @@ TextSteps scan_text(llvm::StringRef content,
         comments.reset();
     };
 
-    auto close_directive = [&] {
+    auto close_directive = [content, &directive, &directive_name, &conditionals, &text] {
         using enum LexicalInfo::Directive::Kind;
         text.ranges.push_back(*directive);
         auto kind = directive_kind(directive_name, {});

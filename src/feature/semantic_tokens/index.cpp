@@ -13,32 +13,32 @@ import :syntax.token;
 
 namespace clice::feature {
 
-auto semantic_tokens(SourceText& source,
-                     const index::FileEntries& entries,
-                     index::SymbolResolver resolve,
-                     const SemanticTokensOptions& options) -> std::vector<SemanticToken> {
-    using Kind = SemanticTokenKind;
-    using Modifier = SemanticTokenModifier;
+namespace {
 
-    // The token kinds names_token reads.
-    auto content = source.text();
-    llvm::DenseMap<std::uint32_t, clang::tok::TokenKind> lexed;
-    for(const auto& token: source.lexical().tokens) {
-        lexed.try_emplace(token.range.begin, source.kind(token));
+using Kind = SemanticTokenKind;
+using Modifier = SemanticTokenModifier;
+
+struct Painter {
+    llvm::DenseMap<std::uint32_t, clang::tok::TokenKind> lexed{};
+    TokenFacts facts;
+    llvm::DenseMap<std::uint32_t, TokenClass> owned{};
+
+    explicit Painter(SourceText& source) {
+        // The token kinds names_token reads.
+        for(const auto& token: source.lexical().tokens) {
+            lexed.try_emplace(token.range.begin, source.kind(token));
+        }
     }
-    auto anchors = [&](std::uint32_t offset, const TokenClass& token) {
+
+    bool anchors(std::uint32_t offset, const TokenClass& token) const {
         auto it = lexed.find(offset);
         return it != lexed.end() && names_token(it->second, token);
-    };
+    }
 
-    TokenFacts facts;
-    llvm::DenseMap<std::uint32_t, TokenClass> owned;
-    llvm::DenseSet<std::pair<std::uint32_t, index::SymbolHash>> declared;
-
-    // A name of several tokens its declaration owns whole (`~Widget`,
-    // `operator+`, a module name) paints every token of it the AST would,
-    // over the names nested in it; any other name its first token.
-    auto paint = [&](LocalSourceRange range, const TokenClass& token) {
+    /// A name of several tokens its declaration owns whole (`~Widget`,
+    /// `operator+`, a module name) paints every token of it the AST would,
+    /// over the names nested in it; any other name its first token.
+    void paint(LocalSourceRange range, const TokenClass& token) {
         // What a macro's expansion declares or names is spelled in its
         // definition: the expansion's name is the macro's alone.
         if(token.kind == Kind::Macro) {
@@ -59,7 +59,18 @@ auto semantic_tokens(SourceText& source,
                 }
             }
         }
-    };
+    }
+};
+
+}  // namespace
+
+auto semantic_tokens(SourceText& source,
+                     const index::FileEntries& entries,
+                     index::SymbolResolver resolve,
+                     const SemanticTokensOptions& options) -> std::vector<SemanticToken> {
+    auto content = source.text();
+    Painter painter(source);
+    llvm::DenseSet<std::pair<std::uint32_t, index::SymbolHash>> declared;
 
     // A declaration paints the name an occurrence of it writes: the
     // accessors an @synthesize defines lie at the property's name, which
@@ -78,7 +89,7 @@ auto semantic_tokens(SourceText& source,
         }
         auto token = info->token_class;
         token.modifiers |= mask(decl.definition ? Modifier::Definition : Modifier::Declaration);
-        paint(decl.range, token);
+        painter.paint(decl.range, token);
         declared.insert({decl.range.begin, decl.symbol});
     }
     for(const auto& occurrence: entries.occurrences) {
@@ -96,19 +107,19 @@ auto semantic_tokens(SourceText& source,
         if(is_override_keyword(spelling) && info->name != spelling) {
             continue;
         }
-        paint(occurrence.range, info->token_class);
+        painter.paint(occurrence.range, info->token_class);
     }
-    for(auto& [offset, token]: owned) {
-        facts.semantic[offset] = token;
+    for(auto& [offset, token]: painter.owned) {
+        painter.facts.semantic[offset] = token;
     }
     for(const auto& write: entries.writes) {
-        if(auto it = facts.semantic.find(write.range.begin);
-           it != facts.semantic.end() && it->second.kind != Kind::Macro) {
+        if(auto it = painter.facts.semantic.find(write.range.begin);
+           it != painter.facts.semantic.end() && it->second.kind != Kind::Macro) {
             it->second.modifiers |= mask(Modifier::Modification);
         }
     }
 
-    return semantic_token_stream(source, facts, options);
+    return semantic_token_stream(source, painter.facts, options);
 }
 
 auto semantic_tokens(SourceText& source,

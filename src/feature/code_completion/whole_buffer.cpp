@@ -77,34 +77,36 @@ struct AtPointFinder : clang::RecursiveASTVisitor<AtPointFinder> {
     AtPoint point;
 };
 
+bool stmt_discards(const clang::Stmt* stmt,
+                   clang::SourceLocation loc,
+                   const clang::SourceManager& sources) {
+    if(!stmt) {
+        return false;
+    }
+    if(auto* branch = llvm::dyn_cast<clang::IfStmt>(stmt); branch && branch->isConstexpr()) {
+        for(const auto* taken: {branch->getThen(), branch->getElse()}) {
+            auto* block = llvm::dyn_cast_or_null<clang::CompoundStmt>(taken);
+            if(block && block->body_empty() &&
+               sources.isPointWithin(loc, block->getBeginLoc(), block->getEndLoc())) {
+                return true;
+            }
+        }
+    }
+    for(const auto* child: stmt->children()) {
+        if(stmt_discards(child, loc, sources)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 bool AtPoint::discarded_by(clang::FunctionDecl& instantiation) const {
     auto& sema = unit.sema();
     auto loc = member ? member->getMemberLoc() : qualifier.getEndLoc();
     sema.InstantiateFunctionDefinition(instantiation.getPointOfInstantiation(), &instantiation);
-    auto& sources = sema.getSourceManager();
-    auto discarded = [&](this auto& self, const clang::Stmt* stmt) -> bool {
-        if(!stmt) {
-            return false;
-        }
-        if(auto* branch = llvm::dyn_cast<clang::IfStmt>(stmt); branch && branch->isConstexpr()) {
-            for(const auto* taken: {branch->getThen(), branch->getElse()}) {
-                auto* block = llvm::dyn_cast_or_null<clang::CompoundStmt>(taken);
-                if(block && block->body_empty() &&
-                   sources.isPointWithin(loc, block->getBeginLoc(), block->getEndLoc())) {
-                    return true;
-                }
-            }
-        }
-        for(const auto* child: stmt->children()) {
-            if(self(child)) {
-                return true;
-            }
-        }
-        return false;
-    };
-    return discarded(instantiation.getBody());
+    return stmt_discards(instantiation.getBody(), loc, sema.getSourceManager());
 }
 
 WholeBuffer::WholeBuffer(const CompilationParams& completion) :

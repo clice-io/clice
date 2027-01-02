@@ -294,7 +294,7 @@ struct StepRecording {
     /// caller's.
     void renamed(const Renaming& renaming, unsigned frame) {
         if(frame < base &&
-           !ranges::contains(renamings, renaming, [](const auto& entry) { return entry.first; })) {
+           !ranges::contains(renamings, renaming, &std::pair<Renaming, unsigned>::first)) {
             renamings.push_back({renaming, frame});
         }
     }
@@ -1069,6 +1069,8 @@ private:
                  llvm::ArrayRef<const clang::Expr*> arguments,
                  bool member_call);
 
+    struct ExactMatcher;
+
     /// Of `candidates` every argument of a call may initialize, the one
     /// taking each of the resolved `arguments` at the rank of an exact match
     /// — as is, decayed, or to a more qualified pointer —, alone when it is
@@ -1205,10 +1207,8 @@ private:
                     .defaults_read = std::move(step.defaults_read),
                     .checks = std::move(step.checks),
                     .free = std::move(step.free),
-                    .renamings = ranges::to<llvm::SmallVector<Renaming, 0>>(
-                        views::transform(step.renamings,
-                                         [](const auto& entry) { return entry.first; }
-                      )),
+                    .renamings =
+                        ranges::to<llvm::SmallVector<Renaming, 0>>(views::keys(step.renamings)),
                     .view = view(),
             });
         }

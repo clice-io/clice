@@ -90,6 +90,39 @@ bool names_member_qualified(const SemanticNode& node) {
     return false;
 }
 
+void add_module_entry(FileIndex* index,
+                      SymbolTable& symbols,
+                      llvm::StringRef name,
+                      LocalSourceRange range,
+                      RelationKind kind) {
+    if(!index) {
+        return;
+    }
+    auto hash = EntityTable::module_entity(name);
+
+    index->occurrences.emplace_back(range, hash);
+    Relation relation{
+        .kind = kind,
+        .range = range,
+        .target = 0,
+    };
+    // Decl/def consumers read the definition range out of
+    // target; without it, module symbols would report their
+    // definition as missing.
+    if(kind.declares()) {
+        relation.set_extent(range);
+    }
+    index->relations[hash].emplace_back(relation);
+
+    auto& symbol = symbols[hash];
+    if(symbol.name.empty()) {
+        symbol.name = name.str();
+        symbol.kind = SymbolKind::Module;
+        symbol.scope = SymbolScope::External;
+        symbol.token_class = {.kind = SemanticTokenKind::Module};
+    }
+}
+
 }  // namespace
 
 Builder::Builder(CompilationUnit& unit, const TUIndexOptions& options) :
@@ -245,38 +278,6 @@ void Builder::add_unresolved_macro(clang::SourceLocation location) {
 }
 
 void Builder::index_modules(const Semantics& semantics) {
-    auto emit =
-        [&](llvm::StringRef name, clang::FileID fid, LocalSourceRange range, RelationKind kind) {
-            if(name.empty())
-                return;
-            auto* index = file_index(fid);
-            if(!index)
-                return;
-            auto hash = EntityTable::module_entity(name);
-
-            index->occurrences.emplace_back(range, hash);
-            Relation relation{
-                .kind = kind,
-                .range = range,
-                .target = 0,
-            };
-            // Decl/def consumers read the definition range out of
-            // target; without it, module symbols would report their
-            // definition as missing.
-            if(kind.declares()) {
-                relation.set_extent(range);
-            }
-            index->relations[hash].emplace_back(relation);
-
-            auto& symbol = symbols[hash];
-            if(symbol.name.empty()) {
-                symbol.name = name.str();
-                symbol.kind = SymbolKind::Module;
-                symbol.scope = SymbolScope::External;
-                symbol.token_class = {.kind = SemanticTokenKind::Module};
-            }
-        };
-
     // Import sites: Reference relations at the spelled module name. The
     // expansion range keeps macro-spelled names (`import MOD;`) anchored
     // at the import site instead of the macro definition.
@@ -287,7 +288,13 @@ void Builder::index_modules(const Semantics& semantics) {
             auto [loc_fid, range] = unit.produced_range(
                 clang::SourceRange(import.name_locations.front(), import.name_locations.back()));
             llvm::StringRef name = import.full_name.empty() ? import.name : import.full_name;
-            emit(name, loc_fid, range, RelationKind::Reference);
+            if(!name.empty()) {
+                add_module_entry(file_index(loc_fid),
+                                 symbols,
+                                 name,
+                                 range,
+                                 RelationKind::Reference);
+            }
         }
     }
 
@@ -307,10 +314,12 @@ void Builder::index_modules(const Semantics& semantics) {
         if(module.kind != LexicalInfo::ModuleDeclaration::Kind::Declaration) {
             continue;
         }
-        emit(module_name,
-             unit.focus_file().file(),
-             module.name_range(),
-             unit.defines_module() ? RelationKind::Definition : RelationKind::Declaration);
+        add_module_entry(file_index(unit.focus_file().file()),
+                         symbols,
+                         module_name,
+                         module.name_range(),
+                         unit.defines_module() ? RelationKind::Definition
+                                               : RelationKind::Declaration);
         break;
     }
 }
@@ -572,7 +581,7 @@ std::vector<std::byte> Builder::build() {
     for(auto& [fid, index]: file_indices) {
         indexed_fids.push_back(fid);
     }
-    for(auto fid: views::transform(resolved, [](auto& entry) -> auto& { return entry.first; })) {
+    for(auto& [fid, _]: resolved) {
         if(!file_indices.contains(fid)) {
             indexed_fids.push_back(fid);
         }
@@ -638,8 +647,7 @@ std::vector<std::byte> Builder::build() {
         }
     }
 
-    for(auto& file_index:
-        views::transform(by_path, [](auto& entry) -> auto& { return entry.second; })) {
+    for(auto& [_, file_index]: by_path) {
         drop_nested(file_index.occurrences);
     }
 
@@ -667,7 +675,7 @@ std::vector<std::byte> Builder::build() {
     }
     // An external symbol lists the files whose instantiations name it on
     // their own; any other reaches them as its reference files.
-    auto named_in = [&](SymbolHash hash, std::uint32_t path_id) {
+    auto named_in = [this](SymbolHash hash, std::uint32_t path_id) {
         auto it = symbols.find(hash);
         if(it == symbols.end()) {
             return;
@@ -724,7 +732,7 @@ std::vector<std::byte> Builder::build() {
 
     llvm::SmallVector<std::uint32_t> path_ids;
     path_ids.reserve(by_path.size());
-    for(auto path_id: views::transform(by_path, [](auto& entry) -> auto& { return entry.first; })) {
+    for(auto& [path_id, _]: by_path) {
         path_ids.push_back(path_id);
     }
     ranges::sort(path_ids);
@@ -745,8 +753,11 @@ std::vector<std::byte> Builder::build() {
         sections.push_back({path_id, hash, std::move(bytes)});
     }
     std::vector<InstantiationSection> instantiation_sections;
-    auto resolved_paths = ranges::to<llvm::SmallVector<std::uint32_t>>(
-        views::transform(resolved_by_path, [](auto& entry) { return entry.first; }));
+    llvm::SmallVector<std::uint32_t> resolved_paths;
+    resolved_paths.reserve(resolved_by_path.size());
+    for(auto& [path_id, _]: resolved_by_path) {
+        resolved_paths.push_back(path_id);
+    }
     ranges::sort(resolved_paths);
     for(auto path_id: resolved_paths) {
         auto& file = resolved_by_path[path_id];

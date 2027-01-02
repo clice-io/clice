@@ -70,11 +70,9 @@ bool template_compatible(const clang::TemplateTemplateParmDecl* TTP, clang::Temp
     auto params = TTP->getTemplateParameters();
     auto candidate = TD->getTemplateParameters();
 
-    auto kinds_match = [&](unsigned count) {
+    auto kinds_match = [params, candidate](unsigned count) {
         for(unsigned i = 0; i < count; i += 1) {
-            auto lhs = params->getParam(i);
-            auto rhs = candidate->getParam(i);
-            if(lhs->getKind() != rhs->getKind()) {
+            if(params->getParam(i)->getKind() != candidate->getParam(i)->getKind()) {
                 return false;
             }
         }
@@ -251,6 +249,49 @@ llvm::SmallVector<PackParameter, 2> packs_in(const clang::TemplateArgument& patt
 
 namespace {
 
+/// The value of a converted argument, when it is one.
+std::optional<llvm::APSInt> constant_value(clang::ASTContext& context,
+                                           const clang::TemplateArgument& argument) {
+    if(argument.getKind() == clang::TemplateArgument::Integral) {
+        return argument.getAsIntegral();
+    }
+    if(argument.getKind() == clang::TemplateArgument::Expression &&
+       !argument.getAsExpr()->isValueDependent()) {
+        return argument.getAsExpr()->getIntegerConstantExpr(context);
+    }
+    return std::nullopt;
+}
+
+bool as_template_id(clang::QualType type,
+                    clang::TemplateName& name,
+                    llvm::ArrayRef<clang::TemplateArgument>& arguments) {
+    if(auto* TST = type->getAs<clang::TemplateSpecializationType>()) {
+        name = TST->getTemplateName();
+        arguments = TST->template_arguments();
+        return true;
+    }
+    if(auto* CTSD = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+           type->getAsCXXRecordDecl())) {
+        name = clang::TemplateName(CTSD->getSpecializedTemplate());
+        arguments = CTSD->getTemplateArgs().asArray();
+        return true;
+    }
+    return false;
+}
+
+llvm::SmallVector<clang::TemplateArgument, 4>
+    flatten_arguments(llvm::ArrayRef<clang::TemplateArgument> arguments) {
+    llvm::SmallVector<clang::TemplateArgument, 4> flat;
+    for(const auto& argument: arguments) {
+        if(argument.getKind() == clang::TemplateArgument::Pack) {
+            flat.append(argument.pack_begin(), argument.pack_end());
+        } else {
+            flat.push_back(argument);
+        }
+    }
+    return flat;
+}
+
 bool types_may_match(clang::ASTContext& context, clang::QualType lhs, clang::QualType rhs);
 
 bool arguments_may_match(clang::ASTContext& context,
@@ -269,16 +310,8 @@ bool arguments_may_match(clang::ASTContext& context,
     }
     /// A template-id holds its value arguments as written, a specialization
     /// converted.
-    auto value = [&](const clang::TemplateArgument& argument) -> std::optional<llvm::APSInt> {
-        if(argument.getKind() == Kind::Integral) {
-            return argument.getAsIntegral();
-        }
-        if(argument.getKind() == Kind::Expression) {
-            return argument.getAsExpr()->getIntegerConstantExpr(context);
-        }
-        return std::nullopt;
-    };
-    if(auto left = value(lhs), right = value(rhs); left && right) {
+    if(auto left = constant_value(context, lhs), right = constant_value(context, rhs);
+       left && right) {
         return llvm::APSInt::isSameValue(*left, *right);
     }
     if(lhs.getKind() == Kind::Type && rhs.getKind() == Kind::Type) {
@@ -325,23 +358,8 @@ bool types_may_match(clang::ASTContext& context, clang::QualType lhs, clang::Qua
         /// by their arguments.
         clang::TemplateName lhs_name, rhs_name;
         llvm::ArrayRef<clang::TemplateArgument> lhs_arguments, rhs_arguments;
-        auto template_id = [](clang::QualType type,
-                              clang::TemplateName& name,
-                              llvm::ArrayRef<clang::TemplateArgument>& arguments) {
-            if(auto* TST = type->getAs<clang::TemplateSpecializationType>()) {
-                name = TST->getTemplateName();
-                arguments = TST->template_arguments();
-                return true;
-            }
-            if(auto* CTSD = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
-                   type->getAsCXXRecordDecl())) {
-                name = clang::TemplateName(CTSD->getSpecializedTemplate());
-                arguments = CTSD->getTemplateArgs().asArray();
-                return true;
-            }
-            return false;
-        };
-        if(template_id(lhs, lhs_name, lhs_arguments) && template_id(rhs, rhs_name, rhs_arguments)) {
+        if(as_template_id(lhs, lhs_name, lhs_arguments) &&
+           as_template_id(rhs, rhs_name, rhs_arguments)) {
             return context.hasSameTemplateName(lhs_name, rhs_name) &&
                    types::may_match(context, lhs_arguments, rhs_arguments);
         }
@@ -396,19 +414,8 @@ bool types_may_match(clang::ASTContext& context, clang::QualType lhs, clang::Qua
 bool may_match(clang::ASTContext& context,
                llvm::ArrayRef<clang::TemplateArgument> lhs,
                llvm::ArrayRef<clang::TemplateArgument> rhs) {
-    auto flatten = [](llvm::ArrayRef<clang::TemplateArgument> arguments) {
-        llvm::SmallVector<clang::TemplateArgument, 4> flat;
-        for(auto& argument: arguments) {
-            if(argument.getKind() == clang::TemplateArgument::Pack) {
-                flat.append(argument.pack_begin(), argument.pack_end());
-            } else {
-                flat.push_back(argument);
-            }
-        }
-        return flat;
-    };
-    auto left = flatten(lhs);
-    auto right = flatten(rhs);
+    auto left = flatten_arguments(lhs);
+    auto right = flatten_arguments(rhs);
     for(auto [l, r]: views::zip(left, right)) {
         if(l.isPackExpansion() || r.isPackExpansion()) {
             return true;
@@ -424,6 +431,20 @@ bool may_match(clang::ASTContext& context,
 namespace {
 
 bool holds(clang::QualType type, const clang::Type* parameter);
+
+bool holds(const clang::TemplateArgument& argument, const clang::Type* parameter) {
+    if(argument.getKind() == clang::TemplateArgument::Pack) {
+        for(const auto& element: argument.pack_elements()) {
+            if(element.getKind() == clang::TemplateArgument::Type &&
+               holds(element.getAsType(), parameter)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return argument.getKind() == clang::TemplateArgument::Type &&
+           holds(argument.getAsType(), parameter);
+}
 
 /// Whether the canonical `type` is built on the canonical template
 /// parameter `parameter`: it is a pointer, reference, array, function or
@@ -462,16 +483,12 @@ bool encloses(const clang::Type* type, const clang::Type* parameter) {
                    specialization->getTemplateName().getAsTemplateDecl())) {
                 return false;
             }
-            auto held = [&](const clang::TemplateArgument& argument) {
-                return argument.getKind() == clang::TemplateArgument::Type &&
-                       holds(argument.getAsType(), parameter);
-            };
-            return ranges::any_of(specialization->template_arguments(),
-                                  [&](const clang::TemplateArgument& argument) {
-                                      return argument.getKind() == clang::TemplateArgument::Pack
-                                                 ? ranges::any_of(argument.pack_elements(), held)
-                                                 : held(argument);
-                                  });
+            for(const auto& argument: specialization->template_arguments()) {
+                if(holds(argument, parameter)) {
+                    return true;
+                }
+            }
+            return false;
         }
         default: return false;
     }
@@ -1025,23 +1042,8 @@ bool Unifier::unify(TemplateArguments patterns, TemplateArguments arguments) {
     /// converted argument lists (injected arguments, partial specialization
     /// patterns) group a pack's arguments as `Pack{...}`, and substitution
     /// may produce Pack entries inline.
-    llvm::SmallVector<clang::TemplateArgument, 4> flat_patterns;
-    for(auto& pattern: patterns) {
-        if(pattern.getKind() == clang::TemplateArgument::Pack) {
-            flat_patterns.append(pattern.pack_begin(), pattern.pack_end());
-        } else {
-            flat_patterns.push_back(pattern);
-        }
-    }
-
-    llvm::SmallVector<clang::TemplateArgument, 4> flat;
-    for(auto& argument: arguments) {
-        if(argument.getKind() == clang::TemplateArgument::Pack) {
-            flat.append(argument.pack_begin(), argument.pack_end());
-        } else {
-            flat.push_back(argument);
-        }
-    }
+    auto flat_patterns = flatten_arguments(patterns);
+    auto flat = flatten_arguments(arguments);
 
     unsigned i = 0;
     for(unsigned p = 0; p < flat_patterns.size(); p += 1) {
@@ -1134,19 +1136,6 @@ bool Unifier::unify(TemplateArguments patterns, TemplateArguments arguments) {
 }
 
 namespace {
-
-/// The value of a converted argument, when it is one.
-std::optional<llvm::APSInt> constant_value(clang::ASTContext& context,
-                                           const clang::TemplateArgument& argument) {
-    if(argument.getKind() == clang::TemplateArgument::Integral) {
-        return argument.getAsIntegral();
-    }
-    if(argument.getKind() == clang::TemplateArgument::Expression &&
-       !argument.getAsExpr()->isValueDependent()) {
-        return argument.getAsExpr()->getIntegerConstantExpr(context);
-    }
-    return std::nullopt;
-}
 
 bool same_profile(clang::ASTContext& context, const clang::Expr* lhs, const clang::Expr* rhs) {
     llvm::FoldingSetNodeID left;
@@ -1267,22 +1256,24 @@ Deduction deduce_arguments(clang::ASTContext& context,
         }
     }
 
+    unsigned depth = params->getDepth();
     /// A parameter of the list as what it deduced to.
-    auto bound = [&](clang::QualType type) {
+    auto bound = [depth, &deduced](clang::QualType type) {
         auto* parameter = type.getCanonicalType()->getAs<clang::TemplateTypeParmType>();
-        if(!parameter || parameter->getDepth() != params->getDepth() ||
+        if(!parameter || parameter->getDepth() != depth ||
            parameter->getIndex() >= deduced.size() ||
            deduced[parameter->getIndex()].getKind() != clang::TemplateArgument::Type) {
             return type;
         }
         return deduced[parameter->getIndex()].getAsType();
     };
-    auto value_of = [&](const clang::Expr* expr) -> std::optional<llvm::APSInt> {
+    auto value_of = [&context, depth, &deduced, &bound](
+                        const clang::Expr* expr) -> std::optional<llvm::APSInt> {
         if(auto trait = type_trait(context, expr, bound)) {
             return llvm::APSInt(llvm::APInt(1, *trait ? 1 : 0), /*isUnsigned=*/true);
         }
         auto NTTP = referenced_nttp(expr);
-        if(!NTTP || NTTP->getDepth() != params->getDepth() || NTTP->getIndex() >= deduced.size()) {
+        if(!NTTP || NTTP->getDepth() != depth || NTTP->getIndex() >= deduced.size()) {
             return std::nullopt;
         }
         return constant_value(context, deduced[NTTP->getIndex()]);
@@ -1337,7 +1328,7 @@ template <typename Partial>
 bool more_specialized(clang::ASTContext& context, Partial* left, Partial* right) {
     /// A value of the argument's own parameters matches no value the
     /// pattern fixes.
-    auto matches = [&](Partial* pattern, Partial* argument) {
+    auto matches = [&context](Partial* pattern, Partial* argument) {
         auto params = pattern->getTemplateParameters();
         Unifier unifier(context, params->getDepth(), params->size(), {}, /*ordering=*/true);
         return unifier.unify(pattern->getTemplateArgs().asArray(),

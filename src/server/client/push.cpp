@@ -39,13 +39,15 @@ void LSPClient::forward_notify_messages() {
     notify_cursor = server.notify_seq;
 }
 
+namespace {
+
 /// Send the client a request without awaiting the reply. Peer
 /// lifetime discipline as in the progress handshake: the peer outlives the
 /// client, and teardown fails pending requests before run() returns. A
 /// captureless coroutine lambda invoked immediately: parameters are copied
 /// into the frame, captures would dangle.
 template <typename Params>
-static void fire_request(async::event_loop& loop, ipc::JSONPeer& peer, Params params) {
+void fire_request(async::event_loop& loop, ipc::JSONPeer& peer, Params params) {
     loop.schedule([](ipc::JSONPeer* peer, Params request) -> async::task<> {
         // Hang detection: nothing waits on the answer; the bound only frees
         // the request of a client that never answers.
@@ -54,12 +56,35 @@ static void fire_request(async::event_loop& loop, ipc::JSONPeer& peer, Params pa
 }
 
 /// Pushes `params`; a push that cannot be encoded is logged, not lost unseen.
-static void publish_diagnostics(ipc::JSONPeer& peer,
-                                const protocol::PublishDiagnosticsParams& params) {
+void publish_diagnostics(ipc::JSONPeer& peer, const protocol::PublishDiagnosticsParams& params) {
     if(auto sent = peer.send_notification(params); !sent) {
         LOG_WARN("Cannot publish the diagnostics of {}: {}", params.uri, sent.error().message);
     }
 }
+
+/// Compile the open documents a change left stale. On the loop's next turn:
+/// the change may still be cascading (a request's own check invalidates the
+/// document once more after the change it found), and would overtake a
+/// compile started amid it.
+async::task<> compile_stale(MasterServer& server) {
+    std::vector<std::shared_ptr<Session>> stale;
+    for(auto& [path_id, document]: server.documents) {
+        if(document.owner && document.owner->compiles(*document.session) &&
+           !document.owner->current(path_id)) {
+            stale.push_back(document.session);
+        }
+    }
+    // A compile's own check may move a document to another project.
+    for(auto& session: stale) {
+        if(auto* document = server.find_document(session->path_id);
+           document && document->owner && document->session == session) {
+            document->owner->request_compile(session);
+        }
+    }
+    co_return;
+}
+
+}  // namespace
 
 codec::raw_value full_report(std::vector<protocol::Diagnostic> items) {
     return to_raw(protocol::RelatedFullDocumentDiagnosticReport{.items = std::move(items)});
@@ -80,7 +105,7 @@ std::vector<protocol::Diagnostic>
     // shown, as the compile read it from the disk; one that changed since
     // places the note off.
     llvm::StringMap<std::optional<SourceText>> disk;
-    auto note_file = [&](llvm::StringRef note_path) -> std::optional<feature::NoteFile> {
+    auto note_file = [this, &disk](llvm::StringRef note_path) -> std::optional<feature::NoteFile> {
         auto [it, inserted] = disk.try_emplace(note_path);
         if(inserted) {
             if(auto text = vfs::read_text(note_path)) {
@@ -112,28 +137,6 @@ std::string LSPClient::divergence_message(const MasterServer::SecondName& second
         "This file is also open as {}, which clice analyzes; edits here are not "
         "analyzed until the texts agree. Close one of the two.",
         server.files.display(second.buffer.path_id));
-}
-
-/// Compile the open documents a change left stale. On the loop's next turn:
-/// the change may still be cascading (a request's own check invalidates the
-/// document once more after the change it found), and would overtake a
-/// compile started amid it.
-static async::task<> compile_stale(MasterServer& server) {
-    std::vector<std::shared_ptr<Session>> stale;
-    for(auto& [path_id, document]: server.documents) {
-        if(document.owner && document.owner->compiles(*document.session) &&
-           !document.owner->current(path_id)) {
-            stale.push_back(document.session);
-        }
-    }
-    // A compile's own check may move a document to another project.
-    for(auto& session: stale) {
-        if(auto* document = server.find_document(session->path_id);
-           document && document->owner && document->session == session) {
-            document->owner->request_compile(session);
-        }
-    }
-    co_return;
 }
 
 void LSPClient::refresh_diagnostics() {
@@ -357,7 +360,7 @@ void LSPClient::publish_configuration_files() {
     // An issue is at the file as loaded; one that changed since is about to
     // load again. One that is gone places its issues at the top.
     llvm::StringMap<SourceText> texts;
-    auto text_of = [&](llvm::StringRef file) -> SourceText& {
+    auto text_of = [&texts](llvm::StringRef file) -> SourceText& {
         auto it = texts.find(file);
         if(it == texts.end()) {
             auto read = vfs::read_text(file);
@@ -383,7 +386,7 @@ void LSPClient::publish_configuration_files() {
             // Issue positions are 1-based, their columns counted in code
             // points. An unknown position (0) maps to the file top.
             auto positions = text_of(issue.file).positions();
-            auto offset = [&](std::uint32_t line, std::uint32_t column) {
+            auto offset = [&positions](std::uint32_t line, std::uint32_t column) {
                 return positions.offset_clamped(
                     {.line = line > 0 ? line - 1 : 0, .character = column > 0 ? column - 1 : 0},
                     PositionEncoding::UTF32);
@@ -418,16 +421,18 @@ void LSPClient::publish_configuration_files() {
         // A .clang-tidy by the name the user knows it, as a build spelling a
         // source with `..` reaches its .clang-tidy so too; one many open
         // documents read lists each problem once.
-        auto add = [&](llvm::StringRef file, feature::FileDiagnostic diagnostic) {
+        auto add = [this, &by_file, &suppress](llvm::StringRef file,
+                                               feature::FileDiagnostic diagnostic) {
             if(ranges::contains(suppress, diagnostic.code)) {
                 return;
             }
             auto& shown = by_file[server.files.display_identity(file)];
-            if(ranges::none_of(shown, [&](const feature::FileDiagnostic& other) {
-                   return feature::same_diagnostic(other, diagnostic);
-               })) {
-                shown.push_back(std::move(diagnostic));
+            for(const auto& other: shown) {
+                if(feature::same_diagnostic(other, diagnostic)) {
+                    return;
+                }
             }
+            shown.push_back(std::move(diagnostic));
         };
         for(auto& warning: output.tidy_warnings) {
             add(output.tidy_file, warning);

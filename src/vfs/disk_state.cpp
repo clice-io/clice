@@ -189,7 +189,7 @@ void DiskState::expire_under(llvm::StringRef dir) {
 }
 
 void DiskState::add_package(llvm::StringRef dir) {
-    if(ranges::find(roots, dir, &Root::dir) != roots.end()) {
+    if(ranges::contains(roots, dir, &Root::dir)) {
         return;
     }
     add_root(dir, package_policy);
@@ -290,8 +290,12 @@ void DiskState::find_missing(llvm::ArrayRef<Fid> fids) {
 
 void DiskState::look_all() {
     look_flags();
-    look(ranges::to<llvm::SmallVector<Fid>>(
-        views::transform(files, [](auto& entry) { return entry.first; })));
+    llvm::SmallVector<Fid> fids;
+    fids.reserve(files.size());
+    for(auto& [fid, _]: files) {
+        fids.push_back(fid);
+    }
+    look(fids);
 }
 
 std::shared_ptr<const Flag> DiskState::watch(std::string path, std::function<void()> on_change) {

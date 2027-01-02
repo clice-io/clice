@@ -39,46 +39,54 @@ void for_each_expanded(const std::string& directive,
     }
 }
 
-}  // namespace
+// A header of a module kept headers still compiles where a user file
+// names it if the user's include chains reach it without an emptied
+// header of a wrapped module between. A header reading differently by
+// its includer (<stdarg.h> under <stdio.h>'s __need___va_list defines no
+// va_start) has its own include edges per entry: those continue from
+// the tree nodes entered under that includer. The trees hold no node for
+// a directive clang's multiple-include optimization skips unread: a
+// header no tree enters under the includer continues by its own edges.
+// What only some of its readings declare is there only where the user
+// includes it itself: the C library's <time.h> under __need_time_t lacks
+// localtime_r. What every reading declares is wherever the header is.
+struct IncludeReach {
+    const Facts& facts;
+    const Partition& partition;
+    std::vector<std::vector<std::vector<std::uint32_t>>> children;
 
-std::vector<Interface> interfaces(const Facts& facts, const Partition& partition) {
-    auto count = partition.modules.size();
-    Reverse reverse(facts);
-    auto module_of = [&](std::uint32_t file) {
-        return partition.module_of[file];
-    };
-    // A header of a module kept headers still compiles where a user file
-    // names it if the user's include chains reach it without an emptied
-    // header of a wrapped module between. A header reading differently by
-    // its includer (<stdarg.h> under <stdio.h>'s __need___va_list defines no
-    // va_start) has its own include edges per entry: those continue from
-    // the tree nodes entered under that includer. The trees hold no node for
-    // a directive clang's multiple-include optimization skips unread: a
-    // header no tree enters under the includer continues by its own edges.
-    // What only some of its readings declare is there only where the user
-    // includes it itself: the C library's <time.h> under __need_time_t lacks
-    // localtime_r. What every reading declares is wherever the header is.
-    std::vector<std::vector<std::vector<std::uint32_t>>> children(facts.trees.size());
     /// Per scoped file, its (tree, node) pairs, ordered.
-    std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> nodes_of(facts.files.size());
-    for(std::uint32_t tree = 0; tree < facts.trees.size(); tree += 1) {
-        auto& files = facts.trees[tree].files;
-        auto& parents = facts.trees[tree].parents;
-        children[tree].resize(parents.size());
-        for(std::uint32_t node = 0; node < parents.size(); node += 1) {
-            if(parents[node] != none) {
-                children[tree][parents[node]].push_back(node);
-            }
-            if(files[node] != none) {
-                nodes_of[files[node]].emplace_back(tree, node);
+    std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> nodes_of;
+    llvm::DenseMap<std::uint32_t, llvm::DenseSet<std::uint32_t>> closures{};
+
+    IncludeReach(const Facts& facts, const Partition& partition) :
+        facts(facts), partition(partition), children(facts.trees.size()),
+        nodes_of(facts.files.size()) {
+        for(std::uint32_t tree = 0; tree < facts.trees.size(); tree += 1) {
+            auto& files = facts.trees[tree].files;
+            auto& parents = facts.trees[tree].parents;
+            children[tree].resize(parents.size());
+            for(std::uint32_t node = 0; node < parents.size(); node += 1) {
+                if(parents[node] != none) {
+                    children[tree][parents[node]].push_back(node);
+                }
+                if(files[node] != none) {
+                    nodes_of[files[node]].emplace_back(tree, node);
+                }
             }
         }
     }
-    auto contextual = [&](std::uint32_t file) {
+
+    bool contextual(std::uint32_t file) const {
         return facts.files[file].variants > 1;
-    };
-    llvm::DenseMap<std::uint32_t, llvm::DenseSet<std::uint32_t>> closures;
-    auto reaches = [&](std::uint32_t user, std::uint32_t target, bool every_reading) {
+    }
+
+    bool emptied(std::uint32_t home, std::uint32_t file) const {
+        auto module = partition.module_of[file];
+        return module != home && partition.emptied(module);
+    }
+
+    bool reaches(std::uint32_t user, std::uint32_t target, bool every_reading) {
         if(contextual(target) && !every_reading) {
             return user == target || ranges::contains(facts.files[user].includes, target);
         }
@@ -87,16 +95,14 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
         if(!inserted) {
             return closure.contains(target);
         }
-        auto home = module_of(user);
-        auto emptied = [&](std::uint32_t file) {
-            return module_of(file) != home && partition.emptied(module_of(file));
-        };
+        auto home = partition.module_of[user];
         llvm::SmallVector<std::uint32_t> files;
         llvm::SmallVector<std::pair<std::uint32_t, std::uint32_t>> nodes;
         llvm::DenseSet<std::pair<std::uint32_t, std::uint32_t>> seen;
-        auto visit_node = [&](std::uint32_t tree, std::uint32_t node) {
+        auto visit_node = [this, home, &closure, &files, &nodes, &seen](std::uint32_t tree,
+                                                                        std::uint32_t node) {
             auto file = facts.trees[tree].files[node];
-            if(file == none || emptied(file)) {
+            if(file == none || emptied(home, file)) {
                 return;
             }
             if(!contextual(file)) {
@@ -120,7 +126,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
                     continue;
                 }
                 for(auto included: facts.files[current].includes) {
-                    if(emptied(included)) {
+                    if(emptied(home, included)) {
                         continue;
                     }
                     auto entered = false;
@@ -146,7 +152,181 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
             }
         }
         return closure.contains(target);
+    }
+
+    // A kept module's header is included by the nearest files up its
+    // include chains that files of other modules include, the C library's
+    // <stdio.h> for its internal <bits/types/FILE.h>: those are meant to be
+    // named. Of several, the one on the chain that brought the header into
+    // a unit entering the user.
+    std::uint32_t entry_of(std::uint32_t module, std::uint32_t header, std::uint32_t user) const {
+        llvm::DenseSet<std::uint32_t> chain;
+        for(auto [tree, node]: nodes_of[header]) {
+            auto& in = facts.trees[tree];
+            if(in.skipped[node] || (in.unit != user && !ranges::contains(in.files, user))) {
+                continue;
+            }
+            // A persisted parent column can be cyclic (see the manifest
+            // reader): no chain is longer than the tree.
+            for(std::size_t steps = 0; node != none && steps < in.parents.size();
+                node = in.parents[node], steps += 1) {
+                if(in.files[node] != none) {
+                    chain.insert(in.files[node]);
+                }
+            }
+            break;
+        }
+        llvm::DenseSet<std::uint32_t> visited{header};
+        llvm::SmallVector<std::uint32_t> level{header};
+        while(!level.empty()) {
+            llvm::SmallVector<std::uint32_t> entries, next;
+            for(auto file: level) {
+                bool external_includer = false;
+                for(auto includer: facts.files[file].includers) {
+                    if(partition.module_of[includer] != module) {
+                        external_includer = true;
+                    } else if(visited.insert(includer).second) {
+                        next.push_back(includer);
+                    }
+                }
+                if(external_includer) {
+                    entries.push_back(file);
+                }
+            }
+            if(!entries.empty()) {
+                for(auto file: entries) {
+                    if(chain.contains(file)) {
+                        return file;
+                    }
+                }
+                return entries.front();
+            }
+            level = std::move(next);
+        }
+        return header;
+    }
+};
+
+InterfaceHeader interface_header(const Facts& facts,
+                                 const Partition& partition,
+                                 std::uint32_t module,
+                                 std::uint32_t file,
+                                 std::string because) {
+    auto& info = facts.files[file];
+    auto by_path = std::format("\"{}\"", info.path);
+    InterfaceHeader header{.file = info.path, .include = by_path, .because = std::move(because)};
+    llvm::StringRef own_spelling;
+    for(std::size_t i = 0; i < info.includers.size(); i += 1) {
+        auto includer = info.includers[i];
+        llvm::StringRef spelled = info.spellings[i];
+        if(spelled.size() < 2) {
+            continue;
+        }
+        auto name = spelled.drop_front().drop_back();
+        if(spelled.starts_with("\"")) {
+            std::string beside(path::parent(facts.files[includer].path, path::Style::Posix));
+            path::push(beside, name, path::Style::Posix);
+            path::normalize(beside, path::DotDot::Fold, path::Style::Posix);
+            if(beside == info.path) {
+                continue;
+            }
+        }
+        if(partition.module_of[includer] == module) {
+            if(own_spelling.empty()) {
+                own_spelling = spelled;
+            }
+            continue;
+        }
+        if(header.include == by_path ||
+           (spelled.starts_with("<") && !llvm::StringRef(header.include).starts_with("<"))) {
+            header.include = spelled;
+        }
+        if(!ranges::contains(header.names, name)) {
+            header.names.push_back(name.str());
+        }
+    }
+    if(header.include == by_path && !own_spelling.empty()) {
+        header.include = own_spelling.str();
+    }
+    ranges::sort(header.names);
+    return header;
+}
+
+// The TU-local entities each wrapped module's fragment holds that the
+// code an importer can emit uses, from the definitions of its headers
+// through what those call in turn (`_mm_set1_epi8` calls
+// `_mm_set_epi8`), kept headers' inline functions included: an
+// importer's inline code uses the copy of the module whose header it
+// comes from. A constant initialized by a constant expression is no
+// object where it is used by value.
+llvm::DenseMap<std::uint32_t, std::set<std::uint32_t>>
+    used_tu_locals(const Facts& facts,
+                   const Partition& partition,
+                   llvm::ArrayRef<llvm::DenseSet<std::uint32_t>> reached) {
+    auto is_tu_local = [](const Entity& info) {
+        return info.linkage == InternalLinkage::Static ||
+               info.linkage == InternalLinkage::AnonymousNamespace;
     };
+    std::vector<std::vector<std::uint32_t>> owned(facts.files.size());
+    for(std::uint32_t entity = 0; entity < facts.entities.size(); entity += 1) {
+        owned[facts.entities[entity].owner].push_back(entity);
+    }
+    llvm::DenseMap<std::uint32_t, std::set<std::uint32_t>> local_users;
+    for(std::uint32_t module = 0; module < partition.modules.size(); module += 1) {
+        if(partition.kinds[module] != ModuleKind::Wrapped) {
+            continue;
+        }
+        llvm::DenseSet<std::uint32_t> used, passed;
+        llvm::SmallVector<std::uint32_t> pending;
+        auto enqueue = [&](llvm::ArrayRef<BodyUse> body) {
+            for(const auto& named: body) {
+                auto entity = named.entity;
+                const auto& info = facts.entities[entity];
+                bool function = ranges::contains(std::array<SymbolKind, 3>{SymbolKind::Function,
+                                                                           SymbolKind::Method,
+                                                                           SymbolKind::Operator},
+                                                 info.kind);
+                bool emitted = is_tu_local(info) && !facts.files[info.owner].source &&
+                               (function || (info.kind == SymbolKind::Variable &&
+                                             (!info.constant || !info.body.empty())));
+                if(emitted) {
+                    if(used.insert(entity).second) {
+                        pending.push_back(entity);
+                    }
+                } else if(function &&
+                          partition.kinds[partition.module_of[info.owner]] == ModuleKind::Textual &&
+                          passed.insert(entity).second) {
+                    pending.push_back(entity);
+                }
+            }
+        };
+        for(auto file: reached[module]) {
+            if(partition.module_of[file] != module) {
+                continue;
+            }
+            for(auto entity: owned[file]) {
+                if(!is_tu_local(facts.entities[entity])) {
+                    enqueue(facts.entities[entity].body);
+                }
+            }
+        }
+        while(!pending.empty()) {
+            enqueue(facts.entities[pending.pop_back_val()].body);
+        }
+        for(auto entity: used) {
+            local_users[entity].insert(module);
+        }
+    }
+    return local_users;
+}
+
+}  // namespace
+
+std::vector<Interface> interfaces(const Facts& facts, const Partition& partition) {
+    auto count = partition.modules.size();
+    Reverse reverse(facts);
+    auto& module_of = partition.module_of;
+    IncludeReach reach(facts, partition);
 
     std::vector<std::set<std::uint32_t>> imports(count), entries(count), textual(count),
         reads(count);
@@ -171,16 +351,16 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
                 continue;
             }
             for(auto& use: facts.uses[file]) {
-                file_imports[charged].insert(module_of(facts.entities[use.entity].owner));
+                file_imports[charged].insert(module_of[facts.entities[use.entity].owner]);
             }
             // The program's switches a library header reads are replayed
             // ahead of its entries, not imported.
             for(auto& use: facts.macro_uses[file]) {
-                auto owner = module_of(facts.entities[use.entity].owner);
+                auto owner = module_of[facts.entities[use.entity].owner];
                 if(partition.kinds[owner] != ModuleKind::Program) {
                     file_imports[charged].insert(owner);
                 }
-                if(owner != module_of(charged) && !facts.entities[use.entity].undefined) {
+                if(owner != module_of[charged] && !facts.entities[use.entity].undefined) {
                     file_reads[charged].insert(use.entity);
                 }
             }
@@ -188,13 +368,13 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
         if(facts.files[file].source) {
             continue;
         }
-        auto module = module_of(file);
+        auto module = module_of[file];
         for(auto included: facts.files[file].includes) {
-            file_imports[file].insert(module_of(included));
+            file_imports[file].insert(module_of[included]);
         }
         if(!facts.files[file].fragment &&
            ranges::any_of(facts.files[file].includers,
-                          [&](std::uint32_t includer) { return module_of(includer) != module; })) {
+                          [&](std::uint32_t includer) { return module_of[includer] != module; })) {
             entries[module].insert(file);
         }
     }
@@ -218,16 +398,20 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
     std::vector<std::set<std::uint32_t>> macros(count);
     for(std::uint32_t entity = 0; entity < facts.entities.size(); entity += 1) {
         auto& info = facts.entities[entity];
-        auto module = module_of(info.owner);
+        auto module = module_of[info.owner];
         auto kept = partition.kinds[module] == ModuleKind::Textual;
-        auto& users = reverse.users[entity];
-        auto user = ranges::find_if(users, [&](std::uint32_t candidate) {
-            return module_of(candidate) != module &&
-                   partition.kinds[module_of(candidate)] != ModuleKind::External &&
-                   (!kept || (!self_declared.contains({entity, candidate}) &&
-                              !reaches(candidate, info.owner, !info.partial)));
-        });
-        auto outside = user != users.end();
+        auto outside_user = none;
+        for(auto candidate: reverse.users[entity]) {
+            auto candidate_module = module_of[candidate];
+            if(candidate_module != module &&
+               partition.kinds[candidate_module] != ModuleKind::External &&
+               (!kept || (!self_declared.contains({entity, candidate}) &&
+                          !reach.reaches(candidate, info.owner, !info.partial)))) {
+                outside_user = candidate;
+                break;
+            }
+        }
+        auto outside = outside_user != none;
         if(info.kind == SymbolKind::Macro) {
             if(info.undefined) {
                 continue;
@@ -243,7 +427,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
             // its header.
             if(kept && outside && !partition.provides[module].contains(info.export_name)) {
                 textual[module].insert(info.owner);
-                because[module].try_emplace(info.owner, entity, *user);
+                because[module].try_emplace(info.owner, entity, outside_user);
                 auto& enumeration = facts.entities[info.top];
                 if(info.kind != SymbolKind::EnumMember || enumeration.kind != SymbolKind::Enum) {
                     kept_exports[module].insert({info.export_name, info.owner, ExportForm::Name});
@@ -262,7 +446,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
             // point.
             textual[module].insert(info.owner);
             if(kept) {
-                because[module].try_emplace(info.owner, entity, *user);
+                because[module].try_emplace(info.owner, entity, outside_user);
                 locals[module].insert(info.owner);
             }
         }
@@ -279,7 +463,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
         if(info.kind != SymbolKind::Macro) {
             continue;
         }
-        auto module = module_of(info.owner);
+        auto module = module_of[info.owner];
         for_each_expanded(info.directive, [&](llvm::StringRef word) {
             for(std::uint32_t other = 0; other < count; other += 1) {
                 if(other != module) {
@@ -296,7 +480,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
         }
         for(auto header: textual[module]) {
             for(auto& use: facts.macro_uses[header]) {
-                if(module_of(facts.entities[use.entity].owner) == module &&
+                if(module_of[facts.entities[use.entity].owner] == module &&
                    !facts.entities[use.entity].undefined) {
                     macros[module].insert(use.entity);
                 }
@@ -325,8 +509,8 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
     }
     for(auto& declaration: facts.usings) {
         for(auto file: facts.including_files(declaration.file, true)) {
-            if(reached[module_of(file)].contains(file)) {
-                exports[module_of(file)].try_emplace(
+            if(reached[module_of[file]].contains(file)) {
+                exports[module_of[file]].try_emplace(
                     {declaration.name, declaration.file, ExportForm::Name});
             }
         }
@@ -336,15 +520,15 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
     std::map<std::uint32_t, std::pair<std::string, bool>> unnamed;
     for(std::uint32_t entity = 0; entity < facts.entities.size(); entity += 1) {
         auto& info = facts.entities[entity];
-        auto module = module_of(info.owner);
+        auto module = module_of[info.owner];
         if(info.kind == SymbolKind::Macro || info.linkage != InternalLinkage::None ||
            info.export_name.empty() || !reached[module].contains(info.owner) ||
            ranges::none_of(info.units.empty() ? facts.files[info.owner].units : info.units,
-                           [&](std::uint32_t unit) { return module_of(unit) != module; })) {
+                           [&](std::uint32_t unit) { return module_of[unit] != module; })) {
             continue;
         }
         auto used = ranges::any_of(reverse.users[entity],
-                                   [&](std::uint32_t user) { return module_of(user) != module; });
+                                   [&](std::uint32_t user) { return module_of[user] != module; });
         auto& enumeration = facts.entities[info.top];
         if(info.kind != SymbolKind::EnumMember || enumeration.kind != SymbolKind::Enum) {
             exports[module][{info.export_name, info.owner, ExportForm::Name}] |= used;
@@ -361,165 +545,10 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
     for(auto& [enumeration, entry]: unnamed) {
         auto& [first, used] = entry;
         auto owner = facts.entities[enumeration].owner;
-        exports[module_of(owner)][{first, owner, ExportForm::EnumOf}] |= used;
+        exports[module_of[owner]][{first, owner, ExportForm::EnumOf}] |= used;
     }
 
-    // A kept module's header is included by the nearest files up its
-    // include chains that files of other modules include, the C library's
-    // <stdio.h> for its internal <bits/types/FILE.h>: those are meant to be
-    // named. Of several, the one on the chain that brought the header into
-    // a unit entering the user.
-    auto entry_of = [&](std::uint32_t module, std::uint32_t header, std::uint32_t user) {
-        llvm::DenseSet<std::uint32_t> chain;
-        for(auto [tree, node]: nodes_of[header]) {
-            auto& in = facts.trees[tree];
-            if(in.skipped[node] || (in.unit != user && !ranges::contains(in.files, user))) {
-                continue;
-            }
-            // A persisted parent column can be cyclic (see the manifest
-            // reader): no chain is longer than the tree.
-            for(std::size_t steps = 0; node != none && steps < in.parents.size();
-                node = in.parents[node], steps += 1) {
-                if(in.files[node] != none) {
-                    chain.insert(in.files[node]);
-                }
-            }
-            break;
-        }
-        llvm::DenseSet<std::uint32_t> visited{header};
-        llvm::SmallVector<std::uint32_t> level{header};
-        while(!level.empty()) {
-            llvm::SmallVector<std::uint32_t> entries, next;
-            for(auto file: level) {
-                auto& includers = facts.files[file].includers;
-                if(ranges::any_of(includers, [&](std::uint32_t includer) {
-                       return module_of(includer) != module;
-                   })) {
-                    entries.push_back(file);
-                }
-                for(auto includer: includers) {
-                    if(module_of(includer) == module && visited.insert(includer).second) {
-                        next.push_back(includer);
-                    }
-                }
-            }
-            if(!entries.empty()) {
-                auto on_chain = ranges::find_if(entries, [&](std::uint32_t file) {
-                    return chain.contains(file);
-                });
-                return on_chain != entries.end() ? *on_chain : entries.front();
-            }
-            level = std::move(next);
-        }
-        return header;
-    };
-    auto header_of = [&](std::uint32_t module, std::uint32_t file, std::string because) {
-        auto& info = facts.files[file];
-        auto by_path = std::format("\"{}\"", info.path);
-        InterfaceHeader header{.file = info.path,
-                               .include = by_path,
-                               .because = std::move(because)};
-        llvm::StringRef own_spelling;
-        for(std::size_t i = 0; i < info.includers.size(); i += 1) {
-            auto includer = info.includers[i];
-            llvm::StringRef spelled = info.spellings[i];
-            if(spelled.size() < 2) {
-                continue;
-            }
-            auto name = spelled.drop_front().drop_back();
-            if(spelled.starts_with("\"")) {
-                std::string beside(path::parent(facts.files[includer].path, path::Style::Posix));
-                path::push(beside, name, path::Style::Posix);
-                path::normalize(beside, path::DotDot::Fold, path::Style::Posix);
-                if(beside == info.path) {
-                    continue;
-                }
-            }
-            if(module_of(includer) == module) {
-                if(own_spelling.empty()) {
-                    own_spelling = spelled;
-                }
-                continue;
-            }
-            if(header.include == by_path ||
-               (spelled.starts_with("<") && !llvm::StringRef(header.include).starts_with("<"))) {
-                header.include = spelled;
-            }
-            if(!ranges::contains(header.names, name)) {
-                header.names.push_back(name.str());
-            }
-        }
-        if(header.include == by_path && !own_spelling.empty()) {
-            header.include = own_spelling.str();
-        }
-        ranges::sort(header.names);
-        return header;
-    };
-
-    // The TU-local entities each wrapped module's fragment holds that the
-    // code an importer can emit uses, from the definitions of its headers
-    // through what those call in turn (`_mm_set1_epi8` calls
-    // `_mm_set_epi8`), kept headers' inline functions included: an
-    // importer's inline code uses the copy of the module whose header it
-    // comes from. A constant initialized by a constant expression is no
-    // object where it is used by value.
-    auto tu_local = [&](const Entity& info) {
-        return info.linkage == InternalLinkage::Static ||
-               info.linkage == InternalLinkage::AnonymousNamespace;
-    };
-    auto function = [&](const Entity& info) {
-        return ranges::contains(std::array<SymbolKind, 3>{SymbolKind::Function,
-                                                          SymbolKind::Method,
-                                                          SymbolKind::Operator},
-                                info.kind);
-    };
-    auto emitted = [&](std::uint32_t entity) {
-        auto& info = facts.entities[entity];
-        return tu_local(info) && !facts.files[info.owner].source &&
-               (function(info) ||
-                (info.kind == SymbolKind::Variable && (!info.constant || !info.body.empty())));
-    };
-    std::vector<std::vector<std::uint32_t>> owned(facts.files.size());
-    for(std::uint32_t entity = 0; entity < facts.entities.size(); entity += 1) {
-        owned[facts.entities[entity].owner].push_back(entity);
-    }
-    llvm::DenseMap<std::uint32_t, std::set<std::uint32_t>> local_users;
-    for(std::uint32_t module = 0; module < count; module += 1) {
-        if(partition.kinds[module] != ModuleKind::Wrapped) {
-            continue;
-        }
-        llvm::DenseSet<std::uint32_t> used, passed;
-        llvm::SmallVector<std::uint32_t> pending;
-        auto use = [&](const BodyUse& named) {
-            auto entity = named.entity;
-            auto& info = facts.entities[entity];
-            if(emitted(entity)) {
-                if(used.insert(entity).second) {
-                    pending.push_back(entity);
-                }
-            } else if(function(info) &&
-                      partition.kinds[module_of(info.owner)] == ModuleKind::Textual &&
-                      passed.insert(entity).second) {
-                pending.push_back(entity);
-            }
-        };
-        for(auto file: reached[module]) {
-            if(module_of(file) != module) {
-                continue;
-            }
-            for(auto entity: owned[file]) {
-                if(!tu_local(facts.entities[entity])) {
-                    ranges::for_each(facts.entities[entity].body, use);
-                }
-            }
-        }
-        while(!pending.empty()) {
-            ranges::for_each(facts.entities[pending.pop_back_val()].body, use);
-        }
-        for(auto entity: used) {
-            local_users[entity].insert(module);
-        }
-    }
+    auto local_users = used_tu_locals(facts, partition, reached);
 
     std::vector<Interface> result;
     for(std::uint32_t module = 0; module < count; module += 1) {
@@ -528,7 +557,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
         // A wrapped module's private headers, which only its sources reach,
         // are no part of its unit.
         for(std::uint32_t file = 0; file < facts.files.size(); file += 1) {
-            if(module_of(file) != module ||
+            if(module_of[file] != module ||
                (partition.kinds[module] == ModuleKind::Wrapped && !reached[module].contains(file) &&
                 !textual[module].contains(file))) {
                 continue;
@@ -542,7 +571,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
         }
         ranges::sort(interface.imports);
         for(auto file: entries[module]) {
-            interface.entries.push_back(header_of(module, file, {}));
+            interface.entries.push_back(interface_header(facts, partition, module, file, {}));
         }
         ranges::sort(interface.entries, {}, &InterfaceHeader::file);
         std::map<std::uint32_t, std::string> included;
@@ -554,15 +583,17 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
             auto [entity, user] = because[module].lookup(header);
             auto reason =
                 std::format("{} in {}", facts.entities[entity].name, facts.files[user].path);
-            auto entry = entry_of(module, header, user);
+            auto entry = reach.entry_of(module, header, user);
             included.try_emplace(entry, reason);
             if(locals[module].contains(header)) {
-                interface.locals.push_back(
-                    {.file = facts.files[header].path, .entry = header_of(module, entry, reason)});
+                interface.locals.push_back({
+                    .file = facts.files[header].path,
+                    .entry = interface_header(facts, partition, module, entry, reason),
+                });
             }
         }
         for(auto& [file, reason]: included) {
-            interface.textual.push_back(header_of(module, file, reason));
+            interface.textual.push_back(interface_header(facts, partition, module, file, reason));
         }
         ranges::sort(interface.textual, {}, &InterfaceHeader::file);
         ranges::sort(interface.locals, {}, &InterfaceLocal::file);
@@ -577,7 +608,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
             }
             while(!pending.empty()) {
                 auto file = pending.pop_back_val();
-                if(module_of(file) == module && fragment.insert(file).second) {
+                if(module_of[file] == module && fragment.insert(file).second) {
                     pending.append(facts.files[file].includes.begin(),
                                    facts.files[file].includes.end());
                 }
@@ -599,12 +630,12 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
             // headers name: their headers no emptied entry brings in.
             std::set<std::uint32_t> used;
             for(std::uint32_t file = 0; file < facts.files.size(); file += 1) {
-                if(module_of(file) != module || facts.files[file].source) {
+                if(module_of[file] != module || facts.files[file].source) {
                     continue;
                 }
                 for(auto& use: facts.uses[file]) {
                     auto owner = facts.entities[use.entity].owner;
-                    auto other = module_of(owner);
+                    auto other = module_of[owner];
                     if(other != module && partition.kinds[other] == ModuleKind::Wrapped &&
                        textual[other].contains(owner)) {
                         used.insert(owner);
@@ -612,7 +643,8 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
                 }
             }
             for(auto header: used) {
-                interface.textual_uses.push_back(header_of(module_of(header), header, {}));
+                interface.textual_uses.push_back(
+                    interface_header(facts, partition, module_of[header], header, {}));
             }
             // clang bug: clang mangles internal linkage alike across modules
             // (Interface::shared_locals, clice-io/clice#1057 item 10).
@@ -648,7 +680,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
         for(auto& alias: facts.aliases) {
             auto charged = facts.charged_files(alias.file);
             if(ranges::any_of(charged, [&](std::uint32_t file) {
-                   return module_of(file) == module && unit_files.contains(file);
+                   return module_of[file] == module && unit_files.contains(file);
                })) {
                 interface.aliases.push_back({.name = alias.name, .target = alias.target});
             }
@@ -680,7 +712,7 @@ std::vector<Interface> interfaces(const Facts& facts, const Partition& partition
             auto& info = facts.entities[entity];
             return InterfaceMacro{
                 .name = info.name,
-                .module = partition.modules[module_of(info.owner)],
+                .module = partition.modules[module_of[info.owner]],
                 .file = facts.files[info.owner].path,
                 .directive = info.directive,
             };

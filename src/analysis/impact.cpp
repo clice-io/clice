@@ -101,11 +101,10 @@ std::vector<Impact> Report::impact() const {
             impact.churn = churn->values.lookup(impact.path);
         }
     }
-    ranges::sort(result, [](auto& lhs, auto& rhs) {
-        auto weight = [](const Impact& impact) {
-            return impact.churn.value_or(1.0) * impact.partitioned;
-        };
-        return std::tuple(weight(lhs), rhs.path) > std::tuple(weight(rhs), lhs.path);
+    ranges::sort(result, [](const Impact& lhs, const Impact& rhs) {
+        auto left = lhs.churn.value_or(1.0) * lhs.partitioned;
+        auto right = rhs.churn.value_or(1.0) * rhs.partitioned;
+        return std::tie(left, rhs.path) > std::tie(right, lhs.path);
     });
     return result;
 }

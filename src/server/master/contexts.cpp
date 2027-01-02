@@ -12,8 +12,10 @@ import :vfs.path;
 
 namespace clice {
 
+namespace {
+
 /// The protocol's form of a listed context.
-static ext::ContextItem to_item(const FileTable& files, ListedContext listed) {
+ext::ContextItem to_item(const FileTable& files, ListedContext listed) {
     return {
         .label = std::move(listed.label),
         .description = std::move(listed.description),
@@ -22,6 +24,41 @@ static ext::ContextItem to_item(const FileTable& files, ListedContext listed) {
         .command_hash = std::move(listed.command_hash),
     };
 }
+
+bool has_context(llvm::ArrayRef<ListedContext> items, const ListedContext& target) {
+    for(const auto& item: items) {
+        if(item.same_context(target)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+async::task<bool> offers_context(std::shared_ptr<ServedProject> project,
+                                 Fid path_id,
+                                 ListedContext wanted_item) {
+    // The listing counts the places the host's compile enters the file
+    // by its include tree.
+    ContextChoice wanted{.host = wanted_item.file};
+    co_await project->project.resolve_with_trees(path_id, [&] {
+        return project->command_request(path_id, &wanted);
+    });
+    co_return has_context(project->project.list_contexts(path_id), wanted_item);
+}
+
+/// How clice/currentContext names where a command comes from.
+std::string_view source_name(CommandSource source) {
+    switch(source) {
+        case CommandSource::Database: return "database";
+        case CommandSource::Host: return "host";
+        case CommandSource::Default: return "default";
+        case CommandSource::Borrowed: return "borrowed";
+        case CommandSource::Fallback: return "fallback";
+    }
+    std::unreachable();
+}
+
+}  // namespace
 
 const MasterServer::ChoiceEntry* MasterServer::choice(Fid path_id) const {
     auto it = choices.find(path_id);
@@ -167,9 +204,7 @@ ext::QueryContextResult MasterServer::query_contexts(Fid path_id,
                 continue;
             }
             for(auto& item: project->project.list_contexts(path_id)) {
-                if(ranges::none_of(items, [&](const ListedContext& known) {
-                       return known.same_context(item);
-                   })) {
+                if(!has_context(items, item)) {
                     items.push_back(std::move(item));
                 }
             }
@@ -196,30 +231,19 @@ async::task<ext::SwitchContextResult>
 
     // The project offering the chosen item: the file's own first, then the
     // others, in the order query_contexts listed them.
-    auto owner = owner_of(path_id).shared_from_this();
-    auto offers = [&](ServedProject& project) -> async::task<bool> {
-        // The listing counts the places the host's compile enters the file
-        // by its include tree.
-        ContextChoice wanted{.host = context_path_id};
-        co_await project.project.resolve_with_trees(path_id, [&] {
-            return project.command_request(path_id, &wanted);
-        });
-        ListedContext listed{
-            .file = context_path_id,
-            .occurrence = params.occurrence,
-            .command_hash = params.command_hash,
-        };
-        co_return ranges::any_of(
-            project.project.list_contexts(path_id),
-            [&](const ListedContext& item) { return item.same_context(listed); });
+    ListedContext wanted{
+        .file = context_path_id,
+        .occurrence = params.occurrence,
+        .command_hash = params.command_hash,
     };
+    auto owner = owner_of(path_id).shared_from_this();
     auto target = owner;
-    if(!co_await offers(*owner)) {
+    if(!co_await offers_context(owner, path_id, wanted)) {
         target.reset();
         // Copied: a project may come or go while a tree is taken.
         auto candidates = projects;
         for(auto& project: candidates) {
-            if(co_await offers(*project)) {
+            if(co_await offers_context(project, path_id, wanted)) {
                 target = project;
                 break;
             }
@@ -259,18 +283,6 @@ async::task<ext::SwitchContextResult>
     replace_shown(*document);
     result.success = true;
     co_return result;
-}
-
-/// How clice/currentContext names where a command comes from.
-static std::string_view source_name(CommandSource source) {
-    switch(source) {
-        case CommandSource::Database: return "database";
-        case CommandSource::Host: return "host";
-        case CommandSource::Default: return "default";
-        case CommandSource::Borrowed: return "borrowed";
-        case CommandSource::Fallback: return "fallback";
-    }
-    std::unreachable();
 }
 
 async::task<ext::CurrentContextResult> MasterServer::current_context(Fid path_id) {

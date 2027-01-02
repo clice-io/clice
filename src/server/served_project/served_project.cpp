@@ -137,18 +137,21 @@ bool has_build(const Project& project) {
     // The rules of the user's file and the editor's apply to every folder,
     // one without C/C++ files among them: theirs count by a database they
     // name that is there.
-    bool declared = ranges::any_of(project.settings.compiled_rules, [&](const CompiledRule& rule) {
+    for(const auto& rule: project.settings.compiled_rules) {
         if(!rule.active_under(project.rules.configuration())) {
-            return false;
+            continue;
         }
         if(rule.layer == SettingsLayer::User || rule.layer == SettingsLayer::Editor) {
-            return ranges::any_of(rule.compile_commands, [](const Spelling& database) {
-                return fs::exists(database.str());
-            });
+            for(const auto& database: rule.compile_commands) {
+                if(fs::exists(database.str())) {
+                    return true;
+                }
+            }
+        } else if(rule.declares_sources()) {
+            return true;
         }
-        return rule.declares_sources();
-    });
-    if(declared || !discovered_databases(project.root).empty()) {
+    }
+    if(!discovered_databases(project.root).empty()) {
         return true;
     }
     auto store = CacheStore::open(path::join(project.settings.cache_dir, "cache"),

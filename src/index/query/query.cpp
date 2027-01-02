@@ -5,6 +5,95 @@ import :vfs.file_system;
 
 namespace clice::index {
 
+namespace {
+
+bool emit_source_relations(const IndexSource& source,
+                           SymbolHash hash,
+                           RelationKind kind,
+                           bool with_instantiations,
+                           IndexQuery::RelationVisitor visitor) {
+    bool stopped = false;
+    source.shard->relations_of(hash, kind, [&](const Relation& relation) {
+        if(!visitor(source, relation)) {
+            stopped = true;
+            return false;
+        }
+        return true;
+    });
+    if(stopped || !with_instantiations || source.instantiations.empty()) {
+        return !stopped;
+    }
+    auto instantiated = source;
+    instantiated.origin = SiteOrigin::Instantiation;
+    auto expanded = source;
+    expanded.origin = SiteOrigin::Expansion;
+    for(auto* instantiations: source.instantiations) {
+        if(!resolved_relations(*instantiations,
+                               hash,
+                               kind,
+                               [&](const Relation& relation, bool expansion) {
+                                   return visitor(expansion ? expanded : instantiated, relation);
+                               })) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::optional<IndexQuery::Cursor> cursor_in_shard(const IndexQuery& query,
+                                                  const IndexSource& source,
+                                                  const Shard& shard,
+                                                  std::uint32_t offset,
+                                                  bool with_instantiations,
+                                                  std::string& kept) {
+    auto is_macro = [&](SymbolHash hash) {
+        auto info = query.symbol_info(hash, source.file);
+        return info && info->kind == SymbolKind::Macro;
+    };
+    auto named = named_at(shard, offset, is_macro);
+    if(with_instantiations && &shard == source.shard) {
+        for(auto* instantiations: source.instantiations) {
+            add_resolved(*instantiations, offset, true, named);
+        }
+    }
+    if(!named) {
+        return std::nullopt;
+    }
+    // A separator — `:`, `=`, `&&`, `||`, `?` — leading to what it does not
+    // spell (a range-for's `begin`, a copy's constructor) gives way to the
+    // name it follows: `for(auto& x: xs)` with the cursor right after `x`
+    // stands on `x`.
+    if(offset > 0 && named->range.begin == offset && named->range.length() <= 2) {
+        bool is_operator = false;
+        for(auto hash: named->symbols) {
+            auto info = query.symbol_info(hash, source.file);
+            if(info && name_form(info->flags) == NameForm::Operator) {
+                is_operator = true;
+                break;
+            }
+        }
+        auto text = !is_operator ? query.source_text(source, kept) : std::nullopt;
+        if(text && ranges::contains(std::array{":", "=", "&&", "||", "?"},
+                                    text->slice(named->range.begin, named->range.end))) {
+            if(auto before = named_at(shard, offset - 1, is_macro);
+               before && before->range.end == offset) {
+                named = std::move(before);
+            }
+        }
+    }
+    auto site = IndexSource{.file = source.file,
+                            .path = source.path,
+                            .shard = &shard,
+                            .positions = source.positions}
+                    .site(named->range);
+    if(!site) {
+        return std::nullopt;
+    }
+    return IndexQuery::Cursor{.symbols = std::move(named->symbols), .site = *site};
+}
+
+}  // namespace
+
 std::optional<llvm::StringRef> disk_text(llvm::StringRef path,
                                          const Shard& shard,
                                          std::string& kept) {
@@ -466,105 +555,106 @@ void IndexQuery::for_each_relation(SymbolHash hash,
                                    Order order,
                                    SourceMask mask,
                                    RelationVisitor visitor) const {
-    bool stopped = false;
-    auto emit = [&](const IndexSource& source) {
-        source.shard->relations_of(hash, kind, [&](const Relation& relation) {
-            if(!visitor(source, relation)) {
-                stopped = true;
-                return false;
+    // Live sources outrank disk shards: they carry the index as seen
+    // under the buffer's context, and exist even when no disk TU has
+    // been indexed — the in-memory-file case behind empty
+    // go-to-definition. First the buffers' own indexes, then their
+    // preamble regions, then the header entries.
+    constexpr std::array live_first = {
+        IndexSource::Kind::SessionShard,
+        IndexSource::Kind::PreambleShard,
+        IndexSource::Kind::Overlay,
+        IndexSource::Kind::Shard,
+    };
+    constexpr std::array disk_first = {
+        IndexSource::Kind::Shard,
+        IndexSource::Kind::SessionShard,
+        IndexSource::Kind::Overlay,
+        IndexSource::Kind::PreambleShard,
+    };
+
+    for(auto phase: order == Order::LiveFirst ? live_first : disk_first) {
+        switch(phase) {
+            case IndexSource::Kind::Shard: {
+                // TODO: each reference file is resolved (stale check, display path,
+                // positions, instantiation shard) before its shard is asked for a relation
+                // of `kind`: narrow kinds on widely referenced symbols pay that per file.
+                if(!mask.shard) {
+                    break;
+                }
+                bool completed = true;
+                llvm::SmallDenseSet<Fid, 8> seen;
+                auto visit_file = [&](Fid file) {
+                    if(!completed || !seen.insert(file).second) {
+                        return;
+                    }
+                    auto source = serving(file);
+                    if(!source || source->kind != IndexSource::Kind::Shard) {
+                        return;
+                    }
+                    completed =
+                        emit_source_relations(*source, hash, kind, with_instantiations, visitor);
+                };
+                for_each_disk_file(hash, anchor, kind, visit_file);
+                if(with_instantiations) {
+                    index.for_each_file(hash, SymbolFiles::Instantiating, visit_file);
+                }
+                if(!completed) {
+                    return;
+                }
+                break;
             }
-            return true;
-        });
-        if(stopped || !with_instantiations || source.instantiations.empty()) {
-            return !stopped;
-        }
-        auto instantiated = source;
-        instantiated.origin = SiteOrigin::Instantiation;
-        auto expanded = source;
-        expanded.origin = SiteOrigin::Expansion;
-        for(auto* instantiations: source.instantiations) {
-            stopped = !resolved_relations(*instantiations,
-                                          hash,
-                                          kind,
-                                          [&](const Relation& relation, bool expansion) {
-                                              return visitor(expansion ? expanded : instantiated,
-                                                             relation);
-                                          });
-            if(stopped) {
+            case IndexSource::Kind::SessionShard: {
+                if(!mask.session) {
+                    break;
+                }
+                for(auto& buffer: open) {
+                    auto* shard = buffer_shard(buffer);
+                    if(shard && !emit_source_relations(
+                                    buffer_source(IndexSource::Kind::SessionShard, buffer, *shard),
+                                    hash,
+                                    kind,
+                                    with_instantiations,
+                                    visitor)) {
+                        return;
+                    }
+                }
+                break;
+            }
+            case IndexSource::Kind::PreambleShard: {
+                if(!mask.preamble) {
+                    break;
+                }
+                bool completed = true;
+                for_each_preamble([&](const IndexSource& source) {
+                    completed =
+                        emit_source_relations(source, hash, kind, with_instantiations, visitor);
+                    return completed;
+                });
+                if(!completed) {
+                    return;
+                }
+                break;
+            }
+            case IndexSource::Kind::Overlay: {
+                if(!mask.overlay) {
+                    break;
+                }
+                bool completed = true;
+                auto visit_overlay = [&](const TUIndex& state) {
+                    completed = visit_overlay_relations(state, hash, kind, visitor);
+                    return completed;
+                };
+                for_each_overlay(visit_overlay);
+                if(completed) {
+                    for_each_session_index(visit_overlay);
+                }
+                if(!completed) {
+                    return;
+                }
                 break;
             }
         }
-        return !stopped;
-    };
-
-    // TODO: each reference file is resolved (stale check, display path,
-    // positions, instantiation shard) before its shard is asked for a relation
-    // of `kind`: narrow kinds on widely referenced symbols pay that per file.
-    auto disk = [&] {
-        if(!mask.shard) {
-            return true;
-        }
-        bool completed = true;
-        llvm::SmallDenseSet<Fid, 8> seen;
-        auto visit = [&](Fid file) {
-            if(!completed || !seen.insert(file).second) {
-                return;
-            }
-            auto source = serving(file);
-            if(!source || source->kind != IndexSource::Kind::Shard) {
-                return;
-            }
-            completed = emit(*source);
-        };
-        for_each_disk_file(hash, anchor, kind, visit);
-        if(with_instantiations) {
-            index.for_each_file(hash, SymbolFiles::Instantiating, visit);
-        }
-        return completed;
-    };
-    auto sessions = [&] {
-        if(!mask.session) {
-            return true;
-        }
-        for(auto& buffer: open) {
-            auto* shard = buffer_shard(buffer);
-            if(shard && !emit(buffer_source(IndexSource::Kind::SessionShard, buffer, *shard))) {
-                return false;
-            }
-        }
-        return true;
-    };
-    auto preambles = [&] {
-        if(!mask.preamble) {
-            return true;
-        }
-        for_each_preamble(emit);
-        return !stopped;
-    };
-    auto overlays = [&] {
-        if(!mask.overlay) {
-            return true;
-        }
-        auto visit = [&](const TUIndex& state) {
-            stopped = !visit_overlay_relations(state, hash, kind, visitor);
-            return !stopped;
-        };
-        for_each_overlay(visit);
-        if(!stopped) {
-            for_each_session_index(visit);
-        }
-        return !stopped;
-    };
-
-    if(order == Order::LiveFirst) {
-        // Live sources outrank disk shards: they carry the index as seen
-        // under the buffer's context, and exist even when no disk TU has
-        // been indexed — the in-memory-file case behind empty
-        // go-to-definition. First the buffers' own indexes, then their
-        // preamble regions, then the header entries.
-        [[maybe_unused]] bool completed = sessions() && preambles() && overlays() && disk();
-    } else {
-        [[maybe_unused]] bool completed = disk() && sessions() && overlays() && preambles();
     }
 }
 
@@ -620,63 +710,19 @@ std::optional<IndexQuery::Cursor> IndexQuery::symbol_at(Fid file, std::uint32_t 
     if(!source) {
         return std::nullopt;
     }
-    std::optional<Cursor> cursor;
-    auto is_macro = [&](SymbolHash hash) {
-        auto info = symbol_info(hash, file);
-        return info && info->kind == SymbolKind::Macro;
-    };
-    // A separator — `:`, `=`, `&&`, `||`, `?` — leading to what it does not
-    // spell (a range-for's `begin`, a copy's constructor) gives way to the
-    // name it follows: `for(auto& x: xs)` with the cursor right after `x`
-    // stands on `x`.
     std::string kept;
-    auto separates = [&](const Named& named) {
-        if(named.range.begin != offset || named.range.length() > 2 ||
-           ranges::any_of(named.symbols, [&](SymbolHash hash) {
-               auto info = symbol_info(hash, file);
-               return info && name_form(info->flags) == NameForm::Operator;
-           })) {
-            return false;
-        }
-        auto text = source_text(*source, kept);
-        return text && ranges::contains(std::array{":", "=", "&&", "||", "?"},
-                                        text->slice(named.range.begin, named.range.end));
-    };
-    auto hit = [&](const Shard& shard) {
-        auto named = named_at(shard, offset, is_macro);
-        if(with_instantiations && &shard == source->shard) {
-            for(auto* instantiations: source->instantiations) {
-                add_resolved(*instantiations, offset, true, named);
-            }
-        }
-        if(!named) {
-            return false;
-        }
-        if(offset > 0 && separates(*named)) {
-            if(auto before = named_at(shard, offset - 1, is_macro);
-               before && before->range.end == offset) {
-                named = std::move(before);
-            }
-        }
-        auto site = IndexSource{.file = file,
-                                .path = source->path,
-                                .shard = &shard,
-                                .positions = source->positions}
-                        .site(named->range);
-        if(!site) {
-            return false;
-        }
-        cursor = Cursor{.symbols = std::move(named->symbols), .site = *site};
-        return true;
-    };
-    if(hit(*source->shard)) {
+    if(auto cursor =
+           cursor_in_shard(*this, *source, *source->shard, offset, with_instantiations, kept)) {
         return cursor;
     }
     // The preamble region's occurrences (macro definitions and references
     // before the bound) are served only from a preamble index built from
     // this very file that still describes its start (preamble drift,
     // shared-PCH identity).
-    with_preamble(*source, [&](const Shard& preamble) { hit(preamble); });
+    std::optional<Cursor> cursor;
+    with_preamble(*source, [&](const Shard& preamble) {
+        cursor = cursor_in_shard(*this, *source, preamble, offset, with_instantiations, kept);
+    });
     return cursor;
 }
 
@@ -708,17 +754,19 @@ bool IndexQuery::relates_at(Fid file,
     if(!source) {
         return false;
     }
-    bool found = false;
-    auto hit = [&](const Shard& shard) {
-        shard.relations_of(symbol, kind, [&](const Relation& relation) {
+    auto relates = [range, symbol, kind](const Shard& shard) {
+        bool found = false;
+        shard.relations_of(symbol, kind, [range, &found](const Relation& relation) {
             found = relation.range == range;
             return !found;
         });
         return found;
     };
-    if(!hit(*source->shard)) {
-        with_preamble(*source, [&](const Shard& preamble) { hit(preamble); });
+    if(relates(*source->shard)) {
+        return true;
     }
+    bool found = false;
+    with_preamble(*source, [&](const Shard& preamble) { found = relates(preamble); });
     return found;
 }
 

@@ -124,7 +124,7 @@ void pump(PipeOutput& output) {
         return;
     }
     // The first `count` bytes of the backlog; true when the pipe took them.
-    auto deliver = [&](std::size_t count) {
+    auto deliver = [&output](std::size_t count) {
         auto [written, _] = write_out(output.fd, std::string_view(output.pending).substr(0, count));
         if(written > 0) {
             output.front_partial = output.pending[written - 1] != '\n';
@@ -477,20 +477,20 @@ void write(PipeOutput& output, std::string_view text) {
 }
 
 void write(FileOutput& output, std::string_view text) {
-    auto all = [&](std::string_view bytes) {
+    auto write_all = [&output](std::string_view bytes) {
         auto [written, error] = write_out(output.fd, bytes);
         output.size += written;
         output.torn = error ? output.torn || written > 0 : false;
         output.last_error = error ? error : output.last_error;
         return !error;
     };
-    if(output.unreported != 0 && all(std::format("{}[logging] dropped {} line(s): {}\n",
-                                                 output.torn ? "\n" : "",
-                                                 output.unreported,
-                                                 output.last_error.message()))) {
+    if(output.unreported != 0 && write_all(std::format("{}[logging] dropped {} line(s): {}\n",
+                                                       output.torn ? "\n" : "",
+                                                       output.unreported,
+                                                       output.last_error.message()))) {
         output.unreported = 0;
     }
-    if(output.unreported == 0 && all(text)) {
+    if(output.unreported == 0 && write_all(text)) {
         return;
     }
     output.dropped += 1;
@@ -557,11 +557,16 @@ void set_project_roots(llvm::ArrayRef<std::string> paths) {
         // absolute.
         auto& shortest = *ranges::min_element(paths, {}, &std::string::size);
         auto ancestors = fs::path::ancestors(fs::path::parent(shortest));
-        auto common = ranges::find_if(ancestors, [&](std::string_view ancestor) {
-            return ranges::all_of(paths,
-                                  [&](auto& path) { return fs::path::is_within(path, ancestor); });
-        });
-        if(common == ancestors.end() || fs::path::filename(*common).empty()) {
+        std::optional<std::string_view> common;
+        for(std::string_view ancestor: ancestors) {
+            if(ranges::all_of(paths, [ancestor](const auto& path) {
+                   return fs::path::is_within(path, ancestor);
+               })) {
+                common = ancestor;
+                break;
+            }
+        }
+        if(!common || fs::path::filename(*common).empty()) {
             return;
         }
         for(auto& path: paths) {

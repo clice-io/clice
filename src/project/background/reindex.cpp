@@ -41,18 +41,21 @@ void ReindexQueue::move_to_front(llvm::ArrayRef<Fid> files) {
     if(rank.empty()) {
         return;
     }
-    auto lead = [&](auto begin, auto end) {
-        auto rest = ranges::stable_partition(begin, end, [&](Fid id) { return rank.contains(id); });
-        ranges::sort(begin, rest.begin(), {}, [&](Fid id) { return rank.find(id)->second; });
+    auto lead = [&rank](std::span<Fid> slice) {
+        auto rest = ranges::stable_partition(slice, [&rank](Fid id) { return rank.contains(id); });
+        ranges::sort(slice.begin(), rest.begin(), {}, [&rank](Fid id) {
+            return rank.find(id)->second;
+        });
     };
-    lead(order.begin() + position, order.begin() + pass_end);
-    lead(order.begin() + pass_end, order.end());
+    auto pending = std::span(order);
+    lead(pending.subspan(position, pass_end - position));
+    lead(pending.subspan(pass_end));
 }
 
 void ReindexQueue::compact_order() {
     std::vector<Fid> live;
     live.reserve(pending_count);
-    for(std::size_t i = position; i < order.size(); ++i) {
+    for(std::size_t i = position; i < order.size(); i += 1) {
         auto id = order[i];
         if(queued(id)) {
             live.push_back(id);

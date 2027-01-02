@@ -92,6 +92,22 @@ struct Target {
     Spelling name;
 };
 
+bool in_nested_project(CanonicalRef path, CanonicalRef root, llvm::StringMap<bool>& nested) {
+    bool found = false;
+    path::walk_ancestors(path.parent(), [&](CanonicalRef dir) {
+        if(dir == root || !path::is_within(dir, root)) {
+            return false;
+        }
+        auto [it, inserted] = nested.try_emplace(llvm::StringRef(dir));
+        if(inserted) {
+            it->second = has_configuration_file(Spelling(dir));
+        }
+        found = it->second;
+        return !found;
+    });
+    return found;
+}
+
 /// The files `clice format` formats without arguments: the build's
 /// translation units that are the project's own (project_file: not in
 /// a build tree, where FetchContent puts the sources it fetches) and
@@ -133,21 +149,6 @@ std::vector<Target> project_files(Project& project, llvm::ArrayRef<Fid> members)
     }
 
     llvm::StringMap<bool> nested;
-    auto in_nested = [&](CanonicalRef path) {
-        bool found = false;
-        path::walk_ancestors(path.parent(), [&](CanonicalRef dir) {
-            if(dir == root || !path::is_within(dir, root)) {
-                return false;
-            }
-            auto [it, inserted] = nested.try_emplace(llvm::StringRef(dir));
-            if(inserted) {
-                it->second = has_configuration_file(Spelling(dir));
-            }
-            found = it->second;
-            return !found;
-        });
-        return found;
-    };
 
     // A unit beside a database of its own directory, or in a directory its
     // own command searches as a system one, is still the project's: the
@@ -159,7 +160,8 @@ std::vector<Target> project_files(Project& project, llvm::ArrayRef<Fid> members)
         // A header only a command forces in, which no unit's text
         // includes, is left as it is: often a build generated it (CMake's
         // cmake_pch.hxx).
-        if(!formats(path) || !project.rules.formattable(rule_path(files, fid)) || in_nested(path) ||
+        if(!formats(path) || !project.rules.formattable(rule_path(files, fid)) ||
+           in_nested_project(path, root, nested) ||
            (unit.contains(fid) ? !project_file(root, cache_dir, path)
                                : project.dep_graph.get_includers(fid).empty() ||
                                      ranges::any_of(skipped_dirs, [&](auto& dir) {

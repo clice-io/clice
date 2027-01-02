@@ -343,22 +343,10 @@ public:
                                            llvm::ArrayRef<BlobKey> removes) override {
         // The grow request answers the last write alone.
         map_full.store(false, std::memory_order_relaxed);
-        auto fail_all = [&](int rc, llvm::StringRef stage) -> std::expected<void, std::string> {
-            note_error(rc);
-            if(rc == MDB_MAP_FULL) {
-                map_full.store(true, std::memory_order_relaxed);
-                auto [size, grown] = growth();
-                if(auto refused = growth_refused(env, grown - size)) {
-                    return std::unexpected(
-                        std::format("it cannot grow to {}: {}", format_bytes(grown), *refused));
-                }
-            }
-            return std::unexpected(std::format("{} failed: {}", stage, mdb_strerror(rc)));
-        };
         clear_dead_readers(env);
         MDB_txn* wtxn = nullptr;
         if(int rc = mdb_txn_begin(env, nullptr, 0, &wtxn)) {
-            return fail_all(rc, "begin");
+            return fail_write(rc, "begin");
         }
         for(auto& blob: puts) {
             auto encoded = encode_key(blob.kind, blob.key);
@@ -366,7 +354,7 @@ public:
             auto mv = to_val(as_chars(blob.bytes));
             if(int rc = mdb_put(wtxn, dbi, &mk, &mv, 0)) {
                 mdb_txn_abort(wtxn);
-                return fail_all(rc, "put");
+                return fail_write(rc, "put");
             }
         }
         for(auto& [kind, key]: removes) {
@@ -374,11 +362,11 @@ public:
             auto mk = to_val(encoded);
             if(int rc = mdb_del(wtxn, dbi, &mk, nullptr); rc != 0 && rc != MDB_NOTFOUND) {
                 mdb_txn_abort(wtxn);
-                return fail_all(rc, "del");
+                return fail_write(rc, "del");
             }
         }
         if(int rc = mdb_txn_commit(wtxn)) {
-            return fail_all(rc, "commit");
+            return fail_write(rc, "commit");
         }
         if(int rc = cover_declared_pages(env)) {
             LOG_WARN("Cannot extend the index database over its pages: {}", mdb_strerror(rc));
@@ -544,6 +532,19 @@ public:
     }
 
 private:
+    std::expected<void, std::string> fail_write(int rc, llvm::StringRef stage) {
+        note_error(rc);
+        if(rc == MDB_MAP_FULL) {
+            map_full.store(true, std::memory_order_relaxed);
+            auto [size, grown] = growth();
+            if(auto refused = growth_refused(env, grown - size)) {
+                return std::unexpected(
+                    std::format("it cannot grow to {}: {}", format_bytes(grown), *refused));
+            }
+        }
+        return std::unexpected(std::format("{} failed: {}", stage, mdb_strerror(rc)));
+    }
+
     /// How the file's pages are used as of `snapshot`.
     std::optional<PageUsage> usage_of(MDB_txn* snapshot) const {
         MDB_envinfo info;
@@ -760,6 +761,42 @@ std::expected<MetaCheck, Corruption>
     return mdb_txn_commit(wtxn) == 0 ? MetaCheck::Ok : MetaCheck::Transient;
 }
 
+/// Close `env` after `stage` failed with `rc`. Nullopt when the failure was
+/// repaired by deleting the database and the caller should retry; otherwise
+/// the error giving up with persistence disabled.
+std::optional<std::string> fail_open(MDB_env* env,
+                                     int rc,
+                                     llvm::StringRef path,
+                                     llvm::StringRef stage,
+                                     bool read_only,
+                                     bool created,
+                                     bool& repaired) {
+    mdb_env_close(env);
+    if(read_only && is_corruption(rc)) {
+        return std::format(
+            "Index database at {} is damaged ({} failed: {}); run `clice index` to repair it",
+            path,
+            stage,
+            mdb_strerror(rc));
+    }
+    if(is_corruption(rc) && !repaired) {
+        LOG_WARN("Index database at {} is corrupt ({} failed: {}); rebuilding",
+                 path,
+                 stage,
+                 mdb_strerror(rc));
+        remove_database_files(path);
+        repaired = true;
+        return std::nullopt;
+    }
+    if(created) {
+        remove_database_files(path);
+    }
+    return std::format("Cannot open the index database at {} ({} failed: {})",
+                       path,
+                       stage,
+                       mdb_strerror(rc));
+}
+
 std::expected<std::unique_ptr<LmdbDatabase>, std::string> open_lmdb_env(llvm::StringRef directory,
                                                                         std::size_t initial_mapsize,
                                                                         bool read_only) {
@@ -810,25 +847,20 @@ std::expected<std::unique_ptr<LmdbDatabase>, std::string> open_lmdb_env(llvm::St
     // same discipline the loader applies to an unreadable header.
     bool repaired = false;
     int reopens = 0;
-    // Why the last attempt gave up.
-    std::string why;
     while(true) {
         // Giving up must not leave behind a file this attempt created
         // (make_sparse and mdb_env_open both create on demand): a later
         // session would misread the abandoned uninitialized placeholder as
         // corruption and log a spurious rebuild.
         bool created = !read_only && !fs::exists(path);
-        auto discard_created = [&] {
-            if(created) {
-                remove_database_files(path);
-            }
-        };
         if(!read_only) {
             make_sparse(path);
         }
         MDB_env* env = nullptr;
         if(int rc = mdb_env_create(&env)) {
-            discard_created();
+            if(created) {
+                remove_database_files(path);
+            }
             return std::unexpected(
                 std::format("Cannot create the index database environment: {}", mdb_strerror(rc)));
         }
@@ -838,41 +870,12 @@ std::expected<std::unique_ptr<LmdbDatabase>, std::string> open_lmdb_env(llvm::St
         // for no `clice query`; one on a read-only mount does, where LMDB
         // skips the lock.
         unsigned flags = lmdb_flags | (read_only ? MDB_RDONLY : 0);
-        // True = the failure was repaired by deleting the database and the
-        // loop should retry; false = give up with persistence disabled.
-        auto fail = [&](int rc, llvm::StringRef stage) {
-            mdb_env_close(env);
-            if(read_only && is_corruption(rc)) {
-                why = std::format(
-                    "Index database at {} is damaged ({} failed: {}); run `clice index` to "
-                    "repair it",
-                    path,
-                    stage,
-                    mdb_strerror(rc));
-                return false;
-            }
-            if(is_corruption(rc) && !repaired) {
-                LOG_WARN("Index database at {} is corrupt ({} failed: {}); rebuilding",
-                         path,
-                         stage,
-                         mdb_strerror(rc));
-                remove_database_files(path);
-                repaired = true;
-                return true;
-            }
-            why = std::format("Cannot open the index database at {} ({} failed: {})",
-                              path,
-                              stage,
-                              mdb_strerror(rc));
-            discard_created();
-            return false;
-        };
 
         if(int rc = mdb_env_open(env, path.c_str(), flags, 0644)) {
-            if(fail(rc, "open")) {
-                continue;
+            if(auto why = fail_open(env, rc, path, "open", read_only, created, repaired)) {
+                return std::unexpected(std::move(*why));
             }
-            return std::unexpected(std::move(why));
+            continue;
         }
         if(!read_only) {
             clear_dead_readers(env);
@@ -898,10 +901,10 @@ std::expected<std::unique_ptr<LmdbDatabase>, std::string> open_lmdb_env(llvm::St
             continue;
         }
         if(rc != 0) {
-            if(fail(rc, "snapshot")) {
-                continue;
+            if(auto why = fail_open(env, rc, path, "snapshot", read_only, created, repaired)) {
+                return std::unexpected(std::move(*why));
             }
-            return std::unexpected(std::move(why));
+            continue;
         }
         if(read_only) {
             if(auto [length, declared] = coverage(env); length < declared) {
@@ -916,26 +919,27 @@ std::expected<std::unique_ptr<LmdbDatabase>, std::string> open_lmdb_env(llvm::St
             }
         } else if(int cover_rc = cover_declared_pages(env)) {
             mdb_txn_abort(txn);
-            if(fail(cover_rc, "cover")) {
-                continue;
+            if(auto why = fail_open(env, cover_rc, path, "cover", read_only, created, repaired)) {
+                return std::unexpected(std::move(*why));
             }
-            return std::unexpected(std::move(why));
+            continue;
         }
         MDB_dbi dbi;
         if(int dbi_rc = mdb_dbi_open(txn, nullptr, 0, &dbi)) {
             mdb_txn_abort(txn);
-            if(fail(dbi_rc, "dbi")) {
-                continue;
+            if(auto why = fail_open(env, dbi_rc, path, "dbi", read_only, created, repaired)) {
+                return std::unexpected(std::move(*why));
             }
-            return std::unexpected(std::move(why));
+            continue;
         }
         auto meta = check_meta(env, dbi, txn, read_only);
         if(!meta) {
             mdb_txn_abort(txn);
-            if(fail(meta.error().rc, "meta")) {
-                continue;
+            if(auto why =
+                   fail_open(env, meta.error().rc, path, "meta", read_only, created, repaired)) {
+                return std::unexpected(std::move(*why));
             }
-            return std::unexpected(std::move(why));
+            continue;
         }
         switch(*meta) {
             case MetaCheck::Ok: break;
@@ -963,7 +967,9 @@ std::expected<std::unique_ptr<LmdbDatabase>, std::string> open_lmdb_env(llvm::St
             case MetaCheck::Transient: {
                 mdb_txn_abort(txn);
                 mdb_env_close(env);
-                discard_created();
+                if(created) {
+                    remove_database_files(path);
+                }
                 return std::unexpected(
                     std::format("Cannot validate the index database at {}", path));
             }

@@ -9,6 +9,15 @@ import :vfs.file_table;
 
 namespace clice {
 
+static llvm::SmallVector<Fid> document_ids(const llvm::DenseMap<Fid, ServedDocument>& documents) {
+    llvm::SmallVector<Fid> ids;
+    ids.reserve(documents.size());
+    for(const auto& [path_id, _]: documents) {
+        ids.push_back(path_id);
+    }
+    return ids;
+}
+
 llvm::SmallVector<OpenFile> ServedProject::open_files() const {
     llvm::SmallVector<OpenFile> open;
     for(auto& [path_id, document]: documents) {
@@ -140,10 +149,7 @@ bool ServedProject::reload_databases(bool force) {
         });
         return false;
     }
-    auto delta = project.look_at_databases(
-        force,
-        ranges::to<llvm::SmallVector<Fid>>(
-            views::transform(documents, [](auto& entry) { return entry.first; })));
+    auto delta = project.look_at_databases(force, document_ids(documents));
     if(delta.empty()) {
         return false;
     }
@@ -180,8 +186,7 @@ void ServedProject::discover_around(Fid path_id) {
 }
 
 std::vector<CanonicalPath> ServedProject::configuration_dirs() const {
-    return project.configuration_dirs(ranges::to<llvm::SmallVector<Fid>>(
-        views::transform(documents, [](auto& entry) { return entry.first; })));
+    return project.configuration_dirs(document_ids(documents));
 }
 
 }  // namespace clice

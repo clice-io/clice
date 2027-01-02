@@ -455,6 +455,8 @@ struct ServedProject::CompileAttempt {
     /// the errors the parse raises.
     feature::CompileDiagnostics facts() const;
 
+    Inputs read_inputs(const worker::CompileResult& reply) const;
+
     /// What the reply raised, with what clice knows of how the parse ran:
     /// the preamble's diagnostics, the imports that failed or that several
     /// modules provide, a clang-tidy configuration that does not parse.
@@ -619,18 +621,8 @@ async::task<Result> ServedProject::CompileAttempt::run() {
             errors += static_cast<std::uint32_t>(
                 feature::count_errors(preamble_diagnostics(*preamble_index)));
         }
-        auto read = [&] {
-            auto inputs = intern_inputs(project.file_table, reply.deps, reply.started_at);
-            // The compile reports nothing it read through the PCH, nor the
-            // includer chain a synthesized context embeds.
-            if(auto* pch = built.loaded ? project.built_pch(*built.loaded) : nullptr) {
-                inputs.append(pch->inputs.begin(), pch->inputs.end());
-            }
-            inputs.append(resolution.inputs.begin(), resolution.inputs.end());
-            return inputs;
-        };
         if(self_containment) {
-            auto inputs = read();
+            auto inputs = read_inputs(reply);
             auto text = project.file_table.intern_version(path_id, source->hash());
             // LIMITATION: a process killed between the two compiles can have
             // saved this steering `false`; the header then compiles in its
@@ -647,7 +639,7 @@ async::task<Result> ServedProject::CompileAttempt::run() {
             // read compares again.
             auto alone = std::exchange(comparison, std::nullopt);
             auto inputs = std::move(alone->inputs);
-            auto in_host = read();
+            auto in_host = read_inputs(reply);
             inputs.append(in_host.begin(), in_host.end());
             bool self_contained = resolution.synthesized && errors >= alone->errors;
             project.commit_self_containment(alone->key,
@@ -986,6 +978,17 @@ feature::CompileDiagnostics ServedProject::CompileAttempt::facts() const {
     };
 }
 
+Inputs ServedProject::CompileAttempt::read_inputs(const worker::CompileResult& reply) const {
+    auto inputs = intern_inputs(project.file_table, reply.deps, reply.started_at);
+    // The compile reports nothing it read through the PCH, nor the
+    // includer chain a synthesized context embeds.
+    if(auto* pch = built.loaded ? project.built_pch(*built.loaded) : nullptr) {
+        inputs.append(pch->inputs.begin(), pch->inputs.end());
+    }
+    inputs.append(resolution.inputs.begin(), resolution.inputs.end());
+    return inputs;
+}
+
 void ServedProject::CompileAttempt::assemble(std::vector<feature::FileDiagnostic>& diagnostics) {
     if(preamble_index && preamble_index->matches(source->text())) {
         diagnostics =
@@ -1070,9 +1073,7 @@ Result ServedProject::CompileAttempt::commit(worker::CompileResult& reply) {
     if(tidy_config) {
         next->output->tidy_errors = tidy_config->errors;
         auto& files = tidy_config->files;
-        if(auto read =
-               ranges::find_if(files, [](const ReportedInput& file) { return !file.absent; });
-           read != files.end()) {
+        if(auto read = ranges::find(files, false, &ReportedInput::absent); read != files.end()) {
             next->output->tidy_file = read->path;
         }
     }

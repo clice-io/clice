@@ -198,11 +198,7 @@ CommandID CommandTable::save(Command command, llvm::ArrayRef<LocalArg> args) {
     // precompiled header a command writes, it would set every other
     // command apart.
     if(!writes_pch(view)) {
-        view.erase(
-            ranges::remove_if(view,
-                              [](const Arg& arg) { return arg.opt_id == clang_options::OPT_o; })
-                .begin(),
-            view.end());
+        view.erase(ranges::remove(view, clang_options::OPT_o, &Arg::opt_id).begin(), view.end());
     }
     command.args = view;
     if(auto it = ids.find(command); it != ids.end()) {
@@ -245,17 +241,6 @@ void CommandTable::render_identity(CommandID id, std::string& out) {
 
     llvm::BumpPtrAllocator allocator;
     llvm::StringSaver saver(allocator);
-    auto render_portable = [&](const Arg& arg) {
-        llvm::SmallVector<const char*, 2> values;
-        for(const char* value: arg.values) {
-            llvm::SmallString<256> storage;
-            auto name = path::portable(value, root, storage);
-            values.push_back(name.data() == value ? value : saver.save(name).data());
-        }
-        render_arg(
-            {.opt_id = arg.opt_id, .cls = arg.cls, .spelling = arg.spelling, .values = values},
-            append);
-    };
 
     // A compiler named by path is spelled like every other path first.
     auto driver = path::is_absolute(command.driver) ? Spelling::absolute(command.driver).str()
@@ -270,7 +255,20 @@ void CommandTable::render_identity(CommandID id, std::string& out) {
             case ArgClass::Semantic:
             case ArgClass::UserContent:
             case ArgClass::Diagnostics:
-            case ArgClass::Precompiled: render_portable(arg); break;
+            case ArgClass::Precompiled: {
+                llvm::SmallVector<const char*, 2> values;
+                for(const char* value: arg.values) {
+                    llvm::SmallString<256> storage;
+                    auto name = path::portable(value, root, storage);
+                    values.push_back(name.data() == value ? value : saver.save(name).data());
+                }
+                render_arg({.opt_id = arg.opt_id,
+                            .cls = arg.cls,
+                            .spelling = arg.spelling,
+                            .values = values},
+                           append);
+                break;
+            }
             case ArgClass::Unknown: append(arg.spelling); break;
             case ArgClass::Input: append("\x01input"); break;
         }
@@ -374,9 +372,8 @@ std::vector<const char*> CommandTable::render_driver(const CommandRef& ref,
     // packages) use `__AMDGCN_WAVEFRONT_SIZE` and `__ocml_*_f64`, which this
     // clang neither predefines nor declares, so its HIP units show errors in
     // ROCm's headers; ROCm 7.2 is clean.
-    bool has_resource_dir = ranges::any_of(command.args, [](const Arg& arg) {
-        return arg.opt_id == clang_options::OPT_resource_dir;
-    });
+    bool has_resource_dir =
+        ranges::contains(command.args, clang_options::OPT_resource_dir, &Arg::opt_id);
     if(!has_resource_dir && !resource_dir().empty()) {
         argv.push_back("-resource-dir");
         argv.push_back(resource_dir().data());

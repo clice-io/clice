@@ -45,6 +45,34 @@ void update(SelectionTree::SelectionKind& result, SelectionTree::SelectionKind n
     }
 }
 
+/// Iterative on purpose: a selected leaf under a deep expression chain
+/// (tens of thousands of nodes) would otherwise recurse once per level
+/// and overflow the stack.
+Node* materialize(const Semantics& semantics,
+                  std::deque<Node>& nodes,
+                  llvm::DenseMap<std::uint32_t, Node*>& materialized,
+                  std::uint32_t index) {
+    llvm::SmallVector<std::uint32_t> chain;
+    auto i = index;
+    while(i != Semantics::invalid && !materialized.contains(i)) {
+        chain.push_back(i);
+        i = semantics.node(i).parent;
+    }
+
+    Node* parent = i == Semantics::invalid ? &nodes.front() : materialized[i];
+    for(std::uint32_t id: views::reverse(chain)) {
+        nodes.emplace_back();
+        Node& node = nodes.back();
+        node.data = semantics.node(id).node.dyn_typed();
+        node.parent = parent;
+        node.selected = SelectionTree::Unselected;
+        parent->children.push_back(&node);
+        materialized[id] = &node;
+        parent = &node;
+    }
+    return parent;
+}
+
 }  // namespace
 
 std::string SelectionTree::Node::kind() const {
@@ -176,34 +204,8 @@ SelectionTree::SelectionTree(CompilationUnit& unit, LocalSourceRange range) {
     // order keeps siblings in traversal order and materializes parents first.
     ranges::sort(selected);
     llvm::DenseMap<std::uint32_t, Node*> materialized;
-
-    /// Iterative on purpose: a selected leaf under a deep expression chain
-    /// (tens of thousands of nodes) would otherwise recurse once per level
-    /// and overflow the stack.
-    auto materialize = [&](std::uint32_t index) -> Node* {
-        llvm::SmallVector<std::uint32_t> chain;
-        auto i = index;
-        while(i != Semantics::invalid && !materialized.contains(i)) {
-            chain.push_back(i);
-            i = semantics.node(i).parent;
-        }
-
-        Node* parent = i == Semantics::invalid ? &nodes.front() : materialized[i];
-        for(auto it = chain.rbegin(); it != chain.rend(); ++it) {
-            nodes.emplace_back();
-            Node& node = nodes.back();
-            node.data = semantics.node(*it).node.dyn_typed();
-            node.parent = parent;
-            node.selected = SelectionTree::Unselected;
-            parent->children.push_back(&node);
-            materialized[*it] = &node;
-            parent = &node;
-        }
-        return parent;
-    };
-
     for(std::uint32_t i: selected) {
-        materialize(i)->selected = hits.find(i)->second.first;
+        materialize(semantics, nodes, materialized, i)->selected = hits.find(i)->second.first;
     }
 }
 

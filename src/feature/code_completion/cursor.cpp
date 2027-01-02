@@ -7,7 +7,9 @@ import :syntax.lexical_scan;
 
 namespace clice::feature {
 
-static bool is_module_name_char(char c) {
+namespace {
+
+bool is_module_name_char(char c) {
     return is_identifier_char(c) || c == '.' || c == ':';
 }
 
@@ -15,9 +17,9 @@ static bool is_module_name_char(char c) {
 /// the `#define` replacement list when `offset` sits inside one, else the
 /// start of its logical line. Returns nullopt when `offset` is on a `#define`
 /// directive before its replacement list (macro name or parameter list).
-static std::optional<std::uint32_t> code_line_begin(llvm::StringRef text,
-                                                    std::uint32_t offset,
-                                                    const clang::LangOptions& dialect) {
+std::optional<std::uint32_t> code_line_begin(llvm::StringRef text,
+                                             std::uint32_t offset,
+                                             const clang::LangOptions& dialect) {
     auto line_begin = logical_line_begin(text, offset);
     auto line = text.substr(line_begin);
     Lexer peek(line, dialect);
@@ -48,6 +50,52 @@ static std::optional<std::uint32_t> code_line_begin(llvm::StringRef text,
     }
     return line_begin;
 }
+
+/// A header name half typed after the token at `index`, an include's
+/// keyword or the `(` of `__has_include(`: from the token after it, past
+/// the comments between, taken textually up to the cursor. In
+/// `__has_include(` the name ends at the parenthesis closing the call.
+CompletionName header_name(llvm::StringRef text,
+                           std::uint32_t offset,
+                           llvm::ArrayRef<Token> tokens,
+                           std::size_t index,
+                           bool parenthesized) {
+    auto begin = tokens[index].range.end;
+    if(auto rest = tokens.drop_front(index + 1);
+       !rest.empty() && !rest.front().is_eod() && rest.front().range.begin <= offset) {
+        begin = rest.front().range.begin;
+    }
+    auto argument = text.slice(begin, offset).ltrim();
+    CompletionName::Kind kind;
+    if(argument.consume_front("\"")) {
+        kind = CompletionName::Kind::IncludeQuoted;
+    } else if(argument.consume_front("<")) {
+        kind = CompletionName::Kind::IncludeAngled;
+    } else {
+        return {};
+    }
+    auto slash = argument.rfind('/');
+    auto component = slash == llvm::StringRef::npos ? argument : argument.drop_front(slash + 1);
+    // A closed directive may name a file with spaces; an unclosed one
+    // ends its name at the first space.
+    char closer = kind == CompletionName::Kind::IncludeQuoted ? '"' : '>';
+    auto line = text.slice(offset, text.find_first_of("\r\n", offset));
+    if(parenthesized) {
+        line = line.split(')').first;
+    }
+    bool closed = line.contains(closer);
+    auto end = offset;
+    while(end < offset + line.size() && text[end] != '/' && text[end] != closer &&
+          (closed || !clang::isWhitespace(text[end]))) {
+        end += 1;
+    }
+    return {kind,
+            argument.str(),
+            LocalSourceRange(offset - static_cast<std::uint32_t>(component.size()), end),
+            closed};
+}
+
+}  // namespace
 
 bool follows_access_operator(llvm::StringRef text,
                              std::uint32_t offset,
@@ -229,25 +277,22 @@ CompletionName completion_name(llvm::StringRef text,
     llvm::SmallVector<bool, 8> open;
     {
         Lexer lexer(text, dialect);
-        auto track = [&] {
-            if(tokens.size() < 2 || !tokens[0].is_directive_hash() || !tokens[1].is_identifier()) {
-                return;
-            }
-            auto name = tokens[1].text(text);
-            if(name == "if" || name == "ifdef" || name == "ifndef") {
-                open.push_back(false);
-            } else if(name == "else" && !open.empty()) {
-                open.back() = true;
-            } else if(name == "endif" && !open.empty()) {
-                open.pop_back();
-            }
-        };
         for(auto token = lexer.advance(); !token.is_eof(); token = lexer.advance()) {
             if(token.is_at_start_of_line) {
                 if(token.range.begin > offset) {
                     break;
                 }
-                track();
+                if(tokens.size() >= 2 && tokens[0].is_directive_hash() &&
+                   tokens[1].is_identifier()) {
+                    auto name = tokens[1].text(text);
+                    if(name == "if" || name == "ifdef" || name == "ifndef") {
+                        open.push_back(false);
+                    } else if(name == "else" && !open.empty()) {
+                        open.back() = true;
+                    } else if(name == "endif" && !open.empty()) {
+                        open.pop_back();
+                    }
+                }
                 tokens.clear();
             }
             tokens.push_back(token);
@@ -268,51 +313,8 @@ CompletionName completion_name(llvm::StringRef text,
     auto before_cursor = [&](const Token& token) {
         return token.range.end <= offset;
     };
-    // The line's tokens after the one at `index`, eod and all.
-    auto after = [&](std::size_t index) {
-        return llvm::ArrayRef(tokens).drop_front(index + 1);
-    };
 
     auto& first = tokens.front();
-    // A header name half typed after the token at `index`, an include's
-    // keyword or the `(` of `__has_include(`: from the token after it, past
-    // the comments between, taken textually up to the cursor. In
-    // `__has_include(` the name ends at the parenthesis closing the call.
-    auto header_name = [&](std::size_t index, bool parenthesized) -> CompletionName {
-        auto begin = tokens[index].range.end;
-        if(auto rest = after(index);
-           !rest.empty() && !rest.front().is_eod() && rest.front().range.begin <= offset) {
-            begin = rest.front().range.begin;
-        }
-        auto argument = text.slice(begin, offset).ltrim();
-        CompletionName::Kind kind;
-        if(argument.consume_front("\"")) {
-            kind = CompletionName::Kind::IncludeQuoted;
-        } else if(argument.consume_front("<")) {
-            kind = CompletionName::Kind::IncludeAngled;
-        } else {
-            return {};
-        }
-        auto slash = argument.rfind('/');
-        auto component = slash == llvm::StringRef::npos ? argument : argument.drop_front(slash + 1);
-        // A closed directive may name a file with spaces; an unclosed one
-        // ends its name at the first space.
-        char closer = kind == CompletionName::Kind::IncludeQuoted ? '"' : '>';
-        auto line = text.slice(offset, text.find_first_of("\r\n", offset));
-        if(parenthesized) {
-            line = line.take_until([](char c) { return c == ')'; });
-        }
-        bool closed = line.contains(closer);
-        auto end = offset;
-        while(end < offset + line.size() && text[end] != '/' && text[end] != closer &&
-              (closed || !clang::isWhitespace(text[end]))) {
-            end += 1;
-        }
-        return {kind,
-                argument.str(),
-                LocalSourceRange(offset - static_cast<std::uint32_t>(component.size()), end),
-                closed};
-    };
 
     if(first.is_directive_hash() && before_cursor(first)) {
         using enum CompletionName::Conditional;
@@ -341,7 +343,7 @@ CompletionName completion_name(llvm::StringRef text,
         auto name = keyword.text(text);
         CompletionName result;
         if(name == "include" || name == "include_next") {
-            result = header_name(1, /*parenthesized=*/false);
+            result = header_name(text, offset, tokens, 1, /*parenthesized=*/false);
         } else if(name == "if" || name == "elif") {
             // In a condition, a `__has_include(` whose header name the cursor
             // is in: the lexer reads a whole one as a single token.
@@ -362,7 +364,7 @@ CompletionName completion_name(llvm::StringRef text,
                                               token.text(text) == "__has_include_next");
             }
             if(paren) {
-                result = header_name(*paren, /*parenthesized=*/true);
+                result = header_name(text, offset, tokens, *paren, /*parenthesized=*/true);
             }
         }
         result.directive = name.str();
@@ -398,9 +400,9 @@ CompletionName completion_name(llvm::StringRef text,
     // `import->x` in C is a member access on a variable named `import`,
     // and `module.x` one on `module`. The name begins past the comments
     // after the keyword.
+    auto rest = llvm::ArrayRef(tokens).drop_front(at + 1);
     auto begin = keyword.range.end;
-    if(auto rest = after(at);
-       !rest.empty() && !rest.front().is_eod() && rest.front().range.begin <= offset) {
+    if(!rest.empty() && !rest.front().is_eod() && rest.front().range.begin <= offset) {
         begin = rest.front().range.begin;
     }
     auto prefix = text.slice(begin, offset).ltrim();
@@ -416,8 +418,7 @@ CompletionName completion_name(llvm::StringRef text,
     }
     // A semicolon before the cursor ended the statement above, so one on
     // the rest of the line, past comments and attributes, closes this one.
-    bool closed = ranges::any_of(after(at),
-                                 [](const Token& token) { return token.kind == clang::tok::semi; });
+    bool closed = ranges::contains(rest, clang::tok::semi, &Token::kind);
     return {kind,
             prefix.str(),
             LocalSourceRange(offset - static_cast<std::uint32_t>(prefix.size()), end),

@@ -87,6 +87,17 @@ struct Cascade {
         }
     }
 
+    void force_importer(Fid module_file, Fid importer) {
+        if(importer == module_file) {
+            return;
+        }
+        mark_stale(importer);
+        if(project.is_unit(importer) || project.is_std_module(importer)) {
+            project.index.mark_outdated(importer);
+            reindex(importer, true);
+        }
+    }
+
     /// Mark a module unit's PCMs and their transitive importers dirty, overtaking
     /// in-flight attempts: their next attempts check their builds again, and
     /// a build whose key and inputs still hold is kept — the single write
@@ -98,27 +109,18 @@ struct Cascade {
     /// and the persisted index are booked for Rebuild reindexing so
     /// the freshness shortcut cannot keep them on the displaced provider.
     void invalidate_module(Fid file, bool force_reindex = false) {
-        auto force = [&](Fid importer) {
-            if(importer == file) {
-                return;
-            }
-            mark_stale(importer);
-            if(project.is_unit(importer) || project.is_std_module(importer)) {
-                project.index.mark_outdated(importer);
-                reindex(importer, true);
-            }
-        };
         for(auto module: project.module_nodes(file)) {
             for(auto dirtied: project.graph.invalidate(module)) {
                 if(force_reindex) {
-                    force(dirtied.file());
+                    force_importer(file, dirtied.file());
                 } else {
                     mark_dependent(dirtied.file());
                 }
             }
         }
         if(force_reindex) {
-            project.index.for_each_importer(file, force);
+            project.index.for_each_importer(file,
+                                            [&](Fid importer) { force_importer(file, importer); });
         }
     }
 
@@ -282,6 +284,25 @@ struct Cascade {
         graph.clear_includes(file);
         // TODO: remove orphaned shards of files that stay deleted.
     }
+
+    void reconcile_delta(const CDBDiff& diff) {
+        for(auto file: llvm::concat<const Fid>(diff.added, diff.changed, diff.removed)) {
+            if(!project.is_unit(file)) {
+                if(!project.is_std_module(file) && !project.restore_std_module(file)) {
+                    index::IndexReport report;
+                    project.index.drop(file, report);
+                    project.take_report(report);
+                    project.background_index.forget(file);
+                } else if(!project.index_holds(file)) {
+                    project.index.mark_outdated(file);
+                    reindex(file, true);
+                }
+            } else {
+                project.index.mark_outdated(file);
+                reindex(file, true);
+            }
+        }
+    }
 };
 
 /// The first five of `files` by path, joined for a message, `...` after
@@ -356,7 +377,7 @@ Project::Rebuilt Project::rebuild_dependency_graph() {
     // TODO: every CDB change rescans the whole graph synchronously on the
     // event loop, twice when provisional members change; make it
     // incremental or move it off the dispatch path.
-    auto scan = [&] {
+    auto scan = [this] {
         dep_graph.reset();
         external_std_modules.clear();
         auto report = scan_dependency_graph(cdb, toolchain, dep_graph, scan_commands(members()));
@@ -500,30 +521,12 @@ Affected Project::update_members(CDBDiff commands,
     // this session or after a restart. Rebuild: a new command can
     // rewrite the index (macros, includes) as thoroughly as an edit.
     Cascade cascade{*this, open};
-    auto reconcile_delta = [&](const CDBDiff& diff) {
-        for(auto file: llvm::concat<const Fid>(diff.added, diff.changed, diff.removed)) {
-            if(!is_unit(file)) {
-                if(!is_std_module(file) && !restore_std_module(file)) {
-                    index::IndexReport report;
-                    index.drop(file, report);
-                    take_report(report);
-                    background_index.forget(file);
-                } else if(!index_holds(file)) {
-                    index.mark_outdated(file);
-                    cascade.reindex(file, true);
-                }
-            } else {
-                index.mark_outdated(file);
-                cascade.reindex(file, true);
-            }
-        }
-    };
     if(from_snapshot) {
-        reconcile_delta(graph.provisional);
+        cascade.reconcile_delta(graph.provisional);
         commands.append(graph.provisional);
     } else {
         commands.append(graph.provisional);
-        reconcile_delta(commands);
+        cascade.reconcile_delta(commands);
     }
 
     // A module name that just gained its first provider: its unresolved-import

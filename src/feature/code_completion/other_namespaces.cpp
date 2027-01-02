@@ -208,6 +208,33 @@ bool named_here(clang::Sema& sema, llvm::StringRef name) {
     return sema.LookupName(found, sema.getCurScope()) && !found.empty();
 }
 
+/// Walks the declarations this compile parsed in `scope` and in the
+/// namespaces in it, skipping those a reserved name keeps internal. A
+/// preamble's come from the index instead (ScopeCandidate): reading them all
+/// back from it would cost each completion more than the compile.
+void for_each_parsed_decl(clang::DeclContext* scope,
+                          bool types_only,
+                          llvm::function_ref<void(clang::NamedDecl*)> visit) {
+    for(auto* decl: scope->noload_decls()) {
+        if(decl->isFromASTFile()) {
+            continue;
+        }
+        if(auto* space = llvm::dyn_cast<clang::NamespaceDecl>(decl)) {
+            if(space->isInline() || !space->getName().starts_with("_")) {
+                for_each_parsed_decl(space, types_only, visit);
+            }
+        } else if(auto* context = llvm::dyn_cast<clang::DeclContext>(decl);
+                  context && context->isTransparentContext()) {
+            for_each_parsed_decl(context, types_only, visit);
+        }
+        if(auto* named = llvm::dyn_cast<clang::NamedDecl>(decl);
+           named && named->getIdentifier() && offerable(named) &&
+           (!types_only || names_type(named))) {
+            visit(named);
+        }
+    }
+}
+
 }  // namespace
 
 void Reply::add_other_namespaces() {
@@ -230,42 +257,24 @@ void Reply::add_other_namespaces() {
     NamespacesAround around(sema);
     bool types_only = context.getKind() == clang::CodeCompletionContext::CCC_Type;
 
-    /// The names this compile parsed in `scope` and in the namespaces
-    /// in it, but those a reserved name keeps internal. A preamble's
-    /// come from the index instead (ScopeCandidate): reading them all
-    /// back from it would cost each completion more than the compile.
-    auto scan = [&](this auto& self, clang::DeclContext* scope) -> void {
-        for(auto* decl: scope->noload_decls()) {
-            if(decl->isFromASTFile()) {
-                continue;
-            }
-            auto* named = llvm::dyn_cast<clang::NamedDecl>(decl);
-            auto* identifier = named ? named->getIdentifier() : nullptr;
-            if(auto* space = llvm::dyn_cast<clang::NamespaceDecl>(decl)) {
-                if(space->isInline() || !space->getName().starts_with("_")) {
-                    self(space);
-                }
-            } else if(auto* context = llvm::dyn_cast<clang::DeclContext>(decl);
-                      context && context->isTransparentContext()) {
-                self(context);
-            }
-            if(!identifier || shadows_macro_param(identifier->getName()) ||
-               !match(identifier->getName()) || !offerable(named) ||
-               (types_only && !names_type(named)) || offered.contains(named->getCanonicalDecl()) ||
-               !sema.isVisible(named)) {
-                continue;
-            }
-            if(auto qualifier = around.qualifier_of(named)) {
-                clang::CodeCompletionResult result(named,
-                                                   clang::CCP_Declaration,
-                                                   *qualifier,
-                                                   /*QualifierIsInformative=*/false);
-                add_declaration(result, 0.5F);
-            }
-        }
-    };
     if(unqualified()) {
-        scan(ast.getTranslationUnitDecl());
+        for_each_parsed_decl(
+            ast.getTranslationUnitDecl(),
+            types_only,
+            [&](clang::NamedDecl* named) {
+                auto name = named->getIdentifier()->getName();
+                if(shadows_macro_param(name) || !match(name) ||
+                   offered.contains(named->getCanonicalDecl()) || !sema.isVisible(named)) {
+                    return;
+                }
+                if(auto qualifier = around.qualifier_of(named)) {
+                    clang::CodeCompletionResult result(named,
+                                                       clang::CCP_Declaration,
+                                                       *qualifier,
+                                                       /*QualifierIsInformative=*/false);
+                    add_declaration(result, 0.5F);
+                }
+            });
     }
 
     auto import_at = action::import_insertion(completing.text, sema.getLangOpts());

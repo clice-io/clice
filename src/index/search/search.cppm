@@ -201,6 +201,7 @@ public:
 
 private:
     struct Segment;
+    struct Scanner;
 
     /// Whether a newer run than the segment's hides its entry.
     bool hidden(const Segment& segment, std::uint32_t entry) const;

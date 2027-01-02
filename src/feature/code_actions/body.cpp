@@ -5,6 +5,25 @@ import :feature.code_actions.body;
 
 namespace clice::feature::action {
 
+static bool writes_any(const Body& body,
+                       const clang::Stmt* stmt,
+                       const llvm::SmallPtrSetImpl<const clang::Decl*>& named,
+                       llvm::ArrayRef<const clang::Expr*> skipped) {
+    if(ranges::contains(skipped, stmt)) {
+        return false;
+    }
+    if(auto* name = llvm::dyn_cast<clang::DeclRefExpr>(stmt);
+       name && named.contains(name->getDecl()) && body.written(name)) {
+        return true;
+    }
+    for(const auto* child: stmt->children()) {
+        if(child && writes_any(body, child, named, skipped)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 Body::Body(const clang::Stmt* body) : body(body) {
     llvm::SmallVector<const clang::Stmt*, 32> pending{body};
     while(!pending.empty()) {
@@ -169,24 +188,12 @@ bool Body::unchanged(const clang::Expr* expr,
             named.insert(name->getDecl());
         }
     });
-    bool kept = true;
-    auto check = [&](this auto& self, const clang::Stmt* stmt) -> void {
-        if(ranges::contains(skipped, stmt)) {
-            return;
-        }
-        if(auto* name = llvm::dyn_cast<clang::DeclRefExpr>(stmt)) {
-            kept &= !named.contains(name->getDecl()) || !written(name);
-        }
-        for(const auto* child: stmt->children()) {
-            if(child) {
-                self(child);
-            }
-        }
-    };
     for(const auto* statement: region) {
-        check(statement);
+        if(writes_any(*this, statement, named, skipped)) {
+            return false;
+        }
     }
-    return kept;
+    return true;
 }
 
 void Body::for_each_expr(const clang::Stmt* stmt,
