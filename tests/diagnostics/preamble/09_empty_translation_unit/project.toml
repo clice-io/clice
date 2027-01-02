@@ -1,0 +1,11 @@
+# C files override the topic's -std=c++20 and turn on -Wempty-translation-unit
+# through -Wpedantic.
+flags = ["-std=c17", "-Wall", "-Wextra", "-Wpedantic"]
+
+[units]
+"if_dead.c" = []
+"if_else.c" = []
+"if_include.c" = []
+"pragma_pedantic.c" = []
+"werror.c" = ["-Werror"]
+"empty.c" = []

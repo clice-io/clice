@@ -1,0 +1,25 @@
+[test."if_dead.c"]
+diagnostics = []
+
+[test."if_else.c"]
+diagnostics = []
+
+[test."if_include.c"]
+diagnostics = []
+
+[test."pragma_pedantic.c"]
+diagnostics = []
+
+[test."werror.c"]
+diagnostics = []
+
+[test."empty.c"]
+diagnostics = [
+    {
+        at = "/* empty translation unit */⟦⟧",
+        severity = "warning",
+        message = "ISO C requires a translation unit to contain at least one declaration",
+        source = "clang",
+        code = "-Wempty-translation-unit",
+    },
+]
