@@ -300,6 +300,12 @@ void reach_name(const UnresolvedNameRequest& request,
             });
         }
     };
+    // Standard library headers with no providing module (C mode, standard
+    // macros, `<atomic>` globals) never resolve through module exports.
+    if(request.standard_header && request.standard_module.empty()) {
+        include(*request.standard_header);
+        return;
+    }
     // The symbols spelling the name exactly in its scope, with the module
     // reaching each.
     std::vector<std::pair<index::SymbolHash, index::ModuleReach>> named;
@@ -307,6 +313,7 @@ void reach_name(const UnresolvedNameRequest& request,
         index::Locator symbol_query;
         symbol_query.mode = index::Locator::Mode::Exact;
         symbol_query.pattern = request.name;
+        symbol_query.absolute = request.standard_header.has_value();
         for(auto segment: llvm::split(llvm::StringRef(request.scope), "::")) {
             if(!segment.empty()) {
                 symbol_query.scope.push_back({.name = segment.str()});
@@ -335,7 +342,7 @@ void reach_name(const UnresolvedNameRequest& request,
         auto exported =
             ranges::find_if(named, [](const auto& each) { return !each.second.module.empty(); });
         auto reach = exported != named.end() ? exported->second : index::ModuleReach{};
-        if(reach.module.empty() && !request.standard_module.empty() &&
+        if(reach.module.empty() &&
            ((inputs.graph && !inputs.graph->lookup_module(request.standard_module).empty()) ||
             (inputs.has_std_module && inputs.has_std_module(request.standard_module)))) {
             reach.module = request.standard_module;
@@ -353,8 +360,15 @@ void reach_name(const UnresolvedNameRequest& request,
            !inputs.include_argument) {
             continue;
         }
+        bool skip_toolchain = false;
+        if(request.skip_toolchain_scope) {
+            auto chain = inputs.query->container_chain(symbol, inputs.file);
+            skip_toolchain = request.skip_toolchain_scope->empty()
+                                 ? chain.empty()
+                                 : (!chain.empty() && chain.front().name == "std");
+        }
         for(auto header: index::declaring_headers(*inputs.query, symbol, inputs.file)) {
-            if(auto argument = inputs.include_argument(header, request.exclude_toolchain_headers)) {
+            if(auto argument = inputs.include_argument(header, skip_toolchain)) {
                 include(*argument);
             }
         }

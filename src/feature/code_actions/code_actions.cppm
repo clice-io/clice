@@ -203,12 +203,15 @@ struct Importer {
     /// re-exported by them (`export import`).
     std::vector<std::string> imported;
 
-    /// Whether the file already imports `target` (`name` or `name:partition`),
-    /// matching primary module names across modules and partition names within
-    /// the file's own module.
+    /// Whether the file already reaches `target` (`name` or `name:partition`):
+    /// its own module unit, an explicitly imported primary module, or an
+    /// imported partition of its own module.
     bool imports_reach(llvm::StringRef target) const {
         if(target.empty()) {
             return false;
+        }
+        if(target == module) {
+            return true;
         }
         auto [primary, partition] = target.split(':');
         if(primary != llvm::StringRef(module).split(':').first) {
@@ -234,9 +237,11 @@ struct UnresolvedNameRequest {
     /// empty when only a header reaches it (C mode, standard macros, etc.).
     std::string standard_module;
 
-    /// When true, skip toolchain headers found in the index: the standard
-    /// library mapping already provided the portable header.
-    bool exclude_toolchain_headers = false;
+    /// When set, skip toolchain headers found in the index for symbols whose
+    /// scope matches this standard scope (`""` or `"std::"`): the standard
+    /// library mapping already provided the portable header, while third-party
+    /// libraries under driver search directories stay eligible.
+    std::optional<std::string> skip_toolchain_scope;
 
     IncludeInsertion insertion;
 

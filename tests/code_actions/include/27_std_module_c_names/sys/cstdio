@@ -1,0 +1,9 @@
+#pragma once
+
+extern "C" int printf(const char*, ...);
+extern "C" int remove(const char*);
+
+namespace std {
+using ::printf;
+using ::remove;
+}

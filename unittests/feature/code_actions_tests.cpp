@@ -210,6 +210,155 @@ ZEST_CASE(StdModuleCandidates) {
     // toolchain `std` even with an empty dependency graph.
     vector_req.importer = feature::Importer{.uses_modules = true, .module = "demo"};
     ZEXPECT(titles(resolve(vector_req, {"std"})) == std::vector<std::string>{"Add import std;"});
+
+    // Own module re-exporting a symbol (`target == module`) counts as reached.
+    feature::Importer self{.uses_modules = true, .module = "w"};
+    ZEXPECT(self.imports_reach("w"));
+    feature::Importer partition{.uses_modules = true, .module = "w:part"};
+    ZEXPECT(partition.imports_reach("w:part"));
+    ZEXPECT(!partition.imports_reach("w"));
+}
+
+/// Implicit `std::align_val_t` (invalid SourceLocation), function templates in
+/// type position (`std::size`), non-identifier `::` qualifiers
+/// (`Box<int>::uint64_t`), and global `::vector` never crash or emit invalid
+/// `std::` qualification edits.
+ZEST_CASE(VisibleInStdGuards) {
+    TempDir dir;
+    auto file = [&](llvm::StringRef name) {
+        return CanonicalPath(Spelling::absolute(dir.path(name))).str();
+    };
+    add_file(file("iterator"), R"(
+#pragma once
+namespace std {
+template <class T>
+unsigned long size(const T&);
+template <class T>
+class vector {};
+using uint64_t = unsigned long;
+}
+)");
+    add_focus(file("main.cpp"), R"(
+#include "iterator"
+
+template <class T>
+struct Box {};
+
+void f() {
+    int* p = new int;
+    §(align)align_val_t a;
+    §(size_type)size n;
+    Box<int>::§(box_u64)uint64_t x;
+    ::§(global_vec)vector<int> z;
+}
+)");
+    ZASSERT(compile());
+
+    auto titles_at = [&](llvm::StringRef marker) {
+        auto offset = point(marker);
+        auto actions = feature::resolve_actions(
+            feature::code_actions(*unit, {offset, offset}, {protocol::CodeActionKind::QuickFix}),
+            {protocol::CodeActionKind::QuickFix},
+            {
+                .path = unit->file_path(unit->focus_file().file()),
+                .content = unit->focus_file().content(),
+            });
+        return ranges::to<std::vector>(actions | views::transform(&feature::ResolvedAction::title));
+    };
+
+    auto align_titles = titles_at("align");
+    ZEXPECT(!ranges::contains(align_titles, "Change 'align_val_t' to 'std::align_val_t'"));
+
+    auto size_titles = titles_at("size_type");
+    ZEXPECT(!ranges::contains(size_titles, "Change 'size' to 'std::size'"));
+
+    auto box_titles = titles_at("box_u64");
+    ZEXPECT(!ranges::contains(box_titles, "Change 'uint64_t' to 'std::uint64_t'"));
+
+    auto global_vec_titles = titles_at("global_vec");
+    ZEXPECT(!ranges::contains(global_vec_titles, "Change 'vector' to 'std::vector'"));
+    ZEXPECT(!ranges::contains(global_vec_titles, "Add #include <vector>"));
+}
+
+/// End-to-end `add_include` + `resolve_actions` skips internal toolchain
+/// headers for standard symbols (`_types/_uint64_t.h`) while preserving
+/// third-party libraries under driver search directories (`acme/optional.hpp`).
+ZEST_CASE(ScopedToolchainAndStandardIndex) {
+    TempDir dir;
+    auto file = [&](llvm::StringRef name) {
+        return CanonicalPath(Spelling::absolute(dir.path(name))).str();
+    };
+    llvm::StringRef u64_hdr = "typedef unsigned long uint64_t;\n";
+    llvm::StringRef acme_hdr = "namespace acme { template <class T> struct optional {}; }\n";
+    dir.touch("toolchain/_types/_uint64_t.h", u64_hdr);
+    dir.touch("toolchain/acme/optional.hpp", acme_hdr);
+
+    Tester indexed;
+    indexed.kind = CompilationKind::Whole;
+    indexed.add_file(file("toolchain/_types/_uint64_t.h"), u64_hdr);
+    indexed.add_file(file("toolchain/acme/optional.hpp"), acme_hdr);
+    indexed.add_focus(file("indexed.cpp"), R"(
+#include "toolchain/_types/_uint64_t.h"
+#include "toolchain/acme/optional.hpp"
+uint64_t a;
+acme::optional<int> b;
+)");
+    ZASSERT(indexed.compile());
+    Fid indexed_id;
+    merge_unit(project, *indexed.unit, indexed_id);
+    project.file_table.disk.look_all();
+
+    SearchConfig search;
+    search.dirs.push_back({dir.path("include")});
+    search.system_start_idx = 1;
+    search.dirs.push_back({.path = dir.path("toolchain"), .driver = true});
+    feature::IncludeDelimiters delimiters;
+    DependencyGraph graph;
+    vfs::Scope scope(project.file_table.dirs);
+
+    add_focus(file("use.cpp"), R"(
+namespace acme {}
+using namespace acme;
+§(u64)uint64_t a;
+§(opt)optional<int> b;
+)");
+    ZASSERT(compile());
+    auto opened = query();
+    auto focus_path = unit->file_path(unit->focus_file().file());
+    auto focus_id = project.file_table.intern(Spelling::absolute(focus_path));
+    feature::IncludeArguments arguments(project.file_table,
+                                        graph,
+                                        focus_id,
+                                        search,
+                                        scope,
+                                        delimiters);
+
+    auto titles_at = [&](llvm::StringRef marker) {
+        auto offset = point(marker);
+        auto actions = feature::resolve_actions(
+            feature::code_actions(*unit, {offset, offset}, {protocol::CodeActionKind::QuickFix}),
+            {protocol::CodeActionKind::QuickFix},
+            {
+                .query = &opened,
+                .graph = &graph,
+                .file = focus_id,
+                .path = focus_path,
+                .content = unit->focus_file().content(),
+                .include_argument =
+                    [&](Fid header, bool exclude_toolchain) {
+                        return arguments.of(header, exclude_toolchain);
+                    },
+            });
+        return ranges::to<std::vector>(actions | views::transform(&feature::ResolvedAction::title));
+    };
+
+    auto u64_titles = titles_at("u64");
+    ZEXPECT(ranges::contains(u64_titles, "Add #include <cstdint>"));
+    ZEXPECT(!ranges::contains(u64_titles, "Add #include <_types/_uint64_t.h>"));
+
+    auto opt_titles = titles_at("opt");
+    ZEXPECT(ranges::contains(opt_titles, "Add #include <optional>"));
+    ZEXPECT(ranges::contains(opt_titles, "Add #include <acme/optional.hpp>"));
 }
 
 };  // ZEST_SUITE(resolve_actions)

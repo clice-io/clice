@@ -30,6 +30,115 @@ compiles = true
 [answers.def_var]
 code_actions = []
 
+[[answers.later_import.code_actions]]
+kind = "quickfix"
+title = "Add import a;"
+compiles = true
+
+[answers.later_import.code_actions.edits]
+"later_import.cpp" = '''
+ import b;
++import a;
+
+ void f() {
+'''
+
+[[answers.member_ptr.code_actions]]
+kind = "quickfix"
+title = "Add import a;"
+compiles = true
+
+[answers.member_ptr.code_actions.edits]
+"member_ptr.cpp" = '''
+ import b;
++import a;
+
+ auto p = &myns::Widget::x;
+'''
+
+[[answers.pch_a.code_actions]]
+kind = "quickfix"
+title = "change 'Widget' to 'myns::Widget'"
+compiles = true
+
+[answers.pch_a.code_actions.edits]
+"pch_import.cpp" = '''
+
+ void f() {
+-    Widget w;
++    myns::Widget w;
+ }
+'''
+
+[[answers.pch_a.code_actions]]
+kind = "quickfix"
+title = "Add 'using myns::Widget;'"
+compiles = true
+
+[answers.pch_a.code_actions.edits]
+"pch_import.cpp" = '''
+ #include "deps.h"
+
++using myns::Widget;
++
+ void f() {
+     Widget w;
+'''
+
+[[answers.self_reexport.code_actions]]
+kind = "quickfix"
+title = "change 'OwnType' to 'own::OwnType'"
+compiles = true
+
+[answers.self_reexport.code_actions.edits]
+"self_impl.cpp" = '''
+
+ void f() {
+-    OwnType h;
++    own::OwnType h;
+ }
+'''
+
+[[answers.self_reexport.code_actions]]
+kind = "quickfix"
+title = "Add 'using own::OwnType;'"
+compiles = true
+
+[answers.self_reexport.code_actions.edits]
+"self_impl.cpp" = '''
+ module self_w;
+
++using own::OwnType;
++
+ void f() {
+     OwnType h;
+'''
+
+[[answers.tmpl_suggest.code_actions]]
+kind = "quickfix"
+title = "change 'Vector' to 'Vecto'"
+compiles = true
+
+[answers.tmpl_suggest.code_actions.edits]
+"template_suggest.cpp" = '''
+ }
+
+-tpl::Vector<int> v;
++tpl::Vecto<int> v;
+'''
+
+[[answers.tmpl_suggest.code_actions]]
+kind = "quickfix"
+title = 'Add #include "tpl_vector.h"'
+compiles = true
+
+[answers.tmpl_suggest.code_actions.edits]
+"template_suggest.cpp" = '''
++#include "tpl_vector.h"
+ namespace tpl {
+ template <class T>
+'''
+
 [[answers.gmf_use.code_actions]]
 kind = "quickfix"
 title = 'Add #include "helper.h"'

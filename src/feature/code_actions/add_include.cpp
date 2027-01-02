@@ -10,30 +10,65 @@ namespace clice::feature::action {
 
 namespace {
 
-/// Whether an `err_module_unimported_use*` diagnostic is about `name`
-/// itself rather than an incomplete type required at a variable or member
-/// access (`HiddenType size;` puts the diagnostic on `size` while naming
-/// `'HiddenType'`).
-bool unimported_diagnostic_names(const Diagnostic& diagnostic, llvm::StringRef name) {
+/// Extract the unqualified declaration name from an
+/// `err_module_unimported_use*` diagnostic message, handling nested types
+/// (`ns::Outer<int>::Inner`) and char-literal NTTPs (`Fixed<'x'>`).
+std::optional<std::string> unimported_subject(const Diagnostic& diagnostic) {
     llvm::StringRef message = diagnostic.message;
-    auto at = message.find(" must be ");
-    if(at == llvm::StringRef::npos || at < 2 || message[at - 1] != '\'') {
-        return false;
+    auto end = message.find("' must be ");
+    if(end == llvm::StringRef::npos) {
+        return std::nullopt;
     }
-    auto before = message.take_front(at - 1);
-    auto open = before.rfind('\'');
+    auto prefix = message.take_front(end);
+    std::size_t search_from = 0;
+    if(diagnostic.id.value == clang::diag::err_module_unimported_use_header) {
+        auto semi = prefix.find("; ");
+        if(semi == llvm::StringRef::npos) {
+            return std::nullopt;
+        }
+        search_from = semi + 2;
+    }
+    auto open = prefix.find('\'', search_from);
     if(open == llvm::StringRef::npos) {
-        return false;
+        return std::nullopt;
     }
-    auto subject = before.drop_front(open + 1).split('<').first;
-    if(auto sep = subject.rfind("::"); sep != llvm::StringRef::npos) {
-        subject = subject.drop_front(sep + 2);
+    auto subject = prefix.drop_front(open + 1);
+    std::string stripped;
+    stripped.reserve(subject.size());
+    int depth = 0;
+    bool in_char = false;
+    for(std::size_t i = 0; i < subject.size(); i += 1) {
+        char c = subject[i];
+        if(in_char) {
+            if(c == '\\' && i + 1 < subject.size()) {
+                i += 1;
+            } else if(c == '\'') {
+                in_char = false;
+            }
+            continue;
+        }
+        if(depth > 0 && c == '\'') {
+            in_char = true;
+        } else if(c == '<') {
+            depth += 1;
+        } else if(c == '>' && depth > 0) {
+            depth -= 1;
+        } else if(depth == 0) {
+            stripped.push_back(c);
+        }
     }
-    return subject == name;
+    llvm::StringRef clean = stripped;
+    if(auto sep = clean.rfind("::"); sep != llvm::StringRef::npos) {
+        clean = clean.drop_front(sep + 2);
+    }
+    return clean.str();
 }
 
-/// Whether `diagnostic` diagnoses `name` as unresolved or unimported.
-bool unresolved_name(const Diagnostic& diagnostic, llvm::StringRef name) {
+/// Whether `diagnostic` diagnoses a name as unresolved or unimported; for
+/// `err_module_unimported_use*`, checks the subject against the token at
+/// `diagnostic.range` so incomplete-type definition diagnostics placed on
+/// a variable name (`HiddenType size;`) are ignored.
+bool unresolved_name(const Diagnostic& diagnostic, llvm::StringRef content) {
     namespace diag = clang::diag;
     switch(diagnostic.id.value) {
         case diag::err_undeclared_var_use:
@@ -54,18 +89,46 @@ bool unresolved_name(const Diagnostic& diagnostic, llvm::StringRef name) {
         case diag::err_expected_class_or_namespace: return true;
         case diag::err_module_unimported_use:
         case diag::err_module_unimported_use_header:
-        case diag::err_module_unimported_use_multiple:
-            return unimported_diagnostic_names(diagnostic, name);
+        case diag::err_module_unimported_use_multiple: {
+            auto subject = unimported_subject(diagnostic);
+            return subject &&
+                   *subject == content.slice(diagnostic.range.begin, diagnostic.range.end);
+        }
         default: return false;
     }
 }
 
-/// Whether `std::<name>` is already visibly declared before `at`, from a
-/// header or an explicit import in `importer` (ignoring hidden GMF decls
-/// and clang's implicit error-recovery imports).
+bool decl_matches_diagnostic(std::uint32_t diag_id, const clang::NamedDecl* member) {
+    const auto* underlying = member->getUnderlyingDecl();
+    namespace diag = clang::diag;
+    switch(diag_id) {
+        case diag::err_unknown_typename:
+        case diag::err_unknown_typename_suggest:
+        case diag::err_unknown_type_or_class_name_suggest:
+        case diag::err_unknown_nested_typename_suggest:
+        case diag::err_typename_nested_not_found: return llvm::isa<clang::TypeDecl>(underlying);
+        case diag::err_no_template:
+        case diag::err_no_template_suggest:
+        case diag::err_no_member_template:
+        case diag::err_no_member_template_suggest:
+            return llvm::isa<clang::TemplateDecl>(underlying);
+        case diag::err_undeclared_var_use:
+        case diag::err_undeclared_var_use_suggest:
+        case diag::err_undeclared_use:
+        case diag::err_undeclared_use_suggest:
+            return llvm::isa<clang::ValueDecl, clang::FunctionTemplateDecl>(underlying);
+        default: return true;
+    }
+}
+
+/// Whether `std::<name>` is already visibly declared before `at`, matching
+/// `diag_id`'s expected declaration kind, from this TU (including its own
+/// GMF or preamble PCH) or an explicit import in `importer` (ignoring hidden
+/// GMF decls and clang's implicit error-recovery imports).
 bool visible_in_std(CompilationUnit& unit,
                     llvm::StringRef name,
                     std::uint32_t at,
+                    std::uint32_t diag_id,
                     const std::optional<Importer>& importer) {
     auto& context = unit.context();
     auto& sema = unit.sema();
@@ -82,17 +145,27 @@ bool visible_in_std(CompilationUnit& unit,
             continue;
         }
         for(const auto* member: found) {
+            if(!decl_matches_diagnostic(diag_id, member)) {
+                continue;
+            }
             for(const auto* redecl: member->redecls()) {
-                if(const auto* mod = redecl->getOwningModule()) {
-                    if(mod->isNamedModule() &&
-                       redecl->getModuleOwnershipKind() !=
-                           clang::Decl::ModuleOwnershipKind::ReachableWhenImported &&
-                       importer && importer->imports_reach(mod->getFullModuleName())) {
+                auto loc = redecl->getLocation();
+                if(loc.isInvalid()) {
+                    continue;
+                }
+                if(!unit.imported(unit.file_id(loc))) {
+                    if(unit.before(loc, use_loc)) {
                         return true;
                     }
                     continue;
                 }
-                if(unit.before(redecl->getLocation(), use_loc)) {
+                const auto* mod = redecl->getOwningModule();
+                auto ownership = redecl->getModuleOwnershipKind();
+                if(mod && (mod->isNamedModule() || mod->isImplicitGlobalModule()) &&
+                   (ownership == clang::Decl::ModuleOwnershipKind::Visible ||
+                    ownership == clang::Decl::ModuleOwnershipKind::VisibleWhenImported) &&
+                   importer &&
+                   importer->imports_reach(mod->getTopLevelModule()->getFullModuleName())) {
                     return true;
                 }
             }
@@ -106,6 +179,8 @@ bool visible_in_std(CompilationUnit& unit,
 struct QualifiedName {
     std::string scope;
     std::string name;
+    /// Whether the chain opens with a global `::` qualifier (`::uint64_t`).
+    bool global = false;
     /// The chain's span in the focus file.
     LocalSourceRange range;
     /// The number of arguments of the call the name is the callee of.
@@ -153,9 +228,12 @@ std::optional<std::size_t> call_arguments(llvm::ArrayRef<Token> tokens) {
     return std::nullopt;
 }
 
-/// None for a member named through `.` or `->`: the object's class
-/// declares it, not a header.
-std::optional<QualifiedName> qualified_name_at(CompilationUnit& unit, std::uint32_t offset) {
+/// None for a member named through `.`, `->`, or a non-identifier `::`
+/// qualifier (`Box<int>::foo`, `decltype(x)::foo`).
+std::optional<QualifiedName>
+    qualified_name_at(CompilationUnit& unit,
+                      std::uint32_t offset,
+                      std::uint32_t max_end = std::numeric_limits<std::uint32_t>::max()) {
     auto focus = unit.focus_file();
     auto content = focus.content();
     auto tokens = focus.tokens().spelled();
@@ -191,8 +269,19 @@ std::optional<QualifiedName> qualified_name_at(CompilationUnit& unit, std::uint3
     if(is(access, clang::tok::period) || is(access, clang::tok::arrow)) {
         return std::nullopt;
     }
+    bool global = false;
+    if(is(access, clang::tok::coloncolon)) {
+        auto before = code_before(tokens, *access);
+        // `Box<int>::foo` or `decltype(x)::foo` names a member of that type.
+        if(is(before, clang::tok::greater) || is(before, clang::tok::r_paren)) {
+            return std::nullopt;
+        }
+        global = true;
+    }
     for(auto scope = code_after(tokens, components.back());
-        is(scope, clang::tok::coloncolon) && is(code_after(tokens, *scope), clang::tok::identifier);
+        is(scope, clang::tok::coloncolon) &&
+        is(code_after(tokens, *scope), clang::tok::identifier) &&
+        tokens[*code_after(tokens, *scope)].range.end <= max_end;
         scope = code_after(tokens, components.back())) {
         components.push_back(*code_after(tokens, *scope));
     }
@@ -204,6 +293,7 @@ std::optional<QualifiedName> qualified_name_at(CompilationUnit& unit, std::uint3
     const auto& first = tokens[components.front()];
     const auto& last = tokens[components.back()];
     result.name = last.text(content).str();
+    result.global = global;
     result.range = {first.range.begin, last.range.end};
     result.arguments = call_arguments(tokens.drop_front(components.back() + 1));
     return result;
@@ -220,6 +310,15 @@ std::optional<clang::tooling::stdlib::Header>
         llvm::StringRef header;
     };
 
+    if(scope.empty()) {
+        if(name.name == "remove" && name.arguments == 1) {
+            return clang::tooling::stdlib::Header::named("<cstdio>");
+        }
+        return std::nullopt;
+    }
+    if(scope != "std::") {
+        return std::nullopt;
+    }
     constexpr std::array overloads = {
         Overload{"move",   1, "<utility>"  },
         Overload{"move",   3, "<algorithm>"},
@@ -227,9 +326,6 @@ std::optional<clang::tooling::stdlib::Header>
         Overload{"remove", 1, "<cstdio>"   },
         Overload{"remove", 3, "<algorithm>"},
     };
-    if(scope != "std::") {
-        return std::nullopt;
-    }
     for(const auto& overload: overloads) {
         if(overload.name == name.name && overload.arguments == name.arguments) {
             return clang::tooling::stdlib::Header::named(overload.header);
@@ -442,18 +538,57 @@ std::uint32_t import_insertion(llvm::StringRef content, const clang::LangOptions
     return anchor;
 }
 
-std::optional<Importer> importer_of(CompilationUnit& unit) {
+std::optional<Importer> importer_of(CompilationUnit& unit, std::optional<std::uint32_t> before) {
     bool named = is_module_unit(unit);
     if(!unit.lang_options().CPlusPlusModules || (unit.is_named_module() && !named)) {
         return std::nullopt;
     }
+    auto before_loc = before ? std::optional(unit.focus_file().location(*before)) : std::nullopt;
+    auto precedes = [&](clang::SourceLocation loc) {
+        return loc.isValid() && (!before_loc || unit.before(loc, *before_loc));
+    };
+
+    auto own = unit.module_name();
+    auto own_primary = llvm::StringRef(own).split(':').first;
     llvm::SmallVector<const clang::Module*, 8> worklist;
+    bool has_import = false;
     for(const auto* import: unit.context().local_imports()) {
-        if(!import->isImplicit()) {
-            worklist.push_back(import->getImportedModule());
+        const auto* mod = import->getImportedModule();
+        if(!mod) {
+            continue;
+        }
+        if(import->isImplicit()) {
+            // A module implementation unit (`module M;`) implicitly imports its
+            // primary interface; other implicit imports come from clang's error
+            // recovery (`Sema::createImplicitModuleImportForErrorRecovery`).
+            if(named && own == own_primary && mod->getFullModuleName() == own &&
+               precedes(import->getLocation())) {
+                worklist.push_back(mod);
+            }
+            continue;
+        }
+        has_import = true;
+        if(precedes(import->getLocation())) {
+            worklist.push_back(mod);
         }
     }
-    bool has_explicit_import = !worklist.empty();
+
+    // Also include modules made visible by a preamble or external PCH; error
+    // recovery imports never touch Preprocessor::VisibleModules.
+    auto& pp = unit.preprocessor();
+    for(const auto& entry: pp.getHeaderSearchInfo().getModuleMap().modules()) {
+        auto* mod = entry.getValue();
+        if(!mod || !mod->isNamedModule() || mod->getFullModuleName() == own) {
+            continue;
+        }
+        if(auto loc = pp.getModuleImportLoc(mod); loc.isValid()) {
+            has_import = true;
+            if(precedes(loc)) {
+                worklist.push_back(mod);
+            }
+        }
+    }
+
     std::vector<std::string> imported;
     llvm::SmallDenseSet<const clang::Module*, 8> visited;
     while(!worklist.empty()) {
@@ -462,16 +597,21 @@ std::optional<Importer> importer_of(CompilationUnit& unit) {
             continue;
         }
         auto name = current->getFullModuleName();
-        if(!name.empty() && !ranges::contains(imported, name)) {
-            imported.push_back(std::move(name));
+        if(!name.empty() && name != own && !ranges::contains(imported, name)) {
+            imported.push_back(name);
+        }
+        // A unit of the same module (primary interface or imported partition)
+        // shares both its `Imports` and its `Exports` (`SemaModule.cpp`).
+        if(named && llvm::StringRef(name).split(':').first == own_primary) {
+            worklist.append(current->Imports.begin(), current->Imports.end());
         }
         llvm::SmallVector<clang::Module*, 4> exported;
         current->getExportedModules(exported);
         worklist.append(exported.begin(), exported.end());
     }
     return Importer{
-        .uses_modules = named || has_explicit_import,
-        .module = named ? unit.module_name().str() : "",
+        .uses_modules = named || has_import,
+        .module = named ? own.str() : "",
         .imported = std::move(imported),
     };
 }
@@ -498,32 +638,51 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
         return;
     }
     auto focus = unit.focus_file();
-    bool unresolved = ranges::any_of(unit.diagnostics(), [&](const Diagnostic& diagnostic) {
+    auto content = focus.content();
+    auto diagnostics = unit.diagnostics();
+    auto matched = ranges::find_if(diagnostics, [&](const Diagnostic& diagnostic) {
         return focus.contains(diagnostic.fid) && diagnostic.range.valid() &&
-               unresolved_name(diagnostic, name->name) && diagnostic.range.intersects(name->range);
+               unresolved_name(diagnostic, content) && diagnostic.range.intersects(name->range);
     });
-    if(!unresolved) {
+    if(matched == diagnostics.end()) {
         return;
     }
+    // When an unimported-use diagnostic sits on a qualifier (`&myns::Widget::x`
+    // or `Helper::Inner`), look up the prefix ending at that qualifier rather
+    // than the trailing member name.
+    if((matched->id.value == clang::diag::err_module_unimported_use ||
+        matched->id.value == clang::diag::err_module_unimported_use_header ||
+        matched->id.value == clang::diag::err_module_unimported_use_multiple) &&
+       matched->range.end < name->range.end) {
+        name = qualified_name_at(unit, matched->range.begin, matched->range.end);
+        if(!name) {
+            return;
+        }
+        name->arguments.reset();
+    }
+
     auto& dialect = unit.lang_options();
     UnresolvedNameRequest reaching{
         .scope = name->scope,
         .name = name->name,
         .insertion = include_insertion(unit),
-        .importer = importer_of(unit),
-        .import_offset = import_insertion(focus.content(), dialect),
+        .importer = importer_of(unit, name->range.begin),
+        .import_offset = import_insertion(content, dialect),
     };
 
     auto language = dialect.CPlusPlus ? stdlib::Lang::CXX : stdlib::Lang::C;
-    if(name->scope.empty() && language == stdlib::Lang::CXX) {
+    if(name->scope.empty() && !name->global && language == stdlib::Lang::CXX) {
         std::string qualified = std::format("std::{}", name->name);
         bool clang_fixes_to_std = ranges::any_of(unit.diagnostics(), [&](const Diagnostic& diag) {
             return focus.contains(diag.fid) && diag.range.intersects(name->range) &&
                    diag.fix.size() == 1 && diag.fix.front().range == name->range &&
                    diag.fix.front().text == qualified;
         });
-        if(!clang_fixes_to_std &&
-           visible_in_std(unit, name->name, name->range.begin, reaching.importer)) {
+        if(!clang_fixes_to_std && visible_in_std(unit,
+                                                 name->name,
+                                                 name->range.begin,
+                                                 matched->id.value,
+                                                 reaching.importer)) {
             out.push_back(CodeAction{
                 .title = std::format("Change '{}' to '{}'", name->name, qualified),
                 .kind = protocol::CodeActionKind::QuickFix,
@@ -535,7 +694,7 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
     llvm::SmallVector<llvm::StringRef, 2> scopes;
     if(!name->scope.empty()) {
         scopes.push_back(name->scope);
-    } else if(language == stdlib::Lang::CXX) {
+    } else if(language == stdlib::Lang::CXX && !name->global) {
         // Check global scope first so C names (`uint64_t`) resolve in global
         // scope (`std.compat`), not `std::` (`std`).
         scopes = {"", "std::"};
@@ -554,7 +713,8 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
         if(language == stdlib::Lang::CXX) {
             if(!scope.empty()) {
                 standard.standard_module = "std";
-            } else if(stdlib::Symbol::named("std::", name->name, language) &&
+            } else if((stdlib::Symbol::named("std::", name->name, language) ||
+                       overloaded_standard_header("std::", *name)) &&
                       header->name().starts_with("<c")) {
                 standard.standard_module = "std.compat";
             }
@@ -568,7 +728,7 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
         if(!name->scope.empty()) {
             return;
         }
-        reaching.exclude_toolchain_headers = true;
+        reaching.skip_toolchain_scope = scope.str();
         break;
     }
 
