@@ -786,7 +786,7 @@ protocol::CompletionItemLabelDetails bundle_details(std::size_t count) {
 auto Reply::open(Completing& completing, clang::CodeCompletionContext& context)
     -> std::optional<Reply> {
     auto prefix = Prefix::from(completing.text, completing.offset);
-    auto map = completing.unit.focus_file().positions();
+    auto map = completing.source.positions();
     auto typed = map.range(prefix.typed, completing.encoding);
     auto whole = map.range(prefix.whole, completing.encoding);
     if(!typed || !whole) {
@@ -817,7 +817,8 @@ Reply::Reply(Completing& completing,
     auto* module = sema.getCurrentModule();
     bool named_module = module && module->isNamedModule();
     auto focus = completing.unit.focus_file();
-    auto completion_loc = focus.location(completing.offset);
+    auto focus_offset = completing.synthesized ? completing.synthesized->offset : completing.offset;
+    auto completion_loc = focus.location(focus_offset);
     auto declared = ranges::any_of(
         sema.getASTContext().getTranslationUnitDecl()->noload_decls(),
         [&](const clang::Decl* decl) {
@@ -833,7 +834,15 @@ Reply::Reply(Completing& completing,
     if(completing.designating) {
         auto& [order, may_follow, classes] = designators;
         auto& ast = sema.getASTContext();
-        auto written = written_designators(text, prefix.typed.begin, sema.getLangOpts());
+        auto written =
+            completing.synthesized
+                ? written_designators(focus.content(),
+                                      completing.synthesized->offset -
+                                          std::min<std::uint32_t>(
+                                              completing.synthesized->offset,
+                                              static_cast<std::uint32_t>(prefix.spelling.size())),
+                                      sema.getLangOpts())
+                : written_designators(text, prefix.typed.begin, sema.getLangOpts());
         llvm::SmallVector<clang::QualType, 2> aggregates(completing.aggregates);
         if(aggregates.empty()) {
             aggregates.push_back(context.getBaseType());
@@ -975,7 +984,7 @@ protocol::CompletionItem Reply::item_of(const Candidate& candidate,
     }
     item.sort_text = sort_text(score, candidate.order);
     if(!candidate.edits.empty()) {
-        auto map = completing.unit.focus_file().positions();
+        auto map = completing.source.positions();
         std::vector<protocol::TextEdit> edits;
         for(const auto& replacement: candidate.edits) {
             // A replacement ending right where the completed name starts
@@ -1140,6 +1149,30 @@ void Reply::add_candidates(llvm::MutableArrayRef<clang::CodeCompletionResult> ca
                 break;
             }
         }
+    }
+}
+
+void Reply::add_macro_params() {
+    if(!completing.macro || !completing.macro->function_like || !unqualified() ||
+       (completing.synthesized && completing.synthesized->params_in_ast)) {
+        return;
+    }
+    llvm::StringSet<> seen;
+    auto offer = [&](llvm::StringRef name) {
+        if(name.empty() || !seen.insert(name).second) {
+            return;
+        }
+        add_item({
+            .label = name.str(),
+            .kind = protocol::CompletionItemKind::Variable,
+            .relevance = priority_weight(clang::CCP_LocalDeclaration),
+        });
+    };
+    for(const auto& param: completing.macro->params) {
+        offer(param);
+    }
+    if(completing.macro->variadic) {
+        offer("__VA_ARGS__");
     }
 }
 
@@ -1361,6 +1394,10 @@ bool Reply::left_out(const clang::CodeCompletionResult& candidate,
     if(!declaration || candidate.Hidden || candidate.Availability == CXAvailability_NotAccessible) {
         return true;
     }
+    if(completing.synthesized &&
+       completing.synthesized->is_internal_decl(declaration, completing.unit)) {
+        return true;
+    }
     // The members `.` reaches on an object with an `operator->`
     // are not what its `->` asks for.
     if(!candidate.FixIts.empty() &&
@@ -1478,9 +1515,28 @@ void Reply::add_declaration(clang::CodeCompletionResult& candidate, float releva
         item.relevance *= 0.5F;
     }
     for(const auto& fix: candidate.FixIts) {
+        std::optional<LocalSourceRange> range;
         if(auto removed = completing.unit.written_range(fix.RemoveRange);
            removed && completing.unit.focus_file().contains(removed->file)) {
-            item.edits.push_back({.range = removed->range, .text = fix.CodeToInsert});
+            range = completing.synthesized ? completing.synthesized->map_range(removed->range)
+                                           : std::optional(removed->range);
+        } else if(completing.macro && !completing.synthesized &&
+                  fix.RemoveRange.getBegin().isValid()) {
+            // In native macro-expansion completion, `.` in `p.` carries a
+            // macro expansion location whose written spelling lies inside the
+            // `#define` replacement list.
+            auto begin_loc = completing.unit.written_location(fix.RemoveRange.getBegin());
+            auto begin = completing.unit.written_at(begin_loc);
+            if(completing.unit.focus_file().contains(begin.file) &&
+               begin.offset >= completing.macro->body_begin && begin.offset < completing.offset) {
+                auto length = completing.unit.token_length(begin_loc);
+                if(length > 0 && begin.offset + length <= completing.offset) {
+                    range = LocalSourceRange(begin.offset, begin.offset + length);
+                }
+            }
+        }
+        if(range) {
+            item.edits.push_back({.range = *range, .text = fix.CodeToInsert});
         }
     }
     if(!item.edits.empty()) {
@@ -1513,10 +1569,18 @@ void Reply::add_declaration(clang::CodeCompletionResult& candidate, float releva
 }
 
 void Reply::render(clang::CodeCompletionResult& candidate, Candidate item) {
+    auto* declaration = candidate.Declaration;
+    if(completing.synthesized &&
+       completing.synthesized->is_macro_param(declaration, completing.unit)) {
+        // Hide the synthetic placeholder type (`__clice_T0 &&`, `auto &&`,
+        // `int`) and skip documentation lookup for synthesized parameters.
+        item.documented = nullptr;
+        add_item(item);
+        return;
+    }
     auto& options = completing.options;
     auto& client = completing.client;
     auto& allocator = completing.info.getAllocator();
-    auto* declaration = candidate.Declaration;
     auto kind = item.kind;
     bool is_callable = kind == protocol::CompletionItemKind::Function ||
                        kind == protocol::CompletionItemKind::Method ||

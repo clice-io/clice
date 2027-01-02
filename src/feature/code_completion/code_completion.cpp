@@ -1,6 +1,7 @@
 module clice;
 
 import :feature.code_completion.cursor;
+import :feature.code_completion.macro_body;
 import :feature.code_completion;
 import :index.query.reach;
 import :index.query.locate;
@@ -10,6 +11,7 @@ import :semantic.symbol;
 import :semantic.token_class;
 import :support.json;
 import :syntax.dependency_graph;
+import :syntax.lexer;
 import :syntax.source_text;
 import :vfs.dir_cache;
 import :vfs.file_table;
@@ -152,21 +154,35 @@ auto code_complete(const CompletionInputs& inputs)
         default: break;
     }
 
+    auto macro = offset && completing.directive == "define" ? macro_body_at(text, *offset, dialect)
+                                                            : std::nullopt;
+    if(macro && macro->stringizing) {
+        return macro_param_completion(*macro,
+                                      text,
+                                      *offset,
+                                      positions,
+                                      inputs.encoding,
+                                      inputs.options,
+                                      inputs.client);
+    }
+
     // A number names nothing.
     // LIMITATION: the index is asked for the scope as written, before the
     // compile resolves it: after a namespace alias (`fs::pa`) or a macro
     // naming the namespace, a name a header the file does not include
     // declares there is not offered.
     if(auto prefix = offset ? std::optional(Prefix::from(text, *offset)) : std::nullopt;
-       prefix && inputs.options.all_scopes && completing.directive.empty() &&
+       prefix && inputs.options.all_scopes && (completing.directive.empty() || macro.has_value()) &&
        !prefix->spelling.empty() && !clang::isDigit(prefix->spelling.front())) {
-        return offer_names(inputs.query,
-                           inputs.graph,
-                           inputs.file,
-                           prefix->spelling,
-                           written_scope(text, prefix->typed.begin, dialect));
+        auto compile = offer_names(inputs.query,
+                                   inputs.graph,
+                                   inputs.file,
+                                   prefix->spelling,
+                                   written_scope(text, prefix->typed.begin, dialect));
+        compile.dialect = dialect_key(dialect);
+        return compile;
     }
-    return CompileCompletion{};
+    return CompileCompletion{.dialect = dialect_key(dialect)};
 }
 
 }  // namespace clice::feature

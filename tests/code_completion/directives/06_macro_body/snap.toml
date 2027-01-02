@@ -1,0 +1,351 @@
+[answers.qualified.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush",
+        replace = '#define DEBUG_LOG(my_val) io::⟦println⟧("%s = %d", #my_val, my_val)',
+        insert_range = '#define DEBUG_LOG(my_val) io::⟦⟧println("%s = %d", #my_val, my_val)',
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print",
+        replace = '#define DEBUG_LOG(my_val) io::⟦println⟧("%s = %d", #my_val, my_val)',
+        insert_range = '#define DEBUG_LOG(my_val) io::⟦⟧println("%s = %d", #my_val, my_val)',
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println",
+        replace = '#define DEBUG_LOG(my_val) io::⟦println⟧("%s = %d", #my_val, my_val)',
+        insert_range = '#define DEBUG_LOG(my_val) io::⟦⟧println("%s = %d", #my_val, my_val)',
+    },
+]
+incomplete = true
+
+[answers.multiline_qualified.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = 'io::⟦⟧                                                                 \',
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = 'io::⟦⟧                                                                 \',
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = 'io::⟦⟧                                                                 \',
+    },
+]
+incomplete = true
+
+[answers.dot_member.completion]
+items = [
+    { label = "capacity()", kind = "Method", detail = "int", insert = "capacity()", replace = "local_item.⟦⟧" },
+    { label = "count", kind = "Field", detail = "int", insert = "count", replace = "local_item.⟦⟧" },
+    { label = "template", kind = "Keyword", insert = "template", replace = "local_item.⟦⟧" },
+]
+
+[answers.dot_to_arrow.completion]
+items = [
+    { label = "capacity()", kind = "Method", detail = "int", insert = "->capacity()", replace = "local_ptr⟦.⟧" },
+    { label = "count", kind = "Field", detail = "int", insert = "->count", replace = "local_ptr⟦.⟧" },
+]
+
+[answers.param_name.completion]
+items = [
+    {
+        label = "alpha_param",
+        kind = "Variable",
+        insert = "alpha_param",
+        replace = "#define USE_PARAMS(alpha_param, beta_param) ⟦alpha_⟧",
+    },
+]
+
+[answers.other_macro.completion]
+items = [
+    {
+        label = "EXISTING_FN(a)",
+        kind = "Function",
+        insert = "EXISTING_FN(${1:a})",
+        snippet = true,
+        replace = "#define USE_EXISTING(x) ⟦EXISTING_⟧",
+    },
+    {
+        label = "EXISTING_MACRO",
+        kind = "Constant",
+        insert = "EXISTING_MACRO",
+        replace = "#define USE_EXISTING(x) ⟦EXISTING_⟧",
+    },
+]
+
+[answers.no_synthetic_leak.completion]
+items = []
+
+[answers.stringize_param.completion]
+items = [
+    {
+        label = "first_arg",
+        kind = "Variable",
+        insert = "first_arg",
+        replace = "#define STRINGIZE_PARAM(first_arg, second_arg) io::print(#⟦fi⟧)",
+    },
+]
+
+[answers.stringize_va.completion]
+items = [
+    {
+        label = "__VA_ARGS__",
+        kind = "Variable",
+        insert = "__VA_ARGS__",
+        replace = "#define STRINGIZE_VARIADIC(first_arg, ...) io::print(#⟦__VA_⟧)",
+    },
+]
+
+[answers.type_param_member.completion]
+items = [
+    { label = "size() const", kind = "Method", detail = "int", insert = "size()", replace = "boxed.⟦⟧" },
+    { label = "value", kind = "Field", detail = "T", insert = "value", replace = "boxed.⟦⟧" },
+    { label = "template", kind = "Keyword", insert = "template", replace = "boxed.⟦⟧" },
+]
+
+[answers.global_obj_scope.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define GLOBAL_OBJ ::io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define GLOBAL_OBJ ::io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define GLOBAL_OBJ ::io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.global_fn_scope.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define GLOBAL_FN(x) ::io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define GLOBAL_FN(x) ::io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define GLOBAL_FN(x) ::io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.fragment_recovery.completion]
+items = [
+    { label = "val_arg", kind = "Variable", insert = "val_arg", replace = "#define FRAGMENT_CMP(val_arg) == ⟦val_⟧" },
+]
+
+[answers.keyword_param.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define KEYWORD_PARAM(class, safe_arg) io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define KEYWORD_PARAM(class, safe_arg) io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define KEYWORD_PARAM(class, safe_arg) io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.in_class.completion]
+items = [
+    {
+        label = "member_field",
+        kind = "Field",
+        detail = "int",
+        insert = "member_field",
+        replace = "#define IN_CLASS(k) this->⟦⟧",
+    },
+    { label = "template", kind = "Keyword", insert = "template", replace = "#define IN_CLASS(k) this->⟦⟧" },
+]
+
+[answers.in_class_no_leak.completion]
+items = []
+
+[answers.in_func_local.completion]
+items = [
+    {
+        label = "capacity()",
+        kind = "Method",
+        detail = "int",
+        insert = "capacity()",
+        replace = "#define IN_FUNC(inner_param) outer_item.⟦⟧",
+    },
+    {
+        label = "count",
+        kind = "Field",
+        detail = "int",
+        insert = "count",
+        replace = "#define IN_FUNC(inner_param) outer_item.⟦⟧",
+    },
+    {
+        label = "template",
+        kind = "Keyword",
+        insert = "template",
+        replace = "#define IN_FUNC(inner_param) outer_item.⟦⟧",
+    },
+]
+
+[answers.in_func_param.completion]
+items = [
+    {
+        label = "inner_param",
+        kind = "Variable",
+        insert = "inner_param",
+        replace = "#define IN_FUNC_PARAM(inner_param) ⟦inner_⟧",
+    },
+]
+
+[answers.in_extern_c.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define IN_EXTERN_C(arg) io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define IN_EXTERN_C(arg) io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define IN_EXTERN_C(arg) io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.top_level_ns.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define OPEN_NS namespace custom_ns { io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define OPEN_NS namespace custom_ns { io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define OPEN_NS namespace custom_ns { io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.top_level_fn.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define DEF_GETTER(name) int get_##name() { return io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define DEF_GETTER(name) int get_##name() { return io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define DEF_GETTER(name) int get_##name() { return io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.inactive_branch.completion]
+items = []

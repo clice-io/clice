@@ -36,6 +36,7 @@ import :semantic.template_resolver;
 import :settings.settings;
 import :support.process;
 import :support.text;
+import :syntax.lexer;
 import :syntax.source_text;
 import :syntax.token;
 import :vfs.file_system;
@@ -668,11 +669,14 @@ std::optional<codec::raw_value> run_code_completion(const FeatureParams& params)
     if(auto* list = std::get_if<protocol::CompletionList>(&answer)) {
         return to_raw_json(*list);
     }
-    return to_raw_json(feature::code_complete(completion_at(params),
-                                              settings.code_completion,
-                                              settings.documentation,
-                                              client)
-                           .list);
+    return to_raw_json(
+        feature::code_complete(completion_at(params),
+                               settings.code_completion,
+                               settings.documentation,
+                               client,
+                               PositionEncoding::UTF16,
+                               feature::CompileCompletion{.dialect = dialect_key(source.dialect())})
+            .list);
 }
 
 std::optional<codec::raw_value> run_signature_help(const FeatureParams& params) {

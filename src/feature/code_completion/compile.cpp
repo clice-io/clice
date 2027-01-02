@@ -3,6 +3,7 @@ module clice;
 import :compile.compilation;
 import :feature.code_actions.action;
 import :feature.code_completion.cursor;
+import :feature.code_completion.macro_body;
 import :feature.code_completion.reply;
 import :feature.code_completion.typed_names;
 import :feature.code_completion.whole_buffer;
@@ -13,6 +14,10 @@ import :semantic.identity;
 import :semantic.template_resolver;
 import :support.json;
 import :support.logging;
+import :syntax.lexer;
+import :syntax.lexical_scan;
+import :syntax.source_text;
+import :vfs.file_system;
 
 namespace clice::feature {
 
@@ -244,9 +249,14 @@ public:
         return sema;
     }
 
-    Builder(Completing completing, std::vector<Item>& output, WholeBuffer* whole_buffer) :
+    Builder(Completing completing,
+            std::vector<Item>& output,
+            WholeBuffer* whole_buffer,
+            bool allow_typed_names,
+            bool* completed = nullptr) :
         clang::CodeCompleteConsumer(sema_options(completing.options)),
-        completing(std::move(completing)), output(output), whole_buffer(whole_buffer) {}
+        completing(std::move(completing)), output(output), whole_buffer(whole_buffer),
+        allow_typed_names(allow_typed_names), completed(completed) {}
 
     clang::CodeCompletionHook* getHook() final {
         return sema_only ? nullptr : this;
@@ -256,7 +266,7 @@ public:
         // Sema asks first thing in a completion, before it reads any name.
         // A nested run completes in the whole buffer's compile, whose files
         // it reads whole.
-        if(whole_buffer && !typed_names_open) {
+        if(allow_typed_names && !typed_names_open) {
             typed_names_open = true;
             if(auto typed = Prefix::from(completing.text, completing.offset).spelling;
                !typed.empty()) {
@@ -282,9 +292,13 @@ public:
            lexer && lexer->isLexingRawMode()) {
             return;
         }
+        if(completed) {
+            *completed = true;
+        }
         candidates_offered = candidate_count != 0;
         completing.more_names = typed_names && typed_names->more();
-        if(candidate_count == 0 && completing.names.candidates.empty()) {
+        if(candidate_count == 0 && completing.names.candidates.empty() &&
+           !(completing.macro && completing.macro->function_like)) {
             return;
         }
         auto reply = Reply::open(completing, context);
@@ -292,6 +306,7 @@ public:
             return;
         }
         reply->add_candidates(llvm::MutableArrayRef(candidates, candidate_count));
+        reply->add_macro_params();
         reply->add_overrides();
         reply->add_other_namespaces();
         reply->add_import();
@@ -300,11 +315,14 @@ public:
 
     /// Where the parse of a function body recovers from an error at the
     /// point, as a tentative parse reaching it does, clang lists every name
-    /// in scope: clice offers none of them, and Sema reads none.
+    /// in scope: clice offers none of them, and Sema reads none. Inside a
+    /// synthesized macro body, fragments like `== my_|` or `, my_|` legitimately
+    /// recover and still want ordinary-name completion.
     bool CodeCompleteOrdinaryName(clang::Sema&,
                                   clang::Scope*,
                                   ParserCompletionContext context) final {
-        return context == clang::SemaCodeCompletion::PCC_RecoveryInFunction;
+        return !completing.synthesized &&
+               context == clang::SemaCodeCompletion::PCC_RecoveryInFunction;
     }
 
     /// Sema resolves a dependent object with its own heuristics, which stop
@@ -708,9 +726,10 @@ private:
         if(!at) {
             return nullptr;
         }
+        auto focus_text = focus.content();
         for(const auto& argument: views::reverse(arguments)) {
             if(auto before = focus.produced_range(argument.before);
-               before && opens_argument(completing.text,
+               before && opens_argument(focus_text,
                                         before->end,
                                         *at,
                                         argument.index != 0,
@@ -896,6 +915,9 @@ private:
     bool complete_instantiated(const clang::NamedDecl* templated,
                                bool loop,
                                clang::QualType preferred) {
+        if(!whole_buffer) {
+            return false;
+        }
         auto found = whole_buffer->instantiated(templated, loop, completing.unit);
         if(!found) {
             return false;
@@ -1008,6 +1030,7 @@ private:
         Builder nested(
             {
                 .unit = found.unit,
+                .source = completing.source,
                 .text = completing.text,
                 .offset = completing.offset,
                 .encoding = completing.encoding,
@@ -1019,7 +1042,8 @@ private:
                 .more_names = more,
             },
             items,
-            nullptr);
+            nullptr,
+            /*allow_typed_names=*/false);
         auto& completion = other.CodeCompletion();
         auto* consumer = completion.CodeCompleter;
         completion.CodeCompleter = &nested;
@@ -1071,8 +1095,12 @@ private:
     std::vector<Item>& output;
 
     /// The compile of the whole buffer, which tells what the code after the
-    /// point does; none for a nested run in it.
+    /// point does; none for a nested run in it or a synthesized macro body.
     WholeBuffer* whole_buffer;
+
+    bool allow_typed_names = false;
+
+    bool* completed = nullptr;
 
     bool typed_names_open = false;
 
@@ -1106,29 +1134,108 @@ auto code_complete(CompilationParams params,
                    PositionEncoding encoding,
                    const CompileCompletion& names) -> Completion {
     auto offset = params.completion.offset;
-    WholeBuffer whole_buffer(params);
+    std::optional<SourceText> orig_source;
+    std::optional<MacroBody> macro;
+    std::optional<SynthesizedMacro> synthesized;
 
+    if(auto it = params.input.buffers.find(params.input.focus); it != params.input.buffers.end()) {
+        const auto& dialect =
+            names.dialect.valid() ? raw_dialect(names.dialect) : dialect_of(params.input.focus);
+        auto raw = llvm::StringRef(it->second);
+        auto text = vfs::without_bom(raw);
+        auto clamped = std::min(offset, static_cast<std::uint32_t>(text.size()));
+        macro = macro_body_at(text, clamped, dialect);
+        if(macro) {
+            offset = clamped;
+            orig_source.emplace(it->second);
+            orig_source->set_dialect(dialect);
+            if(macro->stringizing) {
+                return {
+                    .list = macro_param_completion(*macro,
+                                                   orig_source->text(),
+                                                   offset,
+                                                   orig_source->positions(),
+                                                   encoding,
+                                                   options,
+                                                   client),
+                };
+            }
+        }
+    }
+
+    std::optional<WholeBuffer> whole_buffer;
     std::vector<Item> items;
     bool includes = false;
     bool more_names = false;
-    params.completion.consumer = [&](CompilationUnit& unit) {
-        return std::make_unique<Builder>(
-            Completing{
-                .unit = unit,
-                .text = unit.focus_file().content(),
-                .offset = offset,
-                .encoding = encoding,
-                .options = options,
-                .client = client,
-                .names = names,
-                .includes_pending = includes,
-                .more_names = more_names,
-            },
-            items,
-            &whole_buffer);
-    };
+    std::unique_ptr<CompilationUnit> unit;
     Timer compiling;
-    auto unit = compile(std::move(params));
+
+    auto run_compile =
+        [&](CompilationParams run_params, const SynthesizedMacro* synth, bool* completed) {
+            items.clear();
+            includes = false;
+            more_names = false;
+            if(!macro) {
+                whole_buffer.emplace(run_params);
+            } else {
+                whole_buffer.reset();
+            }
+            run_params.completion.consumer = [&](CompilationUnit& compiled) {
+                auto& source = orig_source ? *orig_source : compiled.focus_file().text();
+                return std::make_unique<Builder>(
+                    Completing{
+                        .unit = compiled,
+                        .source = source,
+                        .text = source.text(),
+                        .offset = offset,
+                        .encoding = encoding,
+                        .options = options,
+                        .client = client,
+                        .names = names,
+                        .macro = macro ? &*macro : nullptr,
+                        .synthesized = synth,
+                        .includes_pending = includes,
+                        .more_names = more_names,
+                    },
+                    items,
+                    whole_buffer ? &*whole_buffer : nullptr,
+                    /*allow_typed_names=*/true,
+                    completed);
+            };
+            return compile(std::move(run_params));
+        };
+
+    if(!macro) {
+        unit = run_compile(std::move(params), nullptr, nullptr);
+    } else {
+        const auto& dialect = orig_source->dialect();
+        bool completed = false;
+        if(macro_invoked_after(orig_source->text(), *macro, params.input, dialect)) {
+            CompilationParams native_params{
+                .kind = params.kind,
+                .input = params.input,
+                .completion = {.offset = offset},
+                .stop = params.stop,
+            };
+            unit = run_compile(std::move(native_params), nullptr, &completed);
+        }
+        if(!completed && !params.stop->load(std::memory_order_relaxed)) {
+            synthesized =
+                synthesize_macro_body(params.input, orig_source->bytes(), offset, *macro, dialect);
+            if(synthesized) {
+                if(!params.input.pch.first.empty() &&
+                   params.input.pch.second > macro->directive_begin) {
+                    params.input.pch = {};
+                }
+                params.input.buffers[params.input.focus] = synthesized->bytes;
+                params.input.suffix.clear();
+                params.completion.offset = synthesized->offset;
+                unit = run_compile(std::move(params), &*synthesized, nullptr);
+            } else if(!unit) {
+                return {};
+            }
+        }
+    }
     auto compile_ms = compiling.precise_ms();
 
     // An item's documentation costs most: those the list leaves out get
@@ -1160,7 +1267,7 @@ auto code_complete(CompilationParams params,
             continue;
         }
         // A reply of the whole buffer's compile is of its declarations.
-        auto* owner = whole_buffer.unit();
+        auto* owner = whole_buffer ? whole_buffer->unit() : nullptr;
         if(!owner || &owner->context() != &entry.documented->getASTContext()) {
             owner = unit.get();
         }
@@ -1191,8 +1298,20 @@ auto code_complete(CompilationParams params,
         .list = {.is_incomplete = cut || more_names, .items = std::move(listed)},
     };
     if(includes) {
-        auto insertion = action::include_insertion(*unit);
-        if(auto position = unit->focus_file().positions().position(insertion.offset, encoding)) {
+        auto insertion =
+            orig_source ? action::include_insertion(
+                              orig_source->text(),
+                              orig_source->lexical(),
+                              unit->lang_options().CPlusPlusModules && !unit->borrows_context() &&
+                                  ranges::any_of(
+                                      orig_source->lexical().modules,
+                                      [](const auto& m) {
+                                          return m.kind ==
+                                                 LexicalInfo::ModuleDeclaration::Kind::Declaration;
+                                      }))
+                        : action::include_insertion(*unit);
+        auto positions = orig_source ? orig_source->positions() : unit->focus_file().positions();
+        if(auto position = positions.position(insertion.offset, encoding)) {
             completion.include = IncludePlace{
                 .position = *position,
                 .opens_fragment = insertion.opens_fragment,

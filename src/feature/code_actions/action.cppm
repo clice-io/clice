@@ -115,6 +115,10 @@ void using_for_correction(CompilationUnit& unit,
 
 IncludeInsertion include_insertion(CompilationUnit& unit);
 
+IncludeInsertion include_insertion(llvm::StringRef content,
+                                   const LexicalInfo& lexical,
+                                   bool module_unit);
+
 /// The edit including `<utility>` for a `std::move` written at `at`; none
 /// where `std::move` is declared before it.
 std::optional<TextReplacement> utility_include(CompilationUnit& unit, clang::SourceLocation at);

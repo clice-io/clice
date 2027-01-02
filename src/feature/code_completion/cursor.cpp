@@ -3,6 +3,7 @@ module clice;
 import :feature.code_completion.cursor;
 import :support.text;
 import :syntax.lexer;
+import :syntax.lexical_scan;
 
 namespace clice::feature {
 
@@ -10,11 +11,42 @@ static bool is_module_name_char(char c) {
     return is_identifier_char(c) || c == '.' || c == ':';
 }
 
+/// Starting offset for single-line raw lexing before `offset`: the start of
+/// the `#define` replacement list when `offset` sits inside one, else the
+/// start of its logical line. Returns nullopt when `offset` is on a `#define`
+/// directive before its replacement list (macro name or parameter list).
+static std::optional<std::uint32_t> code_line_begin(llvm::StringRef text,
+                                                    std::uint32_t offset,
+                                                    const clang::LangOptions& dialect) {
+    auto line_begin = logical_line_begin(text, offset);
+    auto line = text.substr(line_begin);
+    Lexer peek(line, dialect);
+    auto first = peek.advance();
+    if(first.is_directive_hash()) {
+        auto second = peek.advance();
+        if(second.is_identifier() && unspliced(second.text(line)) == "define") {
+            if(auto macro = macro_body_at(text, offset, dialect)) {
+                return macro->body_begin;
+            }
+            // Still on the `#define` keyword, macro name or parameter list
+            // (or inside a comment/raw string): check whether the hash is a
+            // real directive by only blocking if `offset` lies on the `#define`
+            // line itself rather than inside a comment.
+            return std::nullopt;
+        }
+    }
+    return line_begin;
+}
+
 bool follows_access_operator(llvm::StringRef text,
                              std::uint32_t offset,
                              const clang::LangOptions& dialect) {
-    auto line = text.substr(logical_line_begin(text, offset));
-    auto end = offset - static_cast<std::uint32_t>(text.size() - line.size());
+    auto start = code_line_begin(text, offset, dialect);
+    if(!start) {
+        return false;
+    }
+    auto line = text.substr(*start);
+    auto end = offset - *start;
     Token before;
     Token last;
     Lexer lexer(line, dialect);
@@ -39,9 +71,12 @@ bool follows_access_operator(llvm::StringRef text,
 std::optional<WrittenScope> written_scope(llvm::StringRef text,
                                           std::uint32_t begin,
                                           const clang::LangOptions& dialect) {
-    auto line_begin = logical_line_begin(text, begin);
-    auto line = text.substr(line_begin);
-    auto end = begin - static_cast<std::uint32_t>(line_begin);
+    auto line_begin = code_line_begin(text, begin, dialect);
+    if(!line_begin) {
+        return std::nullopt;
+    }
+    auto line = text.substr(*line_begin);
+    auto end = begin - *line_begin;
     llvm::SmallVector<Token> tokens;
     Lexer lexer(line, dialect);
     for(auto token = lexer.advance(); !token.is_eof() && token.range.end <= end;
@@ -207,7 +242,16 @@ CompletionName completion_name(llvm::StringRef text,
             tokens.push_back(token);
         }
     }
-    if(tokens.empty() || text.slice(tokens.back().range.begin, offset).contains('\n')) {
+    if(tokens.empty()) {
+        return {};
+    }
+    if(tokens.back().is_eod()) {
+        if(offset > tokens.back().range.begin) {
+            return {};
+        }
+    } else if(text.slice(tokens.back().range.begin, offset).contains('\n') &&
+              logical_line_begin(text, offset) >
+                  logical_line_begin(text, tokens.front().range.begin)) {
         return {};
     }
     auto before_cursor = [&](const Token& token) {
@@ -367,6 +411,126 @@ CompletionName completion_name(llvm::StringRef text,
             prefix.str(),
             LocalSourceRange(offset - static_cast<std::uint32_t>(prefix.size()), end),
             closed};
+}
+
+std::optional<MacroBody> macro_body_at(llvm::StringRef text,
+                                       std::uint32_t offset,
+                                       const clang::LangOptions& dialect) {
+    assert(offset <= text.size());
+
+    auto line_begin = logical_line_begin(text, offset);
+    auto line = text.substr(line_begin);
+    {
+        Lexer peek(line, dialect);
+        auto first = peek.advance();
+        if(!first.is_directive_hash()) {
+            return std::nullopt;
+        }
+        auto second = peek.advance();
+        if(!second.is_identifier() || unspliced(second.text(line)) != "define") {
+            return std::nullopt;
+        }
+    }
+
+    // Lex the full buffer to verify the `#define` is a real directive and not
+    // inside a block comment or raw string literal.
+    llvm::SmallVector<Token, 32> tokens;
+    {
+        Lexer lexer(text, dialect);
+        for(auto token = lexer.advance(); !token.is_eof(); token = lexer.advance()) {
+            if(token.is_at_start_of_line) {
+                if(token.range.begin > offset) {
+                    break;
+                }
+                tokens.clear();
+            }
+            tokens.push_back(token);
+        }
+    }
+    if(tokens.size() < 3 || !tokens[0].is_directive_hash() || !tokens[1].is_identifier() ||
+       unspliced(tokens[1].text(text)) != "define" || !tokens[2].is_identifier()) {
+        return std::nullopt;
+    }
+
+    std::uint32_t directive_end = static_cast<std::uint32_t>(text.size());
+    if(tokens.back().is_eod()) {
+        directive_end = tokens.back().range.begin;
+        if(offset > directive_end) {
+            return std::nullopt;
+        }
+    } else if(logical_line_begin(text, tokens.front().range.begin) != line_begin) {
+        return std::nullopt;
+    }
+
+    llvm::SmallVector<Token, 32> words;
+    for(std::size_t i = 1; i < tokens.size(); i += 1) {
+        if(!tokens[i].is_eod()) {
+            words.push_back(tokens[i]);
+        }
+    }
+    auto def = macro_definition(words);
+    if(!def || offset <= def->name.range.end) {
+        return std::nullopt;
+    }
+
+    MacroBody result{
+        .directive_begin = line_begin,
+        .directive_end = directive_end,
+        .name = unspliced(def->name.text(text)),
+    };
+
+    if(!def->parameters.empty()) {
+        if(def->parameters.back().kind != clang::tok::r_paren ||
+           offset < def->parameters.back().range.end) {
+            return std::nullopt;
+        }
+        result.function_like = true;
+        result.body_begin = def->parameters.back().range.end;
+        auto inner = def->parameters.drop_front().drop_back();
+        for(std::size_t i = 0; i < inner.size(); i += 1) {
+            if(inner[i].kind == clang::tok::ellipsis) {
+                bool named = i > 0 && inner[i - 1].is_identifier();
+                if(!named) {
+                    result.variadic = true;
+                }
+            } else if(inner[i].is_identifier()) {
+                result.params.push_back(unspliced(inner[i].text(text)));
+            }
+        }
+    } else {
+        // An object-like macro requires separation between its name and body;
+        // a token immediately glued to the name (e.g. `#define FOO.`) is not
+        // yet a replacement list.
+        if(!def->body.empty() && def->body.front().range.begin == def->name.range.end) {
+            return std::nullopt;
+        }
+        result.body_begin = def->name.range.end;
+    }
+
+    for(const auto& token: def->body) {
+        if(token.is_header_name() && token.range.begin < offset &&
+           (offset < token.range.end ||
+            (offset == token.range.end && !token.text(text).ends_with('>') &&
+             !token.text(text).ends_with('"')))) {
+            return std::nullopt;
+        }
+    }
+
+    if(result.function_like) {
+        auto prefix_start = Prefix::from(text, offset).typed.begin;
+        Token prev;
+        for(const auto& token: def->body) {
+            if(token.range.end > prefix_start) {
+                break;
+            }
+            prev = token;
+        }
+        if(prev.valid() && prev.kind == clang::tok::hash) {
+            result.stringizing = true;
+        }
+    }
+
+    return result;
 }
 
 }  // namespace clice::feature

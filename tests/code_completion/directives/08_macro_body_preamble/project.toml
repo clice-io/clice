@@ -1,0 +1,6 @@
+compiles = true
+
+[units]
+"main.cpp" = []
+"extra.cpp" = []
+"plain.c" = ["-std=c17"]

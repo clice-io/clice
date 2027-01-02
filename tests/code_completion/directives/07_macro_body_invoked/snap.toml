@@ -1,0 +1,72 @@
+[answers.invoked_member.completion]
+items = [
+    {
+        label = "render()",
+        kind = "Method",
+        detail = "void",
+        insert = "render()",
+        replace = "#define USE_WIDGET(x) x.⟦⟧",
+    },
+    { label = "width", kind = "Field", detail = "int", insert = "width", replace = "#define USE_WIDGET(x) x.⟦⟧" },
+]
+
+[answers.invoked_dot_to_arrow.completion]
+items = [
+    {
+        label = "render()",
+        kind = "Method",
+        detail = "void",
+        insert = "->render()",
+        replace = "#define USE_WIDGET_PTR(p) p⟦.⟧",
+    },
+    { label = "width", kind = "Field", detail = "int", insert = "->width", replace = "#define USE_WIDGET_PTR(p) p⟦.⟧" },
+]
+
+[answers.invoked_param_name.completion]
+items = [
+    { label = "my_param", kind = "Variable", insert = "my_param", replace = "#define USE_PARAM_NAME(my_param) ⟦my_p⟧" },
+]
+
+[answers.invoked_in_class.completion]
+items = [
+    { label = "Widget", kind = "Class", insert = "Widget", replace = "#define DECL_FIELD() api::⟦⟧" },
+    {
+        label = "helper()",
+        kind = "Function",
+        detail = "int",
+        insert = "helper()",
+        replace = "#define DECL_FIELD() api::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.invoked_caller_local.completion]
+items = [
+    {
+        label = "render()",
+        kind = "Method",
+        detail = "void",
+        insert = "render()",
+        replace = "#define READ_CALLER_LOCAL() caller_widget.⟦⟧",
+    },
+    {
+        label = "width",
+        kind = "Field",
+        detail = "int",
+        insert = "width",
+        replace = "#define READ_CALLER_LOCAL() caller_widget.⟦⟧",
+    },
+]
+
+[answers.mismatched_fallback.completion]
+items = [
+    { label = "Widget", kind = "Class", insert = "Widget", replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧" },
+    {
+        label = "helper()",
+        kind = "Function",
+        detail = "int",
+        insert = "helper()",
+        replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧",
+    },
+]
+incomplete = true

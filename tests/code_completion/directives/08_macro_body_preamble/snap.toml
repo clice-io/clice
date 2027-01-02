@@ -1,0 +1,53 @@
+["preamble macro reuses PCH".qualified.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush",
+        replace = '#define DEBUG(x) io::⟦println⟧("%s %d", #x, x)',
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println",
+        replace = '#define DEBUG(x) io::⟦println⟧("%s %d", #x, x)',
+    },
+]
+incomplete = true
+
+["auto include places header outside macro body".qualified_include.completion]
+items = [
+    {
+        label = "compute",
+        kind = "Function",
+        insert = "compute()",
+        edits = [
+            { at = '⟦⟧#define RUN_EXTRA(x) \', text = '#include "extra.h"' },
+        ],
+    },
+]
+
+["auto include places header outside macro body".top_without_includes.completion]
+items = [
+    {
+        label = "compute",
+        kind = "Function",
+        insert = "compute()",
+        edits = [
+            { at = '⟦⟧#define TOP_MACRO(x) \', text = '#include "extra.h"' },
+        ],
+    },
+]
+
+["C macro body completion".c_member.completion]
+items = [
+    { label = "left", kind = "Field", detail = "int" },
+    { label = "right", kind = "Field", detail = "int" },
+]
+
+["C macro body completion".c_global.completion]
+items = [
+    { label = "c_helper(int v)", kind = "Function", detail = "int" },
+]
