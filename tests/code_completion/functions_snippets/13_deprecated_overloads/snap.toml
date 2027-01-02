@@ -46,6 +46,16 @@ items = [
     { label = "equal_tie_b(…) +1 overload", kind = "Function", documentation = "Library equal_tie_b overload." },
 ]
 
+[answers.tri_a.completion]
+items = [
+    { label = "tri_a(…) +2 overloads", kind = "Function", documentation = "Equal-ranked active tri_a overload." },
+]
+
+[answers.tri_b.completion]
+items = [
+    { label = "tri_b(…) +2 overloads", kind = "Function", documentation = "Equal-ranked active tri_b overload." },
+]
+
 [answers.inst_same.completion]
 items = [
     { label = "same_sig(int)", kind = "Method", detail = "void", documentation = "Active same_sig in InstB." },
@@ -63,5 +73,43 @@ items = [
         kind = "Method",
         deprecated = true,
         documentation = "Deprecated both_dep in InstA.",
+    },
+]
+
+[answers.inst_tri_bundle_ab.completion]
+items = [
+    {
+        label = "tri_bundle(…) +2 overloads",
+        kind = "Method",
+        documentation = "Equal-ranked active tri_bundle in InstB.",
+    },
+]
+
+[answers.inst_tri_bundle_ba.completion]
+items = [
+    {
+        label = "tri_bundle(…) +2 overloads",
+        kind = "Method",
+        documentation = "Equal-ranked active tri_bundle in InstB.",
+    },
+]
+
+[answers.inst_tri_same_abc.completion]
+items = [
+    {
+        label = "tri_same(int)",
+        kind = "Method",
+        detail = "int",
+        documentation = "Equal-ranked active tri_same in InstC.",
+    },
+]
+
+[answers.inst_tri_same_cba.completion]
+items = [
+    {
+        label = "tri_same(int)",
+        kind = "Method",
+        detail = "int",
+        documentation = "Equal-ranked active tri_same in InstC.",
     },
 ]

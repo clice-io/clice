@@ -4,7 +4,8 @@ import { test } from "@clice/tools/testing";
 // A C preamble holding only leading directives (such as `#if 0`, `#define`,
 // or an empty/skipped `#include`) has no declarations of its own and must not
 // leak `-Wempty-translation-unit` from its PCH build, including under
-// `-Werror` or a diagnostic pragma; a genuinely empty C file still warns.
+// `-Werror` or a diagnostic pragma; a genuinely empty C file without leading
+// directives still warns.
 test(async (t) => {
     const s = await t.start();
     for (const file of [

@@ -503,10 +503,34 @@ stop_all()
 -- Verify `.git`-only root handling once the fixture clients have stopped:
 -- cold start of a pure `.git` project, reuse of a `.git`-only dependency,
 -- separation of a `.git` + `build/compile_commands.json` project, and exact
--- root matching when both projects are running.
+-- root matching even when another project client precedes the pure `.git`
+-- client in `lsp.client._all`.
 if fixture_name == '01_hello_world' then
     local function root_uri(client)
         return client.workspace_folders and client.workspace_folders[1] and client.workspace_folders[1].uri
+    end
+
+    local function preserve_logs(proj, label)
+        local src = proj .. '/.clice/logs'
+        local copied = 0
+        if vim.fn.isdirectory(src) == 1 then
+            local dst = fixture_dir .. '/.clice/extra_logs/' .. label
+            vim.fn.mkdir(dst, 'p')
+            for session, kind in vim.fs.dir(src) do
+                if kind == 'directory' then
+                    vim.fn.mkdir(dst .. '/' .. session, 'p')
+                    for file, fkind in vim.fs.dir(src .. '/' .. session) do
+                        if fkind == 'file' then
+                            assert(vim.uv.fs_copyfile(src .. '/' .. session .. '/' .. file, dst .. '/' .. session .. '/' .. file))
+                            copied = copied + 1
+                        end
+                    end
+                end
+            end
+        end
+        if copied == 0 then
+            fail('no server logs written under ' .. src)
+        end
     end
 
     local git_proj = vim.fn.tempname()
@@ -540,6 +564,7 @@ if fixture_name == '01_hello_world' then
     wait(60000, function()
         return client_of(rootless) ~= nil
     end, 'clice attached to rootless file')
+    sync(rootless)
 
     vim.cmd.edit(vim.fn.fnameescape(git_proj .. '/main.cpp'))
     local git_buf = vim.api.nvim_get_current_buf()
@@ -553,6 +578,7 @@ if fixture_name == '01_hello_world' then
     if root_uri(git_client) ~= vim.uri_from_fname(git_proj) then
         fail('pure .git project root was ' .. tostring(root_uri(git_client)))
     end
+    sync(git_buf)
 
     step '.git-only dependency joins pure .git project'
     vim.cmd.edit(vim.fn.fnameescape(outside_in_git()))
@@ -563,6 +589,7 @@ if fixture_name == '01_hello_world' then
     if client_of(ext_buf).id ~= git_client.id then
         fail '.git-only dependency did not join pure .git project clice'
     end
+    sync(ext_buf)
 
     step '.git project with build/compile_commands.json starts its own clice'
     vim.cmd.edit(vim.fn.fnameescape(cmake_src))
@@ -577,6 +604,24 @@ if fixture_name == '01_hello_world' then
     if root_uri(cmake_client) ~= vim.uri_from_fname(cmake_proj) then
         fail('cmake project root was ' .. tostring(root_uri(cmake_client)))
     end
+    sync(cmake_buf)
+
+    -- Restart the pure `.git` client so its id exceeds `cmake_client.id` and
+    -- `pairs(lsp.client._all)` visits `cmake_client` first when opening
+    -- another file under `git_proj`.
+    step 'restart pure .git client behind cmake client'
+    local old_git_id = git_client.id
+    local restart = git_client.restart or git_client._restart
+    restart(git_client, git_client.exit_timeout)
+    wait(60000, function()
+        local clients = vim.lsp.get_clients { bufnr = git_buf, name = 'clice' }
+        return #clients == 1 and clients[1].id ~= old_git_id and clients[1].initialized
+    end, 'restart of pure .git clice')
+    git_client = client_of(git_buf)
+    if git_client.id <= cmake_client.id then
+        fail(('expected restarted .git client id (%d) > cmake client id (%d)'):format(git_client.id, cmake_client.id))
+    end
+    sync(git_buf)
 
     step 'second file in pure .git project stays on its own client'
     vim.cmd.edit(vim.fn.fnameescape(git_proj .. '/other.cpp'))
@@ -587,8 +632,11 @@ if fixture_name == '01_hello_world' then
     if client_of(git_other_buf).id ~= git_client.id then
         fail 'second file in pure .git project attached to wrong client'
     end
+    sync(git_other_buf)
 
     stop_all()
+    preserve_logs(git_proj, 'git_proj')
+    preserve_logs(cmake_proj, 'cmake_proj')
 end
 
 cleanup_temp_dirs()

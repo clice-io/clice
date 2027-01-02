@@ -1086,6 +1086,7 @@ void Reply::add_item(const Candidate& candidate) {
         .item = item_of(candidate, score),
         .priority = priority,
         .documented = candidate.documented,
+        .best_deprecated = candidate.deprecated,
         .dot_to_arrow = candidate.dot_to_arrow,
     });
 }
@@ -1796,6 +1797,7 @@ auto Reply::finish() -> std::vector<Item> {
             .item = std::move(overloads.item),
             .priority = overloads.priority,
             .documented = overloads.documented,
+            .best_deprecated = overloads.best_deprecated,
             .dot_to_arrow = overloads.dot_to_arrow,
         });
     }
@@ -1832,6 +1834,7 @@ auto Reply::finish() -> std::vector<Item> {
         result.push_back({
             .item = std::move(entry.item),
             .documented = entry.documented,
+            .best_deprecated = entry.best_deprecated,
             .dot_to_arrow = entry.dot_to_arrow,
         });
     }

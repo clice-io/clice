@@ -1,6 +1,9 @@
 /// Deprecated equal_tie_b user-header overload.
 [[deprecated]] void equal_tie_b(double);
 
+/// Deprecated tri_b user-header overload.
+[[deprecated]] int tri_b(int);
+
 struct Widget {
     /// Deprecated dep_first overload.
     [[deprecated]] void dep_first(int);
@@ -35,6 +38,14 @@ struct InstA {
     [[deprecated]] void mixed(int);
     /// Deprecated both_dep in InstA.
     [[deprecated]] void both_dep(int);
+
+    /// Deprecated tri_bundle in InstA.
+    [[deprecated]] int tri_bundle(int);
+    /// Lower-ranked active tri_bundle in InstA.
+    static void tri_bundle(char);
+
+    /// Deprecated tri_same in InstA.
+    [[deprecated]] int tri_same(int);
 };
 
 struct InstB {
@@ -44,4 +55,15 @@ struct InstB {
     void mixed(double);
     /// Deprecated both_dep in InstB.
     [[deprecated]] void both_dep(double);
+
+    /// Equal-ranked active tri_bundle in InstB.
+    static int tri_bundle(double);
+
+    /// Lower-ranked active tri_same in InstB.
+    static void tri_same(int);
+};
+
+struct InstC {
+    /// Equal-ranked active tri_same in InstC.
+    static int tri_same(int);
 };

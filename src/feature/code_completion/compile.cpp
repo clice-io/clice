@@ -40,15 +40,15 @@ void bundle(Item& entry, std::size_t count, bool snippets) {
 /// the result stays deprecated only when every merged item is, and the higher
 /// ranked one (non-deprecated on a tie) supplies its rank and documentation.
 void merge_item(Item& into, Item& from) {
-    bool into_deprecated = into.item.tags.has_value();
-    bool from_deprecated = from.item.tags.has_value();
-    if(!from_deprecated) {
+    if(!from.item.tags) {
         into.item.tags.reset();
     }
     if(*from.item.sort_text < *into.item.sort_text ||
-       (*from.item.sort_text == *into.item.sort_text && into_deprecated && !from_deprecated)) {
+       (*from.item.sort_text == *into.item.sort_text && into.best_deprecated &&
+        !from.best_deprecated)) {
         into.item.sort_text = std::move(from.item.sort_text);
         into.documented = from.documented;
+        into.best_deprecated = from.best_deprecated;
     }
 }
 
