@@ -18,6 +18,16 @@ workspace_symbols = [
     { name = "feature_on()", kind = "Function", at = "lib.cpp │ int ⟦feature_on⟧() { return 1; }" },
 ]
 
+["only the command still changed at dispatch reindexes".after]
+workspace_symbols = [
+    { name = "feature_on()", kind = "Function", at = "lib.cpp │ int ⟦feature_on⟧() { return 1; }" },
+]
+
+["restoring a command supersedes a running compile".restored]
+workspace_symbols = [
+    { name = "feature_off()", kind = "Function", at = "lib.cpp │ int ⟦feature_off⟧() { return 0; }" },
+]
+
 ["cdb flag change while down keeps the index"."after restart"]
 workspace_symbols = [
     { name = "feature_off()", kind = "Function", at = "lib.cpp │ int ⟦feature_off⟧() { return 0; }" },
