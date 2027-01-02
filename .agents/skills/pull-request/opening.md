@@ -8,12 +8,15 @@ Commit all work first (`git status` clean): the reviewers read `git diff origin/
    - correctness — logic errors, edge cases, undefined behavior, coroutine interleavings (cpp-style, "Concurrency & Async");
    - project rules — AGENTS.md and the cpp-style skill (write-tests for test code);
    - tests — new behavior covered, no existing test broken, skipped or weakened;
-   - docs — only when the branch touched `docs/` or documented cases.
+   - docs — only when the branch touched `docs/` or documented cases;
+   - design simplification — when the branch changed code (skip for docs-only or trivial one-line edits).
 
-   Each prompt names its dimension, the diff command and the rule files to read, has the changed files read in full with the callers and callees of what changed — not only the diff's lines — and ends with the same fixed text: _Report only defects that lead to a concrete failure scenario — the input or state, and the wrong result it produces — each with file:line. Nothing outside this diff's scope. No refactoring, restructuring or style-preference suggestions. No findings is a valid answer._
+   Each defect-review prompt (correctness, project rules, tests, docs) names its dimension, the diff command and the rule files to read, has the changed files read in full with the callers and callees of what changed — not only the diff's lines — and ends with the same fixed text: _Report only defects that lead to a concrete failure scenario — the input or state, and the wrong result it produces — each with file:line. Nothing outside this diff's scope. No refactoring, restructuring or style-preference suggestions. No findings is a valid answer._
+
+   The design-simplification subagent reads `.agents/skills/simplify-design/SKILL.md`, `AGENTS.md`, and `.agents/skills/cpp-style/SKILL.md`, inspects `git diff origin/main...HEAD` together with the changed files in full (and the requirement from the task), and runs Steps 1–4 of `simplify-design` read-only — do not edit files. It reports only concrete mechanisms the branch added (flags, states, caches, fallbacks, wrappers, parallel paths, structural splits) that can be cut or collapsed to fewer concepts without losing required behavior, each with file:line and the simpler shape; _Already the simplest shape_ is a valid answer.
 
 2. **External agents, in addition — each only where it works.** In the background, beside the subagent reviewers, every agent of the external-agents skill gets its review prompt; one not installed, not logged in or out of quota is skipped without mention.
-3. Every finding is a hypothesis: confirm it with a probe that fails on the defect before fixing it. Fix everything confirmed and commit; the checks then run on the fixed tree.
+3. Every defect finding is a hypothesis: confirm it with a probe that fails on the defect before fixing it. Every simplification finding is judged against `simplify-design` Step 5 (fewer concepts, behavior intact, propose first when AGENTS.md "Calibrate confirmation to impact" requires it — user-visible changes, public interfaces, new `// LIMITATION:`, or deleted tests). Fix everything confirmed and apply accepted simplifications, then commit; the checks then run on the fixed tree.
 
 ## The PR
 
