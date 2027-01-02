@@ -1,0 +1,102 @@
+["preamble macro reuses PCH".qualified.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush",
+        replace = '#define DEBUG(x) io::⟦println⟧("%s %d", #x, x)',
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println",
+        replace = '#define DEBUG(x) io::⟦println⟧("%s %d", #x, x)',
+    },
+]
+incomplete = true
+
+["auto include places header outside macro body".qualified_include.completion]
+items = [
+    {
+        label = "compute",
+        kind = "Function",
+        insert = "compute()",
+        edits = [
+            { at = '⟦⟧#define RUN_EXTRA(x) \', text = '#include "extra.h"' },
+        ],
+    },
+]
+
+["auto include places header outside macro body".top_without_includes.completion]
+items = [
+    {
+        label = "compute",
+        kind = "Function",
+        insert = "compute()",
+        edits = [
+            { at = '⟦⟧#define TOP_MACRO(x) \', text = '#include "extra.h"' },
+        ],
+    },
+]
+
+["auto include places header outside macro body".inactive_module_include.completion]
+items = [
+    {
+        label = "compute",
+        kind = "Function",
+        insert = "compute()",
+        edits = [
+            { at = "⟦⟧#if 0", text = '#include "extra.h"' },
+        ],
+    },
+]
+
+["auto include places header outside macro body".eof_import_no_newline.completion]
+items = [
+    {
+        label = "demo_value",
+        kind = "Function",
+        insert = "demo_value()",
+        edits = [
+            { at = "⟦⟧#define RUN_MOD(x) demo_val", text = "import demo;" },
+        ],
+    },
+]
+
+["auto include places header outside macro body".eof_include_no_newline.completion]
+items = [
+    {
+        label = "compute",
+        kind = "Function",
+        insert = "compute",
+        edits = [
+            { at = "⟦⟧#define RUN_BEFORE_EOF_INC(x) extra::comp(x)", text = '#include "extra.h"' },
+        ],
+    },
+]
+
+[["statement snippets splice newlines inside macro".while_snippet.completion.items]]
+label = "while (condition) { statements }"
+kind = "Snippet"
+insert = '''
+while (${1:condition}) { \\
+${2:statements} \\
+}
+'''
+snippet = true
+
+["C macro body completion".c_member.completion]
+items = [
+    { label = "left", kind = "Field", detail = "int" },
+    { label = "right", kind = "Field", detail = "int" },
+]
+
+["C macro body completion".c_global.completion]
+items = [
+    { label = "c_helper(int v)", kind = "Function", detail = "int" },
+]
+
+["C macro body completion".in_c_struct.completion]
+items = []

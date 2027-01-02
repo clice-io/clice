@@ -249,7 +249,8 @@ void Reply::add_other_namespaces() {
                       context && context->isTransparentContext()) {
                 self(context);
             }
-            if(!identifier || !match(identifier->getName()) || !offerable(named) ||
+            if(!identifier || shadows_macro_param(identifier->getName()) ||
+               !match(identifier->getName()) || !offerable(named) ||
                (types_only && !names_type(named)) || offered.contains(named->getCanonicalDecl()) ||
                !sema.isVisible(named)) {
                 continue;
@@ -268,6 +269,11 @@ void Reply::add_other_namespaces() {
     }
 
     auto import_at = action::import_insertion(completing.text, sema.getLangOpts());
+    if(completing.macro && import_at > completing.macro->directive_begin &&
+       (import_at <= completing.macro->directive_end ||
+        (import_at == completing.text.size() && !completing.text.ends_with('\n')))) {
+        import_at = completing.macro->directive_begin;
+    }
     auto& language = sema.getLangOpts();
     auto importer = action::importer_of(completing.unit);
     // A global module fragment imports nothing.
@@ -285,6 +291,9 @@ void Reply::add_other_namespaces() {
             (!segments.empty() || candidate.kind == Kind::Class || candidate.kind == Kind::Enum)) ||
            ranges::any_of(segments,
                           [](llvm::StringRef segment) { return segment.starts_with("_"); })) {
+            continue;
+        }
+        if(shadows_macro_param(candidate.name)) {
             continue;
         }
         if(qualifying && (candidate.macro || !around.qualified_by(*qualifying, segments))) {

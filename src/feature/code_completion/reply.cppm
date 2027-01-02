@@ -5,11 +5,13 @@ module clice:feature.code_completion.reply;
 
 import :compile.compilation;
 import :feature.code_completion.cursor;
+import :feature.code_completion.macro_body;
 import :feature.code_completion;
 import :semantic.display;
 import :support.fuzzy_matcher;
 import :support.prelude;
 import :syntax.position;
+import :syntax.source_text;
 import :syntax.token;
 
 namespace clice::feature {
@@ -36,6 +38,10 @@ struct Item {
 struct Completing {
     CompilationUnit& unit;
 
+    /// The original focus-file text and its position map (differs from
+    /// `unit.focus_file()` when compiling a synthesized macro body).
+    SourceText& source;
+
     /// The text completed in: the focus file's, but in a nested run in the
     /// whole buffer's compile, whose own reads a name at the point.
     llvm::StringRef text;
@@ -49,6 +55,12 @@ struct Completing {
     const CompletionClient& client;
 
     const CompileCompletion& names;
+
+    /// When completing inside a `#define` replacement list.
+    const MacroBody* macro = nullptr;
+
+    /// Non-null when `unit` compiles a synthesized buffer for `macro`.
+    const SynthesizedMacro* synthesized = nullptr;
 
     /// In a nested run, the type the completion's own context expects, by
     /// its hash (EntityTable::type_hash): the whole buffer's compile has no
@@ -179,6 +191,10 @@ public:
         -> std::optional<Reply>;
 
     void add_candidates(llvm::MutableArrayRef<clang::CodeCompletionResult> candidates);
+
+    /// In a function-like `#define` replacement list, offer the macro's
+    /// parameters on unqualified names.
+    void add_macro_params();
 
     /// Where a member declaration starts, as Sema offers its override
     /// declarations.
@@ -323,6 +339,8 @@ private:
     void add_requirement(const clang::CodeCompletionString& pattern, unsigned priority);
 
     void add_macro(clang::CodeCompletionResult& candidate);
+
+    bool shadows_macro_param(llvm::StringRef name) const;
 
     bool left_out(const clang::CodeCompletionResult& candidate,
                   const clang::CXXRecordDecl* naming) const;

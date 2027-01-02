@@ -9,6 +9,7 @@ import :index.query;
 import :support.json;
 import :support.prelude;
 import :syntax.dependency_graph;
+import :syntax.lexer;
 import :syntax.position;
 import :syntax.include_pragmas;
 import :syntax.include_resolver;
@@ -212,6 +213,10 @@ struct Completion {
 struct CompileCompletion {
     std::vector<ScopeCandidate> candidates;
     bool more_candidates = false;
+
+    /// The file's resolved raw lexer dialect, forwarded from the server or
+    /// inspect driver so completion workers need not re-parse compile flags.
+    DialectKey dialect;
 };
 
 /// The completion at the point of `params`. Of the files the compile loads,

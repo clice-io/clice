@@ -1,0 +1,197 @@
+[answers.indirect_invoked.completion]
+items = [
+    { label = "width", kind = "Field", detail = "int", insert = "width", replace = "#define READ_INDIRECT(x) x.⟦w⟧" },
+]
+
+[answers.invoked_member.completion]
+items = [
+    {
+        label = "render()",
+        kind = "Method",
+        detail = "void",
+        insert = "render()",
+        replace = "#define USE_WIDGET(x) x.⟦⟧",
+    },
+    { label = "width", kind = "Field", detail = "int", insert = "width", replace = "#define USE_WIDGET(x) x.⟦⟧" },
+]
+
+[answers.after_dead_undef.completion]
+items = [
+    {
+        label = "render()",
+        kind = "Method",
+        detail = "void",
+        insert = "render()",
+        replace = "#define USE_AFTER_DEAD_UNDEF(x) x.⟦r⟧",
+    },
+]
+
+[answers.invoked_dot_to_arrow.completion]
+items = [
+    {
+        label = "render()",
+        kind = "Method",
+        detail = "void",
+        insert = "->render()",
+        replace = "#define USE_WIDGET_PTR(p) p⟦.⟧",
+    },
+    { label = "width", kind = "Field", detail = "int", insert = "->width", replace = "#define USE_WIDGET_PTR(p) p⟦.⟧" },
+]
+
+[answers.invoked_param_name.completion]
+items = [
+    { label = "my_param", kind = "Variable", insert = "my_param", replace = "#define USE_PARAM_NAME(my_param) ⟦my_p⟧" },
+]
+
+[answers.invoked_in_class.completion]
+items = [
+    {
+        label = "Box<typename T>",
+        kind = "Class",
+        insert = "Box<${1:typename T}>",
+        snippet = true,
+        replace = "#define DECL_FIELD() api::⟦⟧",
+    },
+    { label = "Point", kind = "Class", insert = "Point", replace = "#define DECL_FIELD() api::⟦⟧" },
+    {
+        label = "Storage<int N>",
+        kind = "Class",
+        insert = "Storage<${1:int N}>",
+        snippet = true,
+        replace = "#define DECL_FIELD() api::⟦⟧",
+    },
+    { label = "Widget", kind = "Class", insert = "Widget", replace = "#define DECL_FIELD() api::⟦⟧" },
+    {
+        label = "helper()",
+        kind = "Function",
+        detail = "int",
+        insert = "helper()",
+        replace = "#define DECL_FIELD() api::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.invoked_caller_local.completion]
+items = [
+    {
+        label = "render()",
+        kind = "Method",
+        detail = "void",
+        insert = "render()",
+        replace = "#define READ_CALLER_LOCAL() caller_widget.⟦⟧",
+    },
+    {
+        label = "width",
+        kind = "Field",
+        detail = "int",
+        insert = "width",
+        replace = "#define READ_CALLER_LOCAL() caller_widget.⟦⟧",
+    },
+]
+
+[answers.invoked_designator.completion]
+items = [
+    {
+        label = "y",
+        kind = "Field",
+        detail = "int",
+        insert = "y",
+        replace = "#define MAKE_PT(a) api::Point{ .x = a, .⟦⟧ }",
+    },
+    {
+        label = "z",
+        kind = "Field",
+        detail = "int",
+        insert = "z",
+        replace = "#define MAKE_PT(a) api::Point{ .x = a, .⟦⟧ }",
+    },
+]
+
+[answers.invoked_param_designator.completion]
+items = [
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        replace = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦y⟧ = 1 }",
+        insert_range = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦⟧y = 1 }",
+    },
+    {
+        label = "y",
+        kind = "Field",
+        detail = "int",
+        insert = "y",
+        replace = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦y⟧ = 1 }",
+        insert_range = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦⟧y = 1 }",
+    },
+    {
+        label = "z",
+        kind = "Field",
+        detail = "int",
+        insert = "z",
+        replace = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦y⟧ = 1 }",
+        insert_range = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦⟧y = 1 }",
+    },
+]
+
+[answers.invoked_ctor_init.completion]
+items = [
+    {
+        label = "field(int)",
+        kind = "Field",
+        insert = "field",
+        replace = "#define INIT_CTOR ⟦field⟧{0}",
+        insert_range = "#define INIT_CTOR ⟦fi⟧eld{0}",
+    },
+]
+
+[answers.invoked_ctor_body.completion]
+items = [
+    {
+        label = "field(int)",
+        kind = "Field",
+        insert = "field(${1:int})",
+        snippet = true,
+        replace = "#define CTOR_WITH_BODY() InitHost(int) : ⟦fi⟧ { if(true) { (void)0; } }",
+    },
+]
+
+[answers.invoked_type_param.completion]
+items = [
+    { label = "size() const", kind = "Method", detail = "int", insert = "size()", replace = "boxed.⟦⟧" },
+    { label = "value", kind = "Field", detail = "int", insert = "value", replace = "boxed.⟦⟧" },
+]
+
+[answers.invoked_nontype_param.completion]
+items = [
+    { label = "capacity() const", kind = "Method", detail = "int", insert = "capacity()", replace = "store.⟦⟧" },
+]
+
+[answers.mismatched_fallback.completion]
+items = [
+    {
+        label = "Box<typename T>",
+        kind = "Class",
+        insert = "Box<${1:typename T}>",
+        snippet = true,
+        replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧",
+    },
+    { label = "Point", kind = "Class", insert = "Point", replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧" },
+    {
+        label = "Storage<int N>",
+        kind = "Class",
+        insert = "Storage<${1:int N}>",
+        snippet = true,
+        replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧",
+    },
+    { label = "Widget", kind = "Class", insert = "Widget", replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧" },
+    {
+        label = "helper()",
+        kind = "Function",
+        detail = "int",
+        insert = "helper()",
+        replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧",
+    },
+]
+incomplete = true

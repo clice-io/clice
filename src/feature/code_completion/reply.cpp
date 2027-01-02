@@ -504,8 +504,13 @@ bool in_global_fragment(llvm::StringRef content,
 
 /// Whether `text` starts with a brace group the next initializer's `,`,
 /// a pack's `...` or the constructor's body follows, rather than with the
-/// body itself.
-bool braced_initializer(llvm::StringRef text, const clang::LangOptions& options) {
+/// body itself. At the end of a macro replacement list (`at_macro_end`), a
+/// brace group adjacent to the name (`field{0}`, `field{}`) initializes the
+/// member rather than opening a constructor body (`Foo() : fi| { ... }`).
+bool braced_initializer(llvm::StringRef text,
+                        const clang::LangOptions& options,
+                        bool at_macro_end = false,
+                        bool adjacent = false) {
     Lexer lexer(text, options);
     if(lexer.advance().kind != clang::tok::l_brace) {
         return false;
@@ -522,6 +527,9 @@ bool braced_initializer(llvm::StringRef text, const clang::LangOptions& options)
         }
     }
     auto next = lexer.advance().kind;
+    if(next == clang::tok::eof && at_macro_end) {
+        return adjacent;
+    }
     return next == clang::tok::comma || next == clang::tok::l_brace || next == clang::tok::ellipsis;
 }
 
@@ -786,7 +794,7 @@ protocol::CompletionItemLabelDetails bundle_details(std::size_t count) {
 auto Reply::open(Completing& completing, clang::CodeCompletionContext& context)
     -> std::optional<Reply> {
     auto prefix = Prefix::from(completing.text, completing.offset);
-    auto map = completing.unit.focus_file().positions();
+    auto map = completing.source.positions();
     auto typed = map.range(prefix.typed, completing.encoding);
     auto whole = map.range(prefix.whole, completing.encoding);
     if(!typed || !whole) {
@@ -806,18 +814,46 @@ Reply::Reply(Completing& completing,
     completing(completing), sema(completing.unit.sema()), context(context), prefix(prefix),
     matcher(prefix.spelling), edit(std::move(edit)) {
     auto text = completing.text;
-    auto after = text.drop_front(prefix.whole.end).ltrim();
-    follows = after.starts_with("(")   ? Follows::Parenthesis
-              : after.starts_with("<") ? Follows::Angle
-              : after.starts_with(":") ? Follows::Colon
-              : constructor_initializers() && braced_initializer(after, sema.getLangOpts())
-                  ? Follows::BracedInitializer
-                  : Follows::Nothing;
+    auto rest =
+        completing.macro
+            ? text.slice(prefix.whole.end,
+                         std::min<std::size_t>(completing.macro->directive_end, text.size()))
+            : text.drop_front(prefix.whole.end);
+    auto after = rest.ltrim();
+    if(completing.macro) {
+        while(after.starts_with("\\")) {
+            auto spliced = after.drop_front(1).ltrim(" \t");
+            if(spliced.consume_front("\r\n") || spliced.consume_front("\n")) {
+                after = spliced.ltrim();
+            } else {
+                break;
+            }
+        }
+    }
+    auto has_braced_initializer = [&] {
+        if(!constructor_initializers() || !after.starts_with("{")) {
+            return false;
+        }
+        if(completing.macro) {
+            std::string copy(after);
+            return braced_initializer(copy,
+                                      sema.getLangOpts(),
+                                      /*at_macro_end=*/true,
+                                      /*adjacent=*/rest.starts_with("{"));
+        }
+        return braced_initializer(after, sema.getLangOpts());
+    };
+    follows = after.starts_with("(")     ? Follows::Parenthesis
+              : after.starts_with("<")   ? Follows::Angle
+              : after.starts_with(":")   ? Follows::Colon
+              : has_braced_initializer() ? Follows::BracedInitializer
+                                         : Follows::Nothing;
 
     auto* module = sema.getCurrentModule();
     bool named_module = module && module->isNamedModule();
     auto focus = completing.unit.focus_file();
-    auto completion_loc = focus.location(completing.offset);
+    auto focus_offset = completing.synthesized ? completing.synthesized->offset : completing.offset;
+    auto completion_loc = focus.location(focus_offset);
     auto declared = ranges::any_of(
         sema.getASTContext().getTranslationUnitDecl()->noload_decls(),
         [&](const clang::Decl* decl) {
@@ -833,7 +869,29 @@ Reply::Reply(Completing& completing,
     if(completing.designating) {
         auto& [order, may_follow, classes] = designators;
         auto& ast = sema.getASTContext();
-        auto written = written_designators(text, prefix.typed.begin, sema.getLangOpts());
+        auto written = [&] {
+            if(completing.synthesized) {
+                auto end =
+                    completing.synthesized->offset -
+                    std::min<std::uint32_t>(completing.synthesized->offset,
+                                            static_cast<std::uint32_t>(prefix.spelling.size()));
+                return written_designators(focus.content(), end, sema.getLangOpts());
+            }
+            if(completing.macro && prefix.typed.begin >= completing.macro->body_begin) {
+                auto body = text.substr(completing.macro->body_begin);
+                auto result = written_designators(body,
+                                                  prefix.typed.begin - completing.macro->body_begin,
+                                                  sema.getLangOpts());
+                if(completing.macro->function_like) {
+                    std::erase_if(result, [&](const WrittenDesignator& d) {
+                        return ranges::contains(completing.macro->params, d.field) ||
+                               (completing.macro->variadic && d.field == "__VA_ARGS__");
+                    });
+                }
+                return result;
+            }
+            return written_designators(text, prefix.typed.begin, sema.getLangOpts());
+        }();
         llvm::SmallVector<clang::QualType, 2> aggregates(completing.aggregates);
         if(aggregates.empty()) {
             aggregates.push_back(context.getBaseType());
@@ -975,7 +1033,7 @@ protocol::CompletionItem Reply::item_of(const Candidate& candidate,
     }
     item.sort_text = sort_text(score, candidate.order);
     if(!candidate.edits.empty()) {
-        auto map = completing.unit.focus_file().positions();
+        auto map = completing.source.positions();
         std::vector<protocol::TextEdit> edits;
         for(const auto& replacement: candidate.edits) {
             // A replacement ending right where the completed name starts
@@ -1143,6 +1201,30 @@ void Reply::add_candidates(llvm::MutableArrayRef<clang::CodeCompletionResult> ca
     }
 }
 
+void Reply::add_macro_params() {
+    if(!completing.macro || !completing.macro->function_like ||
+       (!unqualified() && !completing.macro->stringizing)) {
+        return;
+    }
+    llvm::StringSet<> seen;
+    auto offer = [&](llvm::StringRef name) {
+        if(name.empty() || !seen.insert(name).second) {
+            return;
+        }
+        add_item({
+            .label = name.str(),
+            .kind = protocol::CompletionItemKind::Variable,
+            .relevance = priority_weight(clang::CCP_LocalDeclaration),
+        });
+    };
+    for(const auto& param: completing.macro->params) {
+        offer(param);
+    }
+    if(completing.macro->variadic) {
+        offer("__VA_ARGS__");
+    }
+}
+
 void Reply::add_pattern(const clang::CodeCompletionResult& candidate) {
     auto& pattern = *candidate.Pattern;
     // A pattern carrying a C++ method is an override declaration in a class
@@ -1252,10 +1334,29 @@ void Reply::add_keyword_pattern(const clang::CodeCompletionString& pattern, unsi
     if(completing.options.statement_snippets && completing.client.snippets) {
         auto snippet = build_snippet(pattern);
         bool has_snippet = !snippet.empty();
+        auto insert = has_snippet ? std::move(snippet) : pattern_text(pattern, /*whole=*/true);
+        if(completing.macro && insert.contains('\n')) {
+            while(insert.ends_with('\n')) {
+                insert.pop_back();
+            }
+            if(insert.contains('\n')) {
+                llvm::StringRef continuation = has_snippet ? " \\\\\n" : " \\\n";
+                std::string continued;
+                continued.reserve(insert.size() + 16);
+                for(char c: insert) {
+                    if(c == '\n') {
+                        continued += continuation;
+                    } else {
+                        continued += c;
+                    }
+                }
+                insert = std::move(continued);
+            }
+        }
         add_item({
             .label = label,
             .kind = protocol::CompletionItemKind::Snippet,
-            .insert = has_snippet ? std::move(snippet) : pattern_text(pattern, /*whole=*/true),
+            .insert = std::move(insert),
             .snippet = has_snippet,
             .signature = pattern_tail(pattern),
             .relevance = priority_weight(priority),
@@ -1324,8 +1425,18 @@ void Reply::add_requirement(const clang::CodeCompletionString& pattern, unsigned
     add_item(item);
 }
 
+bool Reply::shadows_macro_param(llvm::StringRef name) const {
+    return completing.macro && completing.macro->function_like &&
+           (ranges::contains(completing.macro->params, name) ||
+            (completing.macro->variadic && name == "__VA_ARGS__"));
+}
+
 void Reply::add_macro(clang::CodeCompletionResult& candidate) {
-    if(!match(candidate.Macro->getName())) {
+    auto macro_name = candidate.Macro->getName();
+    if(unqualified() && shadows_macro_param(macro_name)) {
+        return;
+    }
+    if(!match(macro_name)) {
         return;
     }
     auto* info = sema.getPreprocessor().getMacroInfo(candidate.Macro);
@@ -1359,6 +1470,14 @@ bool Reply::left_out(const clang::CodeCompletionResult& candidate,
     auto* declaration = candidate.Declaration;
     // A hidden declaration is not what its name means here.
     if(!declaration || candidate.Hidden || candidate.Availability == CXAvailability_NotAccessible) {
+        return true;
+    }
+    if(completing.synthesized &&
+       completing.synthesized->is_internal_decl(declaration, completing.unit)) {
+        return true;
+    }
+    if(unqualified() && declaration->getIdentifier() &&
+       shadows_macro_param(declaration->getIdentifier()->getName())) {
         return true;
     }
     // The members `.` reaches on an object with an `operator->`
@@ -1478,9 +1597,28 @@ void Reply::add_declaration(clang::CodeCompletionResult& candidate, float releva
         item.relevance *= 0.5F;
     }
     for(const auto& fix: candidate.FixIts) {
+        std::optional<LocalSourceRange> range;
         if(auto removed = completing.unit.written_range(fix.RemoveRange);
            removed && completing.unit.focus_file().contains(removed->file)) {
-            item.edits.push_back({.range = removed->range, .text = fix.CodeToInsert});
+            range = completing.synthesized ? completing.synthesized->map_range(removed->range)
+                                           : std::optional(removed->range);
+        } else if(completing.macro && !completing.synthesized &&
+                  fix.RemoveRange.getBegin().isValid()) {
+            // In native macro-expansion completion, `.` in `p.` carries a
+            // macro expansion location whose written spelling lies inside the
+            // `#define` replacement list.
+            auto begin_loc = completing.unit.written_location(fix.RemoveRange.getBegin());
+            auto begin = completing.unit.written_at(begin_loc);
+            if(completing.unit.focus_file().contains(begin.file) &&
+               begin.offset >= completing.macro->body_begin && begin.offset < completing.offset) {
+                auto length = completing.unit.token_length(begin_loc);
+                if(length > 0 && begin.offset + length <= completing.offset) {
+                    range = LocalSourceRange(begin.offset, begin.offset + length);
+                }
+            }
+        }
+        if(range) {
+            item.edits.push_back({.range = *range, .text = fix.CodeToInsert});
         }
     }
     if(!item.edits.empty()) {
@@ -1513,10 +1651,10 @@ void Reply::add_declaration(clang::CodeCompletionResult& candidate, float releva
 }
 
 void Reply::render(clang::CodeCompletionResult& candidate, Candidate item) {
+    auto* declaration = candidate.Declaration;
     auto& options = completing.options;
     auto& client = completing.client;
     auto& allocator = completing.info.getAllocator();
-    auto* declaration = candidate.Declaration;
     auto kind = item.kind;
     bool is_callable = kind == protocol::CompletionItemKind::Function ||
                        kind == protocol::CompletionItemKind::Method ||

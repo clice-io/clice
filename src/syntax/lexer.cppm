@@ -12,6 +12,22 @@ struct RawDialectOptions {
     auto operator<=>(const RawDialectOptions&) const = default;
 };
 
+/// Serializable form of a raw lexer dialect, capturing its language, standard
+/// and extension flags without re-parsing compile command flags.
+struct DialectKey {
+    std::uint8_t language = static_cast<std::uint8_t>(clang::Language::Unknown);
+    std::uint16_t standard = static_cast<std::uint16_t>(clang::LangStandard::lang_unspecified);
+    bool declspec = false;
+    bool microsoft_ext = false;
+
+    bool valid() const {
+        return language != static_cast<std::uint8_t>(clang::Language::Unknown);
+    }
+};
+
+/// Extract the serializable key of `dialect`.
+DialectKey dialect_key(const clang::LangOptions& dialect);
+
 /// The options a raw lex of `language` under `standard` runs with: the
 /// language defaults plus what the driver turns on by default and they
 /// leave off — the alternative operator names (`and`) in C++, `char8_t`
@@ -21,6 +37,9 @@ struct RawDialectOptions {
 const clang::LangOptions& raw_dialect(clang::Language language,
                                       clang::LangStandard::Kind standard,
                                       RawDialectOptions options = {});
+
+/// Same, from a previously extracted `DialectKey` (must be valid).
+const clang::LangOptions& raw_dialect(const DialectKey& key);
 
 /// The dialect a raw lex of `path` runs in: `language` when the command
 /// compiling the text is known, else by the extension — C for .c files,

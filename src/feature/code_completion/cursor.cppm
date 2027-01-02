@@ -85,6 +85,44 @@ std::optional<WrittenScope> written_scope(llvm::StringRef text,
                                           std::uint32_t begin,
                                           const clang::LangOptions& dialect);
 
+/// A `#define` directive whose replacement list holds the completion point.
+struct MacroBody {
+    /// Start of the directive's logical line (`#` line's start).
+    std::uint32_t directive_begin = 0;
+
+    /// End of the directive's logical line (at the `eod` token, or the text's
+    /// end when none terminates the line).
+    std::uint32_t directive_end = 0;
+
+    /// First byte of the replacement list: right after `)` for a function-like
+    /// macro, or right after the macro name for an object-like one.
+    std::uint32_t body_begin = 0;
+
+    /// Macro name as spelled, line splices folded away.
+    std::string name;
+
+    bool function_like = false;
+
+    /// Parameter names in declaration order (a GNU named variadic `args...`
+    /// keeps `args` here; standard `...` sets `variadic` alone).
+    std::vector<std::string> params;
+
+    /// Whether the macro accepts variadic arguments (`...`, not `args...`),
+    /// making `__VA_ARGS__` available in its body.
+    bool variadic = false;
+
+    /// Whether the completion point follows a `#` stringification operator in
+    /// a function-like macro (`#param|`), where only the macro's parameters
+    /// may appear.
+    bool stringizing = false;
+};
+
+/// The `#define` replacement list containing `offset`; none outside `#define`,
+/// on its name or parameter list, or inside a comment or raw string literal.
+std::optional<MacroBody> macro_body_at(llvm::StringRef text,
+                                       std::uint32_t offset,
+                                       const clang::LangOptions& dialect);
+
 /// A designator written in a braced initializer, by the field it starts
 /// with.
 struct WrittenDesignator {

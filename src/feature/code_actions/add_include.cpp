@@ -246,11 +246,10 @@ bool is_module_unit(CompilationUnit& unit) {
 /// a leading `#ifndef _GNU_SOURCE` block is not. The text's lexical scan
 /// rather than the compile's directives: the preamble's are compiled into
 /// the PCH and never reach this AST.
-IncludeInsertion include_insertion(CompilationUnit& unit) {
+IncludeInsertion include_insertion(llvm::StringRef content,
+                                   const LexicalInfo& lexical,
+                                   bool module_unit) {
     using Kind = LexicalInfo::Directive::Kind;
-    auto focus = unit.focus_file();
-    auto content = focus.content();
-    const auto& lexical = focus.lexical();
 
     /// The anchors at one conditional depth: the file's own level, and
     /// the level directly inside the include guard.
@@ -279,7 +278,7 @@ IncludeInsertion include_insertion(CompilationUnit& unit) {
             levels[directive.depth].prologue = anchor;
         }
     }
-    if(!fragment && is_module_unit(unit)) {
+    if(!fragment && module_unit) {
         return {.offset = after_leading_comments(content, lexical), .opens_fragment = true};
     }
     const auto& level = levels[guard ? 1 : 0];
@@ -287,6 +286,11 @@ IncludeInsertion include_insertion(CompilationUnit& unit) {
         return {.offset = *anchor};
     }
     return {.offset = after_leading_comments(content, lexical)};
+}
+
+IncludeInsertion include_insertion(CompilationUnit& unit) {
+    auto focus = unit.focus_file();
+    return include_insertion(focus.content(), focus.lexical(), is_module_unit(unit));
 }
 
 std::optional<TextReplacement> utility_include(CompilationUnit& unit, clang::SourceLocation at) {

@@ -7,19 +7,19 @@ namespace clice {
 
 namespace {
 
-struct DialectKey {
+struct RawDialectKey {
     clang::Language language;
     clang::LangStandard::Kind standard;
     RawDialectOptions options;
 
-    auto operator<=>(const DialectKey&) const = default;
+    auto operator<=>(const RawDialectKey&) const = default;
 };
 
 /// Every dialect raw_dialect() made and the keyword tables keywords()
 /// built of them. Stable addresses: callers hold both by reference.
 struct RawDialects {
     std::mutex mutex;
-    std::map<DialectKey, clang::LangOptions> dialects;
+    std::map<RawDialectKey, clang::LangOptions> dialects;
     std::map<const clang::LangOptions*, clang::IdentifierTable> keywords;
 
     static RawDialects& get() {
@@ -29,6 +29,28 @@ struct RawDialects {
 };
 
 }  // namespace
+
+DialectKey dialect_key(const clang::LangOptions& dialect) {
+    auto language =
+        dialect.ObjC ? (dialect.CPlusPlus ? clang::Language::ObjCXX : clang::Language::ObjC)
+        : dialect.OpenCL
+            ? (dialect.OpenCLCPlusPlus ? clang::Language::OpenCLCXX : clang::Language::OpenCL)
+        : dialect.CPlusPlus ? clang::Language::CXX
+                            : clang::Language::C;
+    return {
+        .language = static_cast<std::uint8_t>(language),
+        .standard = static_cast<std::uint16_t>(dialect.LangStd),
+        .declspec = static_cast<bool>(dialect.DeclSpecKeyword),
+        .microsoft_ext = static_cast<bool>(dialect.MicrosoftExt),
+    };
+}
+
+const clang::LangOptions& raw_dialect(const DialectKey& key) {
+    assert(key.valid());
+    return raw_dialect(static_cast<clang::Language>(key.language),
+                       static_cast<clang::LangStandard::Kind>(key.standard),
+                       {.declspec = key.declspec, .microsoft_ext = key.microsoft_ext});
+}
 
 const clang::LangOptions& raw_dialect(clang::Language language,
                                       clang::LangStandard::Kind standard,
@@ -89,16 +111,7 @@ const clang::LangOptions& dialect_of(llvm::StringRef path,
 }
 
 const clang::IdentifierTable& keywords(const clang::LangOptions& dialect) {
-    auto language =
-        dialect.ObjC ? (dialect.CPlusPlus ? clang::Language::ObjCXX : clang::Language::ObjC)
-        : dialect.OpenCL
-            ? (dialect.OpenCLCPlusPlus ? clang::Language::OpenCLCXX : clang::Language::OpenCL)
-        : dialect.CPlusPlus ? clang::Language::CXX
-                            : clang::Language::C;
-    const auto& raw = raw_dialect(language,
-                                  dialect.LangStd,
-                                  {.declspec = static_cast<bool>(dialect.DeclSpecKeyword),
-                                   .microsoft_ext = static_cast<bool>(dialect.MicrosoftExt)});
+    const auto& raw = raw_dialect(dialect_key(dialect));
     auto& dialects = RawDialects::get();
     std::lock_guard lock(dialects.mutex);
     return dialects.keywords.try_emplace(&raw, raw).first->second;
