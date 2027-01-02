@@ -129,9 +129,11 @@ std::optional<TextReplacement> utility_include(CompilationUnit& unit, clang::Sou
 std::uint32_t import_insertion(llvm::StringRef content, const clang::LangOptions& options);
 
 /// The focus file of `unit` as an importer, as far as the compile has
-/// parsed it; none where its dialect has no named modules, or in a header a
-/// module unit's compile includes, which takes no import.
-std::optional<Importer> importer_of(CompilationUnit& unit);
+/// parsed it (only imports preceding `before` are recorded in `imported`
+/// when `before` is set); none where its dialect has no named modules, or
+/// in a header a module unit's compile includes, which takes no import.
+std::optional<Importer> importer_of(CompilationUnit& unit,
+                                    std::optional<std::uint32_t> before = std::nullopt);
 
 /// The `import` line reaching what `reach` names from `importer`: for what
 /// only the import reaches, or in a file using modules. None where the file

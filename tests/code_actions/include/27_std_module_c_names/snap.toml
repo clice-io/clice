@@ -1,0 +1,382 @@
+[[answers.already_std.code_actions]]
+kind = "quickfix"
+title = "change 'vector' to 'std::vector'"
+compiles = true
+
+[answers.already_std.code_actions.edits]
+"already_imported.cpp" = '''
+ import std;
+
+-vector<int> items;
++std::vector<int> items;
+'''
+
+[[answers.already_std.code_actions]]
+kind = "quickfix"
+title = "Add 'using std::vector;'"
+compiles = true
+
+[answers.already_std.code_actions.edits]
+"already_imported.cpp" = '''
+ import std;
+
++using std::vector;
++
+ vector<int> items;
+'''
+
+[[answers.already_compat.code_actions]]
+kind = "quickfix"
+title = "change 'vector' to 'std::vector'"
+compiles = true
+
+[answers.already_compat.code_actions.edits]
+"compat_imported.cpp" = '''
+ import std.compat;
+
+-vector<int> items;
++std::vector<int> items;
+'''
+
+[[answers.already_compat.code_actions]]
+kind = "quickfix"
+title = "Add 'using std::vector;'"
+compiles = true
+
+[answers.already_compat.code_actions.edits]
+"compat_imported.cpp" = '''
+ import std.compat;
+
++using std::vector;
++
+ vector<int> items;
+'''
+
+[[answers.global_pf.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.global_pf.code_actions.edits]
+"global_printf.cpp" = '''
+ import std;
++import std.compat;
+
+ void use_global_printf() {
+'''
+
+[[answers.global_pf.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdio>"
+compiles = true
+
+[answers.global_pf.code_actions.edits]
+"global_printf.cpp" = '''
++#include <cstdio>
+ import std;
+'''
+
+[[answers.log_pf.code_actions]]
+kind = "quickfix"
+title = "change 'printf' to 'log_api::printf'"
+compiles = true
+
+[answers.log_pf.code_actions.edits]
+"log_printf.cpp" = '''
+
+ void use_printf() {
+-    printf("x");
++    log_api::printf("x");
+ }
+'''
+
+[[answers.log_pf.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.log_pf.code_actions.edits]
+"log_printf.cpp" = '''
+ import log_mod;
++import std.compat;
+
+ void use_printf() {
+'''
+
+[[answers.log_pf.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdio>"
+compiles = true
+
+[answers.log_pf.code_actions.edits]
+"log_printf.cpp" = '''
++#include <cstdio>
+ import log_mod;
+'''
+
+[[answers.macro.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdint>"
+compiles = true
+
+[answers.macro.code_actions.edits]
+"macro.cpp" = '''
++#include <cstdint>
+ import std;
+'''
+
+[[answers.missing_deque.code_actions]]
+kind = "quickfix"
+title = "Add #include <deque>"
+compiles = true
+
+[answers.missing_deque.code_actions.edits]
+"missing_deque.cpp" = '''
++#include <deque>
+ import std;
+'''
+
+[[answers.module_uint64.code_actions]]
+kind = "quickfix"
+title = "Change 'uint64_t' to 'std::uint64_t'"
+compiles = true
+
+[answers.module_uint64.code_actions.edits]
+"module_unit.cppm" = '''
+
+ struct Storage {
+-    Storage(uint64_t id = 0);
++    Storage(std::uint64_t id = 0);
+ };
+'''
+
+[[answers.module_uint64.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.module_uint64.code_actions.edits]
+"module_unit.cppm" = '''
+ export module module_unit;
+ import std;
++import std.compat;
+
+ struct Storage {
+'''
+
+[[answers.module_uint64.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdint>"
+compiles = true
+
+[answers.module_uint64.code_actions.edits]
+"module_unit.cppm" = '''
++module;
++#include <cstdint>
+ export module module_unit;
+ import std;
+'''
+
+[[answers.no_std_qualify.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.no_std_qualify.code_actions.edits]
+"no_std_qualify.cpp" = '''
+ import gmf_cstdint;
++import std.compat;
+
+ struct Holder {
+'''
+
+[[answers.no_std_qualify.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdint>"
+compiles = true
+
+[answers.no_std_qualify.code_actions.edits]
+"no_std_qualify.cpp" = '''
++#include <cstdint>
+ import gmf_cstdint;
+'''
+
+[[answers.remove_c.code_actions]]
+kind = "quickfix"
+title = "Change 'remove' to 'std::remove'"
+compiles = true
+
+[answers.remove_c.code_actions.edits]
+"remove_c.cpp" = '''
+
+ int f() {
+-    return remove("tmp");
++    return std::remove("tmp");
+ }
+'''
+
+[[answers.remove_c.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.remove_c.code_actions.edits]
+"remove_c.cpp" = '''
+ import std;
++import std.compat;
+
+ int f() {
+'''
+
+[[answers.remove_c.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdio>"
+compiles = true
+
+[answers.remove_c.code_actions.edits]
+"remove_c.cpp" = '''
++#include <cstdio>
+ import std;
+'''
+
+[[answers.sin.code_actions]]
+kind = "quickfix"
+title = "Change 'sin' to 'std::sin'"
+compiles = true
+
+[answers.sin.code_actions.edits]
+"sin.cpp" = '''
+
+ double f() {
+-    return sin(1.0);
++    return std::sin(1.0);
+ }
+'''
+
+[[answers.sin.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.sin.code_actions.edits]
+"sin.cpp" = '''
+ import std;
++import std.compat;
+
+ double f() {
+'''
+
+[[answers.sin.code_actions]]
+kind = "quickfix"
+title = "Add #include <cmath>"
+compiles = true
+
+[answers.sin.code_actions.edits]
+"sin.cpp" = '''
++#include <cmath>
+ import std;
+'''
+
+[[answers.uint64.code_actions]]
+kind = "quickfix"
+title = "Change 'uint64_t' to 'std::uint64_t'"
+compiles = true
+
+[answers.uint64.code_actions.edits]
+"uint64.cpp" = '''
+
+ struct Storage {
+-    Storage(uint64_t id = 0);
++    Storage(std::uint64_t id = 0);
+ };
+'''
+
+[[answers.uint64.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.uint64.code_actions.edits]
+"uint64.cpp" = '''
+ import std;
++import std.compat;
+
+ struct Storage {
+'''
+
+[[answers.uint64.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdint>"
+compiles = true
+
+[answers.uint64.code_actions.edits]
+"uint64.cpp" = '''
++#include <cstdint>
+ import std;
+'''
+
+[[answers.impl_uint64.code_actions]]
+kind = "quickfix"
+title = "Change 'uint64_t' to 'std::uint64_t'"
+compiles = true
+
+[answers.impl_uint64.code_actions.edits]
+"wrapper_u64.cpp" = '''
+
+ struct ImplStorage {
+-    ImplStorage(uint64_t id = 0);
++    ImplStorage(std::uint64_t id = 0);
+ };
+'''
+
+[[answers.impl_uint64.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.impl_uint64.code_actions.edits]
+"wrapper_u64.cpp" = '''
+ module wrapper;
++import std.compat;
+
+ struct ImplStorage {
+'''
+
+[[answers.impl_uint64.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdint>"
+compiles = true
+
+[answers.impl_uint64.code_actions.edits]
+"wrapper_u64.cpp" = '''
++module;
++#include <cstdint>
+ module wrapper;
+'''
+
+[[answers.impl_vector.code_actions]]
+kind = "quickfix"
+title = "change 'vector' to 'std::vector'"
+compiles = true
+
+[answers.impl_vector.code_actions.edits]
+"wrapper_vec.cpp" = '''
+ module wrapper;
+
+-vector<int> items;
++std::vector<int> items;
+'''
+
+[[answers.impl_vector.code_actions]]
+kind = "quickfix"
+title = "Add 'using std::vector;'"
+compiles = true
+
+[answers.impl_vector.code_actions.edits]
+"wrapper_vec.cpp" = '''
+ module wrapper;
+
++using std::vector;
++
+ vector<int> items;
+'''

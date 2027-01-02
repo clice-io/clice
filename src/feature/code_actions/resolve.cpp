@@ -275,6 +275,9 @@ void reach_name(const UnresolvedNameRequest& request,
                 const ResolveInputs& inputs,
                 llvm::StringSet<>& seen,
                 std::vector<ResolvedAction>& resolved) {
+    auto already_imported = [&](llvm::StringRef module) {
+        return request.importer && request.importer->imports_reach(module);
+    };
     auto imported = [&](const index::ModuleReach& reach) {
         auto line = request.importer ? action::import_line(reach, *request.importer) : std::nullopt;
         if(line && seen.insert(*line).second) {
@@ -297,6 +300,12 @@ void reach_name(const UnresolvedNameRequest& request,
             });
         }
     };
+    // Standard library headers with no providing module (C mode, standard
+    // macros, `<atomic>` globals) never resolve through module exports.
+    if(request.standard_header && request.standard_module.empty()) {
+        include(*request.standard_header);
+        return;
+    }
     // The symbols spelling the name exactly in its scope, with the module
     // reaching each.
     std::vector<std::pair<index::SymbolHash, index::ModuleReach>> named;
@@ -304,6 +313,7 @@ void reach_name(const UnresolvedNameRequest& request,
         index::Locator symbol_query;
         symbol_query.mode = index::Locator::Mode::Exact;
         symbol_query.pattern = request.name;
+        symbol_query.absolute = request.absolute || request.standard_header.has_value();
         for(auto segment: llvm::split(llvm::StringRef(request.scope), "::")) {
             if(!segment.empty()) {
                 symbol_query.scope.push_back({.name = segment.str()});
@@ -323,22 +333,42 @@ void reach_name(const UnresolvedNameRequest& request,
         }
     }
     // A name of the standard library takes the header its table names, a
-    // module re-exporting it as any other name, else the project's `std`.
+    // module re-exporting it as any other name, else the project's or
+    // toolchain's standard module (`std` or `std.compat`).
     if(request.standard_header) {
-        auto reach = inputs.graph ? index::standard_reach(*inputs.graph) : index::ModuleReach{};
         auto exported =
             ranges::find_if(named, [](const auto& each) { return !each.second.module.empty(); });
-        if(!imported(exported != named.end() ? exported->second : reach)) {
+        auto reach = exported != named.end() ? exported->second : index::ModuleReach{};
+        if(reach.module.empty() &&
+           ((inputs.graph && !inputs.graph->lookup_module(request.standard_module).empty()) ||
+            (inputs.has_std_module && inputs.has_std_module(request.standard_module)))) {
+            reach.module = request.standard_module;
+        }
+        if(already_imported(request.standard_module) || already_imported(reach.module)) {
+            if(!request.inferred_scope) {
+                include(*request.standard_header);
+            }
+            return;
+        }
+        if(!imported(reach) || request.standard_module == "std.compat") {
             include(*request.standard_header);
         }
         return;
     }
     for(const auto& [symbol, reach]: named) {
-        if(imported(reach) || reach.module_only) {
+        if(already_imported(reach.module) || imported(reach) || reach.module_only ||
+           !inputs.include_argument) {
             continue;
         }
+        bool skip_toolchain = false;
+        if(request.skip_toolchain_scope) {
+            auto chain = inputs.query->container_chain(symbol, inputs.file);
+            skip_toolchain = request.skip_toolchain_scope->empty()
+                                 ? chain.empty()
+                                 : (chain.size() == 1 && chain.front().name == "std");
+        }
         for(auto header: index::declaring_headers(*inputs.query, symbol, inputs.file)) {
-            if(auto argument = inputs.include_argument(header)) {
+            if(auto argument = inputs.include_argument(header, skip_toolchain)) {
                 include(*argument);
             }
         }

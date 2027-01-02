@@ -198,6 +198,27 @@ struct Importer {
     /// The module it is a unit of, `name` or `name:partition`; empty
     /// outside a named module.
     std::string module;
+
+    /// The modules explicitly imported by the file, including those
+    /// re-exported by them (`export import`).
+    std::vector<std::string> imported;
+
+    /// Whether the file already reaches `target` (`name` or `name:partition`):
+    /// its own module unit, an explicitly imported primary module, or an
+    /// imported partition of its own module.
+    bool imports_reach(llvm::StringRef target) const {
+        if(target.empty()) {
+            return false;
+        }
+        if(target == module) {
+            return true;
+        }
+        auto primary = target.split(':').first;
+        if(primary != llvm::StringRef(module).split(':').first) {
+            return ranges::contains(imported, primary);
+        }
+        return ranges::contains(imported, target);
+    }
 };
 
 /// The actions bringing `name` under `scope` ("std::" style, empty for an
@@ -208,9 +229,28 @@ struct UnresolvedNameRequest {
     std::string scope;
     std::string name;
 
+    /// Whether the user opened the name with a global `::` qualifier
+    /// (`::printf`, `::myns::Widget`), anchoring index lookup to the root
+    /// scope.
+    bool absolute = false;
+
+    /// Whether `scope` was inferred from an unqualified standard name
+    /// (`vector` → `"std::"`) rather than written in the source.
+    bool inferred_scope = false;
+
     /// The header the standard library declares the name in, for one of its
     /// names: what an include brings, not a header the index finds.
     std::optional<std::string> standard_header;
+
+    /// The standard library module reaching the name (`"std"` or `"std.compat"`),
+    /// empty when only a header reaches it (C mode, standard macros, etc.).
+    std::string standard_module;
+
+    /// When set, skip toolchain headers found in the index for symbols whose
+    /// scope matches this standard scope (`""` or `"std::"`): the standard
+    /// library mapping already provided the portable header, while third-party
+    /// libraries under driver search directories stay eligible.
+    std::optional<std::string> skip_toolchain_scope;
 
     IncludeInsertion insertion;
 
@@ -367,9 +407,14 @@ struct ResolveInputs {
     /// A file other than the focus file an action edits, by its identity.
     llvm::function_ref<OtherFile(llvm::StringRef path)> other;
 
+    /// Whether a toolchain-discovered standard library module (`std` or
+    /// `std.compat`) is available to the focus file.
+    llvm::function_ref<bool(llvm::StringRef module)> has_std_module;
+
     /// The argument an `#include` bringing `header` takes in the focus file
     /// (IncludeArguments); nullopt when none does.
-    llvm::function_ref<std::optional<std::string>(Fid header)> include_argument;
+    llvm::function_ref<std::optional<std::string>(Fid header, bool exclude_toolchain)>
+        include_argument;
 
     /// Whether some unit of the build has no index record yet: what only it
     /// names, the index does not know.
