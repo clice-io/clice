@@ -253,9 +253,12 @@ local function defines_project(dir)
     return true
   end
   for name, kind in vim.fs.dir(dir) do
-    if (kind == 'directory' or kind == 'link' or kind == nil) and name ~= '.clice' then
+    if kind == 'directory' or kind == 'link' or kind == nil then
       local sub = vim.fs.joinpath(dir, name)
-      if vim.uv.fs_stat(vim.fs.joinpath(sub, 'compile_commands.json')) ~= nil and not has_config(sub) then
+      if
+        vim.uv.fs_stat(vim.fs.joinpath(sub, 'compile_commands.json')) ~= nil
+        and (name == '.clice' or not has_config(sub))
+      then
         return true
       end
     end

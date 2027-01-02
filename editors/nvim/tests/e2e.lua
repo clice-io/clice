@@ -514,7 +514,7 @@ if fixture_name == '01_hello_world' then
         local src = proj .. '/.clice/logs'
         local copied = 0
         if vim.fn.isdirectory(src) == 1 then
-            local dst = fixture_dir .. '/.clice/extra_logs/' .. label
+            local dst = fixture_dir .. '/.clice/logs/extra/' .. label
             vim.fn.mkdir(dst, 'p')
             for session, kind in vim.fs.dir(src) do
                 if kind == 'directory' then
