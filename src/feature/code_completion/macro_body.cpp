@@ -563,7 +563,7 @@ bool is_bare_top_level(EnclosingScope scope,
     if(tokens.empty()) {
         return false;
     }
-    if(scope == EnclosingScope::Namespace) {
+    if(scope == EnclosingScope::Namespace || scope == EnclosingScope::Class) {
         std::size_t head = 0;
         while(head < tokens.size()) {
             auto k = lexed_kind(tokens[head], body, words);
@@ -571,11 +571,12 @@ bool is_bare_top_level(EnclosingScope scope,
                 head += 1;
                 continue;
             }
-            if(k == clang::tok::kw_namespace) {
+            if(k == clang::tok::kw_template ||
+               (scope == EnclosingScope::Namespace && k == clang::tok::kw_namespace)) {
                 return true;
             }
-            if(k == clang::tok::kw_extern && head + 1 < tokens.size() &&
-               clang::tok::isStringLiteral(tokens[head + 1].kind)) {
+            if(scope == EnclosingScope::Namespace && k == clang::tok::kw_extern &&
+               head + 1 < tokens.size() && clang::tok::isStringLiteral(tokens[head + 1].kind)) {
                 return true;
             }
             break;
@@ -782,13 +783,58 @@ std::optional<SynthesizedMacro> synthesize_macro_body(const CompilationInput& in
     auto [sanitized, runs] = sanitize_body(body_slice, macro, dialect, body_tokens);
 
     llvm::StringRef prefix_code;
-    llvm::StringRef suffix_code;
+    std::string suffix_code;
     if(scope == EnclosingScope::Block) {
         prefix_code = "{ ";
         suffix_code = " }";
     } else if(!is_bare_top_level(scope, body_slice, body_tokens, keywords(dialect))) {
         prefix_code = "void __clice_macro() { ";
         suffix_code = " }";
+    }
+
+    // Inside a C++ class, keep the remainder of the class body so members
+    // declared after the macro stay visible to complete-class lookup.
+    llvm::StringRef class_tail;
+    if(scope == EnclosingScope::Class && macro.directive_end < text.size()) {
+        std::uint32_t open_parens = 0;
+        std::uint32_t open_braces = 0;
+        for(const auto& tok: body_tokens) {
+            if(tok.kind == clang::tok::l_paren) {
+                open_parens += 1;
+            } else if(tok.kind == clang::tok::r_paren && open_parens > 0) {
+                open_parens -= 1;
+            } else if(tok.kind == clang::tok::l_brace) {
+                open_braces += 1;
+            } else if(tok.kind == clang::tok::r_brace && open_braces > 0) {
+                open_braces -= 1;
+            }
+        }
+        auto rest = text.substr(macro.directive_end);
+        Lexer lexer(rest, dialect);
+        std::uint32_t depth = 1;
+        std::uint32_t end = 0;
+        for(auto token = lexer.advance(); !token.is_eof(); token = lexer.advance()) {
+            if(token.is_directive_hash()) {
+                lexer.advance_until(clang::tok::eod);
+                continue;
+            }
+            if(token.kind == clang::tok::l_brace) {
+                depth += 1;
+            } else if(token.kind == clang::tok::r_brace) {
+                depth -= 1;
+                if(depth == 0) {
+                    end = token.range.end;
+                    break;
+                }
+            }
+        }
+        if(end > 0) {
+            std::string closers;
+            closers.append(open_parens, ')');
+            closers.append(open_braces, '}');
+            suffix_code = closers + suffix_code + "\n";
+            class_tail = rest.take_front(end);
+        }
     }
 
     auto body_synth_begin = macro.directive_begin + static_cast<std::uint32_t>(prefix_code.size());
@@ -805,11 +851,15 @@ std::optional<SynthesizedMacro> synthesize_macro_body(const CompilationInput& in
     };
 
     result.bytes.reserve(bom + macro.directive_begin + prefix_code.size() + sanitized.size() +
-                         suffix_code.size());
+                         suffix_code.size() + class_tail.size() + (class_tail.empty() ? 0 : 1));
     result.bytes.append(raw_bytes.take_front(bom + macro.directive_begin));
     result.bytes.append(prefix_code);
     result.bytes.append(sanitized);
     result.bytes.append(suffix_code);
+    if(!class_tail.empty()) {
+        result.bytes.append(class_tail);
+        result.bytes.push_back(';');
+    }
     return result;
 }
 

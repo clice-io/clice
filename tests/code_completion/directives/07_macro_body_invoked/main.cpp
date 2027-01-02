@@ -59,7 +59,7 @@ int helper();
 // Invoked constructor initializer macro with braced initializer does not crash,
 // while a macro ending with a constructor body still inserts initializer parens.
 #define INIT_CTOR fi§(invoked_ctor_init)eld{0}
-#define CTOR_WITH_BODY() InitHost(int) : fi§(invoked_ctor_body) { (void)0; }
+#define CTOR_WITH_BODY() InitHost(int) : fi§(invoked_ctor_body) { if(true) { (void)0; } }
 
 // Invoked template macros resolve both type and non-type template arguments.
 #define MAKE_BOX(T)                                                                                \

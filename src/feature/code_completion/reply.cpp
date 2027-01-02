@@ -505,9 +505,8 @@ bool in_global_fragment(llvm::StringRef content,
 /// Whether `text` starts with a brace group the next initializer's `,`,
 /// a pack's `...` or the constructor's body follows, rather than with the
 /// body itself. At the end of a macro replacement list (`at_macro_end`), a
-/// non-empty brace group (`field{0}`) or one adjacent to the name (`field{}`)
-/// initializes the member rather than opening an empty constructor body
-/// (`Foo() : fi| {}`).
+/// brace group adjacent to the name (`field{0}`, `field{}`) initializes the
+/// member rather than opening a constructor body (`Foo() : fi| { ... }`).
 bool braced_initializer(llvm::StringRef text,
                         const clang::LangOptions& options,
                         bool at_macro_end = false,
@@ -516,8 +515,6 @@ bool braced_initializer(llvm::StringRef text,
     if(lexer.advance().kind != clang::tok::l_brace) {
         return false;
     }
-    bool has_inner = false;
-    bool has_semi = false;
     for(std::uint32_t depth = 1; depth != 0;) {
         auto token = lexer.advance();
         if(token.is_eof()) {
@@ -525,19 +522,13 @@ bool braced_initializer(llvm::StringRef text,
         }
         if(token.kind == clang::tok::l_brace) {
             depth += 1;
-            has_inner = true;
         } else if(token.kind == clang::tok::r_brace) {
             depth -= 1;
-        } else {
-            has_inner = true;
-            if(token.kind == clang::tok::semi && depth == 1) {
-                has_semi = true;
-            }
         }
     }
     auto next = lexer.advance().kind;
     if(next == clang::tok::eof && at_macro_end) {
-        return !has_semi && (has_inner || adjacent);
+        return adjacent;
     }
     return next == clang::tok::comma || next == clang::tok::l_brace || next == clang::tok::ellipsis;
 }

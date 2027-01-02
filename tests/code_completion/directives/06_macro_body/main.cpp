@@ -93,6 +93,7 @@ struct Holder {
     int member_field;
 #define IN_CLASS(k) this->§(in_class)
 #define IN_CLASS_NO_LEAK(k) this->__clice§(in_class_no_leak)
+    int trailing_field;
 };
 
 struct alignas(16) AlignedHolder {
@@ -155,6 +156,7 @@ struct CondClass
 #define IMPL_RESET() void Item::reset() { this->§(out_of_line_method)
 #define IMPL_OP_ADD() int Item::operator+(int n) { return this->§(out_of_line_operator)
 #define DEF_C_API(name) extern "C" int api_##name() { io::§(extern_c_fn_macro)
+#define DEF_TEMPLATE_CLASS() template <class T> struct Generated { int gen_field; void m() { this->§(template_class_macro)
 #define GUARD_CALL(cond, x) if(cond) OTHER_SCOPE(x) { io::§(stmt_guard_macro)
 
 // Inactive `#if 0` branches stay silent (including `#param`), and unbalanced

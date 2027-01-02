@@ -384,6 +384,9 @@ ZEST_CASE(SynthesizesAndMapsOffsets) {
     check_wrapper("#define M() int Widget::operator()(int n) { BODY",
                   " int Widget::operator()(int n) { ",
                   cpp);
+    check_wrapper("#define M() template <class T> struct Gen { void f() { BODY",
+                  " template <class T> struct Gen { void f() { ",
+                  cpp);
     check_wrapper("#define M() auto f() -> int { BODY", " auto f() -> int { ", cpp);
     check_wrapper("#define M() inline namespace ns { BODY", " inline namespace ns { ", cpp);
     check_wrapper("#define M() extern \"C\" int api() { BODY", " extern \"C\" int api() { ", cpp);

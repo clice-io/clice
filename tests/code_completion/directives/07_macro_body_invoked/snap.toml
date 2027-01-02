@@ -153,7 +153,7 @@ items = [
         kind = "Field",
         insert = "field(${1:int})",
         snippet = true,
-        replace = "#define CTOR_WITH_BODY() InitHost(int) : ⟦fi⟧ { (void)0; }",
+        replace = "#define CTOR_WITH_BODY() InitHost(int) : ⟦fi⟧ { if(true) { (void)0; } }",
     },
 ]
 
