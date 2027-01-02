@@ -54,6 +54,13 @@ test("auto include places header outside macro body", async (t) => {
     await t.show("eof_import_no_newline", s.completion(t.at("main.cpp", "demo_val|")), {
         parts: ["insert", "edits"],
     });
+    s.edit("main.cpp", {
+        replace: "#define RUN_MOD(x) demo_val",
+        with: '#define RUN_BEFORE_EOF_INC(x) extra::comp(x)\n#include "io.h"',
+    });
+    await t.show("eof_include_no_newline", s.completion(t.at("main.cpp", "extra::comp|(x)")), {
+        parts: ["insert", "edits"],
+    });
 });
 
 // Multiline statement snippets inside `#define` carry `\` line continuations.

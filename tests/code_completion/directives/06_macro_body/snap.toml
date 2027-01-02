@@ -79,6 +79,16 @@ items = [
     },
 ]
 
+[answers.shadow_param.completion]
+items = [
+    {
+        label = "shadowed_fn",
+        kind = "Variable",
+        insert = "shadowed_fn",
+        replace = "#define SHADOW_PARAM(shadowed_fn) (⟦shadowed_⟧ + shadowed_fn)",
+    },
+]
+
 [answers.cast_param.completion]
 items = [
     {
@@ -88,6 +98,9 @@ items = [
         replace = "#define CAST_PARAM(ArgType) static_cast<⟦ArgT⟧>(0)",
     },
 ]
+
+[answers.pasted_no_corrupt.completion]
+items = []
 
 [answers.other_macro.completion]
 items = [
@@ -116,6 +129,16 @@ items = [
         kind = "Variable",
         insert = "first_arg",
         replace = "#define STRINGIZE_PARAM(first_arg, second_arg) io::print(#⟦fi⟧)",
+    },
+]
+
+[answers.stringize_after_str.completion]
+items = [
+    {
+        label = "filename",
+        kind = "Variable",
+        insert = "filename",
+        replace = '#define STRINGIZE_AFTER_STR(filename) "error: " #⟦fi⟧',
     },
 ]
 
@@ -646,3 +669,13 @@ items = []
 
 [answers.inactive_stringize.completion]
 items = []
+
+[answers.after_dead_enum.completion]
+items = [
+    {
+        label = "val_after",
+        kind = "Variable",
+        insert = "val_after",
+        replace = "#define AFTER_DEAD_ENUM(val_after) #⟦val_⟧",
+    },
+]

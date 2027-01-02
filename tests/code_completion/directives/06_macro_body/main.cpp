@@ -16,6 +16,7 @@ enum Kind { kFirst, kSecond };
 
 #define EXISTING_MACRO 42
 #define EXISTING_FN(a) ((a) + 1)
+#define shadowed_fn() 42
 
 inline int global_metric = 7;
 
@@ -45,13 +46,19 @@ inline int global_metric = 7;
 // Macro parameter (including in type contexts), other macros, and no internal
 // synthetic leak when typing `_`.
 #define USE_PARAMS(alpha_param, beta_param) alpha_§(param_name)
+#define SHADOW_PARAM(shadowed_fn) (shadowed_§(shadow_param) + shadowed_fn)
 #define CAST_PARAM(ArgType) static_cast<ArgT§(cast_param)>(0)
+#define PASTED_NO_CORRUPT()                                                                        \
+    Item local_item{};                                                                             \
+    local_item.cap_ ## ac§(pasted_no_corrupt)
 #define USE_EXISTING(x) EXISTING_§(other_macro)
 #define NO_SYNTHETIC_LEAK(x) __clice§(no_synthetic_leak)
 
 // Stringification `#param` manual completion lists only macro parameters,
-// and stays silent inside comments, string literals, and `#if 0`.
+// works after string literals, and stays silent inside comments, string
+// literals, and `#if 0`.
 #define STRINGIZE_PARAM(first_arg, second_arg) io::print(#fi§(stringize_param))
+#define STRINGIZE_AFTER_STR(filename) "error: " #fi§(stringize_after_str)
 #define STRINGIZE_VARIADIC(first_arg, ...) io::print(#__VA_§(stringize_va))
 #define COMMENT_STRINGIZE(first_arg) # /* fi§(comment_stringize) */
 #define LITERAL_STRINGIZE(first_arg) # "fi§(literal_stringize)"
@@ -126,8 +133,11 @@ void angle_cmp_fn() {
 #define DEF_C_API(name) extern "C" int api_##name() { io::§(extern_c_fn_macro)
 #define GUARD_CALL(cond, x) if(cond) OTHER_SCOPE(x) { io::§(stmt_guard_macro)
 
-// Inactive `#if 0` branches stay silent (including `#param`).
+// Inactive `#if 0` branches stay silent (including `#param`), and unbalanced
+// braces inside `#if 0` do not corrupt macros defined after `#endif`.
 #if 0
+enum UnfinishedEnum {
 #define DEAD_MACRO(x) io::§(inactive_branch)
 #define DEAD_STRINGIZE(arg) #ar§(inactive_stringize)
 #endif
+#define AFTER_DEAD_ENUM(val_after) #val_§(after_dead_enum)

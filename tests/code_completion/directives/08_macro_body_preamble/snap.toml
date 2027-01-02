@@ -65,6 +65,18 @@ items = [
     },
 ]
 
+["auto include places header outside macro body".eof_include_no_newline.completion]
+items = [
+    {
+        label = "compute",
+        kind = "Function",
+        insert = "compute",
+        edits = [
+            { at = "⟦⟧#define RUN_BEFORE_EOF_INC(x) extra::comp(x)", text = '#include "extra.h"' },
+        ],
+    },
+]
+
 [["statement snippets splice newlines inside macro".while_snippet.completion.items]]
 label = "while (condition) { statements }"
 kind = "Snippet"

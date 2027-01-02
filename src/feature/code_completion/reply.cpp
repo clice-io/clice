@@ -822,12 +822,21 @@ Reply::Reply(Completing& completing,
             }
         }
     }
-    follows = after.starts_with("(")   ? Follows::Parenthesis
-              : after.starts_with("<") ? Follows::Angle
-              : after.starts_with(":") ? Follows::Colon
-              : constructor_initializers() && braced_initializer(after, sema.getLangOpts())
-                  ? Follows::BracedInitializer
-                  : Follows::Nothing;
+    auto has_braced_initializer = [&] {
+        if(!constructor_initializers() || !after.starts_with("{")) {
+            return false;
+        }
+        if(completing.macro) {
+            std::string copy(after);
+            return braced_initializer(copy, sema.getLangOpts());
+        }
+        return braced_initializer(after, sema.getLangOpts());
+    };
+    follows = after.starts_with("(")     ? Follows::Parenthesis
+              : after.starts_with("<")   ? Follows::Angle
+              : after.starts_with(":")   ? Follows::Colon
+              : has_braced_initializer() ? Follows::BracedInitializer
+                                         : Follows::Nothing;
 
     auto* module = sema.getCurrentModule();
     bool named_module = module && module->isNamedModule();
@@ -859,9 +868,16 @@ Reply::Reply(Completing& completing,
             }
             if(completing.macro && prefix.typed.begin >= completing.macro->body_begin) {
                 auto body = text.substr(completing.macro->body_begin);
-                return written_designators(body,
-                                           prefix.typed.begin - completing.macro->body_begin,
-                                           sema.getLangOpts());
+                auto result = written_designators(body,
+                                                  prefix.typed.begin - completing.macro->body_begin,
+                                                  sema.getLangOpts());
+                if(completing.macro->function_like) {
+                    std::erase_if(result, [&](const WrittenDesignator& d) {
+                        return ranges::contains(completing.macro->params, d.field) ||
+                               (completing.macro->variadic && d.field == "__VA_ARGS__");
+                    });
+                }
+                return result;
             }
             return written_designators(text, prefix.typed.begin, sema.getLangOpts());
         }();
@@ -1180,12 +1196,6 @@ void Reply::add_macro_params() {
         return;
     }
     llvm::StringSet<> seen;
-    for(const auto& entry: items) {
-        seen.insert(entry.item.label);
-    }
-    for(const auto& entry: pending) {
-        seen.insert(entry.item.label);
-    }
     auto offer = [&](llvm::StringRef name) {
         if(name.empty() || !seen.insert(name).second) {
             return;
@@ -1400,7 +1410,13 @@ void Reply::add_requirement(const clang::CodeCompletionString& pattern, unsigned
 }
 
 void Reply::add_macro(clang::CodeCompletionResult& candidate) {
-    if(!match(candidate.Macro->getName())) {
+    auto macro_name = candidate.Macro->getName();
+    if(unqualified() && completing.macro && completing.macro->function_like &&
+       (ranges::contains(completing.macro->params, macro_name) ||
+        (completing.macro->variadic && macro_name == "__VA_ARGS__"))) {
+        return;
+    }
+    if(!match(macro_name)) {
         return;
     }
     auto* info = sema.getPreprocessor().getMacroInfo(candidate.Macro);
@@ -1439,6 +1455,14 @@ bool Reply::left_out(const clang::CodeCompletionResult& candidate,
     if(completing.synthesized &&
        completing.synthesized->is_internal_decl(declaration, completing.unit)) {
         return true;
+    }
+    if(unqualified() && completing.macro && completing.macro->function_like &&
+       declaration->getIdentifier()) {
+        auto decl_name = declaration->getIdentifier()->getName();
+        if(ranges::contains(completing.macro->params, decl_name) ||
+           (completing.macro->variadic && decl_name == "__VA_ARGS__")) {
+            return true;
+        }
     }
     // The members `.` reaches on an object with an `operator->`
     // are not what its `->` asks for.

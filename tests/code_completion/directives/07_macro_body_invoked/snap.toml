@@ -107,6 +107,46 @@ items = [
     },
 ]
 
+[answers.invoked_param_designator.completion]
+items = [
+    {
+        label = "x",
+        kind = "Field",
+        detail = "int",
+        insert = "x",
+        replace = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦y⟧ = 1 }",
+        insert_range = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦⟧y = 1 }",
+    },
+    {
+        label = "y",
+        kind = "Field",
+        detail = "int",
+        insert = "y",
+        replace = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦y⟧ = 1 }",
+        insert_range = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦⟧y = 1 }",
+    },
+    {
+        label = "z",
+        kind = "Field",
+        detail = "int",
+        insert = "z",
+        replace = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦y⟧ = 1 }",
+        insert_range = "#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .⟦⟧y = 1 }",
+    },
+]
+
+[answers.invoked_ctor_init.completion]
+items = [
+    {
+        label = "field(int)",
+        kind = "Field",
+        insert = "field(${1:int})",
+        snippet = true,
+        replace = "#define INIT_CTOR ⟦field⟧{0}",
+        insert_range = "#define INIT_CTOR ⟦fi⟧eld{0}",
+    },
+]
+
 [answers.invoked_type_param.completion]
 items = [
     { label = "size() const", kind = "Method", detail = "int", insert = "size()", replace = "boxed.⟦⟧" },

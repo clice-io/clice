@@ -62,12 +62,64 @@ struct OpenScopes {
                 auto kw = lexer.advance();
                 if(!kw.is_eod() && !kw.is_eof() && kw.is_identifier()) {
                     using enum LexicalInfo::Directive::Kind;
-                    auto kind = directive_kind(unspliced(kw.text(text)), "");
+                    auto kw_text = unspliced(kw.text(text));
+                    auto kind = directive_kind(kw_text, "");
                     if(kind == If) {
+                        bool dead_if = false;
+                        if(kw_text == "if") {
+                            auto cond = lexer.advance();
+                            if(cond.kind == clang::tok::numeric_constant &&
+                               cond.text(text) == "0") {
+                                auto after_cond = lexer.advance();
+                                dead_if = after_cond.is_eod() || after_cond.is_eof();
+                                if(!dead_if) {
+                                    lexer.advance_until(clang::tok::eod);
+                                }
+                            } else if(!cond.is_eod() && !cond.is_eof()) {
+                                lexer.advance_until(clang::tok::eod);
+                            }
+                        } else {
+                            lexer.advance_until(clang::tok::eod);
+                        }
+                        if(dead_if) {
+                            std::uint32_t nested = 0;
+                            for(auto skip = lexer.advance();
+                                !skip.is_eof() && skip.range.begin < limit;
+                                skip = lexer.advance()) {
+                                if(!skip.is_directive_hash()) {
+                                    continue;
+                                }
+                                auto skw = lexer.advance();
+                                if(!skw.is_eod() && !skw.is_eof() && skw.is_identifier()) {
+                                    auto skind = directive_kind(unspliced(skw.text(text)), "");
+                                    if(skind == If) {
+                                        nested += 1;
+                                    } else if(skind == EndIf) {
+                                        if(nested == 0) {
+                                            lexer.advance_until(clang::tok::eod);
+                                            break;
+                                        }
+                                        nested -= 1;
+                                    } else if(skind == Else && nested == 0) {
+                                        if(cond_depth < 64) {
+                                            conditionals.push_back(stack);
+                                        }
+                                        cond_depth += 1;
+                                        lexer.advance_until(clang::tok::eod);
+                                        break;
+                                    }
+                                }
+                                if(!skw.is_eod() && !skw.is_eof()) {
+                                    lexer.advance_until(clang::tok::eod);
+                                }
+                            }
+                            continue;
+                        }
                         if(cond_depth < 64) {
                             conditionals.push_back(stack);
                         }
                         cond_depth += 1;
+                        continue;
                     } else if(kind == Else && cond_depth > 0 && cond_depth <= conditionals.size()) {
                         stack = conditionals[cond_depth - 1];
                         reset_decl();
@@ -348,18 +400,25 @@ std::pair<std::string, std::vector<SyntheticRun>>
         }
 
         // Stringification `#param` -> `""` in function-like macros, except for
-        // the active `#param|` at the cursor which strips `#` to preserve the
-        // identifier prefix for Clang's completion point.
+        // the active `#param|` at the cursor which replaces `#` with ` + ` so
+        // Clang parses the prefix even after a string literal (`"err: " #fi|`).
         if(tok.kind == clang::tok::hash) {
             if(macro.function_like) {
-                if(auto next = next_code(i); next && code_tokens[*next].is_identifier()) {
+                auto next = next_code(i);
+                if(next && code_tokens[*next].is_identifier()) {
                     bool at_cursor =
                         macro.stringizing && code_tokens[*next].range.end == body.size();
-                    if(!at_cursor) {
-                        edits.push_back({tok.range.begin, code_tokens[*next].range.end, R"("")"});
-                        consumed[*next] = true;
+                    if(at_cursor) {
+                        edits.push_back({tok.range.begin, tok.range.end, " + "});
                         continue;
                     }
+                    edits.push_back({tok.range.begin, code_tokens[*next].range.end, R"("")"});
+                    consumed[*next] = true;
+                    continue;
+                }
+                if(macro.stringizing && !next) {
+                    edits.push_back({tok.range.begin, tok.range.end, " + "});
+                    continue;
                 }
             }
             edits.push_back({tok.range.begin, tok.range.end, " "});
@@ -367,14 +426,17 @@ std::pair<std::string, std::vector<SyntheticRun>>
         }
 
         // Token pasting `##`: `, ## __VA_ARGS__` drops `##`, `a ## b` glues
-        // adjacent identifiers/numbers, and trailing `##` becomes a space.
+        // completed identifiers/numbers before the cursor (never gluing the
+        // partial token at the cursor, which would corrupt edits), and other
+        // `##` become spaces.
         if(tok.kind == clang::tok::hashhash) {
             bool has_prev = i > 0 && !consumed[i - 1];
             auto next = next_code(i);
             if(has_prev && code_tokens[i - 1].kind == clang::tok::comma) {
                 edits.push_back({tok.range.begin, tok.range.end, " "});
             } else if(has_prev && next && is_pasteable(code_tokens[i - 1]) &&
-                      is_pasteable(code_tokens[*next])) {
+                      is_pasteable(code_tokens[*next]) &&
+                      code_tokens[*next].range.end < body.size()) {
                 edits.push_back({code_tokens[i - 1].range.end, code_tokens[*next].range.begin, ""});
             } else {
                 edits.push_back({tok.range.begin, tok.range.end, " "});

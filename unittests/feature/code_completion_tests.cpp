@@ -178,13 +178,13 @@ ZEST_CASE(DetectsReplacementList) {
 
         std::string block_comment = "#define STR(alpha, beta) # /* al */";
         ZEXPECT(!feature::macro_body_at(block_comment,
-                                        static_cast<std::uint32_t>(block_comment.find("al")) + 2,
+                                        static_cast<std::uint32_t>(block_comment.rfind("al")) + 2,
                                         cpp)
                      .has_value());
 
         std::string str_lit = R"(#define STR(alpha, beta) # "al")";
         ZEXPECT(!feature::macro_body_at(str_lit,
-                                        static_cast<std::uint32_t>(str_lit.find("al")) + 2,
+                                        static_cast<std::uint32_t>(str_lit.rfind("al")) + 2,
                                         cpp)
                      .has_value());
 
@@ -277,10 +277,10 @@ ZEST_CASE(SynthesizesAndMapsOffsets) {
         ZEXPECT(mapped->end == dot + 1);
     }
 
-    // Active `#param|` at the cursor strips `#` while preserving the identifier
-    // prefix for Clang; earlier `#x` still becomes `""`.
+    // Active `#param|` at the cursor replaces `#` with ` + ` while preserving
+    // the identifier prefix for Clang; earlier `#x` still becomes `""`.
     {
-        std::string text = "#define S(x, y) f(#x, #y)";
+        std::string text = R"(#define S(x, y) "err: " #x, #y)";
         auto offset = static_cast<std::uint32_t>(text.find("#y")) + 2;
         auto macro = feature::macro_body_at(text, offset, cpp);
         ZASSERT(macro.has_value());
@@ -288,7 +288,33 @@ ZEST_CASE(SynthesizesAndMapsOffsets) {
         CompilationInput input;
         auto synth = feature::synthesize_macro_body(input, text, offset, *macro, cpp);
         ZASSERT(synth.has_value());
-        ZEXPECT(llvm::StringRef(synth->bytes).contains(R"(f("",  y)"));
+        ZEXPECT(llvm::StringRef(synth->bytes).contains(R"("err: " "",  + y)"));
+    }
+
+    // Active `a ## b|` at the cursor is not glued so completion cannot corrupt
+    // the pasted identifier.
+    {
+        std::string text = "#define GET() obj.get_ ## va";
+        auto offset = static_cast<std::uint32_t>(text.size());
+        auto macro = feature::macro_body_at(text, offset, cpp);
+        ZASSERT(macro.has_value());
+        CompilationInput input;
+        auto synth = feature::synthesize_macro_body(input, text, offset, *macro, cpp);
+        ZASSERT(synth.has_value());
+        ZEXPECT(!llvm::StringRef(synth->bytes).contains("get_va"));
+    }
+
+    // Unbalanced braces inside `#if 0` do not corrupt enclosing scopes after
+    // `#endif`.
+    {
+        std::string text = "#if 0\nenum E {\n#endif\n#define STR(v) #v";
+        auto offset = static_cast<std::uint32_t>(text.size());
+        auto macro = feature::macro_body_at(text, offset, cpp);
+        ZASSERT(macro.has_value());
+        CompilationInput input;
+        auto synth = feature::synthesize_macro_body(input, text, offset, *macro, cpp);
+        ZASSERT(synth.has_value());
+        ZEXPECT(llvm::StringRef(synth->bytes).contains("void __clice_macro() { "));
     }
 
     // Enclosing scope classification: extern "C" function -> Block, extern

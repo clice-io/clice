@@ -1307,6 +1307,10 @@ auto code_complete(CompilationParams params,
                                                  LexicalInfo::ModuleDeclaration::Kind::Declaration;
                                       }))
                         : action::include_insertion(*unit);
+        if(orig_source && macro && insertion.offset > macro->directive_begin &&
+           insertion.offset == orig_source->text().size() && !orig_source->text().ends_with('\n')) {
+            insertion.offset = macro->directive_begin;
+        }
         auto positions = orig_source ? orig_source->positions() : unit->focus_file().positions();
         if(auto position = positions.position(insertion.offset, encoding)) {
             completion.include = IncludePlace{

@@ -51,8 +51,13 @@ int helper();
 // Invoked inside a function referencing caller's local variable.
 #define READ_CALLER_LOCAL() caller_widget.§(invoked_caller_local)
 
-// Invoked designated-initializer macro filters already-written fields.
+// Invoked designated-initializer macro filters literal already-written fields
+// without filtering unexpanded macro parameter names.
 #define MAKE_PT(a) api::Point{ .x = a, .§(invoked_designator) }
+#define MAKE_PT_PARAM(z) api::Point{ .z = 0, .§(invoked_param_designator)y = 1 }
+
+// Invoked constructor initializer macro with braced initializer does not crash.
+#define INIT_CTOR fi§(invoked_ctor_init)eld{0}
 
 // Invoked template macros resolve both type and non-type template arguments.
 #define MAKE_BOX(T)                                                                                \
@@ -68,6 +73,11 @@ int helper();
 
 struct Panel {
     DECL_FIELD()
+};
+
+struct InitHost {
+    int field;
+    InitHost() : INIT_CTOR {}
 };
 
 void drive_member(api::Widget value) {
@@ -89,6 +99,8 @@ void drive_local() {
     READ_CALLER_LOCAL();
     auto pt = MAKE_PT(1);
     (void)pt;
+    auto pt2 = MAKE_PT_PARAM(x);
+    (void)pt2;
 }
 
 void drive_box() {
