@@ -275,6 +275,9 @@ void reach_name(const UnresolvedNameRequest& request,
                 const ResolveInputs& inputs,
                 llvm::StringSet<>& seen,
                 std::vector<ResolvedAction>& resolved) {
+    auto already_imported = [&](llvm::StringRef module) {
+        return request.importer && request.importer->imports_reach(module);
+    };
     auto imported = [&](const index::ModuleReach& reach) {
         auto line = request.importer ? action::import_line(reach, *request.importer) : std::nullopt;
         if(line && seen.insert(*line).second) {
@@ -323,22 +326,35 @@ void reach_name(const UnresolvedNameRequest& request,
         }
     }
     // A name of the standard library takes the header its table names, a
-    // module re-exporting it as any other name, else the project's `std`.
+    // module re-exporting it as any other name, else the project's or
+    // toolchain's standard module (`std` or `std.compat`).
     if(request.standard_header) {
-        auto reach = inputs.graph ? index::standard_reach(*inputs.graph) : index::ModuleReach{};
+        if(already_imported(request.standard_module)) {
+            return;
+        }
         auto exported =
             ranges::find_if(named, [](const auto& each) { return !each.second.module.empty(); });
-        if(!imported(exported != named.end() ? exported->second : reach)) {
+        auto reach = exported != named.end() ? exported->second : index::ModuleReach{};
+        if(reach.module.empty() && !request.standard_module.empty() &&
+           ((inputs.graph && !inputs.graph->lookup_module(request.standard_module).empty()) ||
+            (inputs.has_std_module && inputs.has_std_module(request.standard_module)))) {
+            reach.module = request.standard_module;
+        }
+        if(already_imported(reach.module)) {
+            return;
+        }
+        if(!imported(reach) || request.standard_module == "std.compat") {
             include(*request.standard_header);
         }
         return;
     }
     for(const auto& [symbol, reach]: named) {
-        if(imported(reach) || reach.module_only) {
+        if(already_imported(reach.module) || imported(reach) || reach.module_only ||
+           !inputs.include_argument) {
             continue;
         }
         for(auto header: index::declaring_headers(*inputs.query, symbol, inputs.file)) {
-            if(auto argument = inputs.include_argument(header)) {
+            if(auto argument = inputs.include_argument(header, request.exclude_toolchain_headers)) {
                 include(*argument);
             }
         }

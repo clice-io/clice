@@ -252,7 +252,8 @@ struct IncludeDelimiters {
 /// include names it.
 std::optional<std::string> include_argument(IncludeNames& names,
                                             const IncludeDelimiters& delimiters,
-                                            CanonicalRef header);
+                                            CanonicalRef header,
+                                            bool exclude_toolchain = false);
 
 /// The arguments of the `#include`s bringing headers into `file`, IWYU
 /// pragmas followed: the header a private one's pragma names to include
@@ -269,11 +270,14 @@ public:
                      const IncludeDelimiters& delimiters);
 
     /// None where no include brings it: in the file itself, a context
-    /// header, a private header nothing exports.
-    std::optional<std::string> of(Fid header);
+    /// header, a private header nothing exports, or a toolchain header when
+    /// `exclude_toolchain` is set.
+    std::optional<std::string> of(Fid header, bool exclude_toolchain = false);
 
 private:
-    std::optional<std::string> follow(Fid header, llvm::SmallVectorImpl<Fid>& visited);
+    std::optional<std::string> follow(Fid header,
+                                      bool exclude_toolchain,
+                                      llvm::SmallVectorImpl<Fid>& visited);
 
     const IncludePragmas& pragmas_of(Fid header);
 

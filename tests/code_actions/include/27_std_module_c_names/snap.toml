@@ -1,0 +1,143 @@
+[[answers.already_std.code_actions]]
+kind = "quickfix"
+title = "change 'vector' to 'std::vector'"
+compiles = true
+
+[answers.already_std.code_actions.edits]
+"already_imported.cpp" = '''
+ import std;
+
+-vector<int> items;
++std::vector<int> items;
+'''
+
+[[answers.already_std.code_actions]]
+kind = "quickfix"
+title = "Add 'using std::vector;'"
+compiles = true
+
+[answers.already_std.code_actions.edits]
+"already_imported.cpp" = '''
+ import std;
+
++using std::vector;
++
+ vector<int> items;
+'''
+
+[[answers.already_compat.code_actions]]
+kind = "quickfix"
+title = "change 'vector' to 'std::vector'"
+compiles = true
+
+[answers.already_compat.code_actions.edits]
+"compat_imported.cpp" = '''
+ import std.compat;
+
+-vector<int> items;
++std::vector<int> items;
+'''
+
+[[answers.already_compat.code_actions]]
+kind = "quickfix"
+title = "Add 'using std::vector;'"
+compiles = true
+
+[answers.already_compat.code_actions.edits]
+"compat_imported.cpp" = '''
+ import std.compat;
+
++using std::vector;
++
+ vector<int> items;
+'''
+
+[[answers.macro.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdint>"
+compiles = true
+
+[answers.macro.code_actions.edits]
+"macro.cpp" = '''
++#include <cstdint>
+ import std;
+'''
+
+[[answers.module_uint64.code_actions]]
+kind = "quickfix"
+title = "Change 'uint64_t' to 'std::uint64_t'"
+compiles = true
+
+[answers.module_uint64.code_actions.edits]
+"module_unit.cppm" = '''
+
+ struct Storage {
+-    Storage(uint64_t id = 0);
++    Storage(std::uint64_t id = 0);
+ };
+'''
+
+[[answers.module_uint64.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.module_uint64.code_actions.edits]
+"module_unit.cppm" = '''
+ export module module_unit;
+ import std;
++import std.compat;
+
+ struct Storage {
+'''
+
+[[answers.module_uint64.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdint>"
+compiles = true
+
+[answers.module_uint64.code_actions.edits]
+"module_unit.cppm" = '''
++module;
++#include <cstdint>
+ export module module_unit;
+ import std;
+'''
+
+[[answers.uint64.code_actions]]
+kind = "quickfix"
+title = "Change 'uint64_t' to 'std::uint64_t'"
+compiles = true
+
+[answers.uint64.code_actions.edits]
+"uint64.cpp" = '''
+
+ struct Storage {
+-    Storage(uint64_t id = 0);
++    Storage(std::uint64_t id = 0);
+ };
+'''
+
+[[answers.uint64.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.uint64.code_actions.edits]
+"uint64.cpp" = '''
+ import std;
++import std.compat;
+
+ struct Storage {
+'''
+
+[[answers.uint64.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdint>"
+compiles = true
+
+[answers.uint64.code_actions.edits]
+"uint64.cpp" = '''
++#include <cstdint>
+ import std;
+'''

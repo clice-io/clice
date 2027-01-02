@@ -428,8 +428,19 @@ void LSPClient::register_editing() {
                         .host = host,
                         .module_units = module_units,
                         .other = other,
+                        .has_std_module =
+                            [&](llvm::StringRef module) {
+                                // Only offer toolchain-discovered `std` / `std.compat` when
+                                // the project already uses them: otherwise a module unit
+                                // that intentionally uses `#include` (or defines its own
+                                // `std.cppm` in the CDB) stays on its own headers/modules.
+                                return !project.project.external_std_modules.empty() &&
+                                       ranges::contains(project.std_module_candidates(path_id),
+                                                        module,
+                                                        &std::pair<std::string, Fid>::first);
+                            },
                         .include_argument =
-                            [&](Fid header) {
+                            [&](Fid header, bool exclude_toolchain) {
                                 if(!arguments) {
                                     search = project.search_of(path_id);
                                     arguments.emplace(files,
@@ -439,7 +450,7 @@ void LSPClient::register_editing() {
                                                       scope,
                                                       project.project.settings.include_delimiters);
                                 }
-                                return arguments->of(header);
+                                return arguments->of(header, exclude_toolchain);
                             },
                         .units_pending = (asks_uses || changes_signature) &&
                                          project.project.units_pending([&](Fid unit) {

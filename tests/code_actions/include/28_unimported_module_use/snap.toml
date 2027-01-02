@@ -1,0 +1,66 @@
+[[answers.already_a.code_actions]]
+kind = "quickfix"
+title = "change 'Widget' to 'myns::Widget'"
+compiles = true
+
+[answers.already_a.code_actions.edits]
+"already_imported.cpp" = '''
+
+ void f() {
+-    Widget w;
++    myns::Widget w;
+ }
+'''
+
+[[answers.already_a.code_actions]]
+kind = "quickfix"
+title = "Add 'using myns::Widget;'"
+compiles = true
+
+[answers.already_a.code_actions.edits]
+"already_imported.cpp" = '''
+ import a;
+
++using myns::Widget;
++
+ void f() {
+     Widget w;
+'''
+
+[answers.def_var]
+code_actions = []
+
+[[answers.gmf_use.code_actions]]
+kind = "quickfix"
+title = 'Add #include "helper.h"'
+compiles = true
+
+[answers.gmf_use.code_actions.edits]
+"unimported_header.cpp" = '''
++#include "helper.h"
+ import gmf;
+'''
+
+[[answers.module_use.code_actions]]
+kind = "quickfix"
+title = "Add import a;"
+compiles = true
+
+[answers.module_use.code_actions.edits]
+"unimported_module.cpp" = '''
+ import b;
++import a;
+
+ void f() {
+'''
+
+[[answers.private_use.code_actions]]
+kind = "quickfix"
+title = 'Add #include "api.h"'
+compiles = true
+
+[answers.private_use.code_actions.edits]
+"unimported_private.cpp" = '''
++#include "api.h"
+ import gmf;
+'''

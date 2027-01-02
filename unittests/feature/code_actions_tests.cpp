@@ -1,14 +1,19 @@
 module clice;
 
+import :command.search_config;
 import :feature.code_actions;
 import :feature.code_actions.action;
+import :feature.code_completion;
+import :syntax.dependency_graph;
 import :syntax.lexer;
 import :syntax.lexical_scan;
 import :unittests.utils.index_query_tester;
 import :unittests.utils.merge_unit;
 import :unittests.utils.temp_dir;
 import :unittests.utils.tester;
+import :vfs.dir_cache;
 import :vfs.disk_state;
+import :vfs.file_table;
 import :unittests.utils;
 
 namespace clice::testing {
@@ -110,6 +115,101 @@ ZEST_CASE(EditsElsewhere) {
     };
     ZEXPECT(convert(header.hash()).size() == 1u);
     ZEXPECT(convert(header.hash() + 1).empty());
+}
+
+/// Excluding toolchain headers suppresses internal SDK/CRT headers such as
+/// macOS `_types/_uint64_t.h` and MSVC `vcruntime.h` while keeping project
+/// headers.
+ZEST_CASE(ExcludeToolchainHeaders) {
+    TempDir tmp;
+    tmp.touch("include/my_types.h");
+    tmp.touch("system/third_party.h");
+    tmp.touch("toolchain/_types/_uint64_t.h");
+    tmp.touch("toolchain/vcruntime.h");
+    tmp.touch("src/main.cpp");
+
+    SearchConfig config;
+    config.dirs.push_back({tmp.path("include")});
+    config.system_start_idx = 1;
+    config.dirs.push_back({tmp.path("system")});
+    config.dirs.push_back({.path = tmp.path("toolchain"), .driver = true});
+
+    FileTable files;
+    DependencyGraph graph;
+    auto focus = files.intern(Spelling::absolute(tmp.path("src/main.cpp")));
+    auto user_header = files.intern(Spelling::absolute(tmp.path("include/my_types.h")));
+    auto system_header = files.intern(Spelling::absolute(tmp.path("system/third_party.h")));
+    auto mac_internal = files.intern(Spelling::absolute(tmp.path("toolchain/_types/_uint64_t.h")));
+    auto msvc_internal = files.intern(Spelling::absolute(tmp.path("toolchain/vcruntime.h")));
+
+    feature::IncludeDelimiters delimiters;
+    vfs::Scope scope(files.dirs);
+    feature::IncludeArguments arguments(files, graph, focus, config, scope, delimiters);
+
+    ZEXPECT(arguments.of(user_header, false) == std::optional<std::string>(R"("my_types.h")"));
+    ZEXPECT(arguments.of(user_header, true) == std::optional<std::string>(R"("my_types.h")"));
+    ZEXPECT(arguments.of(system_header, false) == std::optional<std::string>("<third_party.h>"));
+    ZEXPECT(arguments.of(system_header, true) == std::optional<std::string>("<third_party.h>"));
+    ZEXPECT(arguments.of(mac_internal, false) ==
+            std::optional<std::string>("<_types/_uint64_t.h>"));
+    ZEXPECT(!arguments.of(mac_internal, true).has_value());
+    ZEXPECT(arguments.of(msvc_internal, false) == std::optional<std::string>("<vcruntime.h>"));
+    ZEXPECT(!arguments.of(msvc_internal, true).has_value());
+}
+
+/// Toolchain-discovered `std` and `std.compat` modules reach unresolved names
+/// even when absent from the dependency graph, and already-imported modules
+/// neither duplicate imports nor fall back to redundant headers.
+ZEST_CASE(StdModuleCandidates) {
+    auto titles = [](const std::vector<feature::ResolvedAction>& actions) {
+        return ranges::to<std::vector>(actions | views::transform(&feature::ResolvedAction::title));
+    };
+
+    auto resolve = [&](feature::UnresolvedNameRequest request,
+                       llvm::ArrayRef<std::string> available_std) {
+        std::vector<feature::CodeAction> actions;
+        actions.push_back(feature::CodeAction{
+            .kind = protocol::CodeActionKind::QuickFix,
+            .index = std::move(request),
+        });
+        return feature::resolve_actions(
+            std::move(actions),
+            {},
+            {
+                .has_std_module =
+                    [&](llvm::StringRef module) { return ranges::contains(available_std, module); },
+            });
+    };
+
+    // Unqualified C type under `import std;`: offers toolchain `std.compat`
+    // beside the portable standard header, and only the header without it.
+    feature::UnresolvedNameRequest uint64_req{
+        .scope = "",
+        .name = "uint64_t",
+        .standard_header = "<cstdint>",
+        .standard_module = "std.compat",
+        .importer = feature::Importer{.uses_modules = true, .imported = {"std"}},
+    };
+    ZEXPECT(titles(resolve(uint64_req, {"std", "std.compat"})) ==
+            std::vector<std::string>{"Add import std.compat;", "Add #include <cstdint>"});
+    ZEXPECT(titles(resolve(uint64_req, {"std"})) ==
+            std::vector<std::string>{"Add #include <cstdint>"});
+
+    // Unqualified C++ symbol when `std` is already imported (directly or via
+    // `std.compat`): neither duplicates `import std;` nor suggests `#include`.
+    feature::UnresolvedNameRequest vector_req{
+        .scope = "std::",
+        .name = "vector",
+        .standard_header = "<vector>",
+        .standard_module = "std",
+        .importer = feature::Importer{.uses_modules = true, .imported = {"std"}},
+    };
+    ZEXPECT(resolve(vector_req, {"std", "std.compat"}).empty());
+
+    // Qualified `std::vector` in a module unit without `import std;`: discovers
+    // toolchain `std` even with an empty dependency graph.
+    vector_req.importer = feature::Importer{.uses_modules = true, .module = "demo"};
+    ZEXPECT(titles(resolve(vector_req, {"std"})) == std::vector<std::string>{"Add import std;"});
 }
 
 };  // ZEST_SUITE(resolve_actions)

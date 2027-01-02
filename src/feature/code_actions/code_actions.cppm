@@ -198,6 +198,24 @@ struct Importer {
     /// The module it is a unit of, `name` or `name:partition`; empty
     /// outside a named module.
     std::string module;
+
+    /// The modules explicitly imported by the file, including those
+    /// re-exported by them (`export import`).
+    std::vector<std::string> imported;
+
+    /// Whether the file already imports `target` (`name` or `name:partition`),
+    /// matching primary module names across modules and partition names within
+    /// the file's own module.
+    bool imports_reach(llvm::StringRef target) const {
+        if(target.empty()) {
+            return false;
+        }
+        auto [primary, partition] = target.split(':');
+        if(primary != llvm::StringRef(module).split(':').first) {
+            return ranges::contains(imported, primary);
+        }
+        return !partition.empty() && ranges::contains(imported, target);
+    }
 };
 
 /// The actions bringing `name` under `scope` ("std::" style, empty for an
@@ -211,6 +229,14 @@ struct UnresolvedNameRequest {
     /// The header the standard library declares the name in, for one of its
     /// names: what an include brings, not a header the index finds.
     std::optional<std::string> standard_header;
+
+    /// The standard library module reaching the name (`"std"` or `"std.compat"`),
+    /// empty when only a header reaches it (C mode, standard macros, etc.).
+    std::string standard_module;
+
+    /// When true, skip toolchain headers found in the index: the standard
+    /// library mapping already provided the portable header.
+    bool exclude_toolchain_headers = false;
 
     IncludeInsertion insertion;
 
@@ -367,9 +393,14 @@ struct ResolveInputs {
     /// A file other than the focus file an action edits, by its identity.
     llvm::function_ref<OtherFile(llvm::StringRef path)> other;
 
+    /// Whether a toolchain-discovered standard library module (`std` or
+    /// `std.compat`) is available to the focus file.
+    llvm::function_ref<bool(llvm::StringRef module)> has_std_module;
+
     /// The argument an `#include` bringing `header` takes in the focus file
     /// (IncludeArguments); nullopt when none does.
-    llvm::function_ref<std::optional<std::string>(Fid header)> include_argument;
+    llvm::function_ref<std::optional<std::string>(Fid header, bool exclude_toolchain)>
+        include_argument;
 
     /// Whether some unit of the build has no index record yet: what only it
     /// names, the index does not know.

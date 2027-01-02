@@ -86,9 +86,10 @@ std::optional<bool> IncludeDelimiters::angled_for(llvm::StringRef path) const {
 
 std::optional<std::string> include_argument(IncludeNames& names,
                                             const IncludeDelimiters& delimiters,
-                                            CanonicalRef header) {
+                                            CanonicalRef header,
+                                            bool exclude_toolchain) {
     auto name = names.of(header);
-    if(!name) {
+    if(!name || (exclude_toolchain && name->found == IncludeName::Found::Toolchain)) {
         return std::nullopt;
     }
     using enum IncludeName::Found;
@@ -110,9 +111,9 @@ IncludeArguments::IncludeArguments(const FileTable& files,
     files(files), graph(graph), file(file), names(search, files.spelling(file), scope),
     delimiters(delimiters) {}
 
-std::optional<std::string> IncludeArguments::of(Fid header) {
+std::optional<std::string> IncludeArguments::of(Fid header, bool exclude_toolchain) {
     llvm::SmallVector<Fid, 4> visited;
-    return follow(header, visited);
+    return follow(header, exclude_toolchain, visited);
 }
 
 const IncludePragmas& IncludeArguments::pragmas_of(Fid header) {
@@ -127,6 +128,7 @@ const IncludePragmas& IncludeArguments::pragmas_of(Fid header) {
 }
 
 std::optional<std::string> IncludeArguments::follow(Fid header,
+                                                    bool exclude_toolchain,
                                                     llvm::SmallVectorImpl<Fid>& visited) {
     auto path = files.resolve(header);
     if(header == file || is_context_header_path(path) || ranges::contains(visited, header)) {
@@ -138,7 +140,7 @@ std::optional<std::string> IncludeArguments::follow(Fid header,
         return pragma_argument(own.include_instead, delimiters);
     }
     if(!own.is_private) {
-        return include_argument(names, delimiters, path);
+        return include_argument(names, delimiters, path, exclude_toolchain);
     }
     // An export names the private header as its includer wrote it:
     // beside the includer, or under a search directory.
@@ -155,7 +157,7 @@ std::optional<std::string> IncludeArguments::follow(Fid header,
                    path::is_separator(spelled[spelled.size() - name.size() - 1]);
         });
         if(exports) {
-            if(auto argument = follow(includer, visited)) {
+            if(auto argument = follow(includer, exclude_toolchain, visited)) {
                 return argument;
             }
         }
