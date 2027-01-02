@@ -1,15 +1,15 @@
 ---
 name: external-agents
-description: Read before running another vendor's CLI agent — codex (GPT-6 astra) — as an external reviewer in the pull-request skill's self-review, a second opinion on a plan, research or a measurement, a debugger, or the implementer of a scoped task. Each only where it is installed and works.
+description: Read before running another vendor's CLI agent — codex (GPT-6.3 astra) — as an external reviewer in the pull-request skill's self-review, a second opinion on a plan, research or a measurement, a debugger, or the implementer of a scoped task. Each only where it is installed and works.
 ---
 
 # External agents
 
 Agents of other vendors, run as CLIs. Their value is independence: they did not write what they review, and they do not see your conclusions. Each is optional: where one is not installed, not logged in or out of quota, carry on without it and without comment.
 
-| Agent   | Model       | Its file   |
-| ------- | ----------- | ---------- |
-| `codex` | GPT-6 astra | `codex.md` |
+| Agent   | Model         | Its file   |
+| ------- | ------------- | ---------- |
+| `codex` | GPT-6.3 astra | `codex.md` |
 
 Read an agent's file before running it: the invocation, the flags it needs, its pitfalls.
 
