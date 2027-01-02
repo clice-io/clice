@@ -36,6 +36,22 @@ void bundle(Item& entry, std::size_t count, bool snippets) {
     }
 }
 
+/// Merge `from` into `into`, one overload or instantiation of the same name:
+/// the result stays deprecated only when every merged item is, and the higher
+/// ranked one (non-deprecated on a tie) supplies its rank and documentation.
+void merge_item(Item& into, Item& from) {
+    if(!from.item.tags) {
+        into.item.tags.reset();
+    }
+    if(*from.item.sort_text < *into.item.sort_text ||
+       (*from.item.sort_text == *into.item.sort_text && into.best_deprecated &&
+        !from.best_deprecated)) {
+        into.item.sort_text = std::move(from.item.sort_text);
+        into.documented = from.documented;
+        into.best_deprecated = from.best_deprecated;
+    }
+}
+
 /// The function template `context` is in, through the lambdas and local
 /// classes inside it.
 const clang::FunctionDecl* enclosing_template(const clang::DeclContext* context) {
@@ -914,7 +930,7 @@ private:
         // One instantiation's pointer and another's class share none of their
         // names: distinguish `.` and `->` access on the same name.
         std::vector<Item> items;
-        std::set<std::pair<std::string, std::string>> listed;
+        std::map<std::pair<std::string, std::string>, std::size_t> listed;
         llvm::StringMap<std::size_t> having;
         for(auto* call: calls) {
             std::vector<Item> offered;
@@ -927,8 +943,12 @@ private:
                 names.insert(key);
                 auto& details = entry.item.label_details;
                 auto overload = details && details->detail ? *details->detail : std::string();
-                if(listed.emplace(std::move(key), std::move(overload)).second) {
+                if(auto [it, inserted] =
+                       listed.try_emplace({std::move(key), std::move(overload)}, items.size());
+                   inserted) {
                     items.push_back(std::move(entry));
+                } else {
+                    merge_item(items[it->second], entry);
                 }
             }
             for(auto& name: names) {
@@ -951,8 +971,7 @@ private:
                 auto [it, inserted] = bundles.try_emplace(key, output.size());
                 if(!inserted) {
                     overloads[it->second] += 1;
-                    output[it->second].item.sort_text =
-                        std::min(*output[it->second].item.sort_text, *item.sort_text);
+                    merge_item(output[it->second], entry);
                     continue;
                 }
             }

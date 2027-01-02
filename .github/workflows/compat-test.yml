@@ -194,7 +194,7 @@ jobs:
         run: |
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cmake.zip" \
             https://github.com/Kitware/CMake/releases/download/v4.5.0/cmake-4.5.0-windows-x86_64.zip
-          unzip -q "$RUNNER_TEMP/cmake.zip" -d "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && cmake -E tar xf cmake.zip)
           mv "$RUNNER_TEMP/cmake-4.5.0-windows-x86_64" ~/cmake-4.5
 
       # Cygwin installs from the packages the first run under this key

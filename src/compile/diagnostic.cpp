@@ -262,10 +262,14 @@ private:
         auto diagnostic = convert(level, raw);
         // A preamble's PCH compiles the focus file's text up to the last
         // token of its last directive, whose end clang takes for the file's,
-        // missing its final newline: the parse past the preamble reaches the
-        // file's real end.
+        // missing its final newline (the parse past the preamble reaches the
+        // file's real end) and any declarations past the preamble.
+        // LIMITATION: clang skips -Wempty-translation-unit whenever a PCH is
+        // loaded, so a C file holding only leading directives and no
+        // declarations anywhere does not warn under a preamble PCH.
         if(unit.kind() == CompilationKind::Preamble &&
-           raw.getID() == clang::diag::warn_no_newline_eof &&
+           (raw.getID() == clang::diag::warn_no_newline_eof ||
+            raw.getID() == clang::diag::ext_empty_translation_unit) &&
            unit.focus_file().contains(diagnostic.fid)) {
             owner.reset();
             return;

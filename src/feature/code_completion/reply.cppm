@@ -21,6 +21,10 @@ struct Item {
 
     const clang::NamedDecl* documented = nullptr;
 
+    /// Whether the overload supplying `item.sort_text` and `documented` is
+    /// deprecated, even after another overload cleared `item.tags`.
+    bool best_deprecated = false;
+
     /// The item turns a `.` member access into `->`.
     bool dot_to_arrow = false;
 };
@@ -230,6 +234,7 @@ private:
         protocol::CompletionItem item;
         int priority = 0;
         const clang::NamedDecl* documented = nullptr;
+        bool best_deprecated = false;
         bool dot_to_arrow = false;
     };
 
@@ -243,6 +248,7 @@ private:
         std::string bundled_insert;
         bool bundled_snippet = false;
         const clang::NamedDecl* documented = nullptr;
+        bool best_deprecated = false;
         bool dot_to_arrow = false;
     };
 

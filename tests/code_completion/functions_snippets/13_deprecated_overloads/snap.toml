@@ -1,0 +1,115 @@
+[answers.dep_first.completion]
+items = [
+    { label = "dep_first(…) +1 overload", kind = "Method", documentation = "Active dep_first overload." },
+]
+
+[answers.active_first.completion]
+items = [
+    { label = "active_first(…) +1 overload", kind = "Method", documentation = "Active active_first overload." },
+]
+
+[answers.all_dep.completion]
+items = [
+    {
+        label = "all_dep(…) +1 overload",
+        kind = "Method",
+        deprecated = true,
+        documentation = "Deprecated all_dep int overload.",
+    },
+]
+
+[answers.static_mix_a.completion]
+items = [
+    {
+        label = "static_mix_a(…) +1 overload",
+        kind = "Method",
+        documentation = "Deprecated static_mix_a instance overload.",
+    },
+]
+
+[answers.static_mix_b.completion]
+items = [
+    {
+        label = "static_mix_b(…) +1 overload",
+        kind = "Method",
+        documentation = "Deprecated static_mix_b instance overload.",
+    },
+]
+
+[answers.equal_tie_a.completion]
+items = [
+    { label = "equal_tie_a(…) +1 overload", kind = "Function", documentation = "Library equal_tie_a overload." },
+]
+
+[answers.equal_tie_b.completion]
+items = [
+    { label = "equal_tie_b(…) +1 overload", kind = "Function", documentation = "Library equal_tie_b overload." },
+]
+
+[answers.tri_a.completion]
+items = [
+    { label = "tri_a(…) +2 overloads", kind = "Function", documentation = "Equal-ranked active tri_a overload." },
+]
+
+[answers.tri_b.completion]
+items = [
+    { label = "tri_b(…) +2 overloads", kind = "Function", documentation = "Equal-ranked active tri_b overload." },
+]
+
+[answers.inst_same.completion]
+items = [
+    { label = "same_sig(int)", kind = "Method", detail = "void", documentation = "Active same_sig in InstB." },
+]
+
+[answers.inst_mixed.completion]
+items = [
+    { label = "mixed(…) +1 overload", kind = "Method", documentation = "Active mixed in InstB." },
+]
+
+[answers.inst_both_dep.completion]
+items = [
+    {
+        label = "both_dep(…) +1 overload",
+        kind = "Method",
+        deprecated = true,
+        documentation = "Deprecated both_dep in InstA.",
+    },
+]
+
+[answers.inst_tri_bundle_ab.completion]
+items = [
+    {
+        label = "tri_bundle(…) +2 overloads",
+        kind = "Method",
+        documentation = "Equal-ranked active tri_bundle in InstB.",
+    },
+]
+
+[answers.inst_tri_bundle_ba.completion]
+items = [
+    {
+        label = "tri_bundle(…) +2 overloads",
+        kind = "Method",
+        documentation = "Equal-ranked active tri_bundle in InstB.",
+    },
+]
+
+[answers.inst_tri_same_abc.completion]
+items = [
+    {
+        label = "tri_same(int)",
+        kind = "Method",
+        detail = "int",
+        documentation = "Equal-ranked active tri_same in InstC.",
+    },
+]
+
+[answers.inst_tri_same_cba.completion]
+items = [
+    {
+        label = "tri_same(int)",
+        kind = "Method",
+        detail = "int",
+        documentation = "Equal-ranked active tri_same in InstC.",
+    },
+]

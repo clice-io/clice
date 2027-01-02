@@ -16,7 +16,7 @@ For this directory's config, without nvim-lspconfig or ahead of its copy, copy `
 vim.lsp.config('clice', { cmd = { '/path/to/clice', 'serve' } })
 ```
 
-Neovim runs a clice for each project root: the nearest directory above the file that holds a `clice.toml`, else a `compile_commands.json`, else a `.git` (before Neovim 0.11.3, the nearest that holds any of them). A file below none of them, such as an installed package's module that go to definition opens, joins a running clice, whose database may list it.
+Neovim runs a clice for each project root: the nearest directory above the file that holds a `clice.toml`, else a `compile_commands.json`, else a `.git` (before Neovim 0.11.3, the nearest that holds any of them). A file below no project marker — outside any root, or under a directory holding only `.git` with no `clice.toml` or `compile_commands.json` (such as `/opt/homebrew/.git` on macOS) — joins a running project's clice, whose database may list it; a `.git`-only directory still starts its own clice when no project clice is running.
 
 Saving `clice.toml`, `.clice/clice.toml`, `.clice/clice.local.toml` or the user's `clice/clice.toml` restarts that clice client on Neovim 0.12 or later; before, clice puts a diagnostic on the file saying the change applies from its next start.
 

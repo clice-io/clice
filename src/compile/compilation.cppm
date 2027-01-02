@@ -1048,16 +1048,16 @@ private:
 /// it is loaded, the templates its preamble uses are instantiated in it
 /// unless that raises an error, template bodies are deferred only when the
 /// command asks, function bodies are skipped under skip_bodies, preferred
-/// names are left out under modular, and an expansion of its own ends it.
-/// Keys of cached PCHs include it, so a blob built under another rule is
-/// never reused.
+/// names are left out under modular, an expansion of its own ends it, and
+/// -Wempty-translation-unit is suppressed in preamble builds. Keys of cached
+/// PCHs include it, so a blob built under another rule is never reused.
 constexpr llvm::StringRef pch_build_rule(bool skip_bodies, bool modular) {
     if(modular) {
-        return skip_bodies ? "size,instantiated,undeferred,ended,skipped,modular"
-                           : "size,instantiated,undeferred,ended,modular";
+        return skip_bodies ? "size,instantiated,undeferred,ended,no_empty_tu,skipped,modular"
+                           : "size,instantiated,undeferred,ended,no_empty_tu,modular";
     }
-    return skip_bodies ? "size,instantiated,undeferred,ended,skipped"
-                       : "size,instantiated,undeferred,ended";
+    return skip_bodies ? "size,instantiated,undeferred,ended,no_empty_tu,skipped"
+                       : "size,instantiated,undeferred,ended,no_empty_tu";
 }
 
 /// The warnings that a declaration is unused: a use in a body skip_bodies

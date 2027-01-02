@@ -906,6 +906,15 @@ CompilationStatus CompilationUnit::run() {
     instance->getDiagnostics().setSeverity(clang::diag::err_pp_file_not_found,
                                            clang::diag::Severity::Error,
                                            {});
+    // A preamble's PCH compiles only the leading directives; an empty one in C
+    // must not raise -Wempty-translation-unit, which under -Werror would also
+    // bump getNumErrors() past EOF and trigger a rebuild without template
+    // instantiation.
+    if(params.kind == CompilationKind::Preamble) {
+        instance->getDiagnostics().setSeverity(clang::diag::ext_empty_translation_unit,
+                                               clang::diag::Severity::Ignored,
+                                               {});
+    }
     instance->createFileManager();
 
     if(!instance->createTarget()) {

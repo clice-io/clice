@@ -1063,13 +1063,20 @@ void Reply::add_item(const Candidate& candidate) {
                 .bundled_insert = std::move(bundled_insert),
                 .bundled_snippet = candidate.bundled_snippet,
                 .documented = candidate.documented,
+                .best_deprecated = candidate.deprecated,
                 .dot_to_arrow = candidate.dot_to_arrow,
             };
         } else {
             overloads.count += 1;
-            if(score > overloads.score) {
+            if(!candidate.deprecated) {
+                overloads.item.tags.reset();
+            }
+            if(score > overloads.score ||
+               (score == overloads.score && overloads.best_deprecated && !candidate.deprecated)) {
                 overloads.score = score;
-                overloads.item.sort_text = sort_text(score, std::nullopt);
+                overloads.item.sort_text = sort_text(score, candidate.order);
+                overloads.documented = candidate.documented;
+                overloads.best_deprecated = candidate.deprecated;
             }
         }
         return;
@@ -1079,6 +1086,7 @@ void Reply::add_item(const Candidate& candidate) {
         .item = item_of(candidate, score),
         .priority = priority,
         .documented = candidate.documented,
+        .best_deprecated = candidate.deprecated,
         .dot_to_arrow = candidate.dot_to_arrow,
     });
 }
@@ -1789,6 +1797,7 @@ auto Reply::finish() -> std::vector<Item> {
             .item = std::move(overloads.item),
             .priority = overloads.priority,
             .documented = overloads.documented,
+            .best_deprecated = overloads.best_deprecated,
             .dot_to_arrow = overloads.dot_to_arrow,
         });
     }
@@ -1825,6 +1834,7 @@ auto Reply::finish() -> std::vector<Item> {
         result.push_back({
             .item = std::move(entry.item),
             .documented = entry.documented,
+            .best_deprecated = entry.best_deprecated,
             .dot_to_arrow = entry.dot_to_arrow,
         });
     }

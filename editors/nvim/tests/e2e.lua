@@ -196,9 +196,29 @@ local function answered(buf, method, command)
     sync(buf)
 end
 
+local temp_dirs = {}
+
+local function cleanup_temp_dirs()
+    for _, dir in ipairs(temp_dirs) do
+        vim.fn.delete(dir, 'rf')
+    end
+end
+
 local function outside()
     local name = vim.fn.tempname() .. '.cpp'
     vim.fn.writefile({ 'int outside();' }, name)
+    return name
+end
+
+-- A file inside a directory whose only root marker is `.git` (such as a
+-- Homebrew system header under `/opt/homebrew/.git` on macOS).
+local function outside_in_git()
+    local root = vim.fn.tempname()
+    table.insert(temp_dirs, root)
+    vim.fn.mkdir(root .. '/.git', 'p')
+    vim.fn.mkdir(root .. '/Cellar/gcc/include', 'p')
+    local name = root .. '/Cellar/gcc/include/ext.h'
+    vim.fn.writefile({ 'int from_git_dep();' }, name)
     return name
 end
 
@@ -228,6 +248,8 @@ local buf = vim.api.nvim_get_current_buf()
 -- session loads its buffers.
 local early = vim.fn.bufadd(outside())
 vim.fn.bufload(early)
+local early_git_dep = vim.fn.bufadd(outside_in_git())
+vim.fn.bufload(early_git_dep)
 wait(60000, function()
     return client_of(buf) ~= nil
 end, 'clice attached to ' .. scenario.file)
@@ -279,15 +301,18 @@ if scenario.definition then
     end
 end
 
--- A file below no root marker, such as an installed package's module that
--- definition lands in or a preview loads, joins the project's clice.
+-- A file below no project marker — outside any root, or under a `.git`-only
+-- directory with no clice config or compilation database — joins the project's
+-- clice.
 step 'open files below no project'
 local previewed = vim.fn.bufadd(outside())
 vim.fn.bufload(previewed)
 vim.cmd.edit(vim.fn.fnameescape(outside()))
 local opened = vim.api.nvim_get_current_buf()
+vim.cmd.edit(vim.fn.fnameescape(outside_in_git()))
+local git_dep = vim.api.nvim_get_current_buf()
 vim.cmd.buffer(buf)
-for _, other in ipairs { early, previewed, opened } do
+for _, other in ipairs { early, early_git_dep, previewed, opened, git_dep } do
     local name = vim.api.nvim_buf_get_name(other)
     wait(60000, function()
         return client_of(other) ~= nil
@@ -407,7 +432,7 @@ local function restarted(before, what)
         return #clients == 1 and clients[1].id ~= before and clients[1].initialized
     end, what)
     local after = client_of(buf).id
-    for _, other in ipairs { early, previewed, opened } do
+    for _, other in ipairs { early, early_git_dep, previewed, opened, git_dep } do
         local attached = client_of(other)
         if not attached or attached.id ~= after then
             fail(vim.api.nvim_buf_get_name(other) .. ' did not reattach after ' .. what)
@@ -461,14 +486,159 @@ restarted(before, 'restart after clice.toml changed')
 
 vim.api.nvim_del_autocmd(watch_alone)
 
-step 'shutdown'
-for _, client in ipairs(vim.lsp.get_clients { name = 'clice', _uninitialized = true }) do
-    if not client:is_stopped() then
-        client:stop()
+local function stop_all()
+    for _, client in ipairs(vim.lsp.get_clients { name = 'clice', _uninitialized = true }) do
+        if not client:is_stopped() then
+            client:stop()
+        end
     end
+    wait(60000, function()
+        return #vim.lsp.get_clients { name = 'clice', _uninitialized = true } == 0
+    end, 'stop of clice')
 end
-wait(60000, function()
-    return #vim.lsp.get_clients { name = 'clice', _uninitialized = true } == 0
-end, 'stop of clice')
+
+step 'shutdown'
+stop_all()
+
+-- Verify `.git`-only root handling once the fixture clients have stopped:
+-- cold start of a pure `.git` project, reuse of a `.git`-only dependency,
+-- separation of a `.git` + `build/compile_commands.json` project, and exact
+-- root matching even when another project client precedes the pure `.git`
+-- client in `lsp.client._all`.
+if fixture_name == '01_hello_world' then
+    local function root_uri(client)
+        return client.workspace_folders and client.workspace_folders[1] and client.workspace_folders[1].uri
+    end
+
+    local function preserve_logs(proj, label)
+        local src = proj .. '/.clice/logs'
+        local copied = 0
+        if vim.fn.isdirectory(src) == 1 then
+            local dst = fixture_dir .. '/.clice/logs/extra/' .. label
+            vim.fn.mkdir(dst, 'p')
+            for session, kind in vim.fs.dir(src) do
+                if kind == 'directory' then
+                    vim.fn.mkdir(dst .. '/' .. session, 'p')
+                    for file, fkind in vim.fs.dir(src .. '/' .. session) do
+                        if fkind == 'file' then
+                            assert(vim.uv.fs_copyfile(src .. '/' .. session .. '/' .. file, dst .. '/' .. session .. '/' .. file))
+                            copied = copied + 1
+                        end
+                    end
+                end
+            end
+        end
+        if copied == 0 then
+            fail('no server logs written under ' .. src)
+        end
+    end
+
+    local git_proj = vim.fn.tempname()
+    vim.fn.mkdir(git_proj .. '/.git', 'p')
+    git_proj = vim.uv.fs_realpath(git_proj) or git_proj
+    table.insert(temp_dirs, git_proj)
+    vim.fn.writefile({ 'int git_main() { return 0; }' }, git_proj .. '/main.cpp')
+    vim.fn.writefile({ 'int git_other() { return 1; }' }, git_proj .. '/other.cpp')
+
+    local cmake_proj = vim.fn.tempname()
+    vim.fn.mkdir(cmake_proj .. '/.git', 'p')
+    cmake_proj = vim.uv.fs_realpath(cmake_proj) or cmake_proj
+    table.insert(temp_dirs, cmake_proj)
+    vim.fn.mkdir(cmake_proj .. '/src', 'p')
+    vim.fn.mkdir(cmake_proj .. '/build', 'p')
+    local cmake_src = cmake_proj .. '/src/app.cpp'
+    vim.fn.writefile({ 'int cmake_app() { return 0; }' }, cmake_src)
+    vim.fn.writefile({
+        vim.json.encode {
+            {
+                directory = cmake_proj,
+                arguments = { 'clang++', '-std=c++20', '-fsyntax-only', cmake_src },
+                file = cmake_src,
+            },
+        },
+    }, cmake_proj .. '/build/compile_commands.json')
+
+    step 'cold start pure .git project beside a rootless file'
+    vim.cmd.edit(vim.fn.fnameescape(outside()))
+    local rootless = vim.api.nvim_get_current_buf()
+    wait(60000, function()
+        return client_of(rootless) ~= nil
+    end, 'clice attached to rootless file')
+    sync(rootless)
+
+    vim.cmd.edit(vim.fn.fnameescape(git_proj .. '/main.cpp'))
+    local git_buf = vim.api.nvim_get_current_buf()
+    wait(60000, function()
+        return client_of(git_buf) ~= nil
+    end, 'clice attached to pure .git project')
+    local git_client = client_of(git_buf)
+    if git_client.id == client_of(rootless).id then
+        fail 'pure .git project joined rootless clice'
+    end
+    if root_uri(git_client) ~= vim.uri_from_fname(git_proj) then
+        fail('pure .git project root was ' .. tostring(root_uri(git_client)))
+    end
+    sync(git_buf)
+
+    step '.git-only dependency joins pure .git project'
+    vim.cmd.edit(vim.fn.fnameescape(outside_in_git()))
+    local ext_buf = vim.api.nvim_get_current_buf()
+    wait(60000, function()
+        return client_of(ext_buf) ~= nil
+    end, 'clice attached to .git-only dependency')
+    if client_of(ext_buf).id ~= git_client.id then
+        fail '.git-only dependency did not join pure .git project clice'
+    end
+    sync(ext_buf)
+
+    step '.git project with build/compile_commands.json starts its own clice'
+    vim.cmd.edit(vim.fn.fnameescape(cmake_src))
+    local cmake_buf = vim.api.nvim_get_current_buf()
+    wait(60000, function()
+        return client_of(cmake_buf) ~= nil
+    end, 'clice attached to cmake project')
+    local cmake_client = client_of(cmake_buf)
+    if cmake_client.id == git_client.id then
+        fail 'project with build/compile_commands.json wrongly joined pure .git project'
+    end
+    if root_uri(cmake_client) ~= vim.uri_from_fname(cmake_proj) then
+        fail('cmake project root was ' .. tostring(root_uri(cmake_client)))
+    end
+    sync(cmake_buf)
+
+    -- Restart the pure `.git` client so its id exceeds `cmake_client.id` and
+    -- `pairs(lsp.client._all)` visits `cmake_client` first when opening
+    -- another file under `git_proj`.
+    step 'restart pure .git client behind cmake client'
+    local old_git_id = git_client.id
+    local restart = git_client.restart or git_client._restart
+    restart(git_client, git_client.exit_timeout)
+    wait(60000, function()
+        local clients = vim.lsp.get_clients { bufnr = git_buf, name = 'clice' }
+        return #clients == 1 and clients[1].id ~= old_git_id and clients[1].initialized
+    end, 'restart of pure .git clice')
+    git_client = client_of(git_buf)
+    if git_client.id <= cmake_client.id then
+        fail(('expected restarted .git client id (%d) > cmake client id (%d)'):format(git_client.id, cmake_client.id))
+    end
+    sync(git_buf)
+
+    step 'second file in pure .git project stays on its own client'
+    vim.cmd.edit(vim.fn.fnameescape(git_proj .. '/other.cpp'))
+    local git_other_buf = vim.api.nvim_get_current_buf()
+    wait(60000, function()
+        return client_of(git_other_buf) ~= nil
+    end, 'clice attached to second file in pure .git project')
+    if client_of(git_other_buf).id ~= git_client.id then
+        fail 'second file in pure .git project attached to wrong client'
+    end
+    sync(git_other_buf)
+
+    stop_all()
+    preserve_logs(git_proj, 'git_proj')
+    preserve_logs(cmake_proj, 'cmake_proj')
+end
+
+cleanup_temp_dirs()
 
 io.stdout:write('PASS: ' .. fixture_name .. '\n')

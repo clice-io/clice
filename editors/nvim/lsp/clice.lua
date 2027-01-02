@@ -235,6 +235,37 @@ local function reindex_workspace(client, bufnr)
   end)
 end
 
+---@param dir string
+---@return boolean
+local function has_config(dir)
+  return vim.uv.fs_stat(vim.fs.joinpath(dir, 'clice.toml')) ~= nil
+    or vim.uv.fs_stat(vim.fs.joinpath(dir, '.clice', 'clice.toml')) ~= nil
+    or vim.uv.fs_stat(vim.fs.joinpath(dir, '.clice', 'clice.local.toml')) ~= nil
+end
+
+--- Whether `dir` holds a clice configuration or a compilation database (at the
+--- root or in a direct build subdirectory, as clice itself discovers them),
+--- rather than only `.git`.
+---@param dir string
+---@return boolean
+local function defines_project(dir)
+  if has_config(dir) or vim.uv.fs_stat(vim.fs.joinpath(dir, 'compile_commands.json')) ~= nil then
+    return true
+  end
+  for name, kind in vim.fs.dir(dir) do
+    if kind == 'directory' or kind == 'link' or kind == nil then
+      local sub = vim.fs.joinpath(dir, name)
+      if
+        vim.uv.fs_stat(vim.fs.joinpath(sub, 'compile_commands.json')) ~= nil
+        and (name == '.clice' or not has_config(sub))
+      then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 -- `Client:_restart` (internal, what Neovim 0.12+'s `:lsp restart` calls)
 -- restarts only the client that asked, not every `clice` in the session.
 local restarts = type(vim.lsp.client and (vim.lsp.client.restart or vim.lsp.client._restart)) == 'function'
@@ -245,28 +276,43 @@ return {
   cmd_env = { CLICE_LOG_LEVEL = 'warn' },
   filetypes = { 'c', 'cpp', 'cuda', 'objc', 'objcpp', 'opencl', 'hip' },
   root_markers = { 'clice.toml', 'compile_commands.json', '.git' },
-  -- A file below no root marker, such as an installed package's module that go
-  -- to definition opens, joins a running clice, a project's rather than one
-  -- started for a file alone: the project's database may list the file, and a
-  -- clice started for a file alone reads none.
-  -- LIMITATION: with several projects open, it joins the first one started.
+  -- A file below no project marker — outside any root, or under a directory
+  -- holding only `.git` with no clice config or compilation database (such as
+  -- `/opt/homebrew/.git` on macOS when go to definition opens a system header)
+  -- — joins a running project's clice rather than starting a new one: the
+  -- project's database may list it, and a clice started there reads none. A
+  -- directory holding only `.git` still starts its own clice when no project
+  -- clice is running.
+  -- LIMITATION: with several projects open, such a file joins one of them; a
+  -- second `.git`-only project without a `clice.toml` or `compile_commands.json`
+  -- opened beside a running project joins it too.
   reuse_client = function(client, config)
     if client.name ~= config.name or client:is_stopped() then
       return false
     end
     local function serves_project(other)
-      return #(other.workspace_folders or {}) > 0
+      return not other:is_stopped() and #(other.workspace_folders or {}) > 0
     end
+    -- `_uninitialized` (internal, what Neovim's own lsp.lua passes) also
+    -- lists a project's clice still starting, as in a restored session.
+    local running = vim.lsp.get_clients({ name = config.name, _uninitialized = true })
     if not config.root_dir then
-      -- `_uninitialized` (internal, what Neovim's own lsp.lua passes) also
-      -- lists a project's clice still starting, as in a restored session.
-      local running = vim.lsp.get_clients({ name = config.name, _uninitialized = true })
       return serves_project(client) or not vim.iter(running):any(serves_project)
     end
     local root = vim.uri_from_fname(config.root_dir)
-    return vim.iter(client.workspace_folders or {}):any(function(folder)
-      return folder.uri == root
-    end)
+    local function serves_root(other)
+      return not other:is_stopped()
+        and vim.iter(other.workspace_folders or {}):any(function(folder)
+          return folder.uri == root
+        end)
+    end
+    if serves_root(client) then
+      return true
+    end
+    if vim.iter(running):any(serves_root) then
+      return false
+    end
+    return serves_project(client) and not defines_project(config.root_dir)
   end,
   capabilities = restarts and { experimental = { restartServer = true } } or nil,
   handlers = restarts and {
