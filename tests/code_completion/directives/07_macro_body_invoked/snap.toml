@@ -146,6 +146,17 @@ items = [
     },
 ]
 
+[answers.invoked_ctor_body.completion]
+items = [
+    {
+        label = "field(int)",
+        kind = "Field",
+        insert = "field(${1:int})",
+        snippet = true,
+        replace = "#define CTOR_WITH_BODY() InitHost(int) : ⟦fi⟧ { (void)0; }",
+    },
+]
+
 [answers.invoked_type_param.completion]
 items = [
     { label = "size() const", kind = "Method", detail = "int", insert = "size()", replace = "boxed.⟦⟧" },

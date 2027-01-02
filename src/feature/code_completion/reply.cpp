@@ -517,6 +517,7 @@ bool braced_initializer(llvm::StringRef text,
         return false;
     }
     bool has_inner = false;
+    bool has_semi = false;
     for(std::uint32_t depth = 1; depth != 0;) {
         auto token = lexer.advance();
         if(token.is_eof()) {
@@ -529,11 +530,14 @@ bool braced_initializer(llvm::StringRef text,
             depth -= 1;
         } else {
             has_inner = true;
+            if(token.kind == clang::tok::semi && depth == 1) {
+                has_semi = true;
+            }
         }
     }
     auto next = lexer.advance().kind;
     if(next == clang::tok::eof && at_macro_end) {
-        return has_inner || adjacent;
+        return !has_semi && (has_inner || adjacent);
     }
     return next == clang::tok::comma || next == clang::tok::l_brace || next == clang::tok::ellipsis;
 }

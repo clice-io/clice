@@ -56,8 +56,10 @@ int helper();
 #define MAKE_PT(a) api::Point{ .x = a, .§(invoked_designator) }
 #define MAKE_PT_PARAM(z) api::Point{ .z = 0, .§(invoked_param_designator)y = 1 }
 
-// Invoked constructor initializer macro with braced initializer does not crash.
+// Invoked constructor initializer macro with braced initializer does not crash,
+// while a macro ending with a constructor body still inserts initializer parens.
 #define INIT_CTOR fi§(invoked_ctor_init)eld{0}
+#define CTOR_WITH_BODY() InitHost(int) : fi§(invoked_ctor_body) { (void)0; }
 
 // Invoked template macros resolve both type and non-type template arguments.
 #define MAKE_BOX(T)                                                                                \
@@ -78,6 +80,7 @@ struct Panel {
 struct InitHost {
     int field;
     InitHost() : INIT_CTOR {}
+    CTOR_WITH_BODY()
 };
 
 void drive_member(api::Widget value) {
