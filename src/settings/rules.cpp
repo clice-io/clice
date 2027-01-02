@@ -295,15 +295,15 @@ SourceWalk Rules::source_walk() const {
             walk.patterned.emplace_back(pattern.root);
         }
     }
-    walk.roots.erase(
-        ranges::remove_if(walk.roots,
-                          [&](const CanonicalPath& root) {
-                              return ranges::any_of(walk.roots, [&](const CanonicalPath& other) {
-                                  return other != root && path::is_within(root, other);
-                              });
-                          })
-            .begin(),
-        walk.roots.end());
+    llvm::SmallVector<CanonicalPath> kept;
+    for(auto& candidate: walk.roots) {
+        if(ranges::none_of(walk.roots, [&candidate](const CanonicalPath& other) {
+               return other != candidate && path::is_within(candidate, other);
+           })) {
+            kept.push_back(candidate);
+        }
+    }
+    walk.roots = std::move(kept);
     walk.project_root = root;
     walk.cache_dir = settings->cache_identity;
     return walk;

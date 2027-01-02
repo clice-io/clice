@@ -663,10 +663,9 @@ Obstacles Report::obstacles() const {
         }
         // A friend declaration grants access, which needs the entity's
         // declaration, whether or not the file names it.
-        auto named = redeclaration.friend_declaration ||
-                     ranges::any_of(facts.uses[redeclaration.file], [&](const Use& use) {
-                         return use.entity == redeclaration.entity;
-                     });
+        auto named =
+            redeclaration.friend_declaration ||
+            ranges::contains(facts.uses[redeclaration.file], redeclaration.entity, &Use::entity);
         result.cross_module_redeclarations.push_back({
             .entity = info.name,
             .owner = facts.files[info.owner].path,

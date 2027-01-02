@@ -62,6 +62,35 @@ std::optional<KeyedUnits> decode_units(const Seq& sets) {
     return decoded;
 }
 
+struct SymbolReader {
+    llvm::ArrayRef<std::uint8_t> bytes;
+
+    std::uint32_t at = 0;
+
+    std::optional<std::uint64_t> number(std::uint64_t limit) {
+        auto value = read_varint(bytes, at);
+        if(!value || *value > limit) {
+            return std::nullopt;
+        }
+        return value;
+    }
+
+    std::optional<llvm::ArrayRef<std::uint8_t>> slice() {
+        auto size = read_varint(bytes, at);
+        if(!size || *size > bytes.size() - at) {
+            return std::nullopt;
+        }
+        auto part = bytes.slice(at, *size);
+        at += static_cast<std::uint32_t>(*size);
+        return part;
+    }
+
+    std::optional<Bitmap> file_set() {
+        auto part = slice();
+        return part ? read_file_set(*part) : std::nullopt;
+    }
+};
+
 }  // namespace
 
 void append_file_set(std::vector<std::uint8_t>& arena, const Bitmap& ids) {
@@ -146,21 +175,21 @@ std::vector<std::byte> encode_record(const Header& header) {
 
 std::optional<Header> decode_header(llvm::StringRef data) {
     auto* root = verify_root<HeaderBlob>(data, "index database header");
-    auto named = [&](const auto& paths) {
-        return strictly_ascending(paths) &&
-               ranges::all_of(paths, [&](std::uint32_t path) { return path < root->next_path; });
-    };
+    if(!root) {
+        return std::nullopt;
+    }
     // Each run holds a segment at least, and the runs end at the last one.
-    auto runs_ok = [&] {
-        auto& segments = root->search_segments;
-        auto& ends = root->search_run_ends;
-        if(segments.empty() || ends.empty()) {
-            return segments.empty() && ends.empty();
-        }
-        return strictly_ascending(segments) && segments.back() < root->next_segment &&
-               strictly_ascending(ends) && ends.front() > 0 && ends.back() == segments.size();
+    auto& segments = root->search_segments;
+    auto& ends = root->search_run_ends;
+    bool runs_ok = segments.empty() || ends.empty()
+                       ? segments.empty() && ends.empty()
+                       : strictly_ascending(segments) && segments.back() < root->next_segment &&
+                             strictly_ascending(ends) && ends.front() > 0 &&
+                             ends.back() == segments.size();
+    auto named = [next_path = root->next_path](const auto& paths) {
+        return strictly_ascending(paths) && (paths.empty() || paths.back() < next_path);
     };
-    if(!root || !runs_ok() || !strictly_ascending(root->search_pending) ||
+    if(!runs_ok || !strictly_ascending(root->search_pending) ||
        ranges::any_of(root->search_pending, [](SymbolHash hash) { return reserved_key(hash); }) ||
        !named(root->search_pending_files) || !named(root->owed_units)) {
         return std::nullopt;
@@ -361,64 +390,45 @@ std::vector<std::byte> encode_record(const Symbol& symbol) {
 }
 
 std::optional<Symbol> decode_symbol(llvm::StringRef data) {
-    llvm::ArrayRef<std::uint8_t> bytes(data.bytes_begin(), data.bytes_end());
-    std::uint32_t at = 0;
-    auto number = [&](std::uint64_t limit) -> std::optional<std::uint64_t> {
-        auto value = read_varint(bytes, at);
-        if(!value || *value > limit) {
-            return std::nullopt;
-        }
-        return value;
+    SymbolReader reader{
+        .bytes = {data.bytes_begin(), data.bytes_end()}
     };
-    auto slice = [&]() -> std::optional<llvm::ArrayRef<std::uint8_t>> {
-        auto size = read_varint(bytes, at);
-        if(!size || *size > bytes.size() - at) {
-            return std::nullopt;
-        }
-        auto part = bytes.slice(at, *size);
-        at += static_cast<std::uint32_t>(*size);
-        return part;
-    };
-    auto text = [](llvm::ArrayRef<std::uint8_t> part) {
-        return std::string(part.begin(), part.end());
-    };
-    auto name = slice();
-    auto args = name ? slice() : std::nullopt;
-    auto signature = args ? slice() : std::nullopt;
-    if(!signature || bytes.size() - at < 8) {
+    auto name = reader.slice();
+    auto args = name ? reader.slice() : std::nullopt;
+    auto signature = args ? reader.slice() : std::nullopt;
+    if(!signature || reader.bytes.size() - reader.at < 8) {
         return std::nullopt;
     }
     SymbolHash parent = 0;
     for(std::uint32_t shift = 0; shift < 64; shift += 8) {
-        parent |= SymbolHash(bytes[at]) << shift;
-        at += 1;
+        parent |= SymbolHash(reader.bytes[reader.at]) << shift;
+        reader.at += 1;
     }
-    auto modifiers = number(std::numeric_limits<std::uint32_t>::max());
-    auto flags = modifiers ? number(std::numeric_limits<std::uint16_t>::max()) : std::nullopt;
+    auto modifiers = reader.number(std::numeric_limits<std::uint32_t>::max());
+    auto flags =
+        modifiers ? reader.number(std::numeric_limits<std::uint16_t>::max()) : std::nullopt;
     // A record's files say whether the symbol is defined, never its flags.
     if(!flags || has_flag(static_cast<SymbolFlags>(*flags), SymbolFlags::HasDefinition) ||
-       reserved_key(parent) || bytes.size() - at < 2 || !all_token_kinds(bytes.slice(at + 1, 1))) {
+       reserved_key(parent) || reader.bytes.size() - reader.at < 2 ||
+       !all_token_kinds(reader.bytes.slice(reader.at + 1, 1))) {
         return std::nullopt;
     }
-    auto kind = bytes[at];
-    auto token_kind = bytes[at + 1];
-    at += 2;
-    auto sized_set = [&]() -> std::optional<Bitmap> {
-        auto part = slice();
-        return part ? read_file_set(*part) : std::nullopt;
-    };
-    auto references = sized_set();
-    auto declarations = references ? sized_set() : std::nullopt;
-    auto definitions = declarations ? sized_set() : std::nullopt;
-    auto exports = definitions ? sized_set() : std::nullopt;
-    auto instantiations = exports ? read_file_set(bytes.drop_front(at)) : std::nullopt;
+    auto kind = reader.bytes[reader.at];
+    auto token_kind = reader.bytes[reader.at + 1];
+    reader.at += 2;
+    auto references = reader.file_set();
+    auto declarations = references ? reader.file_set() : std::nullopt;
+    auto definitions = declarations ? reader.file_set() : std::nullopt;
+    auto exports = definitions ? reader.file_set() : std::nullopt;
+    auto instantiations =
+        exports ? read_file_set(reader.bytes.drop_front(reader.at)) : std::nullopt;
     if(!instantiations || !definitions->isSubset(*declarations)) {
         return std::nullopt;
     }
     return Symbol{
-        .name = text(*name),
-        .args = text(*args),
-        .signature = text(*signature),
+        .name = std::string(name->begin(), name->end()),
+        .args = std::string(args->begin(), args->end()),
+        .signature = std::string(signature->begin(), signature->end()),
         .parent = parent,
         .kind = SymbolKind(kind),
         .flags = static_cast<SymbolFlags>(*flags),
@@ -451,7 +461,7 @@ void measure_symbol(llvm::StringRef data, FieldBytes& bytes) {
     bytes.add("modifiers, flags, kinds",
               varints({symbol->token_class.modifiers, static_cast<std::uint16_t>(symbol->flags)}) +
                   2);
-    auto sized = [&](llvm::StringRef name, const Bitmap& ids) {
+    auto sized = [&bytes, &varints](llvm::StringRef name, const Bitmap& ids) {
         auto size = file_set(ids).size();
         bytes.add(name, varints({size}) + size);
     };

@@ -82,16 +82,20 @@ std::vector<index::LineColumn> member_ends(const index::IndexQuery& query,
            symbol->kind == SymbolKind::Union) {
             classes.push_back(extent->range);
         } else if(index::is_function(symbol->kind) &&
-                  ranges::any_of(
-                      query.container_chain(hash, source->file),
-                      [&](const index::SymbolInfo& each) { return each.hash == container; })) {
+                  ranges::contains(query.container_chain(hash, source->file),
+                                   container,
+                                   &index::SymbolInfo::hash)) {
             members.push_back(std::move(*extent));
         }
         return true;
     });
     std::erase_if(members, [&](const index::Site& member) {
-        return ranges::any_of(classes,
-                              [&](LocalSourceRange body) { return body.contains(member.range); });
+        for(auto body: classes) {
+            if(body.contains(member.range)) {
+                return true;
+            }
+        }
+        return false;
     });
     ranges::sort(members, {}, [](const index::Site& member) { return member.range.begin; });
     return ranges::to<std::vector>(members | views::transform(&index::Site::end));
@@ -386,25 +390,33 @@ std::vector<index::Site> uses_elsewhere(const index::IndexQuery& query,
             own.push_back(std::move(placed.extent));
         }
     }
-    auto inside_own = [&](const index::Site& site) {
-        return ranges::any_of(own, [&](const index::Site& extent) {
-            return extent.file == site.file && extent.range.begin <= site.range.begin &&
-                   site.range.end <= extent.range.end;
-        });
-    };
     std::vector<index::Site> uses;
     for(auto symbol: request.symbols) {
         for(auto kind: {RelationKind::Reference, RelationKind::Candidate, RelationKind::Guess}) {
             for(auto& site: query.sites(symbol, file, kind)) {
-                if(site.file != file && !inside_own(site)) {
-                    uses.push_back(std::move(site));
+                if(site.file == file || ranges::any_of(own, [&](const index::Site& extent) {
+                       return extent.file == site.file && extent.range.contains(site.range);
+                   })) {
+                    continue;
                 }
+                uses.push_back(std::move(site));
             }
         }
     }
     index::dedup_sites(uses);
-    ranges::sort(uses, {}, [](const index::Site& site) { return index::site_key(site); });
+    ranges::sort(uses, {}, index::site_key);
     return uses;
+}
+
+bool spells_word(llvm::StringRef text, llvm::StringRef name) {
+    for(auto at = text.find(name); at != llvm::StringRef::npos; at = text.find(name, at + 1)) {
+        auto end = at + name.size();
+        if((at == 0 || !clang::isAsciiIdentifierContinue(text[at - 1])) &&
+           (end == text.size() || !clang::isAsciiIdentifierContinue(text[end]))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// Why the index may not know every use of a UsesRequest's symbols: a unit
@@ -423,45 +435,30 @@ std::optional<std::string> unknown_uses(const index::IndexQuery& query,
             names.push_back(info->name);
         }
     }
-    auto spells = [&](llvm::StringRef text, llvm::StringRef name) {
-        for(auto at = text.find(name); at != llvm::StringRef::npos; at = text.find(name, at + 1)) {
-            auto end = at + name.size();
-            if((at == 0 || !clang::isAsciiIdentifierContinue(text[at - 1])) &&
-               (end == text.size() || !clang::isAsciiIdentifierContinue(text[end]))) {
-                return true;
-            }
-        }
-        return false;
-    };
     for(auto file: query.outdated_files()) {
         auto* text = file == inputs.file ? nullptr : inputs.text_of(file);
-        if(text && ranges::any_of(names, [&](llvm::StringRef name) {
-               return spells(text->text(), name);
-           })) {
-            return std::format("{} changed since it was indexed", query.file_table().display(file));
+        if(!text) {
+            continue;
+        }
+        for(llvm::StringRef name: names) {
+            if(spells_word(text->text(), name)) {
+                return std::format("{} changed since it was indexed",
+                                   query.file_table().display(file));
+            }
         }
     }
     return std::nullopt;
 }
 
-/// The removal of the declarations and definitions of a UsesRequest's
-/// symbols in the files other than the focus file, each with the lines it
-/// owns, with the comments above it; the error says why one cannot be
-/// removed.
-std::expected<std::vector<FileEdits>, std::string>
-    removals_elsewhere(const index::IndexQuery& query, const UsesRequest& request, Fid file) {
-    std::vector<FileEdits> removals;
-    llvm::DenseSet<std::pair<Fid, std::uint32_t>> seen;
-    std::optional<std::string> error;
-    const auto& dialect = raw_dialect(clang::Language::CXX, clang::LangStandard::lang_cxx26);
-    auto remove = [&](const index::IndexSource& source, const index::Relation& relation) {
+struct Removals {
+    bool add(const index::IndexSource& source, const index::Relation& relation) {
         if(source.file == file) {
             return true;
         }
         auto extent = index::extent_of(source, relation);
         if(!extent) {
             error = std::format("the declaration of {} in {} cannot be removed alone",
-                                request.subject,
+                                subject,
                                 path::filename(source.path));
             return false;
         }
@@ -481,36 +478,61 @@ std::expected<std::vector<FileEdits>, std::string>
                                                    extent->range);
         if(!removed) {
             error = std::format("the declaration of {} in {} cannot be removed alone",
-                                request.subject,
+                                subject,
                                 path::filename(source.path));
             return false;
         }
         auto path = query.file_table().resolve(source.file).str();
-        auto entry = ranges::find(removals, path, &FileEdits::path);
-        if(entry == removals.end()) {
-            entry = removals.insert(removals.end(),
-                                    FileEdits{.path = path, .hash = vfs::content_hash(*text)});
+        auto entry = ranges::find(files, path, &FileEdits::path);
+        if(entry == files.end()) {
+            entry = files.insert(files.end(),
+                                 FileEdits{.path = path, .hash = vfs::content_hash(*text)});
         }
         entry->edits.push_back({*removed, ""});
         return true;
+    }
+
+    const index::IndexQuery& query;
+    llvm::StringRef subject;
+    Fid file;
+    const clang::LangOptions& dialect;
+    std::vector<FileEdits> files{};
+    llvm::DenseSet<std::pair<Fid, std::uint32_t>> seen{};
+    std::optional<std::string> error;
+};
+
+/// The removal of the declarations and definitions of a UsesRequest's
+/// symbols in the files other than the focus file, each with the lines it
+/// owns, with the comments above it; the error says why one cannot be
+/// removed.
+std::expected<std::vector<FileEdits>, std::string>
+    removals_elsewhere(const index::IndexQuery& query, const UsesRequest& request, Fid file) {
+    Removals removals{
+        .query = query,
+        .subject = request.subject,
+        .file = file,
+        .dialect = raw_dialect(clang::Language::CXX, clang::LangStandard::lang_cxx26),
     };
     for(auto symbol: request.symbols) {
         for(auto kind: {RelationKind::Declaration, RelationKind::Definition}) {
-            query.for_each_relation(symbol,
-                                    file,
-                                    kind,
-                                    index::IndexQuery::Order::LiveFirst,
-                                    {},
-                                    remove);
-            if(error) {
-                return std::unexpected(std::move(*error));
+            query.for_each_relation(
+                symbol,
+                file,
+                kind,
+                index::IndexQuery::Order::LiveFirst,
+                {},
+                [&](const index::IndexSource& source, const index::Relation& relation) {
+                    return removals.add(source, relation);
+                });
+            if(removals.error) {
+                return std::unexpected(std::move(*removals.error));
             }
         }
     }
-    for(auto& entry: removals) {
+    for(auto& entry: removals.files) {
         ranges::sort(entry.edits, {}, [](const TextReplacement& edit) { return edit.range.begin; });
     }
-    return removals;
+    return std::move(removals.files);
 }
 
 /// A UsesRequest's action, disabled where another file uses its symbols or

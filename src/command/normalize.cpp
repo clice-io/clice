@@ -531,32 +531,38 @@ std::optional<SharedKey> Normalizer::shared_key(const Spelling& directory,
     return SharedKey{hash.high64, hash.low64};
 }
 
+/// The text of the file `name`, which is among the load's inputs, read
+/// or not.
+static std::error_code read_response_file(Normalizer& normalizer,
+                                          const Spelling& directory,
+                                          kotatsu::buffer_ref out,
+                                          std::string_view name) {
+    auto file = normalizer.files.intern(spelled(name, directory, normalizer.mounts));
+    auto observed = vfs::read_observed(normalizer.files.resolve(file));
+    if(observed) {
+        normalizer.files.disk.observe(file, observed->obs);
+    }
+    if(normalizer.inputs) {
+        normalizer.inputs->push_back(
+            {.file = file, .hash = observed ? std::optional(observed->obs.hash) : std::nullopt});
+    }
+    if(!observed) {
+        return observed.error().code;
+    }
+    out.assign(observed->text);
+    return {};
+}
+
 std::vector<std::string> Normalizer::expand_response_files(kotatsu::string_list_ref arguments,
                                                            const Spelling& directory,
                                                            CompilerFamily family,
                                                            unsigned depth) {
-    /// The text of the file `name`, which is among the load's inputs, read
-    /// or not.
-    auto read = [&](kotatsu::buffer_ref out, std::string_view name) -> std::error_code {
-        auto file = files.intern(spelled(name, directory, mounts));
-        auto observed = vfs::read_observed(files.resolve(file));
-        if(observed) {
-            files.disk.observe(file, observed->obs);
-        }
-        if(inputs) {
-            inputs->push_back(
-                {.file = file,
-                 .hash = observed ? std::optional(observed->obs.hash) : std::nullopt});
-        }
-        if(!observed) {
-            return observed.error().code;
-        }
-        out.assign(observed->text);
-        return {};
-    };
     auto quoting = cl_mode(family) ? sys::cmd::Quoting::Windows : sys::cmd::Quoting::POSIX;
     /// An unreadable response file stays as written, an input the parse
     /// tells apart (Normalizer::unreadable).
+    auto read = [&](kotatsu::buffer_ref out, std::string_view name) {
+        return read_response_file(*this, directory, out, name);
+    };
     auto expanded =
         ranges::to<std::vector<std::string>>(sys::cmd::expand(arguments, quoting, read));
     if(family != CompilerFamily::NVCC) {
@@ -577,7 +583,7 @@ std::vector<std::string> Normalizer::expand_response_files(kotatsu::string_list_
         }
         for(auto& name: *names) {
             std::string text;
-            if(auto error = read(text, name)) {
+            if(auto error = read_response_file(*this, directory, text, name)) {
                 /// nvcc warns about an options file it cannot read and
                 /// compiles without it.
                 LOG_WARN("Cannot read the nvcc options file {}: {}", name, error.message());

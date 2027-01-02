@@ -110,54 +110,54 @@ const cli::OptTable& table() {
 
 using namespace clang_options;
 
-CompilerFamily driver_family(llvm::StringRef driver) {
-    auto try_get = [](llvm::StringRef name) {
-        if(name == "cl")
-            return CompilerFamily::MSVC;
-        if(name == "nvcc")
-            return CompilerFamily::NVCC;
-        // Intel's -cl drivers read cl's options too, and so does its icx
-        // on Windows, which Intel's own driver runs in cl mode there.
-        if(name.ends_with("clang-cl") || name.contains("icx-cl") || name.contains("dpcpp-cl"))
-            return CompilerFamily::ClangCL;
+static CompilerFamily match_driver_family(llvm::StringRef name) {
+    if(name == "cl")
+        return CompilerFamily::MSVC;
+    if(name == "nvcc")
+        return CompilerFamily::NVCC;
+    // Intel's -cl drivers read cl's options too, and so does its icx
+    // on Windows, which Intel's own driver runs in cl mode there.
+    if(name.ends_with("clang-cl") || name.contains("icx-cl") || name.contains("dpcpp-cl"))
+        return CompilerFamily::ClangCL;
 #ifdef _WIN32
-        if(name == "icx" || name == "icx.exe")
-            return CompilerFamily::ClangCL;
+    if(name == "icx" || name == "icx.exe")
+        return CompilerFamily::ClangCL;
 #endif
-        if(name.ends_with("clang") || name.ends_with("clang++"))
-            return CompilerFamily::Clang;
-        // Intel must precede GCC: `icc` would otherwise match ends_with("cc").
-        if(name.contains("icpc") || name.contains("icc") || name.contains("dpcpp") ||
-           name.contains("icx") || name.contains("icpx"))
-            return CompilerFamily::Intel;
-        if(name.ends_with("cc") || name.ends_with("c++") || name.ends_with("gcc") ||
-           name.ends_with("g++"))
-            return CompilerFamily::GCC;
-        if(name.ends_with("zig"))
-            return CompilerFamily::Zig;
-        return CompilerFamily::Unknown;
-    };
+    if(name.ends_with("clang") || name.ends_with("clang++"))
+        return CompilerFamily::Clang;
+    // Intel must precede GCC: `icc` would otherwise match ends_with("cc").
+    if(name.contains("icpc") || name.contains("icc") || name.contains("dpcpp") ||
+       name.contains("icx") || name.contains("icpx"))
+        return CompilerFamily::Intel;
+    if(name.ends_with("cc") || name.ends_with("c++") || name.ends_with("gcc") ||
+       name.ends_with("g++"))
+        return CompilerFamily::GCC;
+    if(name.ends_with("zig"))
+        return CompilerFamily::Zig;
+    return CompilerFamily::Unknown;
+}
 
+CompilerFamily driver_family(llvm::StringRef driver) {
     /// Windows resolves executable names case-insensitively, and CDBs record
     /// spellings like CL.exe or Clang-Cl.EXE — match lowercased.
     std::string lowered = llvm::StringRef(path::filename(driver)).lower();
     llvm::StringRef name = lowered;
-    if(auto f = try_get(name); f != CompilerFamily::Unknown)
+    if(auto f = match_driver_family(name); f != CompilerFamily::Unknown)
         return f;
 
     // Stripping the executable suffix: clang++.exe -> clang++
     name.consume_back(".exe");
-    if(auto f = try_get(name); f != CompilerFamily::Unknown)
+    if(auto f = match_driver_family(name); f != CompilerFamily::Unknown)
         return f;
 
     // Stripping any trailing version number: clang++3.5 -> clang++
     name = name.rtrim("0123456789.-");
-    if(auto f = try_get(name); f != CompilerFamily::Unknown)
+    if(auto f = match_driver_family(name); f != CompilerFamily::Unknown)
         return f;
 
     // Stripping trailing -component: clang++-tot -> clang++
     name = name.slice(0, name.rfind('-'));
-    return try_get(name);
+    return match_driver_family(name);
 }
 
 std::string name_target(llvm::StringRef driver) {
@@ -299,37 +299,39 @@ static bool clang_warning(llvm::StringRef value) {
     return group(value);
 }
 
-/// The class of each of clang's options by id, none for one a command leaves
-/// out (option_classes.inc).
-const static std::vector<std::optional<ArgClass>>& option_classes() {
-    const static auto classes = [] {
-        using enum ArgClass;
-        constexpr std::optional<ArgClass> LeftOut;
-        auto& table = clang_options::table();
-        std::vector<std::optional<ArgClass>> classes(table.option_infos.size() + 1, Semantic);
-        for(auto& option: table.option_infos) {
-            if(table.option(option.id)->has_flag(clang_options::detail::Ignored)) {
-                classes[option.id] = LeftOut;
-            }
+static std::vector<std::optional<ArgClass>> build_option_classes() {
+    using enum ArgClass;
+    constexpr std::optional<ArgClass> LeftOut;
+    auto& table = clang_options::table();
+    std::vector<std::optional<ArgClass>> classes(table.option_infos.size() + 1, Semantic);
+    for(auto& option: table.option_infos) {
+        if(table.option(option.id)->has_flag(clang_options::detail::Ignored)) {
+            classes[option.id] = LeftOut;
         }
+    }
 #define CODEGEN_OPTION_WITH_MARSHALLING(PREFIX_TYPE, SPELLING_OFFSET, ID, ...)                     \
     classes[OPT_##ID] = LeftOut;
 #include "clang/Options/Options.inc"
 #undef CODEGEN_OPTION_WITH_MARSHALLING
-        auto group = [&](unsigned id, std::optional<ArgClass> cls) {
-            for(auto& option: table.option_infos) {
-                if(table.option(option.id)->matches(id)) {
-                    classes[option.id] = cls;
-                }
+    auto set_group = [&table, &classes](unsigned group_id, std::optional<ArgClass> cls) {
+        for(auto& option: table.option_infos) {
+            if(table.option(option.id)->matches(group_id)) {
+                classes[option.id] = cls;
             }
-        };
-#define OPTION_GROUP(GROUP, CLASS) group(OPT_##GROUP, CLASS);
+        }
+    };
+#define OPTION_GROUP(GROUP, CLASS) set_group(OPT_##GROUP, CLASS);
 #define OPTION(ID, CLASS) classes[OPT_##ID] = CLASS;
 #include "command/option_classes.inc"
 #undef OPTION
 #undef OPTION_GROUP
-        return classes;
-    }();
+    return classes;
+}
+
+/// The class of each of clang's options by id, none for one a command leaves
+/// out (option_classes.inc).
+const static std::vector<std::optional<ArgClass>>& option_classes() {
+    const static auto classes = build_option_classes();
     return classes;
 }
 
@@ -362,31 +364,38 @@ std::optional<ArgClass> classify_option(unsigned id, llvm::ArrayRef<const char*>
     return option_classes()[id];
 }
 
+static bool matches_option_spelling(const cli::Option& option, std::string_view spelling) {
+    auto name = option.name();
+    for(std::string_view prefix: option.prefixes) {
+        if(spelling.size() == prefix.size() + name.size() && spelling.starts_with(prefix) &&
+           spelling.ends_with(name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::uint16_t written_alias(const cli::ParsedArg& parsed) {
     auto& options = clang_options::table().option_infos;
-    auto written = [&](std::uint32_t id) {
-        auto& option = options[id - 1];
-        return ranges::any_of(option.prefixes, [&](std::string_view prefix) {
-            return parsed.spelling.size() == prefix.size() + option.name().size() &&
-                   parsed.spelling.starts_with(prefix) && parsed.spelling.ends_with(option.name());
-        });
-    };
-    if(written(parsed.id)) {
+    if(matches_option_spelling(options[parsed.id - 1], parsed.spelling)) {
         return 0;
     }
-    const static auto aliases = [&] {
-        llvm::DenseMap<std::uint32_t, llvm::SmallVector<std::uint16_t, 2>> aliases;
+    const static auto aliases = [&options] {
+        llvm::DenseMap<std::uint32_t, llvm::SmallVector<std::uint16_t, 2>> map;
         for(auto& option: options) {
             if(option.alias_id) {
-                aliases[option.alias_id].push_back(option.id);
+                map[option.alias_id].push_back(option.id);
             }
         }
-        return aliases;
+        return map;
     }();
-    auto& candidates = aliases.find(parsed.id)->second;
-    auto alias = ranges::find_if(candidates, written);
-    assert(alias != candidates.end() && "the parse matched the option or an alias of it");
-    return *alias;
+    for(auto candidate: aliases.find(parsed.id)->second) {
+        if(matches_option_spelling(options[candidate - 1], parsed.spelling)) {
+            return candidate;
+        }
+    }
+    assert(false && "the parse matched the option or an alias of it");
+    std::unreachable();
 }
 
 void render_arg(const Arg& arg, llvm::function_ref<void(std::string_view)> cb) {
@@ -447,6 +456,24 @@ bool keeps_alias(const Arg& arg, CompilerFamily family) {
            clang_options::table().option(arg.alias)->has_visibility_flag(family_visibility(family));
 }
 
+static bool cl_reads_back(const Arg& arg, llvm::ArrayRef<std::string> fragments) {
+    auto parse_options = cli::ParseOptions{.visibility = clang_options::CLOption};
+    std::size_t count = 0;
+    for(auto& parsed: clang_options::table().parse(fragments, parse_options)) {
+        count += 1;
+        if(count > 1 || !parsed || parsed->id != arg.opt_id ||
+           parsed->values.size() != arg.values.size()) {
+            return false;
+        }
+        for(auto&& [lhs, rhs]: views::zip(parsed->values, arg.values)) {
+            if(std::string_view(lhs) != rhs) {
+                return false;
+            }
+        }
+    }
+    return count == 1;
+}
+
 void render_driver_arg(const Arg& arg,
                        CompilerFamily family,
                        llvm::function_ref<void(std::string_view)> cb) {
@@ -459,29 +486,12 @@ void render_driver_arg(const Arg& arg,
         return;
     }
 
-    auto reads_back = [&](std::vector<std::string>& fragments) {
-        auto parse_options = cli::ParseOptions{.visibility = clang_options::CLOption};
-        std::size_t count = 0;
-        bool same = true;
-        for(auto& parsed: clang_options::table().parse(fragments, parse_options)) {
-            count += 1;
-            same = same && parsed && parsed->id == arg.opt_id &&
-                   ranges::equal(parsed->values,
-                                 arg.values,
-                                 [](std::string_view lhs, const char* rhs) { return lhs == rhs; });
-        }
-        return same && count == 1;
-    };
-    auto emit = [&](llvm::ArrayRef<std::string> fragments) {
+    std::vector<std::string> fragments;
+    render_arg(arg, [&](std::string_view fragment) { fragments.emplace_back(fragment); });
+    if(cl_reads_back(arg, fragments)) {
         for(auto& fragment: fragments) {
             cb(fragment);
         }
-    };
-
-    std::vector<std::string> fragments;
-    render_arg(arg, [&](std::string_view fragment) { fragments.emplace_back(fragment); });
-    if(reads_back(fragments)) {
-        emit(fragments);
         return;
     }
 
@@ -491,15 +501,15 @@ void render_driver_arg(const Arg& arg,
         if(option.alias_id != arg.opt_id || !(option.visibility & clang_options::CLOption)) {
             continue;
         }
-        std::vector<std::string> spelled{std::string(option.prefixed_name)};
+        std::string spelled(option.prefixed_name);
         if(option.kind != cli::OptionKind::Flag) {
             if(arg.values.size() != 1) {
                 continue;
             }
-            spelled[0] += arg.values[0];
+            spelled += arg.values[0];
         }
-        if(reads_back(spelled)) {
-            emit(spelled);
+        if(cl_reads_back(arg, llvm::ArrayRef<std::string>(spelled))) {
+            cb(spelled);
             return;
         }
     }

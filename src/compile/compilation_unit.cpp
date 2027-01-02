@@ -548,9 +548,14 @@ auto CompilationUnit::body_rule(clang::FileID fid) -> const BodyRule& {
     auto names = path.names();
     BodyRule found;
     for(auto [rule, globs]: views::zip(rules, *body_globs)) {
-        if(!rule.patterns.empty() && ranges::none_of(globs, [&](const kotatsu::GlobPattern& glob) {
-               return ranges::any_of(names, [&](llvm::StringRef name) { return glob.match(name); });
-           })) {
+        bool matched = rule.patterns.empty();
+        for(const auto& glob: globs) {
+            if(ranges::any_of(names, [&glob](llvm::StringRef name) { return glob.match(name); })) {
+                matched = true;
+                break;
+            }
+        }
+        if(!matched) {
             continue;
         }
         found.skip = found.skip ? found.skip : rule.skip;
@@ -868,7 +873,6 @@ std::vector<ReportedInput> CompilationUnit::deps() {
     // dependency.
     auto focus = file_path(focus_file().file());
 
-    // Hash the buffer the compiler read for this fid — the consumed bytes.
     // The same path can appear under several fids (repeated includes); any
     // of their buffers holds the same content, so the first one wins.
     // LIMITATION: clang gives the hardlinked spellings of one file one
@@ -877,49 +881,41 @@ std::vector<ReportedInput> CompilationUnit::deps() {
     // leaves the unit current, and the index files the other's entries
     // under the first. Naming the inputs from the directives' spellings
     // would keep both.
-    auto add_fid = [&](clang::FileID fid) {
-        if(synthesized(fid)) {
-            return;
-        }
-        auto path = file_path(fid);
+    auto dep_hash = [&deps, focus](llvm::StringRef path) -> std::uint64_t* {
         if(path.empty() || path == focus) {
-            return;
+            return nullptr;
         }
         auto it = deps.try_emplace(path, 0).first;
-        if(it->second == 0) {
-            if(auto buffer = SM().getBufferDataOrNone(fid)) {
-                it->second = vfs::content_hash(*buffer);
-            }
-        }
+        return it->second == 0 ? &it->second : nullptr;
     };
 
-    /// Embedded files have no FileID (clang delivers their contents as a
-    /// single annotation token). Processing the directive loaded the file
-    /// into the SourceManager's content cache, so this looks up the very
-    /// buffer the build consumed; only an existence-only check whose
-    /// content was never read loads it here instead. An unreadable file
-    /// hashes as 0 and the snapshot capture falls back to
-    /// a started_at-guarded disk hash.
-    auto add_file = [&](clang::OptionalFileEntryRef file) {
+    // Embedded files have no FileID (clang delivers their contents as a
+    // single annotation token). Processing the directive loaded the file
+    // into the SourceManager's content cache, so this looks up the very
+    // buffer the build consumed; only an existence-only check whose
+    // content was never read loads it here instead. An unreadable file
+    // hashes as 0 and the snapshot capture falls back to
+    // a started_at-guarded disk hash.
+    auto add_file = [this, &dep_hash](clang::OptionalFileEntryRef file) {
         if(!file || origin(*file)) {
             return;
         }
-        auto path = file_path(*file);
-        if(path.empty() || path == focus) {
-            return;
-        }
-        auto it = deps.try_emplace(path, 0).first;
-        if(it->second == 0) {
+        if(auto* hash = dep_hash(file_path(*file))) {
             if(auto buffer = SM().getMemoryBufferForFileOrNone(*file)) {
-                it->second = vfs::content_hash(buffer->getBuffer());
+                *hash = vfs::content_hash(buffer->getBuffer());
             }
         }
     };
 
     for(auto& [fid, directive]: directives()) {
+        // Hash the buffer the compiler read for this fid — the consumed bytes.
         for(auto& include: directive.includes) {
-            if(!include.skipped && include.fid.isValid()) {
-                add_fid(include.fid);
+            if(!include.skipped && include.fid.isValid() && !synthesized(include.fid)) {
+                if(auto* hash = dep_hash(file_path(include.fid))) {
+                    if(auto buffer = SM().getBufferDataOrNone(include.fid)) {
+                        *hash = vfs::content_hash(*buffer);
+                    }
+                }
             }
         }
 

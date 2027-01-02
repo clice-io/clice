@@ -146,20 +146,23 @@ std::uint32_t Visibility::first_visible(const clang::NamedDecl* decl, clang::Fil
     if(decls::fixed_std_utility(decl)) {
         return 0;
     }
-    llvm::SmallVector<std::pair<clang::FileID, const clang::Module*>, 2> declared;
+    using DeclarationSite = std::pair<clang::FileID, const clang::Module*>;
+    llvm::SmallVector<DeclarationSite, 2> declared;
     for(const auto* redecl: decl->redecls()) {
         declared.emplace_back(unit.produced_at(redecl->getLocation()).file,
                               redecl->getOwningModule());
     }
-    if(ranges::any_of(declared, [&](const auto& entry) { return entry.first == file; })) {
+    if(ranges::contains(declared, file, &DeclarationSite::first)) {
         return 0;
     }
     auto declared_in = [&](const Reach& reach) {
-        return ranges::any_of(declared, [&](const auto& entry) {
-            auto [fid, module] = entry;
-            return reach.brings(known_node(fid)) ||
-                   (module && reach.modules.contains(module->getTopLevelModuleName()));
-        });
+        for(auto [fid, module]: declared) {
+            if(reach.brings(known_node(fid)) ||
+               (module && reach.modules.contains(module->getTopLevelModuleName()))) {
+                return true;
+            }
+        }
+        return false;
     };
     if(declared_in(reach(unit.sema().getPreprocessor().getPredefinesFileID()))) {
         return 0;

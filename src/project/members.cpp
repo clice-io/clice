@@ -40,6 +40,18 @@ std::optional<CommandID> command_of(Project& project, const CompiledRule& rule) 
     return project.written_commands.intern(Spelling(project.root), rule.default_command);
 }
 
+bool singles_out(const CompiledRule& rule, const RulePath& path) {
+    auto names = path.names();
+    for(auto& pattern: rule.patterns) {
+        for(llvm::StringRef name: names) {
+            if(pattern.glob.match(name) && !pattern.glob.match(name.str() + "~")) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /// Whether the default command of `rule`, the first rule matching `path`
 /// declaring one, compiles `path` as a unit: a C-family source by suffix
 /// (never a header), or a file the rule singles out by pattern whose default
@@ -61,13 +73,7 @@ bool default_source(Project& project, const RulePath& path, const CompiledRule& 
        path::extension(identity) == ".cuh") {
         return false;
     }
-    auto names = path.names();
-    bool singled_out = ranges::any_of(rule.patterns, [&](const CompiledRule::Pattern& pattern) {
-        return ranges::any_of(names, [&](llvm::StringRef name) {
-            return pattern.glob.match(name) && !pattern.glob.match(name.str() + "~");
-        });
-    });
-    if(!singled_out) {
+    if(!singles_out(rule, path)) {
         return false;
     }
     auto command = command_of(project, rule);
@@ -94,7 +100,7 @@ void collect_covered_sources(Project& project,
     llvm::DenseSet<Fid> seen(out.begin(), out.end());
     for(auto& path: walked) {
         auto matched = project.rules.matching(path);
-        if(!ranges::any_of(rules, [&](const CompiledRule* rule) {
+        if(ranges::none_of(rules, [&](const CompiledRule* rule) {
                return ranges::contains(matched, rule);
            })) {
             continue;

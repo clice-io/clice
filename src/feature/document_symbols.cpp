@@ -308,10 +308,12 @@ void add_marks(std::vector<DocumentSymbol>& symbols,
     };
 
     auto child_containing = [](DocumentSymbol& scope, LocalSourceRange range) -> DocumentSymbol* {
-        auto child = ranges::find_if(scope.children, [&](const DocumentSymbol& child) {
-            return child.range.contains(range);
-        });
-        return child == scope.children.end() ? nullptr : &*child;
+        for(auto& child: scope.children) {
+            if(child.range.contains(range)) {
+                return &child;
+            }
+        }
+        return nullptr;
     };
 
     for(auto [index, mark]: views::enumerate(marks)) {
@@ -508,6 +510,45 @@ void merge_typedefs(std::vector<Node>& nodes, const LexicalInfo& lexical) {
     });
 }
 
+bool node_before(const Node& left, const Node& right) {
+    if(left.entry.range.begin != right.entry.range.begin) {
+        return left.entry.range.begin < right.entry.range.begin;
+    }
+    if(left.entry.range.end != right.entry.range.end) {
+        return left.entry.range.end > right.entry.range.end;
+    }
+    if(left.is_group != right.is_group) {
+        return left.is_group;
+    }
+    return std::tie(left.anchor.begin, left.entry.name) <
+           std::tie(right.anchor.begin, right.entry.name);
+}
+
+std::vector<DocumentSymbol> build_symbols(std::vector<Node>& nodes,
+                                          llvm::ArrayRef<std::uint32_t> indices,
+                                          bool include_locals) {
+    std::vector<DocumentSymbol> symbols;
+    for(auto index: indices) {
+        auto& node = nodes[index];
+        // FIXME: a local a macro body declares in a function the same macro defines
+        // (`#define MAKE void f() { int local = 0; }`) lists anyway: macro-made members
+        // list flat under the invocation, so the local is no child of its function.
+        bool locals = include_locals || !holds_locals(node.entry.kind);
+        symbols.push_back({
+            .name = std::move(node.entry.name),
+            .detail = std::move(node.entry.detail),
+            .kind = node.entry.kind,
+            .range = node.entry.range,
+            .selection_range = node.entry.selection_range,
+            .deprecated = node.entry.deprecated,
+            .children = locals ? build_symbols(nodes, node.children, include_locals)
+                               : std::vector<DocumentSymbol>{},
+            .entity = node.entry.entity,
+        });
+    }
+    return symbols;
+}
+
 }  // namespace
 
 auto outline(std::vector<OutlineEntry> entries,
@@ -619,19 +660,7 @@ auto outline(std::vector<OutlineEntry> entries,
     std::vector<std::uint32_t> order(nodes.size());
     std::iota(order.begin(), order.end(), 0U);
     ranges::stable_sort(order, [&](std::uint32_t lhs, std::uint32_t rhs) {
-        const auto& left = nodes[lhs];
-        const auto& right = nodes[rhs];
-        if(left.entry.range.begin != right.entry.range.begin) {
-            return left.entry.range.begin < right.entry.range.begin;
-        }
-        if(left.entry.range.end != right.entry.range.end) {
-            return left.entry.range.end > right.entry.range.end;
-        }
-        if(left.is_group != right.is_group) {
-            return left.is_group;
-        }
-        return std::tie(left.anchor.begin, left.entry.name) <
-               std::tie(right.anchor.begin, right.entry.name);
+        return node_before(nodes[lhs], nodes[rhs]);
     });
 
     // Each entry under the innermost open one holding it. Open entries
@@ -641,10 +670,13 @@ auto outline(std::vector<OutlineEntry> entries,
     std::vector<std::uint32_t> open;
     for(auto index: order) {
         auto& node = nodes[index];
-        auto holder = std::find_if(open.rbegin(), open.rend(), [&](std::uint32_t candidate) {
-            return holds(nodes, candidate, node);
-        });
-        auto* parent = holder == open.rend() ? nullptr : &nodes[*holder];
+        Node* parent = nullptr;
+        for(auto candidate: views::reverse(open)) {
+            if(holds(nodes, candidate, node)) {
+                parent = &nodes[candidate];
+                break;
+            }
+        }
         std::erase_if(open, [&](std::uint32_t candidate) {
             return nodes[candidate].entry.range.end <= node.entry.range.begin;
         });
@@ -658,29 +690,7 @@ auto outline(std::vector<OutlineEntry> entries,
         open.push_back(index);
     }
 
-    auto build = [&](this auto& self,
-                     llvm::ArrayRef<std::uint32_t> indices) -> std::vector<DocumentSymbol> {
-        std::vector<DocumentSymbol> symbols;
-        for(auto index: indices) {
-            auto& node = nodes[index];
-            // FIXME: a local a macro body declares in a function the same macro defines
-            // (`#define MAKE void f() { int local = 0; }`) lists anyway: macro-made members
-            // list flat under the invocation, so the local is no child of its function.
-            bool locals = options.locals || !holds_locals(node.entry.kind);
-            symbols.push_back({
-                .name = std::move(node.entry.name),
-                .detail = std::move(node.entry.detail),
-                .kind = node.entry.kind,
-                .range = node.entry.range,
-                .selection_range = node.entry.selection_range,
-                .deprecated = node.entry.deprecated,
-                .children = locals ? self(node.children) : std::vector<DocumentSymbol>{},
-                .entity = node.entry.entity,
-            });
-        }
-        return symbols;
-    };
-    auto symbols = build(roots);
+    auto symbols = build_symbols(nodes, roots, options.locals);
     add_marks(symbols, lexical, marks, content);
     sort_symbols(symbols);
     return symbols;
@@ -986,6 +996,74 @@ auto to_protocol_symbol(const DocumentSymbol& symbol,
     return result;
 }
 
+void flatten_symbols(llvm::ArrayRef<DocumentSymbol> level,
+                     const DocumentSymbol* container,
+                     const PositionMap& map,
+                     PositionEncoding encoding,
+                     const SymbolClient& client,
+                     llvm::StringRef uri,
+                     std::vector<protocol::SymbolInformation>& result) {
+    for(const auto& symbol: level) {
+        auto range = map.range(symbol.range, encoding);
+        if(!range) {
+            continue;
+        }
+        protocol::SymbolInformation information{
+            .name = symbol.name,
+            .kind = client_kind(symbol.kind, client),
+            .location = {.uri = uri.str(), .range = *range},
+        };
+        if(symbol.deprecated) {
+            information.tags = std::vector{protocol::SymbolTag::Deprecated};
+        }
+        if(container) {
+            information.container_name = container->name;
+        }
+        result.push_back(std::move(information));
+        flatten_symbols(symbol.children, &symbol, map, encoding, client, uri, result);
+    }
+}
+
+void merge_level(std::vector<DocumentSymbol>& into,
+                 llvm::ArrayRef<DocumentSymbol> from,
+                 llvm::ArrayRef<std::uint32_t> skipped) {
+    using Key = std::tuple<std::uint32_t, std::uint32_t, std::string_view>;
+    auto key = [](const DocumentSymbol& symbol) {
+        return Key(symbol.selection_range.begin, symbol.selection_range.end, symbol.name);
+    };
+    std::map<Key, std::size_t> known;
+    for(auto [position, symbol]: views::enumerate(into)) {
+        known.try_emplace(key(symbol), position);
+    }
+    std::vector<DocumentSymbol> added;
+    std::vector<const DocumentSymbol*> level;
+    for(const auto& symbol: from) {
+        level.push_back(&symbol);
+    }
+    for(std::size_t i = 0; i < level.size(); i += 1) {
+        const auto& symbol = *level[i];
+        if(auto it = known.find(key(symbol)); it != known.end()) {
+            merge_level(into[it->second].children, symbol.children, skipped);
+        } else if(symbol.kind == SymbolKind::Directive) {
+            // The index lists a mark wherever the text writes it, code
+            // no context compiles included: its section's entries stand
+            // at its level without it.
+            for(const auto& child: symbol.children) {
+                level.push_back(&child);
+            }
+        } else if(inactive_at(skipped, symbol.selection_range.begin)) {
+            added.push_back(symbol);
+        }
+    }
+    if(added.empty()) {
+        return;
+    }
+    into.insert(into.end(),
+                std::make_move_iterator(added.begin()),
+                std::make_move_iterator(added.end()));
+    ranges::stable_sort(into, {}, [](const DocumentSymbol& symbol) { return symbol.range.begin; });
+}
+
 }  // namespace
 
 auto document_symbols(CompilationUnit& unit, const DocumentSymbolsOptions& options)
@@ -1041,30 +1119,7 @@ auto to_symbol_information(llvm::ArrayRef<DocumentSymbol> symbols,
                            const SymbolClient& client,
                            llvm::StringRef uri) -> std::vector<protocol::SymbolInformation> {
     std::vector<protocol::SymbolInformation> result;
-    auto flatten = [&](this auto& self,
-                       llvm::ArrayRef<DocumentSymbol> level,
-                       const DocumentSymbol* container) -> void {
-        for(const auto& symbol: level) {
-            auto range = map.range(symbol.range, encoding);
-            if(!range) {
-                continue;
-            }
-            protocol::SymbolInformation information{
-                .name = symbol.name,
-                .kind = client_kind(symbol.kind, client),
-                .location = {.uri = uri.str(), .range = *range},
-            };
-            if(symbol.deprecated) {
-                information.tags = std::vector{protocol::SymbolTag::Deprecated};
-            }
-            if(container) {
-                information.container_name = container->name;
-            }
-            result.push_back(std::move(information));
-            self(symbol.children, &symbol);
-        }
-    };
-    flatten(symbols, nullptr);
+    flatten_symbols(symbols, nullptr, map, encoding, client, uri, result);
     return result;
 }
 
@@ -1081,35 +1136,35 @@ auto document_symbols(SourceText& source,
     std::vector<OutlineEntry> declarations;
     std::vector<std::uint32_t> macro_names;
     llvm::DenseSet<std::uint32_t> module_names;
-    auto add = [&](const index::DeclEntry& decl) {
+    for(const auto& decl:
+        llvm::concat<const index::DeclEntry>(entries.decls, entries.instantiations)) {
         if(!decl.extent.valid() || decl.extent.begin >= decl.extent.end) {
-            return;
+            continue;
         }
         auto info = resolve(decl.symbol);
         if(!info) {
-            return;
+            continue;
         }
         if(info->kind == SymbolKind::Macro) {
             macro_names.push_back(decl.range.begin);
-            return;
+            continue;
         }
         if(info->kind == SymbolKind::Module) {
             module_names.insert(decl.range.begin);
-            return;
+            continue;
         }
-        auto flag = [&](index::SymbolFlags bit) {
-            return index::has_flag(info->flags, bit);
-        };
-        bool unnamed = flag(index::SymbolFlags::Unnamed);
-        if(!outline_lists(info->kind, unnamed, flag(index::SymbolFlags::TemplateParameter))) {
-            return;
+        bool unnamed = index::has_flag(info->flags, index::SymbolFlags::Unnamed);
+        bool template_parameter =
+            index::has_flag(info->flags, index::SymbolFlags::TemplateParameter);
+        if(!outline_lists(info->kind, unnamed, template_parameter)) {
+            continue;
         }
         declarations.push_back({
             .name = std::move(info->name),
             .kind = info->kind,
             .range = decl.extent,
             .selection_range = decl.range,
-            .deprecated = flag(index::SymbolFlags::Deprecated),
+            .deprecated = index::has_flag(info->flags, index::SymbolFlags::Deprecated),
             .entity = decl.symbol,
             .parent = info->parent,
             .definition = decl.definition,
@@ -1118,12 +1173,6 @@ auto document_symbols(SourceText& source,
                            info->kind == SymbolKind::Property,
             .from_macro = !written.contains({decl.range.begin, decl.symbol}),
         });
-    };
-    for(const auto& decl: entries.decls) {
-        add(decl);
-    }
-    for(const auto& decl: entries.instantiations) {
-        add(decl);
     }
 
     // The `#define`s the preprocessor read, the ones whose macro the index
@@ -1172,48 +1221,7 @@ auto document_symbols(SourceText& source,
 auto merge(std::vector<DocumentSymbol> ast,
            llvm::ArrayRef<DocumentSymbol> index,
            llvm::ArrayRef<std::uint32_t> skipped) -> std::vector<DocumentSymbol> {
-    auto merge_level = [&](this auto& self,
-                           std::vector<DocumentSymbol>& into,
-                           llvm::ArrayRef<DocumentSymbol> from) -> void {
-        using Key = std::tuple<std::uint32_t, std::uint32_t, std::string_view>;
-        auto key = [](const DocumentSymbol& symbol) {
-            return Key(symbol.selection_range.begin, symbol.selection_range.end, symbol.name);
-        };
-        std::map<Key, std::size_t> known;
-        for(auto [position, symbol]: views::enumerate(into)) {
-            known.try_emplace(key(symbol), position);
-        }
-        std::vector<DocumentSymbol> added;
-        std::vector<const DocumentSymbol*> level;
-        for(const auto& symbol: from) {
-            level.push_back(&symbol);
-        }
-        for(std::size_t i = 0; i < level.size(); i += 1) {
-            const auto& symbol = *level[i];
-            if(auto it = known.find(key(symbol)); it != known.end()) {
-                self(into[it->second].children, symbol.children);
-            } else if(symbol.kind == SymbolKind::Directive) {
-                // The index lists a mark wherever the text writes it, code
-                // no context compiles included: its section's entries stand
-                // at its level without it.
-                for(const auto& child: symbol.children) {
-                    level.push_back(&child);
-                }
-            } else if(inactive_at(skipped, symbol.selection_range.begin)) {
-                added.push_back(symbol);
-            }
-        }
-        if(added.empty()) {
-            return;
-        }
-        into.insert(into.end(),
-                    std::make_move_iterator(added.begin()),
-                    std::make_move_iterator(added.end()));
-        ranges::stable_sort(into, {}, [](const DocumentSymbol& symbol) {
-            return symbol.range.begin;
-        });
-    };
-    merge_level(ast, index);
+    merge_level(ast, index, skipped);
     return ast;
 }
 

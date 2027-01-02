@@ -4,15 +4,22 @@ import :analysis.module_graph;
 
 namespace clice::analysis {
 
-std::vector<llvm::SmallVector<std::uint32_t>>
-    strongly_connected(llvm::ArrayRef<llvm::SmallVector<std::uint32_t>> successors) {
-    auto count = successors.size();
-    std::vector<std::uint32_t> order(count, none), low(count, 0);
-    std::vector<bool> on_stack(count, false);
+namespace {
+
+struct Tarjan {
+    llvm::ArrayRef<llvm::SmallVector<std::uint32_t>> successors;
+    std::vector<std::uint32_t> order;
+    std::vector<std::uint32_t> low;
+    std::vector<bool> on_stack;
     llvm::SmallVector<std::uint32_t> stack;
     std::vector<llvm::SmallVector<std::uint32_t>> components;
     std::uint32_t next = 0;
-    std::function<void(std::uint32_t)> visit = [&](std::uint32_t node) {
+
+    explicit Tarjan(llvm::ArrayRef<llvm::SmallVector<std::uint32_t>> successors) :
+        successors(successors), order(successors.size(), none), low(successors.size(), 0),
+        on_stack(successors.size(), false) {}
+
+    void visit(std::uint32_t node) {
         order[node] = low[node] = next;
         next += 1;
         stack.push_back(node);
@@ -35,13 +42,36 @@ std::vector<llvm::SmallVector<std::uint32_t>>
             on_stack[member] = false;
             component.push_back(member);
         } while(member != node);
-    };
-    for(std::uint32_t node = 0; node < count; node += 1) {
-        if(order[node] == none) {
-            visit(node);
+    }
+};
+
+bool includes_reach(const Facts& facts, std::uint32_t file, std::uint32_t target) {
+    llvm::DenseSet<std::uint32_t> visited{file};
+    llvm::SmallVector<std::uint32_t> pending{file};
+    while(!pending.empty()) {
+        for(auto included: facts.files[pending.pop_back_val()].includes) {
+            if(included == target) {
+                return true;
+            }
+            if(visited.insert(included).second) {
+                pending.push_back(included);
+            }
         }
     }
-    return components;
+    return false;
+}
+
+}  // namespace
+
+std::vector<llvm::SmallVector<std::uint32_t>>
+    strongly_connected(llvm::ArrayRef<llvm::SmallVector<std::uint32_t>> successors) {
+    Tarjan tarjan(successors);
+    for(std::uint32_t node = 0; node < successors.size(); node += 1) {
+        if(tarjan.order[node] == none) {
+            tarjan.visit(node);
+        }
+    }
+    return std::move(tarjan.components);
 }
 
 Reverse::Reverse(const Facts& facts) : users(facts.entities.size()), owned(facts.files.size()) {
@@ -71,24 +101,9 @@ Graph::Graph(const Facts& facts, const Partition& partition) :
     auto count = partition.modules.size();
     // A file reaching the provider through its includes as well may
     // need the definition.
-    auto reaches = [&](std::uint32_t file, std::uint32_t target) {
-        llvm::DenseSet<std::uint32_t> visited{file};
-        llvm::SmallVector<std::uint32_t> pending{file};
-        while(!pending.empty()) {
-            for(auto included: facts.files[pending.pop_back_val()].includes) {
-                if(included == target) {
-                    return true;
-                }
-                if(visited.insert(included).second) {
-                    pending.push_back(included);
-                }
-            }
-        }
-        return false;
-    };
     for(auto& redeclaration: facts.redeclarations) {
         if(!redeclaration.definition &&
-           !reaches(redeclaration.file, facts.entities[redeclaration.entity].owner)) {
+           !includes_reach(facts, redeclaration.file, facts.entities[redeclaration.entity].owner)) {
             forward_declared.insert({redeclaration.file, redeclaration.entity});
         }
     }

@@ -81,6 +81,18 @@ std::vector<TextReplacement> fix_edits(CompilationUnit& unit,
                          std::move(edits));
 }
 
+bool conflicts_with(llvm::ArrayRef<TextReplacement> edits, llvm::ArrayRef<TextReplacement> merged) {
+    for(const auto& edit: edits) {
+        for(const auto& kept: merged) {
+            if((kept.range.begin < edit.range.end && edit.range.begin < kept.range.end) ||
+               kept.range.begin == edit.range.begin) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /// The main fixes of `diagnostics` applied together, in the file's order:
 /// a fix changing the text an earlier one changes, or at the place it
 /// does, which leaves their order to a guess, is left for the next time,
@@ -96,17 +108,14 @@ std::vector<TextReplacement> merged_fixes(CompilationUnit& unit,
     for(const auto* diagnostic: ordered) {
         auto edits = fix_edits(unit, *diagnostic, diagnostic->fix);
         std::erase_if(edits, [&](const TextReplacement& edit) {
-            return ranges::any_of(merged, [&](const TextReplacement& kept) {
-                return kept.range == edit.range && kept.text == edit.text;
-            });
+            for(const auto& kept: merged) {
+                if(kept.range == edit.range && kept.text == edit.text) {
+                    return true;
+                }
+            }
+            return false;
         });
-        if(ranges::any_of(edits, [&](const TextReplacement& edit) {
-               return ranges::any_of(merged, [&](const TextReplacement& kept) {
-                   return (kept.range.begin < edit.range.end &&
-                           edit.range.begin < kept.range.end) ||
-                          kept.range.begin == edit.range.begin;
-               });
-           })) {
+        if(conflicts_with(edits, merged)) {
             continue;
         }
         merged.append_range(std::move(edits));

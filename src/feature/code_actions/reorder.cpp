@@ -180,32 +180,17 @@ std::vector<Dependency> dependencies(CompilationUnit& unit, llvm::ArrayRef<Slot>
     return out;
 }
 
-/// The edits permuting the slots of each block and branch into rank
-/// order; empty when they already are, or when two definitions share a
-/// line and their slots overlap. A definition whose move would break an
-/// order the text relies on stays where it is, the others ordered around
-/// it.
-std::vector<TextReplacement> permutation(CompilationUnit& unit, std::vector<Slot> slots) {
-    ranges::sort(slots, {}, [](const Slot& slot) { return slot.range.begin; });
-    for(auto [previous, slot]: views::zip(slots, views::drop(slots, 1))) {
-        if(slot.range.begin < previous.range.end) {
-            return {};
+struct Permutation {
+    explicit Permutation(std::vector<Slot> sorted) :
+        slots(std::move(sorted)), source(slots.size()), target(slots.size()),
+        pinned(slots.size(), false) {
+        for(auto [index, slot]: views::enumerate(slots)) {
+            blocks[{slot.block, slot.branch}].push_back(static_cast<std::size_t>(index));
         }
     }
-    llvm::MapVector<std::pair<const clang::DeclContext*, std::optional<std::uint32_t>>,
-                    llvm::SmallVector<std::size_t>>
-        blocks;
-    for(auto [index, slot]: views::enumerate(slots)) {
-        blocks[{slot.block, slot.branch}].push_back(static_cast<std::size_t>(index));
-    }
 
-    // The slot whose text moves into each slot, and where each slot's text
-    // moves.
-    std::vector<std::size_t> source(slots.size());
-    std::vector<std::size_t> target(slots.size());
-    std::vector<bool> pinned(slots.size(), false);
-    // Orders each block's unpinned slots by rank; whether any text moves.
-    auto assign = [&] {
+    /// Orders each block's unpinned slots by rank; whether any text moves.
+    bool assign() {
         for(const auto& members: views::values(blocks)) {
             llvm::SmallVector<std::size_t> movable;
             for(auto index: members) {
@@ -227,8 +212,9 @@ std::vector<TextReplacement> permutation(CompilationUnit& unit, std::vector<Slot
             moves |= static_cast<std::size_t>(position) != text;
         }
         return moves;
-    };
-    auto slot_of = [&](std::uint32_t offset) -> std::optional<std::size_t> {
+    }
+
+    std::optional<std::size_t> slot_of(std::uint32_t offset) const {
         auto it = ranges::upper_bound(slots, offset, {}, [](const Slot& slot) {
             return slot.range.begin;
         });
@@ -236,27 +222,53 @@ std::vector<TextReplacement> permutation(CompilationUnit& unit, std::vector<Slot
             return std::nullopt;
         }
         return static_cast<std::size_t>(std::prev(it) - slots.begin());
-    };
-    // The order of an offset's text after the permutation.
-    auto destination = [&](std::uint32_t offset) -> std::pair<std::uint32_t, std::uint32_t> {
+    }
+
+    /// The order of an offset's text after the permutation.
+    std::pair<std::uint32_t, std::uint32_t> destination(std::uint32_t offset) const {
         if(auto slot = slot_of(offset)) {
             return std::pair(slots[target[*slot]].range.begin, offset - slots[*slot].range.begin);
         }
         return {offset, 0};
-    };
+    }
 
-    if(!assign()) {
+    std::vector<Slot> slots;
+    llvm::MapVector<std::pair<const clang::DeclContext*, std::optional<std::uint32_t>>,
+                    llvm::SmallVector<std::size_t>>
+        blocks;
+    /// The slot whose text moves into each slot, and where each slot's text
+    /// moves.
+    std::vector<std::size_t> source;
+    std::vector<std::size_t> target;
+    std::vector<bool> pinned;
+};
+
+/// The edits permuting the slots of each block and branch into rank
+/// order; empty when they already are, or when two definitions share a
+/// line and their slots overlap. A definition whose move would break an
+/// order the text relies on stays where it is, the others ordered around
+/// it.
+std::vector<TextReplacement> permutation(CompilationUnit& unit, std::vector<Slot> slots) {
+    ranges::sort(slots, {}, [](const Slot& slot) { return slot.range.begin; });
+    for(auto [previous, slot]: views::zip(slots, views::drop(slots, 1))) {
+        if(slot.range.begin < previous.range.end) {
+            return {};
+        }
+    }
+
+    Permutation state(std::move(slots));
+    if(!state.assign()) {
         return {};
     }
-    auto orders = dependencies(unit, slots);
+    auto orders = dependencies(unit, state.slots);
     // A broken order has an end in a moved slot: pinning it terminates.
     while(true) {
         bool broken = false;
         for(const auto& order: orders) {
-            if(destination(order.before) > destination(order.after)) {
+            if(state.destination(order.before) > state.destination(order.after)) {
                 for(auto offset: {order.before, order.after}) {
-                    if(auto slot = slot_of(offset)) {
-                        pinned[*slot] = true;
+                    if(auto slot = state.slot_of(offset)) {
+                        state.pinned[*slot] = true;
                     }
                 }
                 broken = true;
@@ -265,23 +277,23 @@ std::vector<TextReplacement> permutation(CompilationUnit& unit, std::vector<Slot
         if(!broken) {
             break;
         }
-        assign();
+        state.assign();
     }
 
     auto content = unit.focus_file().content();
     std::vector<TextReplacement> edits;
-    for(auto [position, text]: views::enumerate(source)) {
+    for(auto [position, text]: views::enumerate(state.source)) {
         if(static_cast<std::size_t>(position) == text) {
             continue;
         }
-        auto range = slots[text].range;
+        auto range = state.slots[text].range;
         auto moved = content.substr(range.begin, range.length()).str();
         // The file's last line may lack its newline: text moved off it
         // must not run into the next definition.
         if(!moved.ends_with('\n')) {
             moved += '\n';
         }
-        edits.push_back({slots[position].range, std::move(moved)});
+        edits.push_back({state.slots[position].range, std::move(moved)});
     }
     return edits;
 }

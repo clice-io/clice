@@ -485,12 +485,15 @@ constexpr std::size_t worth_a_line = 24;
 /// What a line for `root` writes as letters, in the order it writes them:
 /// first what nests a function in a function or a member pointer in a
 /// member pointer, then what does not fit in `width`.
-auto lifted(const Shape& root, std::size_t width) -> llvm::SmallVector<const Shape*> {
-    Names names;
-    llvm::DenseMap<const Shape*, const Shape*> parents;
+struct Lifter {
+    const Shape& root;
+
+    Names names{};
+
+    llvm::DenseMap<const Shape*, const Shape*> parents{};
 
     /// Every part the line shows, outermost first.
-    auto shown = [&](const Shape& from) {
+    auto shown(const Shape& from) -> llvm::SmallVector<const Shape*> {
         llvm::SmallVector<const Shape*> nodes;
         llvm::SmallVector<const Shape*> stack = {&from};
         while(!stack.empty()) {
@@ -506,101 +509,105 @@ auto lifted(const Shape& root, std::size_t width) -> llvm::SmallVector<const Sha
             }
         }
         return nodes;
-    };
+    }
 
     /// A part the line writes twice is lifted both times.
-    auto lift = [&](const Shape* part) {
+    void lift(const Shape* part) {
         auto text = spelling(*part);
         for(const auto* node: shown(root)) {
             if(node != &root && spelling(*node) == text) {
                 names[node] = letters[0];
             }
         }
-    };
-
-    for(bool nested = true; nested;) {
-        nested = false;
-        for(const auto* outer: shown(root)) {
-            if(!is_group(*outer)) {
-                continue;
-            }
-            for(const auto* part: written_parts(*outer)) {
-                if(names.contains(part)) {
-                    continue;
-                }
-                auto inner = shown(*part);
-                if(ranges::any_of(inner,
-                                  [&](const Shape* node) { return node->kind == outer->kind; })) {
-                    lift(part);
-                    nested = true;
-                    break;
-                }
-            }
-            if(nested) {
-                break;
-            }
-        }
     }
 
     /// The text `node` takes in the line as it stands.
-    auto written = [&](const Shape* node) {
+    auto written(const Shape* node) const -> std::string {
         const auto* parent = parents.lookup(node);
         bool operand_of =
             parent && (parent->kind == Kind::Pointer || parent->kind == Kind::Reference ||
                        parent->kind == Kind::Array || parent->kind == Kind::Member);
         return operand_of ? operand(*node, names) : render(*node, names);
-    };
+    }
 
-    /// Past as many parts as there are letters, a part lifted would read `…`.
-    for(std::size_t lifts = 0; lifts < letters.size(); lifts += 1) {
-        auto length = columns(render(root, names));
-        if(length <= width) {
-            break;
+    /// A template's only argument reads better inside it than below it.
+    bool sole(const Shape* node) const {
+        const auto* parent = parents.lookup(node);
+        return parent && parent->kind == Kind::Template && parent->parts.size() == 1;
+    }
+
+    auto run(std::size_t width) -> llvm::SmallVector<const Shape*> {
+        for(bool nested = true; nested;) {
+            nested = false;
+            for(const auto* outer: shown(root)) {
+                if(!is_group(*outer)) {
+                    continue;
+                }
+                for(const auto* part: written_parts(*outer)) {
+                    if(names.contains(part)) {
+                        continue;
+                    }
+                    auto inner = shown(*part);
+                    if(ranges::contains(inner, outer->kind, &Shape::kind)) {
+                        lift(part);
+                        nested = true;
+                        break;
+                    }
+                }
+                if(nested) {
+                    break;
+                }
+            }
         }
-        llvm::SmallVector<const Shape*> candidates;
+
+        /// Past as many parts as there are letters, a part lifted would read `…`.
+        for(std::size_t lifts = 0; lifts < letters.size(); lifts += 1) {
+            auto length = columns(render(root, names));
+            if(length <= width) {
+                break;
+            }
+            llvm::SmallVector<const Shape*> candidates;
+            for(const auto* node: shown(root)) {
+                if(node != &root && columns(spelling(*node)) > worth_a_line) {
+                    candidates.push_back(node);
+                }
+            }
+            if(ranges::any_of(candidates, [&](const Shape* node) { return !sole(node); })) {
+                auto removed =
+                    ranges::remove_if(candidates, [&](const Shape* node) { return sole(node); });
+                candidates.erase(removed.begin(), removed.end());
+            }
+            if(candidates.empty()) {
+                break;
+            }
+            const Shape* pick = nullptr;
+            std::size_t best = 0;
+            for(const auto* candidate: candidates) {
+                auto remaining = length - columns(written(candidate)) + 1;
+                if(remaining <= width && remaining > best) {
+                    pick = candidate;
+                    best = remaining;
+                }
+            }
+            if(!pick) {
+                pick = *ranges::max_element(candidates, {}, [](const Shape* node) {
+                    return columns(spelling(*node));
+                });
+            }
+            lift(pick);
+        }
+
+        llvm::SmallVector<const Shape*> order;
         for(const auto* node: shown(root)) {
-            if(node != &root && columns(spelling(*node)) > worth_a_line) {
-                candidates.push_back(node);
+            for(const auto* part: written_parts(*node)) {
+                if(names.contains(part)) {
+                    order.push_back(part);
+                }
             }
         }
-        /// A template's only argument reads better inside it than below it.
-        auto sole = [&](const Shape* node) {
-            const auto* parent = parents.lookup(node);
-            return parent && parent->kind == Kind::Template && parent->parts.size() == 1;
-        };
-        if(ranges::any_of(candidates, [&](const Shape* node) { return !sole(node); })) {
-            candidates.erase(ranges::remove_if(candidates, sole).begin(), candidates.end());
-        }
-        if(candidates.empty()) {
-            break;
-        }
-        const Shape* pick = nullptr;
-        std::size_t best = 0;
-        for(const auto* candidate: candidates) {
-            auto remaining = length - columns(written(candidate)) + 1;
-            if(remaining <= width && remaining > best) {
-                pick = candidate;
-                best = remaining;
-            }
-        }
-        if(!pick) {
-            pick = *ranges::max_element(candidates, {}, [](const Shape* node) {
-                return columns(spelling(*node));
-            });
-        }
-        lift(pick);
+        return order;
     }
-
-    llvm::SmallVector<const Shape*> order;
-    for(const auto* node: shown(root)) {
-        for(const auto* part: written_parts(*node)) {
-            if(names.contains(part)) {
-                order.push_back(part);
-            }
-        }
-    }
-    return order;
-}
+};
 
 /// The lines for one type: what each line lifts, decided first, and the
 /// letters given in the order the lines are drawn.
@@ -627,7 +634,8 @@ private:
     /// in after `α = `.
     auto plan(const Shape& shape, std::size_t indent, std::size_t lead) -> Entry {
         auto margin = indent + lead;
-        Entry entry{.shape = &shape, .lifted = lifted(shape, width > margin ? width - margin : 0)};
+        Entry entry{.shape = &shape,
+                    .lifted = Lifter{.root = shape}.run(width > margin ? width - margin : 0)};
         for(const auto* part: entry.lifted) {
             if(defined.try_emplace(spelling(*part)).second) {
                 /// One past the letters is written `…`, and so is all it lifts.

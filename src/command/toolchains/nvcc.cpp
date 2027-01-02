@@ -42,7 +42,7 @@ enum class Value : std::uint8_t {
     Joined,
 };
 
-const cli::OptTable& nvcc_table() {
+std::vector<OptionSpellings::Entry> build_nvcc_spellings() {
     struct Option {
         std::string_view name;
         std::string_view short_name;
@@ -54,32 +54,34 @@ const cli::OptTable& nvcc_table() {
 #include "command/toolchains/nvcc_options.inc"
 #undef NVCC_OPTION
     };
-    const static OptionSpellings table(nvcc_options::OPT_END, [&] {
-        std::vector<OptionSpellings::Entry> spellings;
-        for(auto [index, option]: views::enumerate(options)) {
-            auto id = static_cast<std::uint32_t>(OptionSpellings::first_option + index);
-            for(auto [prefix, name]: {
-                    std::pair{"--", option.name      },
-                    std::pair{"-",  option.short_name}
-            }) {
-                if(name.empty()) {
-                    continue;
-                }
-                auto spelled = std::string(prefix) + std::string(name);
-                if(option.value == None) {
-                    spellings.push_back({spelled, cli::OptionKind::Flag, id});
-                    continue;
-                }
-                bool joined = option.value == Joined && llvm::StringRef(prefix) == "-";
-                spellings.push_back(
-                    {spelled,
-                     joined ? cli::OptionKind::JoinedOrSeparate : cli::OptionKind::Separate,
-                     id});
-                spellings.push_back({spelled + "=", cli::OptionKind::Joined, id});
+    std::vector<OptionSpellings::Entry> spellings;
+    for(auto [index, option]: views::enumerate(options)) {
+        auto id = static_cast<std::uint32_t>(OptionSpellings::first_option + index);
+        for(auto [prefix, name]: {
+                std::pair{"--", option.name      },
+                std::pair{"-",  option.short_name}
+        }) {
+            if(name.empty()) {
+                continue;
             }
+            auto spelled = std::string(prefix) + std::string(name);
+            if(option.value == None) {
+                spellings.push_back({spelled, cli::OptionKind::Flag, id});
+                continue;
+            }
+            bool joined = option.value == Joined && llvm::StringRef(prefix) == "-";
+            spellings.push_back(
+                {spelled,
+                 joined ? cli::OptionKind::JoinedOrSeparate : cli::OptionKind::Separate,
+                 id});
+            spellings.push_back({spelled + "=", cli::OptionKind::Joined, id});
         }
-        return spellings;
-    }());
+    }
+    return spellings;
+}
+
+const cli::OptTable& nvcc_table() {
+    const static OptionSpellings table(nvcc_options::OPT_END, build_nvcc_spellings());
     return table.table();
 }
 
@@ -294,7 +296,7 @@ std::vector<std::string> translate_nvcc_command(llvm::ArrayRef<const char*> argu
 
     /// nvcc treats every preprocessor value as a comma-separated list,
     /// short spellings included: `-Ia,b` names two directories.
-    auto emit_list = [&](llvm::StringRef flag, llvm::StringRef value) {
+    auto emit_list = [&result](llvm::StringRef flag, llvm::StringRef value) {
         llvm::SmallVector<std::string> pieces;
         split_list(value, pieces);
         for(auto& piece: pieces) {
@@ -530,17 +532,20 @@ std::optional<llvm::SmallVector<std::size_t>>
             collect_archs(value, removed);
             if(removed.empty())
                 return std::nullopt;
-            auto matched = [&](const ArchToken& token) {
-                return ranges::contains(removed, token);
-            };
             for(std::size_t j = active.size(); j > 0;) {
                 j -= 1;
                 auto& entry = active[j];
-                if(ranges::none_of(entry.tokens, matched))
+                std::size_t hits = 0;
+                for(const auto& token: entry.tokens) {
+                    if(ranges::contains(removed, token)) {
+                        hits += 1;
+                    }
+                }
+                if(hits == 0)
                     continue;
                 /// A flag naming both erased and surviving architectures
                 /// cannot drop at flag granularity — bail like below.
-                if(!ranges::all_of(entry.tokens, matched))
+                if(hits != entry.tokens.size())
                     return std::nullopt;
                 active.erase(active.begin() + j);
             }
@@ -652,40 +657,26 @@ void collapse_gpu_arch_args(std::vector<LocalArg>& args) {
     }
 }
 
+static void harvest_include_dirs(llvm::ArrayRef<std::string> tokens,
+                                 std::vector<std::string>& out) {
+    for(std::size_t i = 0; i < tokens.size(); i += 1) {
+        llvm::StringRef token = tokens[i];
+        if(!token.consume_front("-I") && !token.consume_front("-isystem")) {
+            continue;
+        }
+        if(token.empty() && i + 1 < tokens.size()) {
+            i += 1;
+            token = tokens[i];
+        }
+        out.emplace_back(token);
+    }
+}
+
 std::expected<NVCCDryrun, std::string> parse_nvcc_dryrun(llvm::StringRef output) {
     NVCCDryrun info;
     llvm::StringRef nvvm_dir;
     llvm::SmallVector<ArchToken> cicc_archs;
     std::vector<std::string> first_command;
-
-    auto harvest_include_dirs = [&](llvm::ArrayRef<std::string> tokens) {
-        for(std::size_t i = 0; i < tokens.size(); i += 1) {
-            llvm::StringRef token = tokens[i];
-            if(!token.consume_front("-I") && !token.consume_front("-isystem")) {
-                continue;
-            }
-            if(token.empty() && i + 1 < tokens.size()) {
-                i += 1;
-                token = tokens[i];
-            }
-            info.include_dirs.emplace_back(token);
-        }
-    };
-
-    // LIMITATION: nvcc's version macros (`__CUDACC_VER_*`) pass on: under
-    // nvcc 12.8 or later, code taking their `>= 12.8` branch (CUTLASS) names
-    // `__NV_ATOMIC_RELAXED`, defined by a CUDA header that clang's CUDA
-    // wrapper headers replace, and reports it undeclared.
-    auto harvest_defines = [](llvm::ArrayRef<std::string> tokens, std::vector<std::string>& out) {
-        for(llvm::StringRef token: tokens) {
-            if(!token.consume_front("-D"))
-                continue;
-            auto name = token.substr(0, token.find('='));
-            if(name == "__CUDACC__" || name == "__CUDA_ARCH__" || name == "__CUDA_ARCH_LIST__")
-                continue;
-            out.emplace_back(token);
-        }
-    };
 
     llvm::SmallVector<llvm::StringRef> lines;
     output.split(lines, '\n', -1, false);
@@ -771,9 +762,21 @@ std::expected<NVCCDryrun, std::string> parse_nvcc_dryrun(llvm::StringRef output)
         if(info.host_compiler.empty())
             info.host_compiler = argv0;
 
-        harvest_defines(tail, is_device ? info.device_defines : info.host_defines);
+        // LIMITATION: nvcc's version macros (`__CUDACC_VER_*`) pass on: under
+        // nvcc 12.8 or later, code taking their `>= 12.8` branch (CUTLASS) names
+        // `__NV_ATOMIC_RELAXED`, defined by a CUDA header that clang's CUDA
+        // wrapper headers replace, and reports it undeclared.
+        auto& defines = is_device ? info.device_defines : info.host_defines;
+        for(llvm::StringRef token: tail) {
+            if(!token.consume_front("-D"))
+                continue;
+            auto name = token.substr(0, token.find('='));
+            if(name == "__CUDACC__" || name == "__CUDA_ARCH__" || name == "__CUDA_ARCH_LIST__")
+                continue;
+            defines.emplace_back(token);
+        }
         if(!is_device) {
-            harvest_include_dirs(tail);
+            harvest_include_dirs(tail, info.include_dirs);
         }
     }
 
@@ -799,7 +802,7 @@ std::expected<NVCCDryrun, std::string> parse_nvcc_dryrun(llvm::StringRef output)
             if(token.consume_front("-D"))
                 info.host_defines.emplace_back(token);
         }
-        harvest_include_dirs(llvm::ArrayRef(first_command).drop_front());
+        harvest_include_dirs(llvm::ArrayRef(first_command).drop_front(), info.include_dirs);
     }
 
     if(info.host_compiler.empty())

@@ -33,11 +33,16 @@ bool names_unknown_value(llvm::ArrayRef<clang::TemplateArgument> arguments) {
         return argument.getKind() == clang::TemplateArgument::Expression &&
                argument.getAsExpr()->isValueDependent();
     };
-    return ranges::any_of(arguments, [&](const clang::TemplateArgument& argument) {
-        return argument.getKind() == clang::TemplateArgument::Pack
-                   ? ranges::any_of(argument.pack_elements(), unknown)
-                   : unknown(argument);
-    });
+    for(const auto& argument: arguments) {
+        if(argument.getKind() == clang::TemplateArgument::Pack) {
+            if(ranges::any_of(argument.pack_elements(), unknown)) {
+                return true;
+            }
+        } else if(unknown(argument)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The explicit specializations among `specializations` that `arguments`
@@ -356,17 +361,22 @@ bool PseudoInstantiator::any_specialization_declares(clang::ClassTemplateDecl* C
                (!definition->lookup(name).empty() || !lookup_in_bases(definition, name).empty());
     };
 
-    if(ranges::any_of(seen_partials(CTD), declares)) {
-        return true;
+    for(auto* partial: seen_partials(CTD)) {
+        if(declares(partial)) {
+            return true;
+        }
     }
     /// What the unit instantiated runs to hundreds (`enable_if`): the
     /// visibility of those that declare it alone decides.
     llvm::SmallVector<clang::ClassTemplateSpecializationDecl*, 4> specializations(
         CTD->specializations().begin(),
         CTD->specializations().end());
-    return ranges::any_of(specializations, [&](clang::ClassTemplateSpecializationDecl* spec) {
-        return declares(spec) && sees(spec);
-    });
+    for(auto* spec: specializations) {
+        if(declares(spec) && sees(spec)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool PseudoInstantiator::scope_lacks(clang::NestedNameSpecifier scope,
@@ -378,10 +388,13 @@ bool PseudoInstantiator::scope_lacks(clang::NestedNameSpecifier scope,
 
     /// Empty lookups and lookups whose every candidate is provably
     /// unusable both fail the probe conclusively.
-    auto conclusive = [&](lookup_result members) {
-        return ranges::all_of(members, [&](clang::Decl* decl) {
-            return unusable_member(decl, wants_template);
-        });
+    auto conclusive = [wants_template](lookup_result members) {
+        for(clang::Decl* decl: members) {
+            if(!unusable_member(decl, wants_template)) {
+                return false;
+            }
+        }
+        return true;
     };
 
     auto stack_size = stack.size();
@@ -409,14 +422,19 @@ bool PseudoInstantiator::scope_lacks(clang::NestedNameSpecifier scope,
                     /// specialization of the template declares the member
                     /// at all. A value the bindings fold (`enable_if<false,
                     /// int>` from `__is_same(U, float)`) has decided.
-                    auto open = [&](const clang::TemplateArgument& argument) {
-                        return argument.isDependent() &&
+                    if(lacks) {
+                        bool has_open = false;
+                        for(const auto& argument: TST->template_arguments()) {
+                            if(argument.isDependent() &&
                                !(argument.getKind() == clang::TemplateArgument::Expression &&
-                                 evaluate(argument.getAsExpr()));
-                    };
-                    if(lacks && ranges::any_of(TST->template_arguments(), open) &&
-                       any_specialization_declares(CTD, name)) {
-                        lacks = false;
+                                 evaluate(argument.getAsExpr()))) {
+                                has_open = true;
+                                break;
+                            }
+                        }
+                        if(has_open && any_specialization_declares(CTD, name)) {
+                            lacks = false;
+                        }
                     }
 
                     /// A dependent base (`struct D : T`) may contribute

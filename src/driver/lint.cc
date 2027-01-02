@@ -183,15 +183,14 @@ async::task<bool> lint_compile(BatchRun& run,
             // it reports nothing. A compiler error stays wherever it is:
             // broken code is not a clean run. So does a finding no file
             // holds (the configuration's).
-            ranges::copy_if(
-                result->tidy_diagnostics,
-                std::back_inserter(pass.findings),
-                [&](const worker::TidyDiagnostic& d) {
-                    auto& files = project.file_table;
-                    return d.compiler_error || d.file.empty() ||
-                           project.rules.lintable(
-                               rule_path(files, files.intern(Spelling::absolute(d.file))));
-                });
+            auto& files = project.file_table;
+            for(auto& d: result->tidy_diagnostics) {
+                if(d.compiler_error || d.file.empty() ||
+                   project.rules.lintable(
+                       rule_path(files, files.intern(Spelling::absolute(d.file))))) {
+                    pass.findings.push_back(std::move(d));
+                }
+            }
             co_return false;
         }
         case Skipped:
@@ -275,35 +274,35 @@ async::task<> lint_one(BatchRun& run,
     pass.task_done.set();
 }
 
+/// The dispatch loop runs as a child of `workers`, like the background
+/// index's pass feeder: a cancel cascades through the join and every
+/// in-flight task unwinds before the group is destroyed.
+async::task<> feed_lint_jobs(BatchRun& run,
+                             bool with_index,
+                             llvm::StringRef warnings_as_errors,
+                             llvm::ArrayRef<LintJob> jobs,
+                             LintPass& pass,
+                             async::task_group<>& workers) {
+    for(auto& job: jobs) {
+        // The background index feeder's window: deep enough that
+        // workers never idle, shallow enough that a wind-down drains
+        // fast.
+        while(pass.inflight >= 2 * run.pool.background_limit()) {
+            pass.task_done.reset();
+            co_await pass.task_done.wait();
+        }
+        pass.inflight += 1;
+        workers.spawn(lint_one(run, with_index, warnings_as_errors, job, pass));
+    }
+}
+
 async::task<> run_lint_pass(BatchRun& run,
                             bool with_index,
                             llvm::StringRef warnings_as_errors,
                             llvm::ArrayRef<LintJob> jobs,
                             LintPass& pass) {
     async::task_group<> workers;
-
-    // The dispatch loop runs as a child of `workers`, like the background
-    // index's pass feeder: a cancel cascades through the join and every
-    // in-flight task unwinds before the group is destroyed.
-    auto feeder = [](BatchRun& run,
-                     bool with_index,
-                     llvm::StringRef warnings_as_errors,
-                     llvm::ArrayRef<LintJob> jobs,
-                     LintPass& pass,
-                     async::task_group<>& workers) -> async::task<> {
-        for(auto& job: jobs) {
-            // The background index feeder's window: deep enough that
-            // workers never idle, shallow enough that a wind-down drains
-            // fast.
-            while(pass.inflight >= 2 * run.pool.background_limit()) {
-                pass.task_done.reset();
-                co_await pass.task_done.wait();
-            }
-            pass.inflight += 1;
-            workers.spawn(lint_one(run, with_index, warnings_as_errors, job, pass));
-        }
-    };
-    workers.spawn(feeder(run, with_index, warnings_as_errors, jobs, pass, workers));
+    workers.spawn(feed_lint_jobs(run, with_index, warnings_as_errors, jobs, pass, workers));
     co_await workers.join();
 }
 

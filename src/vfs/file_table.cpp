@@ -129,10 +129,7 @@ void FileTable::spell_root(llvm::StringRef root) {
 
 void FileTable::unspell_root(llvm::StringRef root) {
     auto opened = Spelling::absolute(root).folded();
-    folders.erase(
-        ranges::remove_if(folders, [&](const Folder& folder) { return folder.opened == opened; })
-            .begin(),
-        folders.end());
+    folders.erase(ranges::remove(folders, opened, &Folder::opened).begin(), folders.end());
 }
 
 VersionID FileTable::intern_version(Fid fid, std::uint64_t content_hash) {
@@ -150,25 +147,30 @@ vfs::DiskState::CheckResult FileTable::check_version(VersionID vid) {
     return disk.check(version.fid, version.content_hash);
 }
 
+static bool input_changed(FileTable& files, const Input& dep) {
+    // Gone at build time: reappearing is the change; still-missing
+    // stays unchanged (see intern_inputs).
+    if(dep.absent) {
+        return files.disk.present(dep.file);
+    }
+    // No version names the consumed bytes: rebuild once to converge.
+    if(!dep.version.valid()) {
+        return true;
+    }
+    // Missing means gone now — a change, since the build saw the file.
+    // Unreadable cannot prove the disk unchanged and counts as changed
+    // — conservative, retried by the rebuild's capture.
+    return files.check_version(dep.version) != vfs::DiskState::CheckResult::Fresh;
+}
+
 bool inputs_hold(FileTable& files, const Inputs& snap, Fid any_text) {
-    auto changed = [&](const Input& dep) {
-        // Gone at build time: reappearing is the change; still-missing
-        // stays unchanged (see intern_inputs).
-        if(dep.absent) {
-            return files.disk.present(dep.file);
+    bool all_hold = true;
+    for(const auto& dep: snap) {
+        if(input_changed(files, dep) && (dep.absent || dep.file != any_text)) {
+            all_hold = false;
         }
-        // No version names the consumed bytes: rebuild once to converge.
-        if(!dep.version.valid()) {
-            return true;
-        }
-        // Missing means gone now — a change, since the build saw the file.
-        // Unreadable cannot prove the disk unchanged and counts as changed
-        // — conservative, retried by the rebuild's capture.
-        return files.check_version(dep.version) != vfs::DiskState::CheckResult::Fresh;
-    };
-    return ranges::count_if(snap, [&](const Input& dep) {
-               return changed(dep) && (dep.absent || dep.file != any_text);
-           }) == 0;
+    }
+    return all_hold;
 }
 
 Inputs intern_inputs(FileTable& files,

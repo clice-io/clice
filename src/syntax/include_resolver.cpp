@@ -77,6 +77,56 @@ std::optional<llvm::SmallString<256>> find_in_framework(llvm::StringRef dir,
     return std::nullopt;
 }
 
+/// Join `dir` and `filename`, keeping `..` as written: the OS resolves it
+/// past a symlinked directory, where a lexical collapse would name another
+/// file.
+llvm::SmallString<256> candidate_path(llvm::StringRef dir, llvm::StringRef filename) {
+    llvm::SmallString<256> candidate(dir);
+    path::push(candidate, filename);
+    return candidate;
+}
+
+std::optional<ResolveResult> search_from(llvm::StringRef filename,
+                                         bool is_simple,
+                                         unsigned start,
+                                         const ResolvedSearchConfig& config,
+                                         vfs::Scope& scope) {
+    auto [framework, framework_rest] = filename.split('/');
+    // clang takes the first framework directory holding the framework:
+    // a header it lacks is not looked for in the framework of a later
+    // one.
+    // LIMITATION: clang's subframework lookup: `<Sub/x.h>` written
+    // inside Umb.framework, which clang finds in its
+    // Frameworks/Sub.framework, stays unresolved here. Only the SDK's
+    // umbrella frameworks rely on it; their headers never change, and
+    // the compile itself, being clang's, finds them.
+    bool framework_found = false;
+    for(unsigned i = start; i < config.dirs.size(); i += 1) {
+        auto& dir = config.dirs[i];
+        if(dir.framework) {
+            if(framework_rest.empty() || framework_found) {
+                continue;
+            }
+            auto bundle = (framework + ".framework").str();
+            if(!dir.listing->contains(bundle)) {
+                continue;
+            }
+            framework_found = true;
+            if(auto found = find_in_framework(dir.path, bundle, framework_rest, scope)) {
+                return ResolveResult{std::move(*found), i};
+            }
+        } else if(check_in_dir(dir.path,
+                               dir.listing,
+                               filename,
+                               is_simple,
+                               config.hidden.get(),
+                               scope)) {
+            return ResolveResult{candidate_path(dir.path, filename), i};
+        }
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
 std::optional<ResolveResult> resolve_include(llvm::StringRef filename,
@@ -99,55 +149,9 @@ std::optional<ResolveResult> resolve_include(llvm::StringRef filename,
     bool is_simple =
         filename.find('/') == llvm::StringRef::npos && filename.find('\\') == llvm::StringRef::npos;
 
-    // The candidate keeps `..` as written: the OS resolves it past a
-    // symlinked directory, where a lexical collapse would name another file.
-    llvm::SmallString<256> candidate;
-    auto make_candidate = [&](llvm::StringRef dir, llvm::StringRef fname) {
-        candidate = dir;
-        path::push(candidate, fname);
-    };
-
-    auto [framework, framework_rest] = filename.split('/');
-    auto search_from = [&](unsigned start) -> std::optional<ResolveResult> {
-        // clang takes the first framework directory holding the framework:
-        // a header it lacks is not looked for in the framework of a later
-        // one.
-        // LIMITATION: clang's subframework lookup: `<Sub/x.h>` written
-        // inside Umb.framework, which clang finds in its
-        // Frameworks/Sub.framework, stays unresolved here. Only the SDK's
-        // umbrella frameworks rely on it; their headers never change, and
-        // the compile itself, being clang's, finds them.
-        bool framework_found = false;
-        for(unsigned i = start; i < config.dirs.size(); i += 1) {
-            auto& dir = config.dirs[i];
-            if(dir.framework) {
-                if(framework_rest.empty() || framework_found) {
-                    continue;
-                }
-                auto bundle = (framework + ".framework").str();
-                if(!dir.listing->contains(bundle)) {
-                    continue;
-                }
-                framework_found = true;
-                if(auto found = find_in_framework(dir.path, bundle, framework_rest, scope)) {
-                    return ResolveResult{std::move(*found), i};
-                }
-            } else if(check_in_dir(dir.path,
-                                   dir.listing,
-                                   filename,
-                                   is_simple,
-                                   config.hidden.get(),
-                                   scope)) {
-                make_candidate(dir.path, filename);
-                return ResolveResult{candidate, i};
-            }
-        }
-        return std::nullopt;
-    };
-
     // 2. For #include_next, start from found_dir_idx + 1.
     if(is_include_next && found_dir_idx) {
-        return search_from(*found_dir_idx + 1);
+        return search_from(filename, is_simple, *found_dir_idx + 1, config, scope);
     }
 
     // 3. Quoted include: try includer's directory first.
@@ -164,13 +168,12 @@ std::optional<ResolveResult> resolve_include(llvm::StringRef filename,
                         is_simple,
                         config.hidden.get(),
                         scope)) {
-            make_candidate(includer_dir, filename);
-            return ResolveResult{.path = candidate};
+            return ResolveResult{.path = candidate_path(includer_dir, filename)};
         }
     }
 
     // 4. Search directories from appropriate start index.
-    return search_from(is_angled ? config.angled_start_idx : 0);
+    return search_from(filename, is_simple, is_angled ? config.angled_start_idx : 0, config, scope);
 }
 
 std::optional<ResolveResult> resolve_include(llvm::StringRef filename,

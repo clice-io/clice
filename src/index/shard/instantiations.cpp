@@ -709,11 +709,10 @@ void decode_resolutions(const InstantiationShard& shard,
 
 /// Order resolutions by identity and fold the ones stored twice.
 void fold_resolutions(DecodedResolutions& resolutions) {
-    auto identity = [](const auto& resolution) {
-        return resolution.first;
-    };
-    ranges::stable_sort(resolutions, {}, identity);
-    resolutions.erase(ranges::unique(resolutions, {}, identity).begin(), resolutions.end());
+    ranges::stable_sort(resolutions, {}, &DecodedResolutions::value_type::first);
+    resolutions.erase(
+        ranges::unique(resolutions, {}, &DecodedResolutions::value_type::first).begin(),
+        resolutions.end());
 }
 
 }  // namespace
@@ -773,11 +772,10 @@ std::optional<std::vector<std::byte>>
         draft.uses.emplace_back(added->use,
                                 std::vector(added->resolutions.begin(), added->resolutions.end()));
     }
-    auto use_order = [](const auto& use) {
-        return use.first;
-    };
-    ranges::sort(draft.uses, {}, use_order);
-    draft.uses.erase(ranges::unique(draft.uses, {}, use_order).begin(), draft.uses.end());
+    ranges::sort(draft.uses, {}, &decltype(draft.uses)::value_type::first);
+    draft.uses.erase(
+        ranges::unique(draft.uses, {}, &decltype(draft.uses)::value_type::first).begin(),
+        draft.uses.end());
     llvm::DenseSet<ResolutionHash> used;
     for(auto& resolutions: views::values(draft.uses)) {
         used.insert(resolutions.begin(), resolutions.end());
@@ -793,12 +791,6 @@ std::optional<std::vector<std::byte>>
         decode_resolutions(*fresh, [](ResolutionHash) { return true; }, draft.resolutions);
     }
     fold_resolutions(draft.resolutions);
-    auto stored = [&](const std::optional<ResolutionHash>& resolution) {
-        return !resolution ||
-               ranges::binary_search(draft.resolutions, *resolution, {}, [](const auto& entry) {
-                   return entry.first;
-               });
-    };
 
     std::vector<InstantiationShard::Key> walked;
     if(fresh) {
@@ -812,7 +804,11 @@ std::optional<std::vector<std::byte>>
     }
     std::vector<InstantiationShard::Key> kept;
     old.for_each_key([&](const InstantiationShard::Key& key) {
-        if(keep_producer(*key.producer) && stored(key.resolution) &&
+        if(keep_producer(*key.producer) &&
+           (!key.resolution || ranges::binary_search(draft.resolutions,
+                                                     *key.resolution,
+                                                     {},
+                                                     &DecodedResolutions::value_type::first)) &&
            !ranges::binary_search(walked, key.key, {}, &InstantiationShard::Key::key)) {
             kept.push_back({.key = key.key,
                             .pattern = key.pattern,

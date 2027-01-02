@@ -132,6 +132,21 @@ std::uint32_t FactsBuilder::owner_of(index::SymbolHash hash,
     return owner;
 }
 
+static bool defines_any_macro(const FactsBuilder& builder,
+                              const llvm::StringSet<>& names,
+                              std::uint32_t fragment,
+                              std::uint32_t includer) {
+    for(auto word: names.keys()) {
+        for(auto [file, _]: builder.macro_definitions.lookup(word)) {
+            if(file != fragment &&
+               ranges::contains(builder.facts.including_files(file, true), includer)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 std::uint32_t FactsBuilder::paster_of(std::uint32_t fragment,
                                       index::SymbolHash hash,
                                       const index::SymbolView& identity,
@@ -144,15 +159,13 @@ std::uint32_t FactsBuilder::paster_of(std::uint32_t fragment,
     if(includers.empty()) {
         return none;
     }
-    // A site in a fragment stands for the files including it.
-    auto stand_for = [&](std::uint32_t file, std::uint32_t includer) {
-        return ranges::contains(facts.including_files(file, true), includer);
-    };
-    auto narrow = [&](auto keeps) {
-        auto kept = includers;
-        kept.erase(ranges::remove_if(kept, [&](std::uint32_t includer) { return !keeps(includer); })
-                       .begin(),
-                   kept.end());
+    auto narrow = [&includers](auto keeps) {
+        llvm::SmallVector<std::uint32_t> kept;
+        for(auto candidate: includers) {
+            if(keeps(candidate)) {
+                kept.push_back(candidate);
+            }
+        }
         if(!kept.empty()) {
             includers = std::move(kept);
         }
@@ -162,15 +175,23 @@ std::uint32_t FactsBuilder::paster_of(std::uint32_t fragment,
     // declares sema_clause where sema/check.h defines GEN_SEMA ahead of it).
     if(auto units = declaring_units.lookup({fragment, hash}); !units.empty()) {
         narrow([&](std::uint32_t includer) {
-            return ranges::any_of(units, [&](std::uint32_t unit) {
-                return ranges::contains(facts.files[includer].units, unit);
-            });
+            for(auto unit: units) {
+                if(ranges::contains(facts.files[includer].units, unit)) {
+                    return true;
+                }
+            }
+            return false;
         });
     }
+    // A site in a fragment stands for the files including it.
     if(auto enclosing = sites.find(identity.parent); enclosing != sites.end()) {
         narrow([&](std::uint32_t includer) {
-            return ranges::any_of(enclosing->second,
-                                  [&](const Site& site) { return stand_for(site.file, includer); });
+            for(const auto& site: enclosing->second) {
+                if(ranges::contains(facts.including_files(site.file, true), includer)) {
+                    return true;
+                }
+            }
+            return false;
         });
     }
     // The includer defining the X-macro the table's line expands, a
@@ -191,11 +212,7 @@ std::uint32_t FactsBuilder::paster_of(std::uint32_t fragment,
             }
         }
         narrow([&](std::uint32_t includer) {
-            return ranges::any_of(names.keys(), [&](llvm::StringRef word) {
-                return ranges::any_of(macro_definitions.lookup(word), [&](auto& definition) {
-                    return definition.first != fragment && stand_for(definition.first, includer);
-                });
-            });
+            return defines_any_macro(*this, names, fragment, includer);
         });
     }
     return *ranges::min_element(includers, [&](std::uint32_t lhs, std::uint32_t rhs) {
@@ -345,11 +362,13 @@ std::expected<void, std::string> move_entities(Facts& facts,
     // entering them enter it.
     auto& entering = facts.files[target].units;
     for(std::uint32_t file = 0; file < facts.uses.size(); file += 1) {
-        if(ranges::any_of(facts.uses[file],
-                          [&](const Use& use) { return ranges::contains(moved, use.entity); })) {
-            entering.insert(entering.end(),
-                            facts.files[file].units.begin(),
-                            facts.files[file].units.end());
+        for(const auto& use: facts.uses[file]) {
+            if(ranges::contains(moved, use.entity)) {
+                entering.insert(entering.end(),
+                                facts.files[file].units.begin(),
+                                facts.files[file].units.end());
+                break;
+            }
         }
     }
     ranges::sort(entering);

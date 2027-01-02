@@ -122,6 +122,57 @@ struct Records {
     std::uint32_t trials_scoring = 0;
 };
 
+bool sources_healthy(const Project& project,
+                     bool declared,
+                     bool replaced,
+                     const SavedMembers::Member& entry) {
+    for(auto& source: entry.sources) {
+        auto path = project.index.local(source);
+        if(auto id = project.cdb.find_source(path)) {
+            if(!project.cdb.loaded(*id)) {
+                return false;
+            }
+            continue;
+        }
+        if(!declared && !replaced && nested_project(project.root, CanonicalPath(path)).empty()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Deps persist as (spelling, hash) pairs so they self-heal against any
+/// index state. A version-less dep (missing or unhashable at capture)
+/// writes hash 0 and reloads as one.
+void dump_deps(const FileTable& file_table,
+               PathTable& table,
+               const Inputs& snap,
+               std::vector<SavedInput>& out) {
+    for(auto& dep: snap) {
+        auto hash = dep.version.valid() ? file_table.version(dep.version).content_hash : 0;
+        out.push_back({table.add(dep.file), hash, dep.absent});
+    }
+}
+
+Inputs load_deps(FileTable& file_table,
+                 const PathTable& table,
+                 llvm::ArrayRef<SavedInput> dep_entries) {
+    Inputs inputs;
+    for(auto& dep: dep_entries) {
+        auto dep_file = table.file(dep.path);
+        if(!dep_file) {
+            continue;
+        }
+        auto& input = inputs.emplace_back();
+        input.file = *dep_file;
+        input.absent = dep.missing;
+        if(dep.hash != 0) {
+            input.version = file_table.intern_version(input.file, dep.hash);
+        }
+    }
+    return inputs;
+}
+
 }  // namespace
 
 void SavedMembers::read(index::BlobDatabase& database) {
@@ -259,15 +310,6 @@ void Project::reconcile_index(index::IndexReport& report) {
     for(std::uint32_t i = 0; !declared && i < cdb.source_count(); i += 1) {
         replaced |= cdb.loaded(SourceID(i));
     }
-    auto healthy = [&](const SavedMembers::Member& entry) {
-        return ranges::all_of(entry.sources, [&](const std::string& source) {
-            auto path = index.local(source);
-            if(auto id = cdb.find_source(path)) {
-                return cdb.loaded(*id);
-            }
-            return declared || replaced || !nested_project(root, CanonicalPath(path)).empty();
-        });
-    };
 
     llvm::SmallVector<Fid> units;
     index.for_each_unit([&](Fid unit) { units.push_back(unit); });
@@ -278,8 +320,8 @@ void Project::reconcile_index(index::IndexReport& report) {
             restore_std_module(unit);
         }
     }
-    auto drop_unit = [&](Fid unit) {
-        index.for_each_importer(unit, [&](Fid importer) {
+    auto drop_unit = [this, &report](Fid unit) {
+        index.for_each_importer(unit, [this, &report, unit](Fid importer) {
             if(importer != unit && (is_unit(importer) || is_std_module(importer))) {
                 index.mark_outdated(importer);
                 report.add_reindex(importer);
@@ -317,7 +359,7 @@ void Project::reconcile_index(index::IndexReport& report) {
             // that covered it is gone.
             if(auto it = before.find(index.portable(path));
                it != before.end() && !it->second->sources.empty()) {
-                if(!healthy(*it->second)) {
+                if(!sources_healthy(*this, declared, replaced, *it->second)) {
                     continue;
                 }
                 LOG_INFO("No compilation database lists {} any more; dropping its index", path);
@@ -676,7 +718,7 @@ bool Project::load_saved(bool reconcile, index::IndexReport& report) {
 
     // The precompiled records and context choices are index-independent: they
     // load (and self-validate) beside any index state.
-    auto load_metadata = [&] {
+    auto load_metadata = [this, &db] {
         if(private_precompiled_dir.empty()) {
             if(auto records = db.read(index::BlobKind::PrecompiledRecords, "artifacts")) {
                 load_precompiled_records(records.buffer->getBuffer());
@@ -757,16 +799,6 @@ std::string Project::serialize_precompiled_records() {
     data.trials_scoring = self_containment_rule;
     PathTable table(index, file_table, data.paths);
 
-    // Deps persist as (spelling, hash) pairs so they self-heal against any
-    // index state. A version-less dep (missing or unhashable at capture)
-    // writes hash 0 and reloads as one.
-    auto dump_deps = [&](const Inputs& snap, std::vector<SavedInput>& out) {
-        for(auto& dep: snap) {
-            auto hash = dep.version.valid() ? file_table.version(dep.version).content_hash : 0;
-            out.push_back({table.add(dep.file), hash, dep.absent});
-        }
-    };
-
     for(auto& e: pchs) {
         auto& st = e.second;
         // One a save asked to look again builds again after a restart too.
@@ -777,7 +809,7 @@ std::string Project::serialize_precompiled_records() {
         entry.blob = st.blob;
         entry.bound = st.bound;
         entry.whole_file = st.whole_file;
-        dump_deps(st.inputs, entry.deps);
+        dump_deps(file_table, table, st.inputs, entry.deps);
         if(!st.base.empty()) {
             entry.base = st.base;
             entry.base_blob = st.base_blob;
@@ -796,7 +828,7 @@ std::string Project::serialize_precompiled_records() {
             entry.context = context;
         }
         entry.module_name = module_name_of(module.file()).str();
-        dump_deps(st.inputs, entry.deps);
+        dump_deps(file_table, table, st.inputs, entry.deps);
         data.pcm.push_back(std::move(entry));
     }
 
@@ -808,7 +840,7 @@ std::string Project::serialize_precompiled_records() {
             .text = file_table.version(entry.result.text).content_hash,
             .disk = file_table.version(entry.result.disk).content_hash,
         };
-        dump_deps(entry.inputs, saved.deps);
+        dump_deps(file_table, table, entry.inputs, saved.deps);
         data.trials.push_back(std::move(saved));
     });
 
@@ -831,21 +863,6 @@ void Project::load_precompiled_records(llvm::StringRef bytes) {
     }
 
     PathTable table(index, file_table, data.paths);
-    auto load_deps = [&](const std::vector<SavedInput>& dep_entries) -> Inputs {
-        Inputs inputs;
-        for(auto& dep: dep_entries) {
-            auto dep_file = table.file(dep.path);
-            if(!dep_file)
-                continue;
-            auto& input = inputs.emplace_back();
-            input.file = *dep_file;
-            input.absent = dep.missing;
-            if(dep.hash != 0) {
-                input.version = file_table.intern_version(input.file, dep.hash);
-            }
-        }
-        return inputs;
-    };
 
     // A run reading the index alone opens no store of PCHs and PCMs. A
     // record dropped takes its blob along: nothing else names it. Finding
@@ -880,7 +897,7 @@ void Project::load_precompiled_records(llvm::StringRef bytes) {
             st.path = *pch_path;
             st.bound = entry.bound;
             st.whole_file = entry.whole_file;
-            st.inputs = load_deps(entry.deps);
+            st.inputs = load_deps(file_table, table, entry.deps);
             st.base = entry.base.value_or("");
             st.base_blob = entry.base_blob.value_or("");
             st.index_path = index_path.value_or("");
@@ -906,7 +923,7 @@ void Project::load_precompiled_records(llvm::StringRef bytes) {
             st.path = *pcm_path;
             st.key = entry.key;
             st.blob = std::move(*entry.blob);
-            st.inputs = load_deps(entry.deps);
+            st.inputs = load_deps(file_table, table, entry.deps);
         }
     }
 
@@ -922,7 +939,7 @@ void Project::load_precompiled_records(llvm::StringRef bytes) {
                                         {.self_contained = saved.self_contained,
                                          .text = file_table.intern_version(*header, saved.text),
                                          .disk = file_table.intern_version(*header, saved.disk)},
-                                        load_deps(saved.deps));
+                                        load_deps(file_table, table, saved.deps));
     }
 
     LOG_INFO("Loaded the records of {} and {}",

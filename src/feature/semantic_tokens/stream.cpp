@@ -71,11 +71,11 @@ std::size_t escape_length(llvm::StringRef text) {
     if(text.size() < 2) {
         return text.size();
     }
-    auto braced = [&](std::size_t from) {
+    auto braced = [text](std::size_t from) {
         auto close = text.find('}', from);
         return close == llvm::StringRef::npos ? text.size() : close + 1;
     };
-    auto run = [&](std::size_t from, std::size_t limit, auto&& accept) {
+    auto run = [text](std::size_t from, std::size_t limit, auto&& accept) {
         auto end = from;
         while(end < text.size() && end - from < limit && accept(text[end])) {
             end += 1;
@@ -858,6 +858,13 @@ private:
         emit(range, {classified, user_literal});
     }
 
+    void
+        emit_doc(std::uint32_t base, std::size_t begin, std::size_t end, Kind kind, bool semantic) {
+        TokenClass classified{.kind = kind, .modifiers = mask(Modifier::Documentation)};
+        emit({base + static_cast<std::uint32_t>(begin), base + static_cast<std::uint32_t>(end)},
+             {classified, semantic});
+    }
+
     /// A comment; a documentation comment's commands as keywords and the
     /// names `@param` and `@tparam` document as what they name.
     void comment(LocalSourceRange range) {
@@ -873,24 +880,17 @@ private:
             emit(range, {{.kind = Kind::Comment}, false});
             return;
         }
-        auto mark = [&](std::size_t begin, std::size_t end, Kind kind, bool semantic) {
-            auto at = [&](std::size_t offset) {
-                return range.begin + static_cast<std::uint32_t>(offset);
-            };
-            TokenClass classified{.kind = kind, .modifiers = mask(Modifier::Documentation)};
-            emit({at(begin), at(end)}, {classified, semantic});
-        };
         std::size_t segment = 0;
         for(auto& part: doc_commands.scan(text)) {
             using PartKind = DocCommandScanner::Part::Kind;
-            mark(segment, part.begin, Kind::Comment, false);
+            emit_doc(range.begin, segment, part.begin, Kind::Comment, false);
             auto kind = part.kind == PartKind::Command     ? Kind::Keyword
                         : part.kind == PartKind::Parameter ? Kind::Parameter
                                                            : Kind::TypeParameter;
-            mark(part.begin, part.end, kind, part.kind != PartKind::Command);
+            emit_doc(range.begin, part.begin, part.end, kind, part.kind != PartKind::Command);
             segment = part.end;
         }
-        mark(segment, text.size(), Kind::Comment, false);
+        emit_doc(range.begin, segment, text.size(), Kind::Comment, false);
     }
 
     /// Whether `range` overlaps an inactive span. Emitted ranges ascend, so

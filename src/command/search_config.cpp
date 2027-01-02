@@ -16,6 +16,25 @@ std::string SearchDir::identity() const {
     return key;
 }
 
+static void mark_duplicates(const SearchConfig& config,
+                            unsigned first,
+                            unsigned end,
+                            std::vector<bool>& removed) {
+    llvm::StringMap<unsigned> seen;
+    for(unsigned i = first; i < end; i += 1) {
+        auto [it, inserted] = seen.try_emplace(config.dirs[i].identity(), i);
+        if(inserted) {
+            continue;
+        }
+        if(i >= config.system_start_idx && it->second < config.system_start_idx) {
+            removed[it->second] = true;
+            it->second = i;
+        } else {
+            removed[i] = true;
+        }
+    }
+}
+
 SearchConfig extract_search_config(llvm::ArrayRef<Arg> args, llvm::StringRef directory) {
     // clang's layout (ParseHeaderSearchArgs, then InitHeaderSearch::Realize):
     // Quoted (-iquote) → Angled (-I and -F, then -iwithprefixbefore) →
@@ -185,23 +204,11 @@ SearchConfig extract_search_config(llvm::ArrayRef<Arg> args, llvm::StringRef dir
     // and searched the same way: a framework directory is no duplicate of
     // the same directory searched for plain headers.
     std::vector<bool> removed(config.dirs.size());
-    auto remove_duplicates = [&](unsigned first, unsigned end) {
-        llvm::StringMap<unsigned> seen;
-        for(unsigned i = first; i < end; i += 1) {
-            auto [it, inserted] = seen.try_emplace(config.dirs[i].identity(), i);
-            if(inserted) {
-                continue;
-            }
-            if(i >= config.system_start_idx && it->second < config.system_start_idx) {
-                removed[it->second] = true;
-                it->second = i;
-            } else {
-                removed[i] = true;
-            }
-        }
-    };
-    remove_duplicates(0, config.angled_start_idx);
-    remove_duplicates(config.angled_start_idx, static_cast<unsigned>(config.dirs.size()));
+    mark_duplicates(config, 0, config.angled_start_idx, removed);
+    mark_duplicates(config,
+                    config.angled_start_idx,
+                    static_cast<unsigned>(config.dirs.size()),
+                    removed);
 
     unsigned write = 0;
     unsigned angled_start = config.angled_start_idx;

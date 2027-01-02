@@ -6,9 +6,35 @@ import :project.project;
 import :support.logging;
 import :syntax.include_resolver;
 import :vfs.file_system;
+import :vfs.file_table;
 import :vfs.path;
 
 namespace clice {
+
+static std::optional<ResolveResult>
+    resolve_chain_include(FileTable& files,
+                          const ResolvedSearchConfig& config,
+                          vfs::Scope& scope,
+                          const ScanResult::IncludeInfo& include,
+                          llvm::StringRef includer_dir,
+                          std::optional<unsigned> includer_found_dir) {
+    auto result = resolve_include(include.path,
+                                  include.is_angled,
+                                  &scope.list(includer_dir),
+                                  includer_dir,
+                                  include.is_include_next,
+                                  includer_found_dir,
+                                  config,
+                                  scope);
+    if(!result) {
+        return std::nullopt;
+    }
+    // Chain files are named by the build's spelling of each, so a
+    // resolution matches the next one exactly when it is that file.
+    auto found = files.intern(Spelling::absolute(result->path));
+    result->path = files.spelling(found).str();
+    return result;
+}
 
 Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
                                                     const Host& host,
@@ -38,27 +64,6 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
     auto search_config = toolchain.search_config(command);
     vfs::Scope scope(files.dirs);
     auto resolved_config = resolve_search_config(search_config, scope);
-    auto resolver =
-        [&](const ScanResult::IncludeInfo& include,
-            llvm::StringRef includer_dir,
-            std::optional<unsigned> includer_found_dir) -> std::optional<ResolveResult> {
-        auto result = resolve_include(include.path,
-                                      include.is_angled,
-                                      &scope.list(includer_dir),
-                                      includer_dir,
-                                      include.is_include_next,
-                                      includer_found_dir,
-                                      resolved_config,
-                                      scope);
-        if(!result) {
-            return std::nullopt;
-        }
-        // Chain files are named by the build's spelling of each, so a
-        // resolution matches the next one exactly when it is that file.
-        auto found = files.intern(Spelling::absolute(result->path));
-        result->path = files.spelling(found).str();
-        return result;
-    };
 
     // The versions name the bytes just read — the bytes the synthesized
     // context embeds.
@@ -68,9 +73,6 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
     Inputs inputs;
     contents.reserve(chain.size() - 1);
     spellings.reserve(chain.size() - 1);
-    auto commit = [&] {
-        return contexts.commit(header, std::move(context), std::move(inputs));
-    };
     for(std::size_t i = 0; i + 1 < chain.size(); i += 1) {
         auto path = files.resolve(chain[i]);
         auto observed = vfs::read_observed(path);
@@ -79,7 +81,7 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
             if(auto missing = current_input(files, chain[i])) {
                 inputs.push_back(*missing);
             }
-            return commit();
+            return contexts.commit(header, std::move(context), std::move(inputs));
         }
         // LIMITATION: a fragment holds the text of the file it is cut from,
         // and follows a line marker, where no byte order mark can stand: code
@@ -108,20 +110,32 @@ Memo<Fid, HeaderContext>::Entry Project::synthesize(Fid header,
         target_content = target_observed->text;
         files.disk.observe(header, target_observed->obs);
     }
-    auto synthesized =
-        synthesize_context(entries, files.spelling(header), resolver, target_content);
+    auto synthesized = synthesize_context(
+        entries,
+        files.spelling(header),
+        [&](const ScanResult::IncludeInfo& include,
+            llvm::StringRef includer_dir,
+            std::optional<unsigned> includer_found_dir) {
+            return resolve_chain_include(files,
+                                         resolved_config,
+                                         scope,
+                                         include,
+                                         includer_dir,
+                                         includer_found_dir);
+        },
+        target_content);
     if(!synthesized) {
         LOG_WARN("Cannot match the include chain of {} under {}",
                  files.resolve(header),
                  files.resolve(host.file));
-        return commit();
+        return contexts.commit(header, std::move(context), std::move(inputs));
     }
     if(synthesized->snapshot) {
         inputs.push_back(
             {.file = header, .version = files.intern_version(header, target_observed->obs.hash)});
     }
     context.synthesized = std::make_shared<const SynthesizedContext>(std::move(*synthesized));
-    return commit();
+    return contexts.commit(header, std::move(context), std::move(inputs));
 }
 
 }  // namespace clice

@@ -313,17 +313,10 @@ struct RawInlayHint {
     bool padding_right = false;
 };
 
-/// Range payload for inlay hints: each label piece naming a symbol placed
-/// as the server places it, from the unit's own TU index standing in for
-/// the server's — a declaration, else the definition, the focus file's shard
-/// first as an open buffer's is.
-std::optional<codec::raw_value> run_inlay_hints(const FeatureParams& params) {
-    auto& unit = params.unit;
-    auto hints = feature::inlay_hints(unit, params.range, params.settings.inlay_hints);
+struct SymbolPlacer {
+    explicit SymbolPlacer(CompilationUnit& unit) : unit(unit) {}
 
-    std::vector<std::byte> bytes;
-    index::TUIndex tu;
-    auto place = [&](index::SymbolHash symbol) -> std::optional<RawLocation> {
+    std::optional<RawLocation> place(index::SymbolHash symbol) {
         if(bytes.empty()) {
             bytes = index::build_tu_index(unit, {.all_files = true});
             tu = index::TUIndex::from_bytes(as_chars(bytes));
@@ -348,7 +341,23 @@ std::optional<codec::raw_value> run_inlay_hints(const FeatureParams& params) {
             }
         }
         return std::nullopt;
-    };
+    }
+
+    CompilationUnit& unit;
+
+    std::vector<std::byte> bytes;
+
+    index::TUIndex tu;
+};
+
+/// Range payload for inlay hints: each label piece naming a symbol placed
+/// as the server places it, from the unit's own TU index standing in for
+/// the server's — a declaration, else the definition, the focus file's shard
+/// first as an open buffer's is.
+std::optional<codec::raw_value> run_inlay_hints(const FeatureParams& params) {
+    auto& unit = params.unit;
+    auto hints = feature::inlay_hints(unit, params.range, params.settings.inlay_hints);
+    SymbolPlacer placer(unit);
 
     std::vector<RawInlayHint> out;
     for(auto& hint: hints) {
@@ -361,7 +370,7 @@ std::optional<codec::raw_value> run_inlay_hints(const FeatureParams& params) {
         for(auto& part: hint.label) {
             raw.label.push_back({.value = std::move(part.value)});
             if(part.symbol) {
-                raw.label.back().location = place(part.symbol);
+                raw.label.back().location = placer.place(part.symbol);
             } else if(part.target) {
                 auto position =
                     unit.focus_file().positions().position(*part.target, PositionEncoding::UTF16);
@@ -387,18 +396,11 @@ struct RawResolution {
     std::vector<RawLocation> declarations;
 };
 
-std::optional<codec::raw_value> run_template_resolver(const FeatureParams& params) {
-    auto& unit = params.unit;
-    auto tree = SelectionTree::create_right(unit, {params.range.begin, params.range.begin});
-    const auto* node = tree.common_ancestor();
-    if(!node) {
-        return codec::raw_value{};
-    }
-    auto& resolver = unit.get<types::TemplateResolver>();
-    // Another file's positions are read off the file, as the server reads
-    // those of a note.
-    llvm::StringMap<std::optional<SourceText>> texts;
-    auto place = [&](const clang::Decl* decl) -> std::optional<RawLocation> {
+struct ResolutionBuilder {
+    ResolutionBuilder(CompilationUnit& unit, types::TemplateResolver& resolver) :
+        unit(unit), resolver(resolver) {}
+
+    std::optional<RawLocation> place(const clang::Decl* decl) {
         auto [file, range] = unit.produced_range(clang::SourceRange(decl->getLocation()));
         if(file.isInvalid() || unit.is_builtin_file(file)) {
             return std::nullopt;
@@ -426,16 +428,17 @@ std::optional<codec::raw_value> run_template_resolver(const FeatureParams& param
             return std::nullopt;
         }
         return RawLocation{.path = begin->path.str(), .range = *position};
-    };
-    RawResolution out;
-    auto find = [&](auto&& decls) {
+    }
+
+    void add_declarations(const auto& decls) {
         for(const clang::Decl* decl: decls) {
             if(auto at = place(decl)) {
                 out.declarations.push_back(std::move(*at));
             }
         }
-    };
-    auto resolve = [&](clang::QualType type) {
+    }
+
+    void resolve(clang::QualType type) {
         if(auto resolved = resolver.resolve(type); !resolved.isNull()) {
             out.type = resolved.getAsString(unit.context().getPrintingPolicy());
         }
@@ -443,31 +446,52 @@ std::optional<codec::raw_value> run_template_resolver(const FeatureParams& param
             out.record = place(tag);
         }
         if(const auto* name = type->getAs<clang::DependentNameType>()) {
-            find(resolver.lookup(name));
+            add_declarations(resolver.lookup(name));
         }
-    };
+    }
+
+    CompilationUnit& unit;
+
+    types::TemplateResolver& resolver;
+
+    /// Another file's positions are read off the file, as the server reads
+    /// those of a note.
+    llvm::StringMap<std::optional<SourceText>> texts;
+
+    RawResolution out;
+};
+
+std::optional<codec::raw_value> run_template_resolver(const FeatureParams& params) {
+    auto& unit = params.unit;
+    auto tree = SelectionTree::create_right(unit, {params.range.begin, params.range.begin});
+    const auto* node = tree.common_ancestor();
+    if(!node) {
+        return codec::raw_value{};
+    }
+    auto& resolver = unit.get<types::TemplateResolver>();
+    ResolutionBuilder builder(unit, resolver);
     if(const auto* loc = node->get<clang::TypeLoc>()) {
-        resolve(loc->getType());
+        builder.resolve(loc->getType());
     } else if(const auto* alias = node->get<clang::TypedefNameDecl>()) {
-        resolve(alias->getUnderlyingType());
+        builder.resolve(alias->getUnderlyingType());
     } else if(const auto* var = node->get<clang::VarDecl>()) {
         if(!var->getType()->getContainedAutoType()) {
-            resolve(var->getType());
+            builder.resolve(var->getType());
         } else if(auto deduced = resolver.deduce(var); !deduced.isNull()) {
-            out.type = deduced.getAsString(unit.context().getPrintingPolicy());
+            builder.out.type = deduced.getAsString(unit.context().getPrintingPolicy());
         }
     } else if(const auto* expr = node->get<clang::Expr>()) {
         const auto* outer = node->outer_implicit().parent;
         const auto* call = outer ? outer->get<clang::CallExpr>() : nullptr;
         if(call && call->getCallee()->IgnoreParenImpCasts() == expr) {
-            find(resolver.callees(call));
+            builder.add_declarations(resolver.callees(call));
         } else if(const auto* scoped = llvm::dyn_cast<clang::DependentScopeDeclRefExpr>(expr)) {
-            find(resolver.lookup(scoped));
+            builder.add_declarations(resolver.lookup(scoped));
         } else if(const auto* member = llvm::dyn_cast<clang::CXXDependentScopeMemberExpr>(expr)) {
-            find(resolver.lookup(member));
+            builder.add_declarations(resolver.lookup(member));
         }
     }
-    return to_raw_json(out);
+    return to_raw_json(builder.out);
 }
 
 /// One place of the focus file the resolver worked on (run_template_resolver_audit).
@@ -942,6 +966,26 @@ struct ProjectInput {
     std::optional<include_cleaner::Pragmas> base_pragmas;
 };
 
+/// The check's compile under the resolution standing: alone, or in the
+/// host's context.
+std::unique_ptr<CompilationUnit> compile_check(const SourceFile& file,
+                                               const Project& project,
+                                               const CompilationInput& base,
+                                               const Resolution& resolution) {
+    auto checked = base;
+    checked.vfs = llvm::makeIntrusiveRefCnt<vfs::View>(resolution.hidden);
+    checked.add_focus(file.path, file.bytes);
+    if(resolution.synthesized) {
+        checked.add_synthesized(resolution.synthesized->files);
+    }
+    return clice::compile({
+        .kind = CompilationKind::Content,
+        .input = std::move(checked),
+        .skip_bodies = true,
+        .function_bodies = project.rules.function_body_rules(),
+    });
+}
+
 /// What the file compiles with in its project: the resolution the server
 /// performs for a background compile, or for the editor under `choice` — the
 /// file's entry, a host's command for a header, a rule's default command,
@@ -956,35 +1000,20 @@ std::expected<ProjectInput, std::string> project_input(const SourceFile& file,
                                                        const ContextChoice* choice) {
     CompilationInput input{.project_root = project.root.str()};
     auto path_id = project.file_table.intern(Spelling::absolute(file.path));
-    auto resolve = [&] {
-        auto [resolved] = async::run(
-            project.resolve_with_trees(path_id, [&] { return CommandRequest{.choice = choice}; }));
-        auto& resolution = *resolved;
+    auto resolve = [&project, path_id, choice, &input] {
+        auto [resolved] = async::run(project.resolve_with_trees(path_id, [choice] {
+            return CommandRequest{.choice = choice};
+        }));
+        auto resolution = std::move(*resolved);
         input.directory = resolution.directory;
         input.arguments = resolution.arguments;
         return resolution;
     };
     auto resolution = resolve();
-    /// The check's compile under the resolution standing: alone, or in the
-    /// host's context.
-    auto check = [&] {
-        auto checked = input;
-        checked.vfs = llvm::makeIntrusiveRefCnt<vfs::View>(resolution.hidden);
-        checked.add_focus(file.path, file.bytes);
-        if(resolution.synthesized) {
-            checked.add_synthesized(resolution.synthesized->files);
-        }
-        return clice::compile({
-            .kind = CompilationKind::Content,
-            .input = std::move(checked),
-            .skip_bodies = true,
-            .function_bodies = project.rules.function_body_rules(),
-        });
-    };
     if(auto key = resolution.self_containment; key && !resolution.self_contained) {
         // As the server checks: alone, then in the host's context when that
         // errs, the one with fewer errors standing, the header alone on a tie.
-        auto alone = check();
+        auto alone = compile_check(file, project, input, resolution);
         if(alone->completed()) {
             auto& files = project.file_table;
             auto errors = feature::count_errors(*alone);
@@ -997,7 +1026,7 @@ std::expected<ProjectInput, std::string> project_input(const SourceFile& file,
             // from a PCH, leaves out of its count: an includer with errors
             // there can tip this comparison the other way.
             if(errors > 0 && resolution.synthesized) {
-                auto in_host = check();
+                auto in_host = compile_check(file, project, input, resolution);
                 if(in_host->completed()) {
                     // The decision rests on both compiles, the includer chain
                     // the context embeds among what the host's read.
@@ -1355,16 +1384,19 @@ struct Inspect {
     cli::Commands<Operations> operation;
 };
 
+template <std::size_t... I>
+void register_features(std::index_sequence<I...>) {
+    (cli::add_command<Operations>(
+         dispatch<std::conditional_t<
+             features[I].index != nullptr,
+             IndexedFeature<I>,
+             std::conditional_t<features[I].audit != nullptr, AuditedFeature<I>, Feature<I>>>>,
+         {.name = features[I].name}),
+     ...);
+}
+
 [[maybe_unused]] const bool added = [] {
-    []<std::size_t... I>(std::index_sequence<I...>) {
-        (cli::add_command<Operations>(
-             dispatch<std::conditional_t<
-                 features[I].index != nullptr,
-                 IndexedFeature<I>,
-                 std::conditional_t<features[I].audit != nullptr, AuditedFeature<I>, Feature<I>>>>,
-             {.name = features[I].name}),
-         ...);
-    }(std::make_index_sequence<features.size()>{});
+    register_features(std::make_index_sequence<features.size()>{});
     cli::add_command<Operations>(dispatch<SettingsView>, {.name = "config"});
     cli::add_command<Operations>(dispatch<ConfigSchema>);
     return cli::add_command<Subcommands>(dispatch<Inspect>);

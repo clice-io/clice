@@ -129,6 +129,15 @@ const clang::ArrayType* single_array_field(clang::Sema& sema,
     return sema.getASTContext().getAsArrayType(it->getType());
 }
 
+bool has_field(const clang::RecordDecl& record, const clang::IdentifierInfo* name) {
+    for(const auto* member: record.lookup(name)) {
+        if(llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(member)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// The element type of a class's unambiguous public `std::initializer_list`
 /// constructor when every element written so far converts to it.
 clang::QualType initializer_list_element(clang::Sema& sema,
@@ -193,12 +202,7 @@ clang::QualType initializer_list_element(clang::Sema& sema,
                     for(auto* item: init->inits()) {
                         if(auto* desig = llvm::dyn_cast<clang::DesignatedInitExpr>(item);
                            desig && desig->getDesignator(0)->isFieldDesignator() &&
-                           ranges::none_of(
-                               target->lookup(desig->getDesignator(0)->getFieldName()),
-                               [](const clang::NamedDecl* member) {
-                                   return llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(
-                                       member);
-                               })) {
+                           !has_field(*target, desig->getDesignator(0)->getFieldName())) {
                             return {};
                         }
                     }
@@ -530,21 +534,7 @@ public:
                     calling.reset();
                     if(arguments.size() > before_args) {
                         auto& types = arguments.back().types;
-                        bool other_aggregate =
-                            ranges::any_of(types, [&](clang::QualType candidate) {
-                                if(candidate->isLValueReferenceType() &&
-                                   !candidate.getNonReferenceType().isConstQualified()) {
-                                    return false;
-                                }
-                                auto unwrapped =
-                                    candidate.getNonReferenceType().getUnqualifiedType();
-                                if(ast.hasSameUnqualifiedType(unwrapped, element)) {
-                                    return false;
-                                }
-                                auto* agg = class_of(sema, loc, unwrapped->getAsTagDecl());
-                                return agg && agg->isAggregate() && !agg->field_empty();
-                            });
-                        if(other_aggregate) {
+                        if(has_other_aggregate(sema, loc, types, element)) {
                             if(!element->isRecordType() && !sema_expected.isNull()) {
                                 expected = sema_expected;
                                 return true;
@@ -581,10 +571,9 @@ public:
         auto& argument = arguments.emplace_back(Argument{.before = call->before, .index = current});
         // An aggregate's braced initializer initializes its members: its
         // copy and move constructors, candidates beside it, take no part.
-        using enum clang::CodeCompleteConsumer::OverloadCandidate::CandidateKind;
-        bool aggregate = ranges::any_of(overloads, [](const auto& overload) {
-            return overload.getKind() == CK_Aggregate;
-        });
+        using Candidate = clang::CodeCompleteConsumer::OverloadCandidate;
+        using enum Candidate::CandidateKind;
+        bool aggregate = ranges::contains(overloads, CK_Aggregate, &Candidate::getKind);
         for(const auto& overload: overloads) {
             if(auto type = overload.getParamType(current);
                !type.isNull() && (!aggregate || overload.getKind() == CK_Aggregate)) {
@@ -661,6 +650,28 @@ private:
                                           clang::TagDecl* tag) {
         return tag ? llvm::dyn_cast_or_null<clang::CXXRecordDecl>(definition(sema, loc, tag))
                    : nullptr;
+    }
+
+    static bool has_other_aggregate(clang::Sema& sema,
+                                    clang::SourceLocation loc,
+                                    llvm::ArrayRef<clang::QualType> types,
+                                    clang::QualType element) {
+        auto& ast = sema.getASTContext();
+        for(clang::QualType candidate: types) {
+            if(candidate->isLValueReferenceType() &&
+               !candidate.getNonReferenceType().isConstQualified()) {
+                continue;
+            }
+            auto unwrapped = candidate.getNonReferenceType().getUnqualifiedType();
+            if(ast.hasSameUnqualifiedType(unwrapped, element)) {
+                continue;
+            }
+            auto* agg = class_of(sema, loc, unwrapped->getAsTagDecl());
+            if(agg && agg->isAggregate() && !agg->field_empty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// What `->` reaches after a `.` on `object`, its pointee or through
@@ -777,9 +788,7 @@ private:
             auto* record = class_of(sema, loc, type->getAsTagDecl());
             if(record && record->isAggregate() && seen.insert(record->getCanonicalDecl()).second &&
                ranges::all_of(designated, [&](const clang::IdentifierInfo* name) {
-                   return ranges::any_of(record->lookup(name), [](const clang::NamedDecl* found) {
-                       return llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(found);
-                   });
+                   return has_field(*record, name);
                })) {
                 kept.emplace_back(type, record);
             }

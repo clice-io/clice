@@ -231,20 +231,20 @@ async::task<> forward_sigint(SigintBridge& bridge, async::process& proc, async::
 }
 #endif
 
+async::task<> drop_lease(std::unique_ptr<ipc::JSONPeer>& peer, async::task_group<>& lease_tasks) {
+    if(!peer) {
+        co_return;
+    }
+    peer->close();
+    co_await lease_tasks.join();
+    peer.reset();
+}
+
 async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint,
                             llvm::ArrayRef<std::string> command) {
     auto& loop = async::event_loop::current();
     std::unique_ptr<ipc::JSONPeer> peer;
     async::task_group<> lease_tasks;
-
-    auto drop_lease = [&]() -> async::task<> {
-        if(!peer) {
-            co_return;
-        }
-        peer->close();
-        co_await lease_tasks.join();
-        peer.reset();
-    };
 
     if(endpoint) {
         // Hang detection: a server that does not accept is taken for hung.
@@ -271,7 +271,7 @@ async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint
                     "the clice server (pid {}) does not answer; running command without "
                     "pausing",
                     endpoint->pid);
-                co_await drop_lease();
+                co_await drop_lease(peer, lease_tasks);
             } else {
                 // Hang detection: bound lease acquisition so a stalled server cannot
                 // block the wrapped command indefinitely.
@@ -283,7 +283,7 @@ async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint
                         "without pausing",
                         endpoint->pid,
                         paused.error().message);
-                    co_await drop_lease();
+                    co_await drop_lease(peer, lease_tasks);
                 }
             }
         }
@@ -305,7 +305,7 @@ async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint
     auto spawned = async::process::spawn(opts, loop);
     if(!spawned) {
         LOG_ERROR("Failed to run {}: {}", opts.program, spawned.error().message());
-        co_await drop_lease();
+        co_await drop_lease(peer, lease_tasks);
         co_return spawned.error() == async::error::no_such_file_or_directory ? 127 : 126;
     }
 
@@ -325,7 +325,7 @@ async::task<int> run_leased(const std::optional<index::ServerEndpoint>& endpoint
     auto status = co_await spawned->proc.wait();
     signals.cancel();
     co_await signals.join();
-    co_await drop_lease();
+    co_await drop_lease(peer, lease_tasks);
 
     if(!status) {
         LOG_ERROR("Failed waiting for {}: {}", opts.program, status.error().message());
@@ -436,6 +436,28 @@ void register_requests(ServedProject& srv,
     });
 }
 
+struct Connection {
+    std::unique_ptr<ipc::JSONPeer> peer;
+    std::shared_ptr<ConnectionState> state;
+};
+
+using Connections = std::list<Connection>;
+
+async::task<> watch_eof(ipc::JSONPeer& peer, std::shared_ptr<ConnectionState> state) {
+    co_await peer.wait_ended();
+    state->lease.reset();
+    peer.close();
+}
+
+async::task<> run_connection(ipc::JSONPeer* peer,
+                             std::shared_ptr<ConnectionState> state,
+                             Connections& connections,
+                             Connections::iterator pos) {
+    co_await async::when_all(peer->run(), watch_eof(*peer, std::move(state)));
+    LOG_INFO("Control client disconnected");
+    connections.erase(pos);
+}
+
 }  // namespace
 
 std::expected<IndexResult, AskError> request_index(const index::ServerEndpoint& endpoint,
@@ -505,27 +527,6 @@ std::expected<Listener, std::string> listen(llvm::StringRef cache_dir, async::ev
 }
 
 async::task<> serve(ServedProject& project, async::pipe::acceptor acceptor) {
-    struct Connection {
-        std::unique_ptr<ipc::JSONPeer> peer;
-        std::shared_ptr<ConnectionState> state;
-    };
-
-    using Connections = std::list<Connection>;
-    auto run = [](ipc::JSONPeer* peer,
-                  std::shared_ptr<ConnectionState> state,
-                  Connections& connections,
-                  Connections::iterator pos) -> async::task<> {
-        auto watch_eof = [](ipc::JSONPeer& p,
-                            std::shared_ptr<ConnectionState> st) -> async::task<> {
-            co_await p.wait_ended();
-            st->lease.reset();
-            p.close();
-        };
-        co_await async::when_all(peer->run(), watch_eof(*peer, std::move(state)));
-        LOG_INFO("Control client disconnected");
-        connections.erase(pos);
-    };
-
     auto& loop = async::event_loop::current();
     Connections connections;
     co_await async::with_task_group([&](async::task_group<>& group) -> async::task<> {
@@ -542,7 +543,7 @@ async::task<> serve(ServedProject& project, async::pipe::acceptor acceptor) {
             register_requests(project, *raw, state);
             auto pos = connections.emplace(connections.end(),
                                            Connection{.peer = std::move(peer), .state = state});
-            group.spawn(run(raw, std::move(state), connections, pos));
+            group.spawn(run_connection(raw, std::move(state), connections, pos));
         }
     });
 }

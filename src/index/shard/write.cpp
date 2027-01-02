@@ -60,10 +60,6 @@ constexpr auto relation_key = [](const auto& entry) {
                       entry.relation.target);
 };
 
-constexpr auto group_key = [](const auto& group) {
-    return group.symbol;
-};
-
 template <typename MaskT>
 MaskT single_bit(std::uint32_t id) {
     if constexpr(std::same_as<MaskT, std::uint64_t>) {
@@ -93,23 +89,19 @@ MaskT remap_mask(MaskEncoding encoding,
                  std::uint32_t entry,
                  llvm::ArrayRef<std::int64_t> id_map) {
     MaskT result{};
-    auto apply = [&](std::uint32_t old_id) {
-        if(id_map[old_id] >= 0) {
-            result |= single_bit<MaskT>(static_cast<std::uint32_t>(id_map[old_id]));
-        }
-    };
-    auto apply_bits = [&](std::uint64_t bits) {
-        while(bits != 0) {
-            apply(static_cast<std::uint32_t>(std::countr_zero(bits)));
-            bits &= bits - 1;
-        }
-    };
     if(encoding == MaskEncoding::Roaring) {
         for(auto id: bitmap_of(masks, entry)) {
-            apply(id);
+            if(id_map[id] >= 0) {
+                result |= single_bit<MaskT>(static_cast<std::uint32_t>(id_map[id]));
+            }
         }
-    } else {
-        apply_bits(mask_bits(encoding, masks, entry));
+        return result;
+    }
+    for(auto bits = mask_bits(encoding, masks, entry); bits != 0; bits &= bits - 1) {
+        auto id = static_cast<std::uint32_t>(std::countr_zero(bits));
+        if(id_map[id] >= 0) {
+            result |= single_bit<MaskT>(static_cast<std::uint32_t>(id_map[id]));
+        }
     }
     return result;
 }
@@ -404,7 +396,7 @@ std::vector<std::byte> emit_blob(const MergedEntries<MaskT>& merged,
             kept.emplace_back(hash, &info);
         }
     }
-    ranges::sort(kept, {}, [](const auto& entry) { return entry.first; });
+    ranges::sort(kept, {}, &std::pair<SymbolHash, const SymbolInfo*>::first);
     for(auto& entry: kept) {
         if(entry.second->parent != 0) {
             symbols.insert(entry.second->parent);
@@ -573,6 +565,36 @@ std::vector<std::byte> emit_blob(const MergedEntries<MaskT>& merged,
 }
 
 template <typename MaskT>
+std::vector<RelationEntry<MaskT>>
+    decode_old_relation_group(const RelationTable& table,
+                              MaskEncoding encoding,
+                              const StoredGroup& group,
+                              RelationTable::Cursor& cursor,
+                              llvm::ArrayRef<std::int64_t> id_map,
+                              llvm::function_ref<bool(std::uint32_t)> within,
+                              const llvm::DenseSet<SymbolHash>& named) {
+    auto entries = decode_relation_group<MaskT>(
+        table,
+        group.begin_entry,
+        group.end_entry,
+        cursor,
+        [&](std::uint32_t entry) {
+            return remap_mask<MaskT>(encoding, table.masks, entry, id_map);
+        });
+    if(within) {
+        std::erase_if(entries, [&](const auto& entry) {
+            // A relation between two symbols has no place of its own:
+            // it goes with the symbols the kept occurrences name.
+            if(!entry.relation.range.valid()) {
+                return !named.contains(group.hash) && !named.contains(entry.relation.target);
+            }
+            return !within(entry.relation.range.begin);
+        });
+    }
+    return entries;
+}
+
+template <typename MaskT>
 std::vector<std::byte> write_merged(const Root* old_root,
                                     llvm::ArrayRef<std::int64_t> id_map,
                                     llvm::ArrayRef<Shard> fresh,
@@ -644,7 +666,7 @@ std::vector<std::byte> write_merged(const Root* old_root,
         canonicalize(entries, relation_key);
         fresh_groups.push_back({hash, std::move(entries)});
     }
-    ranges::sort(fresh_groups, {}, group_key);
+    ranges::sort(fresh_groups, {}, &RelationGroup<MaskT>::symbol);
 
     std::vector<StoredGroup> old_groups;
     std::optional<RelationTable> old_table;
@@ -656,33 +678,18 @@ std::vector<std::byte> write_merged(const Root* old_root,
     }
     // The merge below decodes every old group once, in order.
     RelationTable::Cursor old_cursor;
-    auto decode_old = [&](const StoredGroup& group) {
-        auto entries = decode_relation_group<MaskT>(
-            *old_table,
-            group.begin_entry,
-            group.end_entry,
-            old_cursor,
-            [&](std::uint32_t entry) {
-                return remap_mask<MaskT>(old_encoding, old_table->masks, entry, id_map);
-            });
-        if(within) {
-            std::erase_if(entries, [&](const auto& entry) {
-                // A relation between two symbols has no place of its own:
-                // it goes with the symbols the kept occurrences name.
-                if(!entry.relation.range.valid()) {
-                    return !named.contains(group.hash) && !named.contains(entry.relation.target);
-                }
-                return !within(entry.relation.range.begin);
-            });
-        }
-        return entries;
-    };
 
     auto lhs = old_groups.begin();
     auto rhs = fresh_groups.begin();
     while(lhs != old_groups.end() || rhs != fresh_groups.end()) {
         if(rhs == fresh_groups.end() || (lhs != old_groups.end() && lhs->hash < rhs->symbol)) {
-            auto entries = decode_old(*lhs);
+            auto entries = decode_old_relation_group<MaskT>(*old_table,
+                                                            old_encoding,
+                                                            *lhs,
+                                                            old_cursor,
+                                                            id_map,
+                                                            within,
+                                                            named);
             if(!entries.empty()) {
                 merged.relations.push_back({lhs->hash, std::move(entries)});
             }
@@ -692,7 +699,16 @@ std::vector<std::byte> write_merged(const Root* old_root,
             rhs += 1;
         } else {
             std::vector<RelationEntry<MaskT>> combined;
-            merge_sorted(decode_old(*lhs), std::move(rhs->entries), relation_key, combined);
+            merge_sorted(decode_old_relation_group<MaskT>(*old_table,
+                                                          old_encoding,
+                                                          *lhs,
+                                                          old_cursor,
+                                                          id_map,
+                                                          within,
+                                                          named),
+                         std::move(rhs->entries),
+                         relation_key,
+                         combined);
             if(!combined.empty()) {
                 merged.relations.push_back({lhs->hash, std::move(combined)});
             }
@@ -741,7 +757,7 @@ std::vector<std::byte>
         canonicalize(group, relation_key);
         merged.relations.push_back({hash, std::move(group)});
     }
-    ranges::sort(merged.relations, {}, group_key);
+    ranges::sort(merged.relations, {}, &RelationGroup<std::uint64_t>::symbol);
 
     llvm::DenseMap<SymbolHash, SymbolInfo> locals;
     if(symbols) {

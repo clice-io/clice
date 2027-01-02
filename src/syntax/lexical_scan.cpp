@@ -97,6 +97,188 @@ TokenKind closer(TokenKind opener) {
     }
 }
 
+struct Scanner {
+    Scanner(llvm::StringRef content, const clang::LangOptions& dialect) :
+        content(content), lexer(content, dialect, {.keep_comments = true}) {}
+
+    LexicalInfo scan() {
+        using ModuleDeclaration = LexicalInfo::ModuleDeclaration;
+        bool file_start = true;
+
+        while(true) {
+            auto token = lex();
+            if(token.is_eof()) {
+                break;
+            }
+
+            bool at_file_start = file_start;
+            file_start = false;
+
+            if(token.is_directive_hash()) {
+                scan_directive(token);
+                continue;
+            }
+
+            if(token.is_raw_string(content)) {
+                info.raw_strings.push_back(token.range);
+                continue;
+            }
+
+            // Valid code cannot begin a logical line with `module` (or `export
+            // module`) in any other meaning, so line-start matching is exact;
+            // stray matches in invalid code are filtered by the consumers'
+            // compiler-state cross-checks.
+            if(!token.is_at_start_of_line || !token.is_identifier()) {
+                continue;
+            }
+
+            ModuleDeclaration decl;
+            if(is_spelled(token, "export")) {
+                if(!is_spelled(peek(), "module")) {
+                    continue;
+                }
+                decl.export_keyword = token.range;
+                token = lex();
+            } else if(!is_spelled(token, "module")) {
+                continue;
+            }
+            decl.keyword = token.range;
+
+            // `module;` introduces the global module fragment only as the
+            // file's first token; a bare `module;` anywhere else is nothing.
+            if(peek().kind == clang::tok::semi) {
+                if(at_file_start && !decl.export_keyword.valid()) {
+                    decl.kind = ModuleDeclaration::Kind::GlobalFragment;
+                    info.modules.push_back(std::move(decl));
+                }
+                continue;
+            }
+
+            // `module :private;` — the private fragment takes no export.
+            if(auto colon = advance_if_kind(clang::tok::colon)) {
+                decl.colon = colon->range;
+                if(is_spelled(peek(), "private")) {
+                    auto private_keyword = lex();
+                    if(!decl.export_keyword.valid()) {
+                        decl.kind = ModuleDeclaration::Kind::PrivateFragment;
+                        decl.partition_parts.push_back(private_keyword.range);
+                        info.modules.push_back(std::move(decl));
+                    }
+                }
+                continue;
+            }
+
+            lex_dotted(decl.name_parts);
+            if(decl.name_parts.empty()) {
+                continue;
+            }
+
+            if(auto colon = advance_if_kind(clang::tok::colon)) {
+                decl.colon = colon->range;
+                lex_dotted(decl.partition_parts);
+            }
+
+            decl.kind = ModuleDeclaration::Kind::Declaration;
+            info.modules.push_back(std::move(decl));
+        }
+
+        info.include_guard = find_include_guard(content, info);
+        return std::move(info);
+    }
+
+    void record(const Token& token) {
+        if(token.is_eof()) {
+            return;
+        }
+        info.tokens.push_back(token);
+        if(token.kind == clang::tok::comment) {
+            info.comments.push_back(comment_of(content, token));
+        }
+    }
+
+    /// The next token but a comment; the comments before it are recorded.
+    Token lex() {
+        while(true) {
+            auto token = lexer.advance();
+            record(token);
+            if(token.kind != clang::tok::comment) {
+                return token;
+            }
+        }
+    }
+
+    /// What lex() returns next, unlexed but for the comments before it.
+    Token peek() {
+        while(lexer.next().kind == clang::tok::comment) {
+            record(lexer.advance());
+        }
+        return lexer.next();
+    }
+
+    bool is_spelled(const Token& token, llvm::StringRef spelling) const {
+        return token.is_identifier() && token.text(content) == spelling;
+    }
+
+    void scan_directive(const Token& hash) {
+        Directive directive{.first = static_cast<std::uint32_t>(info.tokens.size() - 1)};
+        auto name = lex();
+        auto argument = name;
+        if(!name.is_eod() && !name.is_eof()) {
+            argument = lex();
+        }
+        auto token = argument;
+        while(!token.is_eod() && !token.is_eof()) {
+            token = lex();
+        }
+        directive.last = static_cast<std::uint32_t>(info.tokens.size() - 1);
+        directive.range = {hash.range.begin, token.range.begin};
+        auto word = [this](const Token& part) {
+            return part.is_eod() || part.is_eof() ? llvm::StringRef() : part.text(content);
+        };
+        directive.kind = directive_kind(word(name), word(argument));
+
+        auto index = static_cast<std::uint32_t>(info.directives.size());
+        directive.depth = static_cast<std::uint32_t>(open.size());
+        if(directive.kind == Directive::Kind::If) {
+            open.push_back(index);
+        } else if((directive.kind == Directive::Kind::Else ||
+                   directive.kind == Directive::Kind::EndIf) &&
+                  !open.empty()) {
+            directive.opening = open.back();
+            directive.depth -= 1;
+            if(directive.kind == Directive::Kind::EndIf) {
+                open.pop_back();
+            }
+        }
+        info.directives.push_back(directive);
+    }
+
+    std::optional<Token> advance_if_kind(TokenKind kind) {
+        if(peek().kind == kind) {
+            return lex();
+        }
+        return std::nullopt;
+    }
+
+    void lex_dotted(llvm::SmallVectorImpl<LocalSourceRange>& parts) {
+        while(peek().is_identifier()) {
+            parts.push_back(lex().range);
+            if(!advance_if_kind(clang::tok::period)) {
+                return;
+            }
+        }
+    }
+
+    llvm::StringRef content;
+
+    Lexer lexer;
+
+    LexicalInfo info;
+
+    /// Open conditional blocks, innermost last, by their `#if`.
+    llvm::SmallVector<std::uint32_t> open;
+};
+
 }  // namespace
 
 std::optional<std::uint32_t> guard_opening(llvm::StringRef content,
@@ -171,9 +353,7 @@ std::optional<MacroDefinition> macro_definition(llvm::ArrayRef<Token> words) {
     // Function-like when the parenthesis touches the name.
     if(auto& body = definition.body; !body.empty() && body.front().kind == clang::tok::l_paren &&
                                      body.front().range.begin == definition.name.range.end) {
-        auto close = ranges::find_if(body, [](const Token& token) {
-            return token.kind == clang::tok::r_paren;
-        });
+        auto close = ranges::find(body, clang::tok::r_paren, &Token::kind);
         auto length = close == body.end() ? body.size() : close - body.begin() + 1;
         definition.parameters = body.take_front(length);
         body = body.drop_front(length);
@@ -182,185 +362,7 @@ std::optional<MacroDefinition> macro_definition(llvm::ArrayRef<Token> words) {
 }
 
 LexicalInfo lexical_scan(llvm::StringRef content, const clang::LangOptions& dialect) {
-    using ModuleDeclaration = LexicalInfo::ModuleDeclaration;
-
-    LexicalInfo info;
-    Lexer lexer(content, dialect, {.keep_comments = true});
-
-    auto record = [&](const Token& token) {
-        if(token.is_eof()) {
-            return;
-        }
-        info.tokens.push_back(token);
-        if(token.kind == clang::tok::comment) {
-            info.comments.push_back(comment_of(content, token));
-        }
-    };
-    // The next token but a comment; the comments before it are recorded.
-    auto lex = [&] {
-        while(true) {
-            auto token = lexer.advance();
-            record(token);
-            if(token.kind != clang::tok::comment) {
-                return token;
-            }
-        }
-    };
-    // What lex() returns next, unlexed but for the comments before it.
-    auto peek = [&] {
-        while(lexer.next().kind == clang::tok::comment) {
-            record(lexer.advance());
-        }
-        return lexer.next();
-    };
-
-    auto is_spelled = [&](const Token& token, llvm::StringRef spelling) {
-        return token.is_identifier() && token.text(content) == spelling;
-    };
-
-    // Open conditional blocks, innermost last, by their `#if`.
-    llvm::SmallVector<std::uint32_t> open;
-
-    auto scan_directive = [&](const Token& hash) {
-        Directive directive{.first = static_cast<std::uint32_t>(info.tokens.size() - 1)};
-        auto name = lex();
-        auto argument = name;
-        if(!name.is_eod() && !name.is_eof()) {
-            argument = lex();
-        }
-        auto token = argument;
-        while(!token.is_eod() && !token.is_eof()) {
-            token = lex();
-        }
-        directive.last = static_cast<std::uint32_t>(info.tokens.size() - 1);
-        directive.range = {hash.range.begin, token.range.begin};
-        auto word = [&](const Token& part) {
-            return part.is_eod() || part.is_eof() ? llvm::StringRef() : part.text(content);
-        };
-        directive.kind = directive_kind(word(name), word(argument));
-
-        auto index = static_cast<std::uint32_t>(info.directives.size());
-        directive.depth = static_cast<std::uint32_t>(open.size());
-        if(directive.kind == Directive::Kind::If) {
-            open.push_back(index);
-        } else if((directive.kind == Directive::Kind::Else ||
-                   directive.kind == Directive::Kind::EndIf) &&
-                  !open.empty()) {
-            directive.opening = open.back();
-            directive.depth -= 1;
-            if(directive.kind == Directive::Kind::EndIf) {
-                open.pop_back();
-            }
-        }
-        info.directives.push_back(directive);
-    };
-
-    auto advance_if = [&](llvm::function_ref<bool(const Token&)> pred) -> std::optional<Token> {
-        if(auto token = peek(); pred(token)) {
-            return lex();
-        }
-        return std::nullopt;
-    };
-
-    auto advance_if_kind = [&](TokenKind kind) {
-        return advance_if([&](const Token& token) { return token.kind == kind; });
-    };
-
-    auto lex_dotted = [&](llvm::SmallVectorImpl<LocalSourceRange>& parts) {
-        while(true) {
-            auto part = advance_if([](const Token& token) { return token.is_identifier(); });
-            if(!part) {
-                return;
-            }
-            parts.push_back(part->range);
-            if(!advance_if_kind(clang::tok::period)) {
-                return;
-            }
-        }
-    };
-
-    bool file_start = true;
-
-    while(true) {
-        auto token = lex();
-        if(token.is_eof()) {
-            break;
-        }
-
-        bool at_file_start = file_start;
-        file_start = false;
-
-        if(token.is_directive_hash()) {
-            scan_directive(token);
-            continue;
-        }
-
-        if(token.is_raw_string(content)) {
-            info.raw_strings.push_back(token.range);
-            continue;
-        }
-
-        // Valid code cannot begin a logical line with `module` (or `export
-        // module`) in any other meaning, so line-start matching is exact;
-        // stray matches in invalid code are filtered by the consumers'
-        // compiler-state cross-checks.
-        if(!token.is_at_start_of_line || !token.is_identifier()) {
-            continue;
-        }
-
-        ModuleDeclaration decl;
-        if(is_spelled(token, "export")) {
-            if(!is_spelled(peek(), "module")) {
-                continue;
-            }
-            decl.export_keyword = token.range;
-            token = lex();
-        } else if(!is_spelled(token, "module")) {
-            continue;
-        }
-        decl.keyword = token.range;
-
-        // `module;` introduces the global module fragment only as the
-        // file's first token; a bare `module;` anywhere else is nothing.
-        if(peek().kind == clang::tok::semi) {
-            if(at_file_start && !decl.export_keyword.valid()) {
-                decl.kind = ModuleDeclaration::Kind::GlobalFragment;
-                info.modules.push_back(std::move(decl));
-            }
-            continue;
-        }
-
-        // `module :private;` — the private fragment takes no export.
-        if(auto colon = advance_if_kind(clang::tok::colon)) {
-            decl.colon = colon->range;
-            auto is_private = [&](const Token& token) {
-                return is_spelled(token, "private");
-            };
-            if(auto private_keyword = advance_if(is_private);
-               private_keyword && !decl.export_keyword.valid()) {
-                decl.kind = ModuleDeclaration::Kind::PrivateFragment;
-                decl.partition_parts.push_back(private_keyword->range);
-                info.modules.push_back(std::move(decl));
-            }
-            continue;
-        }
-
-        lex_dotted(decl.name_parts);
-        if(decl.name_parts.empty()) {
-            continue;
-        }
-
-        if(auto colon = advance_if_kind(clang::tok::colon)) {
-            decl.colon = colon->range;
-            lex_dotted(decl.partition_parts);
-        }
-
-        decl.kind = ModuleDeclaration::Kind::Declaration;
-        info.modules.push_back(std::move(decl));
-    }
-
-    info.include_guard = find_include_guard(content, info);
-    return info;
+    return Scanner(content, dialect).scan();
 }
 
 std::vector<LexicalInfo::Comment> scan_comments(llvm::StringRef content,

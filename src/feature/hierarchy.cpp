@@ -75,14 +75,16 @@ std::vector<index::IndexQuery::Located> placements(const index::IndexQuery& inde
     if(definitions.size() < 2) {
         return {std::move(*canonical)};
     }
-    return ranges::to<std::vector>(definitions |
-                                   views::transform([&](index::IndexQuery::Placed& placed) {
-                                       return index::IndexQuery::Located{
-                                           .symbol = canonical->symbol,
-                                           .site = std::move(placed.site),
-                                           .extent = std::move(placed.extent),
-                                       };
-                                   }));
+    std::vector<index::IndexQuery::Located> result;
+    result.reserve(definitions.size());
+    for(auto& placed: definitions) {
+        result.push_back({
+            .symbol = canonical->symbol,
+            .site = std::move(placed.site),
+            .extent = std::move(placed.extent),
+        });
+    }
+    return result;
 }
 
 /// Each caller at the definition its calls are written in.
@@ -158,37 +160,78 @@ std::vector<DefinedFunction> defined_functions(const index::IndexQuery& index,
     return functions;
 }
 
+void record_referencing_function(
+    const index::IndexQuery& index,
+    const index::IndexSource& source,
+    const index::Relation& relation,
+    llvm::DenseMap<const index::Shard*, std::vector<DefinedFunction>>& functions,
+    llvm::DenseMap<index::SymbolHash, std::vector<index::Site>>& by_function) {
+    // An overlay's header entries come without a shard to look in.
+    if(!source.shard) {
+        return;
+    }
+    auto [it, inserted] = functions.try_emplace(source.shard);
+    if(inserted) {
+        it->second = defined_functions(index, source);
+    }
+    if(auto function = innermost_function(it->second, relation.range)) {
+        if(auto site = source.site(relation.range)) {
+            by_function[*function].push_back(*site);
+        }
+    }
+}
+
 std::vector<CallEdge> referencing_functions(const index::IndexQuery& index,
                                             index::SymbolHash hash,
                                             Fid anchor) {
     // Each file's function definitions, by their extents.
     llvm::DenseMap<const index::Shard*, std::vector<DefinedFunction>> functions;
     llvm::DenseMap<index::SymbolHash, std::vector<index::Site>> by_function;
-    auto visit = [&](const index::IndexSource& source, const index::Relation& relation) {
-        // An overlay's header entries come without a shard to look in.
-        if(!source.shard) {
-            return true;
-        }
-        auto [it, inserted] = functions.try_emplace(source.shard);
-        if(inserted) {
-            it->second = defined_functions(index, source);
-        }
-        if(auto function = innermost_function(it->second, relation.range)) {
-            if(auto site = source.site(relation.range)) {
-                by_function[*function].push_back(*site);
-            }
-        }
-        return true;
-    };
     for(auto kind: {RelationKind::Reference, RelationKind::Candidate, RelationKind::Guess}) {
-        index.for_each_relation(hash,
-                                anchor,
-                                kind,
-                                index::IndexQuery::Order::DiskFirst,
-                                {.preamble = false},
-                                visit);
+        index.for_each_relation(
+            hash,
+            anchor,
+            kind,
+            index::IndexQuery::Order::DiskFirst,
+            {.preamble = false},
+            [&](const index::IndexSource& source, const index::Relation& relation) {
+                record_referencing_function(index, source, relation, functions, by_function);
+                return true;
+            });
     }
     return located_callers(index, by_function);
+}
+
+/// The calls to `symbol` a site of `mark` covers, or those none covers.
+void add_marked_calls(const index::IndexQuery& index,
+                      index::SymbolHash symbol,
+                      Fid from,
+                      RelationKind mark,
+                      bool covered,
+                      llvm::DenseMap<index::SymbolHash, std::vector<index::Site>>& by_caller) {
+    llvm::DenseMap<index::SymbolHash, std::vector<index::Site>> through;
+    collect_by_target(index, symbol, from, RelationKind::Caller, through);
+    auto marks = index.sites(symbol, from, mark);
+    for(auto& [caller, calls]: through) {
+        for(auto& call: calls) {
+            // A call a macro spells sits at the whole
+            // invocation, the name it qualifies inside.
+            // FIXME: a qualified call and a virtual call
+            // one macro invocation spells share the
+            // invocation's site, so the qualified one hides
+            // the other and the override loses this caller.
+            bool matched = false;
+            for(const auto& site: marks) {
+                if(index::covers(call, site)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if(matched == covered) {
+                by_caller[caller].push_back(std::move(call));
+            }
+        }
+    }
 }
 
 }  // namespace
@@ -231,39 +274,26 @@ CallGraph call_graph(const index::IndexQuery& index,
         } else {
             llvm::DenseMap<index::SymbolHash, std::vector<index::Site>> by_caller;
             collect_by_target(index, root, anchor, RelationKind::Caller, by_caller);
-            // The calls to `symbol` a site of `mark` covers, or those none
-            // covers.
-            auto add_calls =
-                [&](index::SymbolHash symbol, Fid from, RelationKind mark, bool covered) {
-                    llvm::DenseMap<index::SymbolHash, std::vector<index::Site>> through;
-                    collect_by_target(index, symbol, from, RelationKind::Caller, through);
-                    auto marks = index.sites(symbol, from, mark);
-                    for(auto& [caller, calls]: through) {
-                        for(auto& call: calls) {
-                            // A call a macro spells sits at the whole
-                            // invocation, the name it qualifies inside.
-                            // FIXME: a qualified call and a virtual call
-                            // one macro invocation spells share the
-                            // invocation's site, so the qualified one hides
-                            // the other and the override loses this caller.
-                            if(ranges::any_of(marks, [&](const index::Site& site) {
-                                   return index::covers(call, site);
-                               }) == covered) {
-                                by_caller[caller].push_back(std::move(call));
-                            }
-                        }
-                    }
-                };
             // A call through a method the root overrides may dispatch to it,
             // save one naming that method by qualification.
             if(info && index::is_function(info->kind)) {
                 for(auto base: index.transitive_targets(root, anchor, RelationKind::Interface)) {
-                    add_calls(base.symbol, base.anchor, RelationKind::Direct, false);
+                    add_marked_calls(index,
+                                     base.symbol,
+                                     base.anchor,
+                                     RelationKind::Direct,
+                                     false,
+                                     by_caller);
                 }
             }
             if(info && index::name_form(info->flags) == index::NameForm::Selector) {
                 for(auto other: index::reached_by_selector(index, *info)) {
-                    add_calls(other.symbol, other.anchor, RelationKind::Candidate, true);
+                    add_marked_calls(index,
+                                     other.symbol,
+                                     other.anchor,
+                                     RelationKind::Candidate,
+                                     true,
+                                     by_caller);
                 }
             }
             graph.callers = located_callers(index, by_caller);

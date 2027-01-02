@@ -27,12 +27,15 @@ bool explicitly_specializes(const clang::ClassTemplateSpecializationDecl& instan
     if(!function) {
         return false;
     }
-    return ranges::any_of(instantiation.decls(), [&](const clang::Decl* decl) {
+    for(const clang::Decl* decl: instantiation.decls()) {
         auto* specialized = llvm::dyn_cast<clang::FunctionDecl>(decl);
         auto* pattern = specialized ? specialized->getInstantiatedFromMemberFunction() : nullptr;
-        return pattern && pattern->getCanonicalDecl() == function->getCanonicalDecl() &&
-               specialized->getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization;
-    });
+        if(pattern && pattern->getCanonicalDecl() == function->getCanonicalDecl() &&
+           specialized->getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The parameter lists through which `var` can name the parameters of the
@@ -177,19 +180,22 @@ bool TemplateResolver::specializable(clang::QualType type) {
     if(!CTD || !TST->isDependentType()) {
         return false;
     }
-    auto matches = [&](const clang::ClassTemplateSpecializationDecl* specialization) {
-        return specialization != chosen && may_match(context,
-                                                     TST->template_arguments(),
-                                                     specialization->getTemplateArgs().asArray());
-    };
+    auto arguments = TST->template_arguments();
     llvm::SmallVector<clang::ClassTemplatePartialSpecializationDecl*> partials;
     CTD->getPartialSpecializations(partials);
-    return ranges::any_of(partials, matches) ||
-           ranges::any_of(CTD->specializations(),
-                          [&](const clang::ClassTemplateSpecializationDecl* specialization) {
-                              return decls::explicitly_specialized(specialization) &&
-                                     matches(specialization);
-                          });
+    for(const auto* partial: partials) {
+        if(partial != chosen &&
+           may_match(context, arguments, partial->getTemplateArgs().asArray())) {
+            return true;
+        }
+    }
+    for(const auto* specialization: CTD->specializations()) {
+        if(decls::explicitly_specialized(specialization) && specialization != chosen &&
+           may_match(context, arguments, specialization->getTemplateArgs().asArray())) {
+            return true;
+        }
+    }
+    return false;
 }
 
 clang::QualType TemplateResolver::deduce(const clang::VarDecl* var) {

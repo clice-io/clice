@@ -32,6 +32,65 @@ namespace clice {
 using ipc::RequestResult;
 using RequestContext = ipc::BincodePeer::RequestContext;
 
+namespace {
+
+bool diagnostic_points_at_pch(const Diagnostic& diag,
+                              llvm::StringRef pch_path,
+                              const std::unordered_map<std::string, std::string>& pcms) {
+    llvm::StringRef message = diag.message;
+    if(message.contains(pch_path)) {
+        return true;
+    }
+    if(!diag.id.is_deserialization_error()) {
+        return false;
+    }
+    for(auto& [_, pcm_path]: pcms) {
+        if(message.contains(pcm_path)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A failed parse whose diagnostics point at the consumed PCH: either a
+/// diagnostic names the blob's path outright, or it is an
+/// AST-deserialization error naming no other prebuilt input
+/// (that family's messages do not reliably carry the path —
+/// "malformed or corrupted precompiled file: 'Blob ends too
+/// soon'"). The reader rejects a blob at setup, or finds it
+/// corrupt halfway through, which is fatal. User-code failures
+/// (missing include, bad flags) match neither, so the master never
+/// rebuilds an innocent shared PCH over a failure it did not cause;
+/// a header changed since the build names the blob, and the pair
+/// is stale then. An anonymous read error with PCMs
+/// in play is ambiguous; suspecting the PCH costs at most one
+/// retracted pair per attempt and self-corrects on the retry.
+std::string find_pch_consume_failure(llvm::ArrayRef<Diagnostic> diagnostics,
+                                     llvm::StringRef pch_path,
+                                     const std::unordered_map<std::string, std::string>& pcms) {
+    llvm::SmallVector<llvm::StringRef> said;
+    for(auto& diag: diagnostics) {
+        bool matches = diagnostic_points_at_pch(diag, pch_path, pcms);
+        if(!matches) {
+            for(auto& note: diag.notes) {
+                if(diagnostic_points_at_pch(note, pch_path, pcms)) {
+                    matches = true;
+                    break;
+                }
+            }
+        }
+        if(matches) {
+            said.push_back(diag.message);
+            for(auto& note: diag.notes) {
+                said.push_back(note.message);
+            }
+        }
+    }
+    return llvm::join(said, "; ");
+}
+
+}  // namespace
+
 struct DocumentEntry {
     /// The AST of the last compile that completed; null while a compile
     /// runs, and after one that did not complete.
@@ -322,42 +381,9 @@ RequestResult<worker::CompileParams>
             worker::CompileResult result;
             result.version = params.version;
 
-            // A failed parse whose diagnostics point at the consumed PCH: either a
-            // diagnostic names the blob's path outright, or it is an
-            // AST-deserialization error naming no other prebuilt input
-            // (that family's messages do not reliably carry the path —
-            // "malformed or corrupted precompiled file: 'Blob ends too
-            // soon'"). The reader rejects a blob at setup, or finds it
-            // corrupt halfway through, which is fatal. User-code failures
-            // (missing include, bad flags) match neither, so the master never
-            // rebuilds an innocent shared PCH over a failure it did not cause;
-            // a header changed since the build names the blob, and the pair
-            // is stale then. An anonymous read error with PCMs
-            // in play is ambiguous; suspecting the PCH costs at most one
-            // retracted pair per attempt and self-corrects on the retry.
             if((!unit->completed() || unit->fatal_error()) && !params.pch.first.empty()) {
-                auto points_at_pch = [&](const Diagnostic& diag) {
-                    llvm::StringRef message = diag.message;
-                    if(message.contains(params.pch.first)) {
-                        return true;
-                    }
-                    if(!diag.id.is_deserialization_error()) {
-                        return false;
-                    }
-                    return ranges::none_of(params.pcms, [&](auto& entry) {
-                        return message.contains(entry.second);
-                    });
-                };
-                llvm::SmallVector<llvm::StringRef> said;
-                for(auto& diag: unit->diagnostics()) {
-                    if(points_at_pch(diag) || ranges::any_of(diag.notes, points_at_pch)) {
-                        said.push_back(diag.message);
-                        for(auto& note: diag.notes) {
-                            said.push_back(note.message);
-                        }
-                    }
-                }
-                result.pch_consume_failure = llvm::join(said, "; ");
+                result.pch_consume_failure =
+                    find_pch_consume_failure(unit->diagnostics(), params.pch.first, params.pcms);
             }
 
             std::optional<std::string> index_error;

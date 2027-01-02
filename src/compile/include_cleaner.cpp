@@ -89,12 +89,14 @@ private:
         }
         ranges::sort(pragmas.iwyu_public);
 
+        using ExportEntry = std::pair<std::string, std::vector<std::string>>;
+
         pragmas.iwyu_export_by.reserve(iwyu_export_by.size());
         for(auto& entry: iwyu_export_by) {
             sort_unique(entry.getValue());
             pragmas.iwyu_export_by.emplace_back(entry.getKey().str(), std::move(entry.getValue()));
         }
-        ranges::sort(pragmas.iwyu_export_by, {}, [](const auto& item) { return item.first; });
+        ranges::sort(pragmas.iwyu_export_by, {}, &ExportEntry::first);
 
         pragmas.std_iwyu_export_by.reserve(std_iwyu_export_by.size());
         for(auto& entry: std_iwyu_export_by) {
@@ -102,7 +104,7 @@ private:
             pragmas.std_iwyu_export_by.emplace_back(entry.getKey().str(),
                                                     std::move(entry.getValue()));
         }
-        ranges::sort(pragmas.std_iwyu_export_by, {}, [](const auto& item) { return item.first; });
+        ranges::sort(pragmas.std_iwyu_export_by, {}, &ExportEntry::first);
 
         pragmas.non_self_contained.reserve(non_self_contained.size());
         for(const auto& entry: non_self_contained) {

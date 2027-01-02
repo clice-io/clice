@@ -155,11 +155,12 @@ std::unique_ptr<clang::CompilerInvocation>
     // to it: in a long body (a test case of many checks), completion and
     // signature help analyze every earlier statement on each request, those
     // of blocks closed before the point too.
-    front_opts.SkipFunctionBodies =
-        params.skip_bodies || params.kind == CompilationKind::Completion ||
-        params.instantiating.has_value() ||
-        ranges::any_of(params.function_bodies.rules,
-                       [](const FunctionBodyRules::Rule& rule) { return rule.skip == true; });
+    front_opts.SkipFunctionBodies = params.skip_bodies ||
+                                    params.kind == CompilationKind::Completion ||
+                                    params.instantiating.has_value() ||
+                                    ranges::contains(params.function_bodies.rules,
+                                                     std::optional(true),
+                                                     &FunctionBodyRules::Rule::skip);
     // A precompiled header or module embedding its sources overrides them in
     // every compile reading it, where another holding the same files then
     // refuses to load. clice reads the files on disk and checks them for
@@ -721,9 +722,9 @@ private:
 /// was built under, which conflict with the unit's own — not for its
 /// bytes, a failure the master must still see to retract the PCH.
 static bool refused_for_options(CompilationUnit& unit) {
-    return ranges::any_of(unit.diagnostics(), [](const Diagnostic& diag) {
+    for(const auto& diag: unit.diagnostics()) {
         if(diag.id.source != DiagnosticSource::Clang) {
-            return false;
+            continue;
         }
         switch(diag.id.value) {
             case clang::diag::err_ast_file_codegenopt_mismatch:
@@ -737,9 +738,10 @@ static bool refused_for_options(CompilationUnit& unit) {
             case clang::diag::err_ast_file_targetopt_feature_mismatch:
             case clang::diag::err_ast_file_targetopt_mismatch:
             case clang::diag::err_ast_file_undef: return true;
-            default: return false;
+            default: break;
         }
-    });
+    }
+    return false;
 }
 
 static std::unique_ptr<clang::FrontendAction> frontend_action(CompilationKind kind,

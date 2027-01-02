@@ -27,39 +27,41 @@ bool components_all_absolute(llvm::StringRef value) {
     });
 }
 
+bool compute_search_env_all_absolute() {
+#ifdef _WIN32
+    for(const char* name: {"INCLUDE", "LIB", "PATH"}) {
+        if(auto value = env_string(name)) {
+            if(!components_all_absolute(*value))
+                return false;
+        }
+    }
+#else
+    for(const char* name: {"PATH",
+                           "CPATH",
+                           "C_INCLUDE_PATH",
+                           "CPLUS_INCLUDE_PATH",
+                           "OBJC_INCLUDE_PATH",
+                           "COMPILER_PATH",
+                           "LIBRARY_PATH"}) {
+        if(auto value = env_string(name)) {
+            if(!components_all_absolute(*value))
+                return false;
+        }
+    }
+    /// A single path, not a list.
+    if(auto prefix = env_string("GCC_EXEC_PREFIX")) {
+        if(!path::is_absolute(*prefix))
+            return false;
+    }
+#endif
+    return true;
+}
+
 /// Whether every search-path environment variable the compiler consults is
 /// absolute — one of the cwd-insensitivity conditions. Computed once: the
 /// server never mutates its environment.
 bool search_env_all_absolute() {
-    const static bool result = [] {
-#ifdef _WIN32
-        for(const char* name: {"INCLUDE", "LIB", "PATH"}) {
-            if(auto value = env_string(name)) {
-                if(!components_all_absolute(*value))
-                    return false;
-            }
-        }
-#else
-        for(const char* name: {"PATH",
-                               "CPATH",
-                               "C_INCLUDE_PATH",
-                               "CPLUS_INCLUDE_PATH",
-                               "OBJC_INCLUDE_PATH",
-                               "COMPILER_PATH",
-                               "LIBRARY_PATH"}) {
-            if(auto value = env_string(name)) {
-                if(!components_all_absolute(*value))
-                    return false;
-            }
-        }
-        /// A single path, not a list.
-        if(auto prefix = env_string("GCC_EXEC_PREFIX")) {
-            if(!path::is_absolute(*prefix))
-                return false;
-        }
-#endif
-        return true;
-    }();
+    const static bool result = compute_search_env_all_absolute();
     return result;
 }
 
@@ -241,6 +243,61 @@ std::size_t forwarded_start(llvm::ArrayRef<std::string> tokens, const Command& c
         return a == b;
     });
     return run.begin() - tokens.begin();
+}
+
+struct PendingQuery {
+    std::string key;
+
+    CommandID command;
+
+    InputKind input;
+
+    QuerySpec spec;
+
+    /// A build chose the compiler: the builtin command's names one
+    /// nobody did, and its query failing is no error.
+    bool chosen = false;
+};
+
+struct QueryResult {
+    std::string key;
+
+    CommandID command;
+
+    InputKind input;
+
+    std::expected<Job, std::string> result;
+
+    bool chosen;
+
+    bool missing;
+};
+
+// The query is moved into the coroutine frame as a parameter, so the
+// argument references stay valid for the coroutine's whole lifetime.
+async::task<QueryResult> run_query_task(PendingQuery p, async::semaphore& drivers) {
+    auto running = co_await drivers.scoped_acquire();
+    auto result = co_await query_one(p.spec);
+    bool missing = !result && !driver_found(p.spec);
+    co_return QueryResult{std::move(p.key),
+                          p.command,
+                          p.input,
+                          std::move(result),
+                          p.chosen,
+                          missing};
+}
+
+async::task<kotatsu::small_vector<QueryResult>> run_all_queries(std::vector<PendingQuery> pending) {
+    // A database whose commands key thousands of queries would otherwise
+    // run thousands of drivers at once.
+    async::semaphore drivers(sys::parallelism());
+    std::vector<async::task<QueryResult>> tasks;
+    tasks.reserve(pending.size());
+    for(auto& p: pending) {
+        tasks.push_back(run_query_task(std::move(p), drivers));
+    }
+
+    co_return co_await async::when_all(std::move(tasks));
 }
 
 }  // namespace
@@ -487,10 +544,9 @@ Toolchain::ResolvedID Toolchain::synthesize(CommandID id, const Frontend& query)
     /// purview never names, partial specializations among them. --precompile
     /// writes a full BMI to -o whatever the driver asks for, and a reduced
     /// one only to a module output the command names.
-    auto has = [&](unsigned id) {
-        return ranges::any_of(command.args, [&](const Arg& arg) { return arg.opt_id == id; });
-    };
-    bool full_bmi = has(clang_options::OPT__precompile) && !has(clang_options::OPT_fmodule_output);
+    bool full_bmi =
+        ranges::contains(command.args, clang_options::OPT__precompile, &Arg::opt_id) &&
+        !ranges::contains(command.args, clang_options::OPT_fmodule_output, &Arg::opt_id);
 
     auto local = [](const Arg& arg) {
         return LocalArg{
@@ -502,7 +558,7 @@ Toolchain::ResolvedID Toolchain::synthesize(CommandID id, const Frontend& query)
         };
     };
     std::vector<LocalArg> staged;
-    auto stage = [&](llvm::ArrayRef<Arg> args) {
+    auto stage = [&staged, full_bmi, &local](llvm::ArrayRef<Arg> args) {
         for(auto& arg: args) {
             if(!(full_bmi && arg.opt_id == clang_options::OPT_fmodules_reduced_bmi)) {
                 staged.push_back(local(arg));
@@ -695,19 +751,8 @@ std::expected<Toolchain::ResolvedCommand, std::string>
 }
 
 void Toolchain::warm(llvm::ArrayRef<CommandRef> refs, WarmOptions options) {
-    struct Pending {
-        std::string key;
-        CommandID command;
-        InputKind input;
-        QuerySpec spec;
-
-        /// A build chose the compiler: the builtin command's names one
-        /// nobody did, and its query failing is no error.
-        bool chosen = false;
-    };
-
     llvm::StringMap<std::size_t> seen;
-    std::vector<Pending> pending;
+    std::vector<PendingQuery> pending;
 
     for(auto& ref: refs) {
         auto admission = admit_query(ref.command, ref.language);
@@ -736,42 +781,7 @@ void Toolchain::warm(llvm::ArrayRef<CommandRef> refs, WarmOptions options) {
 
     // Run the queries concurrently on a local event loop. The interface
     // stays synchronous: block until all complete, then fill the cache here.
-    struct QueryResult {
-        std::string key;
-        CommandID command;
-        InputKind input;
-        std::expected<Job, std::string> result;
-        bool chosen;
-        bool missing;
-    };
-
-    // The query is moved into the coroutine frame as a parameter, so the
-    // argument references stay valid for the coroutine's whole lifetime.
-    auto make_task = [](Pending p, async::semaphore& drivers) -> async::task<QueryResult> {
-        auto running = co_await drivers.scoped_acquire();
-        auto result = co_await query_one(p.spec);
-        bool missing = !result && !driver_found(p.spec);
-        co_return QueryResult{std::move(p.key),
-                              p.command,
-                              p.input,
-                              std::move(result),
-                              p.chosen,
-                              missing};
-    };
-
-    auto query_all = [&]() -> async::task<kotatsu::small_vector<QueryResult>> {
-        // A database whose commands key thousands of queries would otherwise
-        // run thousands of drivers at once.
-        async::semaphore drivers(sys::parallelism());
-        std::vector<async::task<QueryResult>> tasks;
-        tasks.reserve(pending.size());
-        for(auto& p: pending) {
-            tasks.push_back(make_task(std::move(p), drivers));
-        }
-
-        co_return co_await async::when_all(std::move(tasks));
-    };
-    auto [results] = async::run(query_all());
+    auto [results] = async::run(run_all_queries(std::move(pending)));
 
     std::size_t succeeded = 0;
     for(auto& o: *results) {

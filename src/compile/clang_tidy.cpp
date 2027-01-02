@@ -459,40 +459,43 @@ tidy::ClangTidyOptions create_options(const TidyParams& params, bool batch) {
     return opts;
 }
 
+/// -Wp,/-Wl,/-Wa, are driver pass-throughs, not warning flags: they must
+/// reach the command, while true -W warning flags stay on the
+/// warning-options path where the Checks gate applies.
+bool non_warning_arg(llvm::StringRef ref) {
+    return !ref.starts_with("-W") || ref.starts_with("-Wp,") || ref.starts_with("-Wl,") ||
+           ref.starts_with("-Wa,");
+}
+
+/// A -X<tool> forwards its next token, so the pair is kept or dropped as
+/// one unit by its operand — a lone survivor would consume whatever follows
+/// it on the final command (the source path, say).
+bool forwards_operand(llvm::StringRef ref) {
+    return ref == "-Xclang" || ref == "-Xpreprocessor" || ref == "-Xlinker" ||
+           ref == "-Xassembler" || ref.starts_with("-Xarch_");
+}
+
+void filter_command_args(llvm::ArrayRef<std::string> args, std::vector<std::string>& out) {
+    for(std::size_t i = 0; i < args.size(); i += 1) {
+        llvm::StringRef ref(args[i]);
+        if(forwards_operand(ref) && i + 1 < args.size()) {
+            if(non_warning_arg(args[i + 1])) {
+                out.push_back(args[i]);
+                out.push_back(args[i + 1]);
+            }
+            i += 1;
+        } else if(non_warning_arg(ref)) {
+            out.push_back(args[i]);
+        }
+    }
+}
+
 }  // namespace
 
 CommandExtraArgs command_extra_args(const TidyParams& params) {
-    // -Wp,/-Wl,/-Wa, are driver pass-throughs, not warning flags: they
-    // must reach the command, while true -W warning flags stay on the
-    // warning-options path where the Checks gate applies.
-    auto non_warning = [](llvm::StringRef ref) {
-        return !ref.starts_with("-W") || ref.starts_with("-Wp,") || ref.starts_with("-Wl,") ||
-               ref.starts_with("-Wa,");
-    };
-    // A -X<tool> forwards its next token, so the pair is kept or dropped
-    // as one unit by its operand — a lone survivor would consume
-    // whatever follows it on the final command (the source path, say).
-    auto forwards_operand = [](llvm::StringRef ref) {
-        return ref == "-Xclang" || ref == "-Xpreprocessor" || ref == "-Xlinker" ||
-               ref == "-Xassembler" || ref.starts_with("-Xarch_");
-    };
-    auto filter_into = [&](llvm::ArrayRef<std::string> args, std::vector<std::string>& out) {
-        for(std::size_t i = 0; i < args.size(); i += 1) {
-            llvm::StringRef ref(args[i]);
-            if(forwards_operand(ref) && i + 1 < args.size()) {
-                if(non_warning(args[i + 1])) {
-                    out.push_back(args[i]);
-                    out.push_back(args[i + 1]);
-                }
-                i += 1;
-            } else if(non_warning(ref)) {
-                out.push_back(args[i]);
-            }
-        }
-    };
     CommandExtraArgs split;
-    filter_into(params.extra_args_before, split.prepend);
-    filter_into(params.extra_args, split.append);
+    filter_command_args(params.extra_args_before, split.prepend);
+    filter_command_args(params.extra_args, split.append);
     split.remove = params.removed_args;
     return split;
 }
@@ -801,9 +804,8 @@ TidyResolution resolve_tidy_params(llvm::StringRef file) {
     resolution.errors = std::move(provider.errors);
     // What the options merged from the files says is wrong shows at the top
     // of the nearest.
-    auto in_nearest = [&](std::string message) {
-        auto nearest =
-            ranges::find_if(reads->files, [](const ReportedInput& read) { return !read.absent; });
+    auto in_nearest = [&resolution, &reads](std::string message) {
+        auto nearest = ranges::find(reads->files, false, &ReportedInput::absent);
         resolution.errors.push_back({.path = nearest->path, .message = std::move(message)});
     };
     // clang-tidy reads an extension without its dot, in letters and digits;
@@ -816,21 +818,22 @@ TidyResolution resolve_tidy_params(llvm::StringRef file) {
         if(!*extensions) {
             continue;
         }
-        auto invalid = ranges::find_if(**extensions, [](llvm::StringRef extension) {
-            return !ranges::all_of(extension.trim(), clang::isAlphanumeric);
-        });
-        if(invalid != (*extensions)->end()) {
+        for(const auto& extension: **extensions) {
+            if(ranges::all_of(llvm::StringRef(extension).trim(), clang::isAlphanumeric)) {
+                continue;
+            }
             auto message = std::format(
                 "{} lists `{}`, but clang-tidy takes an extension without its dot, in letters "
                 "and digits (`h`, not `.h`)",
                 option,
-                *invalid);
+                extension);
             if(!resolution.error.empty()) {
                 resolution.error += '\n';
             }
             resolution.error += message;
             in_nearest(std::move(message));
             extensions->reset();
+            break;
         }
     }
     auto& params = resolution.params;

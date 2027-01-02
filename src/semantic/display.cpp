@@ -790,7 +790,7 @@ auto quoted(const clang::ASTContext& context,
         }
         // Octal, three digits at most: a hex escape would run on into a hex
         // digit after it.
-        auto escape = [&] {
+        auto escape = [&text, c] {
             text += '\\';
             for(auto shift: {6, 3, 0}) {
                 text += static_cast<char>('0' + ((c >> shift) & 7));
@@ -1345,9 +1345,12 @@ bool within(const clang::Stmt& stmt, std::uint32_t& budget) {
     }
     budget -= 1;
     if(const auto* lambda = llvm::dyn_cast<clang::LambdaExpr>(written)) {
-        return ranges::all_of(lambda->capture_inits(), [&](const clang::Expr* init) {
-            return !init || within(*init, budget);
-        });
+        for(const clang::Expr* init: lambda->capture_inits()) {
+            if(init && !within(*init, budget)) {
+                return false;
+            }
+        }
+        return true;
     }
     for(const auto* child: written->children()) {
         if(child && !within(*child, budget)) {
@@ -1726,11 +1729,18 @@ struct DeclarationPrinter {
         auto type_begin = expand(type_spec.getBegin());
         auto type_end = expand(type_spec.getEnd());
         bool instance = instantiated(decl);
+        struct MacroUse {
+            clang::SourceLocation location;
+            std::size_t index;
+        };
+        struct PlacedAttribute {
+            clang::SourceLocation location;
+            std::string text;
+        };
         /// The macro uses already printed, by where they begin.
-        llvm::SmallVector<std::pair<clang::SourceLocation, std::size_t>> uses;
-        using Placed = llvm::SmallVector<std::pair<clang::SourceLocation, std::string>>;
-        Placed before;
-        Placed after;
+        llvm::SmallVector<MacroUse> uses;
+        llvm::SmallVector<PlacedAttribute> before;
+        llvm::SmallVector<PlacedAttribute> after;
         llvm::SmallVector<std::pair<const clang::Attr*, clang::SourceLocation>> shown;
         /// The macro uses naming no attribute, by where they begin: a macro
         /// writing a specifier names none of the use's attributes, even one
@@ -1770,20 +1780,16 @@ struct DeclarationPrinter {
                 bool named = !whole && !ranges::contains(unnamed, expansion.getBegin());
                 location = expansion.getBegin();
                 if(named) {
-                    auto use = ranges::find_if(uses, [&](const auto& entry) {
-                        return entry.first == location;
-                    });
+                    auto use = ranges::find(uses, location, &MacroUse::location);
                     if(use != uses.end()) {
-                        macros[use->second].attributes += " " + printed(*attr);
+                        macros[use->index].attributes += " " + printed(*attr);
                         continue;
                     }
                     text = clang::Lexer::getSourceText(expansion, sources, context.getLangOpts())
                                .str();
-                    auto known = ranges::find_if(macros, [&](const AttributeMacro& macro) {
-                        return macro.use == text;
-                    });
+                    auto known = ranges::find(macros, text, &AttributeMacro::use);
                     if(known == macros.end()) {
-                        uses.emplace_back(location, macros.size());
+                        uses.push_back({location, macros.size()});
                         macros.push_back({text, printed(*attr)});
                     }
                 }
@@ -1798,19 +1804,22 @@ struct DeclarationPrinter {
                     : after;
             /// By where each ends: an attribute with arguments in
             /// `[[using gnu: used, aligned(8)]]` starts at the scope.
-            if(ranges::none_of(side, [&](const auto& entry) { return entry.second == text; })) {
-                side.emplace_back(attr->getRange().isValid() ? attr->getRange().getEnd() : location,
-                                  std::move(text));
+            if(!ranges::contains(side, text, &PlacedAttribute::text)) {
+                side.push_back({attr->getRange().isValid() ? attr->getRange().getEnd() : location,
+                                std::move(text)});
             }
         }
-        auto ordered = [&](Placed& side) {
-            ranges::stable_sort(side, [&](const auto& left, const auto& right) {
-                return sources.isBeforeInTranslationUnit(sources.getExpansionLoc(left.first),
-                                                         sources.getExpansionLoc(right.first));
-            });
+        auto ordered = [&sources](llvm::SmallVectorImpl<PlacedAttribute>& side) {
+            ranges::stable_sort(
+                side,
+                [&sources](const PlacedAttribute& left, const PlacedAttribute& right) {
+                    return sources.isBeforeInTranslationUnit(
+                        sources.getExpansionLoc(left.location),
+                        sources.getExpansionLoc(right.location));
+                });
             std::vector<std::string> texts;
             for(auto& entry: side) {
-                texts.push_back(std::move(entry.second));
+                texts.push_back(std::move(entry.text));
             }
             return texts;
         };
@@ -3026,14 +3035,19 @@ bool inherits(const clang::CXXRecordDecl& derived,
     if(!derived.isDerivedFrom(&record, paths) || !derived.lookup(name).empty()) {
         return false;
     }
-    return ranges::all_of(paths, [&](const clang::CXXBasePath& path) {
-        return path.Access == clang::AS_public &&
-               ranges::all_of(path, [&](const clang::CXXBasePathElement& element) {
-                   const auto* base = element.Base->getType()->getAsCXXRecordDecl();
-                   return base->getCanonicalDecl() == record.getCanonicalDecl() ||
-                          base->lookup(name).empty();
-               });
-    });
+    for(const clang::CXXBasePath& path: paths) {
+        if(path.Access != clang::AS_public) {
+            return false;
+        }
+        for(const clang::CXXBasePathElement& element: path) {
+            const auto* base = element.Base->getType()->getAsCXXRecordDecl();
+            if(base->getCanonicalDecl() != record.getCanonicalDecl() &&
+               !base->lookup(name).empty()) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 /// The class derived from `record` through which a member access in `expr`
@@ -3175,7 +3189,7 @@ auto ReadableTypes::qualifier(const clang::NamedDecl& decl,
     const clang::DeclContext* shown = scope ? scope : context.getTranslationUnitDecl();
     /// A class's members are found unqualified in the classes derived from
     /// it.
-    auto found = [&](const clang::CXXRecordDecl& record) {
+    auto found = [shown](const clang::CXXRecordDecl& record) {
         for(const auto* outer = shown; outer; outer = outer->getParent()) {
             const auto* derived = llvm::dyn_cast<clang::CXXRecordDecl>(outer);
             if(derived && derived->hasDefinition() && derived->isDerivedFrom(&record)) {
@@ -3343,30 +3357,34 @@ bool ReadableTypes::shows_internal(clang::QualType type) const {
     return shows_internal(T->getPointeeType());
 }
 
+static void add_alias_class(const ReadableTypes& readable,
+                            clang::QualType candidate,
+                            const clang::Type* target,
+                            llvm::SmallVectorImpl<const clang::CXXRecordDecl*>& classes) {
+    if(candidate.isNull() || candidate->isDependentType()) {
+        return;
+    }
+    candidate = candidate.getNonReferenceType();
+    if(candidate->isPointerType()) {
+        candidate = candidate->getPointeeType();
+    }
+    // Naming the tag through a class that spells it in its arguments
+    // (`reverse_iterator<T>::iterator_type`) would need its name first.
+    const auto* record = candidate->getAsCXXRecordDecl();
+    if(record && record->hasDefinition() && !readable.internal(record) &&
+       !ranges::contains(classes, record) && !mentions(*record, target)) {
+        classes.push_back(record);
+    }
+}
+
 auto ReadableTypes::public_alias(const clang::TagDecl& tag, const clang::Expr* source) const
     -> const clang::TypedefNameDecl* {
     auto type = context.getCanonicalTagType(&tag);
     llvm::SmallVector<const clang::CXXRecordDecl*, 4> classes;
-    auto add = [&](clang::QualType candidate) {
-        if(candidate.isNull() || candidate->isDependentType()) {
-            return;
-        }
-        candidate = candidate.getNonReferenceType();
-        if(candidate->isPointerType()) {
-            candidate = candidate->getPointeeType();
-        }
-        // Naming the tag through a class that spells it in its arguments
-        // (`reverse_iterator<T>::iterator_type`) would need its name first.
-        const auto* record = candidate->getAsCXXRecordDecl();
-        if(record && record->hasDefinition() && !internal(record) &&
-           !ranges::contains(classes, record) && !mentions(*record, type.getTypePtr())) {
-            classes.push_back(record);
-        }
-    };
     if(const auto* spec = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(&tag)) {
         for(const auto& argument: spec->getTemplateArgs().asArray()) {
             if(argument.getKind() == clang::TemplateArgument::Type) {
-                add(argument.getAsType());
+                add_alias_class(*this, argument.getAsType(), type.getTypePtr(), classes);
             }
         }
     }
@@ -3377,7 +3395,7 @@ auto ReadableTypes::public_alias(const clang::TagDecl& tag, const clang::Expr* s
     while(!pending.empty()) {
         const auto* stmt = pending.pop_back_val();
         if(const auto* expr = llvm::dyn_cast<clang::Expr>(stmt)) {
-            add(expr->getType());
+            add_alias_class(*this, expr->getType(), type.getTypePtr(), classes);
         }
         // A lambda's body is no part of what it is passed to.
         if(!llvm::isa<clang::LambdaExpr>(stmt)) {
@@ -3517,11 +3535,11 @@ auto ReadableTypes::standard_alias(const clang::ClassTemplateSpecializationDecl&
     if(!inserted) {
         return cached->second;
     }
-    const auto* typedefs = ranges::find_if(standard_typedefs, [&](const StandardTypedefs& entry) {
-        return entry.pattern == spec.getSpecializedTemplate()->getName();
-    });
+    const auto* typedefs = ranges::find(standard_typedefs,
+                                        spec.getSpecializedTemplate()->getName(),
+                                        &StandardTypedefs::pattern);
     const auto* outermost = decls::outermost_namespace(&spec);
-    if(typedefs == std::end(standard_typedefs) || !outermost || !outermost->isStdNamespace()) {
+    if(typedefs == ranges::end(standard_typedefs) || !outermost || !outermost->isStdNamespace()) {
         return nullptr;
     }
 
@@ -3599,16 +3617,12 @@ auto ReadableTypes::arguments_of(const clang::NamedDecl* param, unsigned index, 
     }
     /// The parameter of any of its declarations: libstdc++ declares `map`
     /// again after its definition, whose members name the definition's.
-    auto declares = [&](const clang::TemplateDecl& decl) {
-        const auto* params = decl.getTemplateParameters();
+    auto declares = [param, index](const clang::TemplateDecl* decl) {
+        const auto* params = decl->getTemplateParameters();
         return index < params->size() && params->getParam(index) == param;
     };
     const auto* redeclarable = llvm::dyn_cast<clang::RedeclarableTemplateDecl>(pattern);
-    bool own = redeclarable ? ranges::any_of(redeclarable->redecls(),
-                                             [&](const clang::RedeclarableTemplateDecl* redecl) {
-                                                 return declares(*redecl);
-                                             })
-                            : declares(*pattern);
+    bool own = redeclarable ? ranges::any_of(redeclarable->redecls(), declares) : declares(pattern);
     if(!own) {
         return std::nullopt;
     }
@@ -3639,6 +3653,51 @@ auto ReadableTypes::underlying(clang::QualType type,
     llvm::SaveAndRestore read(substitution, specialization);
     return readable(type, scope, nullptr, Sugar::Library);
 }
+
+namespace {
+
+struct ExpandedPack {
+    const clang::NamedDecl* param = nullptr;
+    unsigned index = 0;
+    clang::Qualifiers qualifiers;
+};
+
+/// What an expansion of a pack of the template the substitution names
+/// (`Bs...`, `const Bs...`) reads as: the parameter it expands and the
+/// qualifiers its pattern adds.
+auto expanded_pack(const clang::TemplateArgument& argument) -> ExpandedPack {
+    ExpandedPack result;
+    if(argument.getKind() == clang::TemplateArgument::Type) {
+        const auto* expansion = argument.getAsType()->getAs<clang::PackExpansionType>();
+        if(const auto* param = expansion
+                                   ? expansion->getPattern()->getAs<clang::TemplateTypeParmType>()
+                                   : nullptr) {
+            result.param = param->getDecl();
+            result.index = param->getIndex();
+            result.qualifiers = expansion->getPattern().getCanonicalType().getQualifiers();
+        }
+    } else if(argument.getKind() == clang::TemplateArgument::Expression) {
+        const auto* expansion = llvm::dyn_cast<clang::PackExpansionExpr>(argument.getAsExpr());
+        const auto* name =
+            expansion
+                ? llvm::dyn_cast<clang::DeclRefExpr>(expansion->getPattern()->IgnoreParenImpCasts())
+                : nullptr;
+        if(const auto* param =
+               name ? llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(name->getDecl()) : nullptr) {
+            result.param = param;
+            result.index = param->getIndex();
+        }
+    } else if(argument.getKind() == clang::TemplateArgument::TemplateExpansion) {
+        if(const auto* param = llvm::dyn_cast_or_null<clang::TemplateTemplateParmDecl>(
+               argument.getAsTemplateOrTemplatePattern().getAsTemplateDecl())) {
+            result.param = param;
+            result.index = param->getIndex();
+        }
+    }
+    return result;
+}
+
+}  // namespace
 
 auto ReadableTypes::readable(clang::QualType type,
                              const clang::DeclContext* scope,
@@ -3867,61 +3926,24 @@ auto ReadableTypes::readable(clang::QualType type,
         return type;
     }
 
-    /// What an expansion of a pack of the template the substitution names
-    /// (`Bs...`, `const Bs...`) reads as: the arguments the pack takes, the
-    /// code's own, each with the qualifiers the pattern adds.
-    clang::Qualifiers qualifiers;
-    auto expanded = [&](const clang::TemplateArgument& argument)
-        -> std::optional<llvm::ArrayRef<clang::TemplateArgument>> {
-        const clang::NamedDecl* pack = nullptr;
-        unsigned index = 0;
-        qualifiers = {};
-        if(argument.getKind() == clang::TemplateArgument::Type) {
-            const auto* expansion = argument.getAsType()->getAs<clang::PackExpansionType>();
-            if(const auto* param =
-                   expansion ? expansion->getPattern()->getAs<clang::TemplateTypeParmType>()
-                             : nullptr) {
-                pack = param->getDecl();
-                index = param->getIndex();
-                qualifiers = expansion->getPattern().getCanonicalType().getQualifiers();
-            }
-        } else if(argument.getKind() == clang::TemplateArgument::Expression) {
-            const auto* expansion = llvm::dyn_cast<clang::PackExpansionExpr>(argument.getAsExpr());
-            const auto* name = expansion ? llvm::dyn_cast<clang::DeclRefExpr>(
-                                               expansion->getPattern()->IgnoreParenImpCasts())
-                                         : nullptr;
-            if(const auto* param =
-                   name ? llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(name->getDecl())
-                        : nullptr) {
-                pack = param;
-                index = param->getIndex();
-            }
-        } else if(argument.getKind() == clang::TemplateArgument::TemplateExpansion) {
-            if(const auto* param = llvm::dyn_cast_or_null<clang::TemplateTemplateParmDecl>(
-                   argument.getAsTemplateOrTemplatePattern().getAsTemplateDecl())) {
-                pack = param;
-                index = param->getIndex();
-            }
-        }
-        return pack ? arguments_of(pack, index, true) : std::nullopt;
-    };
     llvm::SmallVector<clang::TemplateArgument, 4> rewritten;
     for(const auto& argument: arguments) {
-        if(auto elements = argument.isPackExpansion() ? expanded(argument) : std::nullopt) {
+        auto pack = argument.isPackExpansion() ? expanded_pack(argument) : ExpandedPack{};
+        if(auto elements = pack.param ? arguments_of(pack.param, pack.index, true) : std::nullopt) {
             llvm::SaveAndRestore<const clang::TemplateSpecializationType*> plain(substitution,
                                                                                  nullptr);
             for(const auto& element: *elements) {
-                if(qualifiers.empty() || element.getKind() != clang::TemplateArgument::Type) {
+                if(pack.qualifiers.empty() || element.getKind() != clang::TemplateArgument::Type) {
                     rewritten.push_back(readable(element, scope, source, sugar));
                     continue;
                 }
                 auto type = element.getAsType();
                 if(const auto* expansion = type->getAs<clang::PackExpansionType>()) {
                     type = context.getPackExpansionType(
-                        context.getQualifiedType(expansion->getPattern(), qualifiers),
+                        context.getQualifiedType(expansion->getPattern(), pack.qualifiers),
                         expansion->getNumExpansions());
                 } else {
-                    type = context.getQualifiedType(type, qualifiers);
+                    type = context.getQualifiedType(type, pack.qualifiers);
                 }
                 rewritten.push_back(readable(clang::TemplateArgument(type), scope, source, sugar));
             }

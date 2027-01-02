@@ -343,35 +343,38 @@ CounterpartRanking ranked(Pairing& pairing) {
     return rank_counterparts(std::move(candidates));
 }
 
+bool candidate_before(const CounterpartCandidate& a, const CounterpartCandidate& b) {
+    if(signals(a) != signals(b)) {
+        return signals(a) > signals(b);
+    }
+    if(a.overlap != b.overlap) {
+        return a.overlap > b.overlap;
+    }
+    if(a.distance != b.distance) {
+        return a.distance < b.distance;
+    }
+    return a.path < b.path;
+}
+
+bool beats(const CounterpartCandidate& a, const CounterpartCandidate& b) {
+    auto has = signals(a) & ~module_bit;
+    auto other = signals(b) & ~module_bit;
+    if((has & other) != other || a.overlap < b.overlap) {
+        return false;
+    }
+    if(has != other) {
+        return true;
+    }
+    if(b.overlap > 0) {
+        return a.overlap >= 2 * b.overlap;
+    }
+    return !a.module.empty() && b.module.empty();
+}
+
 }  // namespace
 
 CounterpartRanking rank_counterparts(std::vector<CounterpartCandidate> candidates) {
-    ranges::sort(candidates, [](const CounterpartCandidate& a, const CounterpartCandidate& b) {
-        if(signals(a) != signals(b)) {
-            return signals(a) > signals(b);
-        }
-        if(a.overlap != b.overlap) {
-            return a.overlap > b.overlap;
-        }
-        if(a.distance != b.distance) {
-            return a.distance < b.distance;
-        }
-        return a.path < b.path;
-    });
-    auto beats = [](const CounterpartCandidate& a, const CounterpartCandidate& b) {
-        auto has = signals(a) & ~module_bit;
-        auto other = signals(b) & ~module_bit;
-        if((has & other) != other || a.overlap < b.overlap) {
-            return false;
-        }
-        if(has != other) {
-            return true;
-        }
-        if(b.overlap > 0) {
-            return a.overlap >= 2 * b.overlap;
-        }
-        return !a.module.empty() && b.module.empty();
-    };
+    ranges::sort(candidates, candidate_before);
     bool decisive =
         !candidates.empty() &&
         ranges::all_of(views::drop(candidates, 1), [&](const CounterpartCandidate& candidate) {

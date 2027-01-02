@@ -7,30 +7,41 @@ import :worker.test_hooks;
 
 namespace clice {
 
+namespace {
+
 /// Whether the project's index has work wait_idle() waits for: the wait for
 /// the writer lock before its background index, or that index's own.
-static bool indexing(ServedProject& project) {
+bool indexing(ServedProject& project) {
     return project.project.index_waits || !project.project.background_index.idle();
 }
 
 /// The requests of `editor` wait_idle() waits for: all but syncs.
-static auto awaited_requests(const ipc::JSONPeer& editor) {
+auto awaited_requests(const ipc::JSONPeer& editor) {
     auto requests = editor.incoming_requests();
     std::erase_if(requests,
                   [](const auto& request) { return request.method == "clice/internal/sync"; });
     return requests;
 }
 
+}  // namespace
+
 async::task<> MasterServer::wait_idle(const ipc::JSONPeer& editor) {
-    auto quiet = [&] {
+    auto quiet = [this, &editor] {
         apply_disk_changes();
-        return awaited_requests(editor).empty() && waiting_projects.empty() &&
-               ranges::none_of(projects,
-                               [](auto& project) {
-                                   return !project->project.graph.compiling().empty() ||
-                                          indexing(*project);
-                               }) &&
-               ranges::all_of(removed_projects, [](auto& weak) { return weak.expired(); });
+        if(!awaited_requests(editor).empty() || !waiting_projects.empty()) {
+            return false;
+        }
+        for(const auto& project: projects) {
+            if(!project->project.graph.compiling().empty() || indexing(*project)) {
+                return false;
+            }
+        }
+        for(const auto& weak: removed_projects) {
+            if(!weak.expired()) {
+                return false;
+            }
+        }
+        return true;
     };
     while(true) {
         if(quiet()) {

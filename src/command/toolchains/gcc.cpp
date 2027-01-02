@@ -126,6 +126,26 @@ bool parses(llvm::StringRef isa) {
     return true;
 }
 
+std::optional<llvm::StringRef> known_riscv_extension(llvm::StringRef extension, bool quiet) {
+    auto usable = [](llvm::StringRef ext) {
+        auto feature = llvm::RISCVISAInfo::getTargetFeatureForExtension(ext);
+        return !feature.empty() && !llvm::StringRef(feature).starts_with("experimental-");
+    };
+    if(usable(extension)) {
+        return extension;
+    }
+    auto name = unversioned(extension);
+    if(name.size() < extension.size() && usable(name)) {
+        if(!quiet) {
+            LOG_INFO("LLVM knows no version {} of the RISC-V extension {}: clang reads its own",
+                     extension.drop_front(name.size()),
+                     name);
+        }
+        return name;
+    }
+    return std::nullopt;
+}
+
 /// A RISC-V ISA string as clang can read it. clang drops a whole string
 /// naming an extension LLVM does not know (a vendor's, WCH's `xw`), a
 /// version of one it does not know (older GCCs' `i2p0`, where LLVM's I is
@@ -136,25 +156,6 @@ std::string riscv_isa_for_clang(llvm::StringRef isa, bool quiet) {
     if(parses(isa)) {
         return isa.str();
     }
-    auto usable = [](llvm::StringRef extension) {
-        auto feature = llvm::RISCVISAInfo::getTargetFeatureForExtension(extension);
-        return !feature.empty() && !llvm::StringRef(feature).starts_with("experimental-");
-    };
-    auto known = [&](llvm::StringRef extension) -> std::optional<llvm::StringRef> {
-        if(usable(extension)) {
-            return extension;
-        }
-        auto name = unversioned(extension);
-        if(name.size() < extension.size() && usable(name)) {
-            if(!quiet) {
-                LOG_INFO("LLVM knows no version {} of the RISC-V extension {}: clang reads its own",
-                         extension.drop_front(name.size()),
-                         name);
-            }
-            return name;
-        }
-        return std::nullopt;
-    };
 
     // The first part stays when LLVM reads it (`rv32imc`, a profile);
     // else its width does, and its base (`i`, `e`, `g`, which LLVM has as
@@ -170,12 +171,13 @@ std::string riscv_isa_for_clang(llvm::StringRef isa, bool quiet) {
         result = first.take_front(width).str();
         extensions = riscv_extensions(isa.drop_front(width));
         if(!extensions.empty()) {
-            result += known(extensions.front()).value_or(unversioned(extensions.front()));
+            result += known_riscv_extension(extensions.front(), quiet)
+                          .value_or(unversioned(extensions.front()));
             extensions.erase(extensions.begin());
         }
     }
     for(auto extension: extensions) {
-        if(auto name = known(extension)) {
+        if(auto name = known_riscv_extension(extension, quiet)) {
             result += '_';
             result += *name;
         } else if(!quiet) {

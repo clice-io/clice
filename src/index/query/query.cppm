@@ -603,6 +603,11 @@ private:
     /// The file's instantiation shard when it resolves in the shard's text.
     const InstantiationShard* instantiations_of(Fid file, const Shard& shard) const;
 
+    /// Disk files, open buffers, and overlays that declare or define `symbol`.
+    void collect_declaration_files(SymbolHash symbol,
+                                   Fid anchor,
+                                   llvm::SmallDenseSet<Fid, 8>& out) const;
+
 private:
     const ProjectIndex& index;
 

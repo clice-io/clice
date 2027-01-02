@@ -12,13 +12,12 @@ bool Documentation::empty() const {
 }
 
 const Documentation::Param* Documentation::param(llvm::StringRef name) const {
-    auto it = ranges::find_if(params, [&](const Param& param) { return param.name == name; });
+    auto it = ranges::find(params, name, &Param::name);
     return it == params.end() ? nullptr : &*it;
 }
 
 const Documentation::Param* Documentation::template_param(llvm::StringRef name) const {
-    auto it =
-        ranges::find_if(template_params, [&](const Param& param) { return param.name == name; });
+    auto it = ranges::find(template_params, name, &Param::name);
     return it == template_params.end() ? nullptr : &*it;
 }
 
@@ -90,153 +89,155 @@ struct Command {
     llvm::StringRef language = {};
 };
 
+llvm::StringMap<Command> build_command_table() {
+    llvm::StringMap<Command> table;
+    auto add = [&table](std::initializer_list<llvm::StringRef> names, Command command) {
+        for(auto name: names) {
+            table.try_emplace(name, command);
+        }
+    };
+    add({"brief", "short"}, {Kind::Brief});
+    add({"details", "detailed"}, {Kind::Details});
+    add({"param"}, {Kind::Param});
+    add({"tparam"}, {Kind::TParam});
+    add({"return", "returns", "result"}, {Kind::Returns});
+    add({"retval"}, {Kind::Retval});
+    add({"throw", "throws", "exception"}, {Kind::Throws});
+    add({"deprecated"}, {Kind::Deprecated});
+    add({"see", "sa"}, {Kind::See});
+
+    add({"note"}, {.kind = Kind::Note, .title = "Note"});
+    add({"warning"}, {.kind = Kind::Note, .title = "Warning"});
+    add({"attention"}, {.kind = Kind::Note, .title = "Attention"});
+    add({"important"}, {.kind = Kind::Note, .title = "Important"});
+    add({"remark", "remarks"}, {.kind = Kind::Note, .title = "Remark"});
+    add({"pre"}, {.kind = Kind::Note, .title = "Precondition"});
+    add({"post"}, {.kind = Kind::Note, .title = "Postcondition"});
+    add({"invariant"}, {.kind = Kind::Note, .title = "Invariant"});
+    add({"since"}, {.kind = Kind::Note, .title = "Since"});
+    add({"version"}, {.kind = Kind::Note, .title = "Version"});
+    add({"author", "authors"}, {.kind = Kind::Note, .title = "Author"});
+    add({"date"}, {.kind = Kind::Note, .title = "Date"});
+    add({"copyright"}, {.kind = Kind::Note, .title = "Copyright"});
+    add({"todo"}, {.kind = Kind::Note, .title = "Todo"});
+    add({"bug"}, {.kind = Kind::Note, .title = "Bug"});
+    add({"test"}, {.kind = Kind::Note, .title = "Test"});
+
+    add({"li", "arg", "o", "value"}, {Kind::Item});
+    add({"par"}, {Kind::Par});
+    add({"section", "subsection", "subsubsection", "paragraph"}, {Kind::Heading});
+
+    add({"code"}, {.kind = Kind::Code, .end = "endcode"});
+    add({"verbatim"}, {.kind = Kind::Code, .end = "endverbatim"});
+    add({"f["}, {.kind = Kind::Code, .end = "f]", .language = "tex"});
+    add({"f{"}, {.kind = Kind::Code, .end = "f}", .language = "tex"});
+    add({"dot"}, {.kind = Kind::Code, .end = "enddot", .language = "dot"});
+    add({"msc"}, {.kind = Kind::Code, .end = "endmsc"});
+    add({"startuml"}, {.kind = Kind::Code, .end = "enduml"});
+    add({"htmlonly"}, {.kind = Kind::Hidden, .end = "endhtmlonly"});
+    add({"latexonly"}, {.kind = Kind::Hidden, .end = "endlatexonly"});
+    add({"rtfonly"}, {.kind = Kind::Hidden, .end = "endrtfonly"});
+    add({"manonly"}, {.kind = Kind::Hidden, .end = "endmanonly"});
+    add({"xmlonly"}, {.kind = Kind::Hidden, .end = "endxmlonly"});
+    add({"docbookonly"}, {.kind = Kind::Hidden, .end = "enddocbookonly"});
+    add({"internal"}, {.kind = Kind::Hidden, .end = "endinternal"});
+
+    add({"copydoc"}, {Kind::CopyDoc});
+    add({"copybrief"}, {Kind::CopyBrief});
+    add({"copydetails"}, {Kind::CopyDetails});
+
+    // LIMITATION: a block naming what it documents (`\fn void target()`,
+    // `\class X`, Qt's `\fn` blocks in a .cpp) documents the declaration
+    // below it, if any, not the one it names: documentation written away
+    // from its declaration is not found.
+    add({"fn",
+         "class",
+         "struct",
+         "union",
+         "enum",
+         "var",
+         "def",
+         "typedef",
+         "namespace",
+         "property",
+         "interface",
+         "protocol",
+         "category",
+         "concept",
+         "headerfile",
+         "ingroup",
+         "name",
+         "overload",
+         "relates",
+         "related",
+         "relatesalso",
+         "memberof",
+         "extends",
+         "implements",
+         "snippet",
+         "snippetdoc",
+         "snippetlineno",
+         "include",
+         "includedoc",
+         "includelineno",
+         "dontinclude",
+         "image",
+         "dotfile",
+         "mscfile",
+         "diafile",
+         "cond",
+         "endcond",
+         "callgraph",
+         "callergraph",
+         "hidecallgraph",
+         "hidecallergraph",
+         "showrefs",
+         "showrefby",
+         "hiderefs",
+         "hiderefby",
+         "nosubgrouping",
+         "private",
+         "protected",
+         "public",
+         "privatesection",
+         "protectedsection",
+         "publicsection",
+         "pure",
+         "static",
+         "qualifier",
+         "showinitializer",
+         "hideinitializer",
+         "addindex",
+         "line",
+         "skip",
+         "skipline",
+         "until",
+         "list",
+         "endlist",
+         "inmodule",
+         "target",
+         "keyword",
+         "reentrant",
+         "threadsafe"},
+        {Kind::DropLine});
+    add({"{", "}"}, {Kind::Drop});
+    add({"file", "mainpage", "page", "defgroup", "addtogroup", "weakgroup", "dir", "example"},
+        {Kind::Elsewhere});
+
+    add({"c", "p"}, {Kind::Monospace});
+    add({"a", "e", "em"}, {Kind::Emphasis});
+    add({"b"}, {Kind::Bold});
+    add({"n"}, {Kind::LineBreak});
+    add({"ref", "cite"}, {Kind::Ref});
+    add({"link"}, {.kind = Kind::Link, .end = "endlink"});
+    add({"f$"}, {.kind = Kind::Formula, .end = "f$"});
+    add({"f("}, {.kind = Kind::Formula, .end = "f)"});
+    add({"anchor"}, {Kind::Anchor});
+    return table;
+}
+
 const llvm::StringMap<Command>& commands() {
-    const static llvm::StringMap<Command> table = [] {
-        llvm::StringMap<Command> table;
-        auto add = [&](std::initializer_list<llvm::StringRef> names, Command command) {
-            for(auto name: names) {
-                table.try_emplace(name, command);
-            }
-        };
-        add({"brief", "short"}, {Kind::Brief});
-        add({"details", "detailed"}, {Kind::Details});
-        add({"param"}, {Kind::Param});
-        add({"tparam"}, {Kind::TParam});
-        add({"return", "returns", "result"}, {Kind::Returns});
-        add({"retval"}, {Kind::Retval});
-        add({"throw", "throws", "exception"}, {Kind::Throws});
-        add({"deprecated"}, {Kind::Deprecated});
-        add({"see", "sa"}, {Kind::See});
-
-        add({"note"}, {.kind = Kind::Note, .title = "Note"});
-        add({"warning"}, {.kind = Kind::Note, .title = "Warning"});
-        add({"attention"}, {.kind = Kind::Note, .title = "Attention"});
-        add({"important"}, {.kind = Kind::Note, .title = "Important"});
-        add({"remark", "remarks"}, {.kind = Kind::Note, .title = "Remark"});
-        add({"pre"}, {.kind = Kind::Note, .title = "Precondition"});
-        add({"post"}, {.kind = Kind::Note, .title = "Postcondition"});
-        add({"invariant"}, {.kind = Kind::Note, .title = "Invariant"});
-        add({"since"}, {.kind = Kind::Note, .title = "Since"});
-        add({"version"}, {.kind = Kind::Note, .title = "Version"});
-        add({"author", "authors"}, {.kind = Kind::Note, .title = "Author"});
-        add({"date"}, {.kind = Kind::Note, .title = "Date"});
-        add({"copyright"}, {.kind = Kind::Note, .title = "Copyright"});
-        add({"todo"}, {.kind = Kind::Note, .title = "Todo"});
-        add({"bug"}, {.kind = Kind::Note, .title = "Bug"});
-        add({"test"}, {.kind = Kind::Note, .title = "Test"});
-
-        add({"li", "arg", "o", "value"}, {Kind::Item});
-        add({"par"}, {Kind::Par});
-        add({"section", "subsection", "subsubsection", "paragraph"}, {Kind::Heading});
-
-        add({"code"}, {.kind = Kind::Code, .end = "endcode"});
-        add({"verbatim"}, {.kind = Kind::Code, .end = "endverbatim"});
-        add({"f["}, {.kind = Kind::Code, .end = "f]", .language = "tex"});
-        add({"f{"}, {.kind = Kind::Code, .end = "f}", .language = "tex"});
-        add({"dot"}, {.kind = Kind::Code, .end = "enddot", .language = "dot"});
-        add({"msc"}, {.kind = Kind::Code, .end = "endmsc"});
-        add({"startuml"}, {.kind = Kind::Code, .end = "enduml"});
-        add({"htmlonly"}, {.kind = Kind::Hidden, .end = "endhtmlonly"});
-        add({"latexonly"}, {.kind = Kind::Hidden, .end = "endlatexonly"});
-        add({"rtfonly"}, {.kind = Kind::Hidden, .end = "endrtfonly"});
-        add({"manonly"}, {.kind = Kind::Hidden, .end = "endmanonly"});
-        add({"xmlonly"}, {.kind = Kind::Hidden, .end = "endxmlonly"});
-        add({"docbookonly"}, {.kind = Kind::Hidden, .end = "enddocbookonly"});
-        add({"internal"}, {.kind = Kind::Hidden, .end = "endinternal"});
-
-        add({"copydoc"}, {Kind::CopyDoc});
-        add({"copybrief"}, {Kind::CopyBrief});
-        add({"copydetails"}, {Kind::CopyDetails});
-
-        // LIMITATION: a block naming what it documents (`\fn void target()`,
-        // `\class X`, Qt's `\fn` blocks in a .cpp) documents the declaration
-        // below it, if any, not the one it names: documentation written away
-        // from its declaration is not found.
-        add({"fn",
-             "class",
-             "struct",
-             "union",
-             "enum",
-             "var",
-             "def",
-             "typedef",
-             "namespace",
-             "property",
-             "interface",
-             "protocol",
-             "category",
-             "concept",
-             "headerfile",
-             "ingroup",
-             "name",
-             "overload",
-             "relates",
-             "related",
-             "relatesalso",
-             "memberof",
-             "extends",
-             "implements",
-             "snippet",
-             "snippetdoc",
-             "snippetlineno",
-             "include",
-             "includedoc",
-             "includelineno",
-             "dontinclude",
-             "image",
-             "dotfile",
-             "mscfile",
-             "diafile",
-             "cond",
-             "endcond",
-             "callgraph",
-             "callergraph",
-             "hidecallgraph",
-             "hidecallergraph",
-             "showrefs",
-             "showrefby",
-             "hiderefs",
-             "hiderefby",
-             "nosubgrouping",
-             "private",
-             "protected",
-             "public",
-             "privatesection",
-             "protectedsection",
-             "publicsection",
-             "pure",
-             "static",
-             "qualifier",
-             "showinitializer",
-             "hideinitializer",
-             "addindex",
-             "line",
-             "skip",
-             "skipline",
-             "until",
-             "list",
-             "endlist",
-             "inmodule",
-             "target",
-             "keyword",
-             "reentrant",
-             "threadsafe"},
-            {Kind::DropLine});
-        add({"{", "}"}, {Kind::Drop});
-        add({"file", "mainpage", "page", "defgroup", "addtogroup", "weakgroup", "dir", "example"},
-            {Kind::Elsewhere});
-
-        add({"c", "p"}, {Kind::Monospace});
-        add({"a", "e", "em"}, {Kind::Emphasis});
-        add({"b"}, {Kind::Bold});
-        add({"n"}, {Kind::LineBreak});
-        add({"ref", "cite"}, {Kind::Ref});
-        add({"link"}, {.kind = Kind::Link, .end = "endlink"});
-        add({"f$"}, {.kind = Kind::Formula, .end = "f$"});
-        add({"f("}, {.kind = Kind::Formula, .end = "f)"});
-        add({"anchor"}, {Kind::Anchor});
-        return table;
-    }();
+    const static llvm::StringMap<Command> table = build_command_table();
     return table;
 }
 
@@ -396,27 +397,30 @@ bool adds_name(llvm::StringRef longer, llvm::StringRef shorter) {
     return !name.empty() && ranges::all_of(name, identifier_char) && !type_words.contains(name);
 }
 
+llvm::StringRef parameter_bounds(llvm::StringRef parameter) {
+    int depth = 0;
+    for(std::size_t index = 0; index < parameter.size(); index += 1) {
+        auto c = parameter[index];
+        if(c == '[' && depth == 0) {
+            return parameter.substr(index);
+        }
+        depth += llvm::StringRef("(<{").contains(c)   ? 1
+                 : llvm::StringRef(")>}").contains(c) ? -1
+                                                      : 0;
+    }
+    return {};
+}
+
 /// Whether two normalized parameters are one, a name only one of them
 /// gives aside, also before an array's bounds: `int values[4]` is `int[4]`.
 bool same_parameter(llvm::StringRef have, llvm::StringRef want) {
-    auto bounds = [](llvm::StringRef parameter) {
-        int depth = 0;
-        for(std::size_t index = 0; index < parameter.size(); index += 1) {
-            auto c = parameter[index];
-            if(c == '[' && depth == 0) {
-                return parameter.substr(index);
-            }
-            depth += llvm::StringRef("(<{").contains(c)   ? 1
-                     : llvm::StringRef(")>}").contains(c) ? -1
-                                                          : 0;
-        }
-        return llvm::StringRef();
-    };
-    if(bounds(have) != bounds(want)) {
+    auto have_bounds = parameter_bounds(have);
+    auto want_bounds = parameter_bounds(want);
+    if(have_bounds != want_bounds) {
         return false;
     }
-    have = have.drop_back(bounds(have).size());
-    want = want.drop_back(bounds(want).size());
+    have = have.drop_back(have_bounds.size());
+    want = want.drop_back(want_bounds.size());
     return have == want || adds_name(have, want) || adds_name(want, have);
 }
 
@@ -534,6 +538,17 @@ std::optional<std::pair<Command, llvm::StringRef>> gtk_section(llvm::StringRef l
     return std::nullopt;
 }
 
+std::size_t matching_close(llvm::StringRef text, char open, char close) {
+    int depth = 0;
+    for(std::size_t i = 0; i < text.size(); i += 1) {
+        depth += text[i] == open ? 1 : text[i] == close ? -1 : 0;
+        if(depth == 0) {
+            return i;
+        }
+    }
+    return llvm::StringRef::npos;
+}
+
 /// The comment's lines read one by one into a Documentation.
 class Parser {
 public:
@@ -553,13 +568,12 @@ public:
             if(line.starts_with("SECTION:") || line.starts_with("DOC:")) {
                 return {};
             }
-            auto marks_gtk = [](llvm::StringRef line) {
+            bool marked = ranges::any_of(lines, [](llvm::StringRef line) {
                 line = line.trim();
                 return gtk_section(line).has_value() ||
                        (line.starts_with("@") &&
                         line.drop_front().drop_while(identifier_char).starts_with(":"));
-            };
-            bool marked = ranges::any_of(lines, marks_gtk);
+            });
             if(auto brief = kernel_name_line(line, marked)) {
                 gtk = true;
                 doc.brief = brief->str();
@@ -772,7 +786,8 @@ private:
 
     /// Write an inline command to `out`; the text after its arguments.
     llvm::StringRef inline_command(const Command& command, llvm::StringRef rest, std::string& out) {
-        auto closing = [&](llvm::StringRef text) -> std::pair<llvm::StringRef, llvm::StringRef> {
+        auto closing =
+            [&command](llvm::StringRef text) -> std::pair<llvm::StringRef, llvm::StringRef> {
             for(auto at = text.find(command.end); at != llvm::StringRef::npos;
                 at = text.find(command.end, at + 1)) {
                 if(at > 0 && (text[at - 1] == '\\' || text[at - 1] == '@')) {
@@ -862,14 +877,11 @@ private:
                 rest = rest.ltrim(" \t");
                 auto name =
                     rest.take_until([](char c) { return c == ' ' || c == '\t' || c == '('; });
-                if(rest.substr(name.size()).starts_with("(")) {
-                    int depth = 0;
-                    auto close = std::find_if(rest.begin() + name.size(), rest.end(), [&](char c) {
-                        depth += c == '(' ? 1 : c == ')' ? -1 : 0;
-                        return depth == 0;
-                    });
-                    name = rest.take_front(close == rest.end() ? rest.size()
-                                                               : close - rest.begin() + 1);
+                if(auto tail = rest.substr(name.size()); tail.starts_with("(")) {
+                    auto close = matching_close(tail, '(', ')');
+                    name = close == llvm::StringRef::npos
+                               ? rest
+                               : rest.take_front(name.size() + close + 1);
                 }
                 copy(command.kind, name);
                 return rest.substr(name.size());
@@ -1036,16 +1048,17 @@ private:
             }
             to += text;
         };
-        auto add_params = [&](std::vector<Documentation::Param>& params) {
-            for(auto& name: names) {
-                auto it = ranges::find_if(params, [&](auto& param) { return param.name == name; });
-                if(it == params.end()) {
-                    params.push_back({.name = name, .direction = direction, .text = text});
-                } else {
-                    append(it->text, text);
+        auto add_params =
+            [&names, &direction, &text, &append](std::vector<Documentation::Param>& params) {
+                for(const auto& name: names) {
+                    auto it = ranges::find(params, name, &Documentation::Param::name);
+                    if(it == params.end()) {
+                        params.push_back({.name = name, .direction = direction, .text = text});
+                    } else {
+                        append(it->text, text);
+                    }
                 }
-            }
-        };
+            };
 
         switch(kind) {
             case Kind::Details: break;
@@ -1117,12 +1130,15 @@ private:
     /// Without `@brief`, the first paragraph is the brief when a blank
     /// line or a command ends it — not a list, a table or code.
     void finish_brief() {
-        auto begin = ranges::find_if(details, [](auto& line) { return !line.empty(); });
+        auto is_empty = [](const std::string& line) {
+            return line.empty();
+        };
+        auto begin = ranges::find_if_not(details, is_empty);
         if(!doc.brief.empty() || !starts_free || begin == details.end()) {
             return;
         }
-        auto end = std::find_if(begin, details.end(), [](auto& line) { return line.empty(); });
-        if(std::any_of(begin, end, [](auto& line) { return opens_block(line); })) {
+        auto end = ranges::find_if(begin, details.end(), is_empty);
+        if(ranges::any_of(begin, end, opens_block)) {
             return;
         }
         for(auto it = begin; it != end; ++it) {
@@ -1211,7 +1227,7 @@ auto DocCommandScanner::scan(llvm::StringRef text) -> llvm::SmallVector<Part> {
             continue;
         }
         // `@param name`, `@param[in] name`, `@param [in] first,second`.
-        auto blanks_from = [&](std::size_t at) {
+        auto blanks_from = [text](std::size_t at) {
             while(at < text.size() && (text[at] == ' ' || text[at] == '\t')) {
                 at += 1;
             }
@@ -1270,26 +1286,18 @@ std::optional<CopiedName> parse_copied_name(llvm::StringRef name) {
 bool declares_parameters(llvm::StringRef content, std::uint32_t name_end, llvm::StringRef spelled) {
     auto rest = content.substr(name_end).ltrim();
     if(rest.starts_with("<")) {
-        int depth = 0;
-        auto close = ranges::find_if(rest, [&](char c) {
-            depth += c == '<' ? 1 : c == '>' ? -1 : 0;
-            return depth == 0;
-        });
-        rest = rest.substr(close - rest.begin() + 1).ltrim();
+        auto close = matching_close(rest, '<', '>');
+        rest = close == llvm::StringRef::npos ? llvm::StringRef() : rest.substr(close + 1).ltrim();
     }
-    if(!rest.consume_front("(")) {
+    if(!rest.starts_with("(")) {
         return false;
     }
-    int depth = 0;
-    auto close = ranges::find_if(rest, [&](char c) {
-        depth += c == '(' ? 1 : c == ')' ? -1 : 0;
-        return depth < 0;
-    });
-    if(close == rest.end()) {
+    auto close = matching_close(rest, '(', ')');
+    if(close == llvm::StringRef::npos) {
         return false;
     }
 
-    auto declared = split_parameters(rest.take_front(close - rest.begin()));
+    auto declared = split_parameters(rest.slice(1, close));
     auto wanted = split_parameters(spelled);
     if(declared.size() != wanted.size()) {
         return false;

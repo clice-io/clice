@@ -17,33 +17,36 @@ import :vfs.file_table;
 
 namespace clice::feature {
 
+namespace {
+
+auto kind_of(SymbolKind kind) -> protocol::CompletionItemKind {
+    using Kind = protocol::CompletionItemKind;
+    switch(kind) {
+        case SymbolKind::Namespace: return Kind::Module;
+        case SymbolKind::Class:
+        case SymbolKind::Struct:
+        case SymbolKind::Union: return Kind::Class;
+        case SymbolKind::Enum: return Kind::Enum;
+        case SymbolKind::Protocol: return Kind::Interface;
+        case SymbolKind::Property: return Kind::Property;
+        case SymbolKind::EnumMember: return Kind::EnumMember;
+        case SymbolKind::Function: return Kind::Function;
+        case SymbolKind::Variable: return Kind::Variable;
+        case SymbolKind::Type:
+        case SymbolKind::Concept: return Kind::TypeParameter;
+        default: return Kind::Text;
+    }
+}
+
 /// The project's names the index offers `file` for the name `typed`
 /// (ScopeCandidate), of the scope a qualifier names when one is written,
 /// with whether it holds more.
-static auto offer_names(const index::IndexQuery& query,
-                        const DependencyGraph& graph,
-                        Fid file,
-                        llvm::StringRef typed,
-                        const std::optional<WrittenScope>& written) -> CompileCompletion {
+auto offer_names(const index::IndexQuery& query,
+                 const DependencyGraph& graph,
+                 Fid file,
+                 llvm::StringRef typed,
+                 const std::optional<WrittenScope>& written) -> CompileCompletion {
     CompileCompletion compile;
-    auto kind_of = [](SymbolKind kind) {
-        using Kind = protocol::CompletionItemKind;
-        switch(kind) {
-            case SymbolKind::Namespace: return Kind::Module;
-            case SymbolKind::Class:
-            case SymbolKind::Struct:
-            case SymbolKind::Union: return Kind::Class;
-            case SymbolKind::Enum: return Kind::Enum;
-            case SymbolKind::Protocol: return Kind::Interface;
-            case SymbolKind::Property: return Kind::Property;
-            case SymbolKind::EnumMember: return Kind::EnumMember;
-            case SymbolKind::Function: return Kind::Function;
-            case SymbolKind::Variable: return Kind::Variable;
-            case SymbolKind::Type:
-            case SymbolKind::Concept: return Kind::TypeParameter;
-            default: return Kind::Text;
-        }
-    };
     namespace stdlib = clang::tooling::stdlib;
     auto found = written ? index::completables(query,
                                                typed,
@@ -97,6 +100,8 @@ static auto offer_names(const index::IndexQuery& query,
     compile.more_candidates = !found.exhausted;
     return compile;
 }
+
+}  // namespace
 
 auto code_complete(const CompletionInputs& inputs)
     -> std::variant<NoCompletion, protocol::CompletionList, CompileCompletion> {

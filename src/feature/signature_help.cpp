@@ -228,6 +228,24 @@ IncludedPosition included_position(CompilationUnit& unit, clang::SourceLocation 
     return position;
 }
 
+bool ranked_apart(const clang::CodeCompleteConsumer::OverloadCandidate& candidate) {
+    const auto* function = candidate.getFunction();
+    if(!function) {
+        return false;
+    }
+    auto* primary = function->getPrimaryTemplate();
+    if(function->getTrailingRequiresClause() || (primary && primary->hasAssociatedConstraints()) ||
+       function->hasAttr<clang::EnableIfAttr>() || function->isMultiVersion()) {
+        return true;
+    }
+    for(const clang::ParmVarDecl* param: function->parameters()) {
+        if(param->hasAttr<clang::PassObjectSizeAttr>()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Lists the candidates Sema ranks alike in the order they are declared:
 /// Sema leaves them in its lookup's order, which differs between
 /// declarations a preamble's PCH holds and the same ones parsed. Each set
@@ -237,24 +255,12 @@ IncludedPosition included_position(CompilationUnit& unit, clang::SourceLocation 
 void order_alike(CompilationUnit& unit,
                  std::uint32_t written,
                  llvm::MutableArrayRef<clang::CodeCompleteConsumer::OverloadCandidate> candidates) {
-    auto ranked_apart = [](const clang::CodeCompleteConsumer::OverloadCandidate& candidate) {
-        const auto* function = candidate.getFunction();
-        if(!function) {
-            return false;
-        }
-        auto* primary = function->getPrimaryTemplate();
-        return function->getTrailingRequiresClause() ||
-               (primary && primary->hasAssociatedConstraints()) ||
-               function->hasAttr<clang::EnableIfAttr>() || function->isMultiVersion() ||
-               ranges::any_of(function->parameters(), [](const clang::ParmVarDecl* param) {
-                   return param->hasAttr<clang::PassObjectSizeAttr>();
-               });
-    };
     if(unit.lang_options().CUDA || ranges::any_of(candidates, ranked_apart)) {
         return;
     }
 
-    std::vector<std::pair<llvm::SmallVector<std::uintptr_t, 8>, std::uint32_t>> keyed;
+    using KeyedCandidate = std::pair<llvm::SmallVector<std::uintptr_t, 8>, std::uint32_t>;
+    std::vector<KeyedCandidate> keyed;
     for(auto [index, candidate]: views::enumerate(candidates)) {
         if(const auto* function = candidate.getFunction()) {
             if(auto key = ranking_key(*function, written)) {
@@ -262,9 +268,11 @@ void order_alike(CompilationUnit& unit,
             }
         }
     }
-    ranges::stable_sort(keyed, {}, [](const auto& entry) -> const auto& { return entry.first; });
+    ranges::stable_sort(keyed, {}, &KeyedCandidate::first);
 
-    std::vector<std::pair<IncludedPosition, clang::CodeCompleteConsumer::OverloadCandidate>> alike;
+    using PlacedCandidate =
+        std::pair<IncludedPosition, clang::CodeCompleteConsumer::OverloadCandidate>;
+    std::vector<PlacedCandidate> alike;
     for(auto begin = keyed.begin(); begin != keyed.end();) {
         auto end = ranges::find_if(begin, keyed.end(), [&](const auto& entry) {
             return entry.first != begin->first;
@@ -276,15 +284,28 @@ void order_alike(CompilationUnit& unit,
                 alike.emplace_back(included_position(unit, candidate.getFunction()->getLocation()),
                                    candidate);
             }
-            ranges::stable_sort(alike, {}, [](const auto& entry) -> const auto& {
-                return entry.first;
-            });
+            ranges::stable_sort(alike, {}, &PlacedCandidate::first);
             for(auto [entry, candidate]: views::zip(ranges::subrange(begin, end), alike)) {
                 candidates[entry.second] = candidate.second;
             }
         }
         begin = end;
     }
+}
+
+int implicit_rank(const clang::CodeCompleteConsumer::OverloadCandidate& candidate) {
+    const auto* function = candidate.getFunction();
+    if(function && (function->getPrimaryTemplate() || function->getDescribedFunctionTemplate())) {
+        return 4;
+    }
+    const auto* constructor = llvm::dyn_cast_or_null<clang::CXXConstructorDecl>(function);
+    if(!constructor || !constructor->isImplicit()) {
+        return 0;
+    }
+    return constructor->isDefaultConstructor() ? 1
+           : constructor->isCopyConstructor()  ? 2
+           : constructor->isMoveConstructor()  ? 3
+                                               : 0;
 }
 
 /// Puts a class's implicit constructors, which Sema ranks alike with the
@@ -302,24 +323,7 @@ void place_implicit(
     if(ranges::none_of(candidates, implicit)) {
         return;
     }
-    auto rank = [](const clang::CodeCompleteConsumer::OverloadCandidate& candidate) {
-        const auto* function = candidate.getFunction();
-        if(function &&
-           (function->getPrimaryTemplate() || function->getDescribedFunctionTemplate())) {
-            return 4;
-        }
-        const auto* constructor = llvm::dyn_cast_or_null<clang::CXXConstructorDecl>(function);
-        if(!constructor || !constructor->isImplicit()) {
-            return 0;
-        }
-        return constructor->isDefaultConstructor() ? 1
-               : constructor->isCopyConstructor()  ? 2
-               : constructor->isMoveConstructor()  ? 3
-                                                   : 0;
-    };
-    ranges::stable_sort(candidates, [&](const auto& left, const auto& right) {
-        return rank(left) < rank(right);
-    });
+    ranges::stable_sort(candidates, {}, implicit_rank);
 }
 
 /// The parameters an instantiation expanded from a pack of the
@@ -1136,6 +1140,24 @@ auto macro_call_at(CompilationUnit& unit, std::uint32_t offset) -> std::optional
     return innermost;
 }
 
+/// Each `@param` documents one parameter: declarations may give one name
+/// to two of them.
+void assign_param_doc(protocol::ParameterInformation& parameter,
+                      llvm::ArrayRef<std::string> written,
+                      llvm::MutableArrayRef<bool> assigned,
+                      Documentation& shown) {
+    for(const auto& name: written) {
+        for(auto [index, param]: views::enumerate(shown.params)) {
+            if(!assigned[index] && param.name == name && !param.text.empty()) {
+                assigned[index] = true;
+                parameter.documentation = param.text;
+                param.name = written.front();
+                return;
+            }
+        }
+    }
+}
+
 /// Shows `doc` with `signature` as plain text, its `@param`s under the names
 /// the signature shows, and each parameter's `@param` beside it too; `names`
 /// are the parameters' (Signature::names).
@@ -1146,26 +1168,11 @@ void document(protocol::SignatureInformation& signature,
         return;
     }
     auto shown = doc;
-    llvm::SmallVector<bool> claimed(doc.params.size());
-    // Each `@param` documents one parameter: declarations may give one name
-    // to two of them.
-    auto claim = [&](protocol::ParameterInformation& parameter,
-                     llvm::ArrayRef<std::string> written) {
-        for(const auto& name: written) {
-            for(auto [index, param]: views::enumerate(doc.params)) {
-                if(!claimed[index] && param.name == name && !param.text.empty()) {
-                    claimed[index] = true;
-                    parameter.documentation = param.text;
-                    shown.params[index].name = written.front();
-                    return;
-                }
-            }
-        }
-    };
+    llvm::SmallVector<bool> assigned(doc.params.size());
     if(signature.parameters) {
         assert(ranges::size(*signature.parameters) == ranges::size(names));
         for(auto [parameter, written]: views::zip(*signature.parameters, names)) {
-            claim(parameter, written);
+            assign_param_doc(parameter, written, assigned, shown);
         }
     }
     signature.documentation = present(shown).as_plain_text();
@@ -1336,8 +1343,7 @@ auto signature_help(CompilationParams params,
 
     // The overload the client shows stays active while it is listed: the
     // user may have picked it over the one Sema ranks first.
-    auto kept = ranges::find_if(help.signatures,
-                                [&](const auto& signature) { return signature.label == selected; });
+    auto kept = ranges::find(help.signatures, selected, &protocol::SignatureInformation::label);
     if(kept != help.signatures.end()) {
         help.active_signature = kept - help.signatures.begin();
     }

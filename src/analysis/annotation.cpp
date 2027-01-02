@@ -7,9 +7,7 @@ import :vfs.file_system;
 namespace clice::analysis {
 
 const Annotation* Annotations::find(llvm::StringRef name) const {
-    auto it = ranges::find_if(list, [&](const Annotation& annotation) {
-        return annotation.name == name;
-    });
+    auto it = ranges::find(list, name, &Annotation::name);
     return it == list.end() ? nullptr : &*it;
 }
 

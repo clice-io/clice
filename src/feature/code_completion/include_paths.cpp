@@ -11,14 +11,16 @@ import :vfs.path;
 
 namespace clice::feature {
 
+namespace {
+
 /// Whether a file looks like a header, by clang's own include-completion
 /// filter widened by the fragment extensions projects include (`.inl`,
 /// `.ipp`, `.def`, ...): a header extension anywhere, no extension (the
 /// standard library's, Qt's, frameworks') only where such headers live.
-static bool looks_like_header(llvm::StringRef name,
-                              llvm::StringRef dir,
-                              llvm::StringRef search_dir,
-                              bool system) {
+bool looks_like_header(llvm::StringRef name,
+                       llvm::StringRef dir,
+                       llvm::StringRef search_dir,
+                       bool system) {
     auto extension = llvm::StringRef(path::extension(name)).lower();
     if(ranges::contains(std::array{".h",
                                    ".hh",
@@ -44,32 +46,9 @@ static bool looks_like_header(llvm::StringRef name,
            dir.ends_with(".framework/Headers") || path::filename(search_dir) == "include";
 }
 
-auto include_completion(const CompletionName& completing,
-                        llvm::StringRef text,
-                        const PositionMap& map,
-                        PositionEncoding encoding,
-                        llvm::StringRef path,
-                        const SearchConfig& search,
-                        vfs::Scope& scope,
-                        std::uint32_t limit) -> protocol::CompletionList {
-    bool angled = (completing.kind == CompletionName::Kind::IncludeAngled);
-    llvm::StringRef dir_prefix;
-    llvm::StringRef file_prefix = completing.prefix;
-    if(auto slash = file_prefix.rfind('/'); slash != llvm::StringRef::npos) {
-        dir_prefix = file_prefix.take_front(slash);
-        file_prefix = file_prefix.drop_front(slash + 1);
-    }
-
-    // A directory leaves the path open: the `/` typed after it asks
-    // again, for the directory's own entries. A header ends the path
-    // and closes the directive, replacing the rest of the path through
-    // a closing delimiter already there.
-    char closer = angled ? '>' : '"';
-    auto item_of = [&](llvm::StringRef name, bool is_dir, bool header, std::uint64_t rank) {
-        auto end = completing.replace.end;
-        if(!is_dir && completing.closed) {
-            end = static_cast<std::uint32_t>(text.find(closer, end)) + 1;
-        }
+struct Builder {
+    protocol::CompletionItem
+        item_of(llvm::StringRef name, bool is_dir, bool header, std::uint64_t rank) const {
         protocol::CompletionItem item;
         item.label = is_dir ? (name + "/").str() : name.str();
         item.kind =
@@ -81,24 +60,13 @@ auto include_completion(const CompletionName& completing,
             item.data = protocol::LSPAny(std::string("header"));
         }
         item.text_edit = protocol::TextEdit{
-            .range = *map.range({completing.replace.begin, end}, encoding),
+            .range = is_dir ? dir_range : file_range,
             .new_text = is_dir ? name.str() : (name + llvm::Twine(closer)).str(),
         };
         return item;
-    };
+    }
 
-    FuzzyMatcher matcher(file_prefix);
-    auto builtin_headers = Spelling::absolute(path::join(resource_dir(), "include")).str();
-    std::vector<protocol::CompletionItem> items;
-    // A name several directories hold is listed once, at its best rank: a
-    // file no header would be named as does not hide a header behind it.
-    // Each name's item and rank.
-    llvm::StringMap<std::pair<std::size_t, std::uint64_t>> listed;
-    // clang takes the first framework directory holding the framework: a
-    // header only a later one's has does not resolve.
-    bool framework_found = false;
-
-    auto collect = [&](const SearchDir& search_dir, std::uint64_t tier, std::uint64_t position) {
+    void scan(const SearchDir& search_dir, std::uint64_t tier, std::uint64_t position) {
         llvm::SmallString<256> dir(search_dir.path);
         bool frameworks = search_dir.framework && dir_prefix.empty();
         if(search_dir.framework && !dir_prefix.empty()) {
@@ -127,14 +95,13 @@ auto include_completion(const CompletionName& completing,
                 continue;
             }
 
-            auto internal = [&] {
-                auto below = dir_prefix.empty() ? name.str() : (dir_prefix + "/" + name).str();
-                return search_dir.path == builtin_headers &&
-                       builtin_header(below) == BuiltinHeader::Internal;
-            };
             bool hidden = name.starts_with(".");
             bool header = !is_dir && looks_like_header(name, dir, search_dir.path, tier >= 3);
-            bool unlikely = !is_dir && (!header || internal());
+            bool unlikely = !is_dir && !header;
+            if(header && search_dir.path == builtin_headers) {
+                auto below = dir_prefix.empty() ? name.str() : (dir_prefix + "/" + name).str();
+                unlikely = builtin_header(below) == BuiltinHeader::Internal;
+            }
             bool reserved = name.starts_with("_");
             // The rank, ascending. A hidden name (`.git/`) follows all the
             // others, and a file no header would be named as (`README.md`,
@@ -159,20 +126,85 @@ auto include_completion(const CompletionName& completing,
                 items[it->second.first] = item_of(name, is_dir, header, rank);
             }
         }
+    }
+
+    vfs::Scope& scope;
+
+    llvm::StringRef dir_prefix;
+
+    FuzzyMatcher matcher;
+
+    char closer;
+
+    protocol::Range dir_range;
+
+    protocol::Range file_range;
+
+    std::string builtin_headers = Spelling::absolute(path::join(resource_dir(), "include")).str();
+
+    std::vector<protocol::CompletionItem> items;
+
+    /// A name several directories hold is listed once, at its best rank: a
+    /// file no header would be named as does not hide a header behind it.
+    /// Each name's item and rank.
+    llvm::StringMap<std::pair<std::size_t, std::uint64_t>> listed{};
+
+    /// clang takes the first framework directory holding the framework: a
+    /// header only a later one's has does not resolve.
+    bool framework_found = false;
+};
+
+}  // namespace
+
+auto include_completion(const CompletionName& completing,
+                        llvm::StringRef text,
+                        const PositionMap& map,
+                        PositionEncoding encoding,
+                        llvm::StringRef path,
+                        const SearchConfig& search,
+                        vfs::Scope& scope,
+                        std::uint32_t limit) -> protocol::CompletionList {
+    bool angled = (completing.kind == CompletionName::Kind::IncludeAngled);
+    llvm::StringRef dir_prefix;
+    llvm::StringRef file_prefix = completing.prefix;
+    if(auto slash = file_prefix.rfind('/'); slash != llvm::StringRef::npos) {
+        dir_prefix = file_prefix.take_front(slash);
+        file_prefix = file_prefix.drop_front(slash + 1);
+    }
+
+    // A directory leaves the path open: the `/` typed after it asks
+    // again, for the directory's own entries. A header ends the path
+    // and closes the directive, replacing the rest of the path through
+    // a closing delimiter already there.
+    char closer = angled ? '>' : '"';
+    auto dir_range = *map.range(completing.replace, encoding);
+    auto file_range = dir_range;
+    if(completing.closed) {
+        auto end = static_cast<std::uint32_t>(text.find(closer, completing.replace.end)) + 1;
+        file_range = *map.range({completing.replace.begin, end}, encoding);
+    }
+
+    Builder builder{
+        .scope = scope,
+        .dir_prefix = dir_prefix,
+        .matcher = FuzzyMatcher(file_prefix),
+        .closer = closer,
+        .dir_range = dir_range,
+        .file_range = file_range,
     };
 
     // A quoted include looks next to the file that contains it first.
     if(!angled) {
-        collect({.path = std::string(path::parent(path))}, 0, 0);
+        builder.scan({.path = std::string(path::parent(path))}, 0, 0);
     }
     for(unsigned i = angled ? search.angled_start_idx : 0; i < search.dirs.size(); i += 1) {
         std::uint64_t tier = i < search.angled_start_idx   ? 1
                              : i < search.system_start_idx ? 2
                              : search.dirs[i].driver       ? 4
                                                            : 3;
-        collect(search.dirs[i], tier, i + 1);
+        builder.scan(search.dirs[i], tier, i + 1);
     }
-    return completion_list(std::move(items), limit);
+    return completion_list(std::move(builder.items), limit);
 }
 
 }  // namespace clice::feature

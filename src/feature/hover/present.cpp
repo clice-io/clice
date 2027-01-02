@@ -147,6 +147,36 @@ void parse_rst_inline(llvm::StringRef text, markup::Paragraph& out) {
     }
 }
 
+/// The lines after `from` indented deeper than `indent`, blank lines
+/// among them, as a block without its common indentation.
+std::string take_rst_block(llvm::ArrayRef<llvm::StringRef> lines,
+                           std::size_t& from,
+                           std::size_t indent) {
+    std::size_t end = from;
+    std::size_t common = std::string::npos;
+    for(std::size_t i = from; i < lines.size(); i += 1) {
+        if(lines[i].trim().empty()) {
+            continue;
+        }
+        auto line_indent = lines[i].size() - lines[i].ltrim(' ').size();
+        if(line_indent <= indent) {
+            break;
+        }
+        common = std::min(common, line_indent);
+        end = i + 1;
+    }
+
+    std::string block;
+    for(std::size_t i = from; i < end; i += 1) {
+        if(!block.empty() || !lines[i].trim().empty()) {
+            block += lines[i].trim().empty() ? "" : lines[i].substr(common).rtrim();
+            block += '\n';
+        }
+    }
+    from = end;
+    return llvm::StringRef(block).rtrim().str();
+}
+
 /// Renders clang's attribute documentation, which is reStructuredText
 /// written for its manual: paragraphs, list items, code blocks and the
 /// note and warning directives.
@@ -158,35 +188,8 @@ void parse_rst(llvm::StringRef input, markup::Document& output) {
         return line.size() - line.ltrim(' ').size();
     };
 
-    /// The lines after `from` indented deeper than `indent`, blank lines
-    /// among them, as a block without its common indentation.
-    auto take_block = [&](std::size_t& from, std::size_t indent) {
-        std::size_t end = from;
-        std::size_t common = std::string::npos;
-        for(std::size_t i = from; i < lines.size(); i += 1) {
-            if(lines[i].trim().empty()) {
-                continue;
-            }
-            if(indent_of(lines[i]) <= indent) {
-                break;
-            }
-            common = std::min(common, indent_of(lines[i]));
-            end = i + 1;
-        }
-
-        std::string block;
-        for(std::size_t i = from; i < end; i += 1) {
-            if(!block.empty() || !lines[i].trim().empty()) {
-                block += lines[i].trim().empty() ? "" : lines[i].substr(common).rtrim();
-                block += '\n';
-            }
-        }
-        from = end;
-        return llvm::StringRef(block).rtrim().str();
-    };
-
     std::string paragraph;
-    auto flush = [&] {
+    auto flush = [&paragraph, &output] {
         if(auto text = llvm::StringRef(paragraph).trim(); !text.empty()) {
             parse_rst_inline(text, output.add_paragraph());
         }
@@ -209,7 +212,7 @@ void parse_rst(llvm::StringRef input, markup::Document& output) {
             auto [directive, argument] = text.split("::");
             argument = argument.trim();
             i += 1;
-            auto body = take_block(i, indent);
+            auto body = take_rst_block(lines, i, indent);
             if(directive == "code-block" || directive == "code") {
                 output.add_code_block(std::move(body), argument == "c++" ? "cpp" : argument.str());
             } else if(directive.equals_insensitive("note") ||

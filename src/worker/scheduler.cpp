@@ -294,15 +294,18 @@ std::uint64_t WorkerScheduler::estimate(const Request& request) const {
 }
 
 std::size_t WorkerScheduler::unknown_ahead(const Request& request) const {
-    return ranges::count_if(slots, [&](const auto& entry) {
-        auto& slot = entry.second;
+    std::size_t count = 0;
+    for(auto& [_, slot]: slots) {
         if(!slot.request || *slot.request == request.id) {
-            return false;
+            continue;
         }
         auto& other = requests.at(*slot.request);
-        return other.priority == Priority::Low && other.peak == 0 &&
-               (!request.slot || other.order < request.order);
-    });
+        if(other.priority == Priority::Low && other.peak == 0 &&
+           (!request.slot || other.order < request.order)) {
+            count += 1;
+        }
+    }
+    return count;
 }
 
 std::uint64_t WorkerScheduler::growth_due() const {

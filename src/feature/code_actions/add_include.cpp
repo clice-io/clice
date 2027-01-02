@@ -412,7 +412,7 @@ std::optional<std::uint32_t> fragment_end(const LexicalInfo& lexical) {
     }
     auto rest = llvm::ArrayRef(lexical.tokens)
                     .drop_front(lexical.token_at(lexical.modules.front().keyword.end));
-    return ranges::find_if(rest, [](const Token& token) { return token.is_eod(); })->range.begin;
+    return ranges::find_if(rest, &Token::is_eod)->range.begin;
 }
 
 /// Where the code of the file starts: its first token that is neither a
@@ -440,9 +440,9 @@ std::uint32_t code_begin(llvm::StringRef content, const LexicalInfo& lexical) {
 /// compiled in its includer's context is none, whatever the includer is.
 bool is_module_unit(CompilationUnit& unit) {
     return unit.is_named_module() &&
-           ranges::any_of(unit.focus_file().lexical().modules, [](const auto& module) {
-               return module.kind == LexicalInfo::ModuleDeclaration::Kind::Declaration;
-           });
+           ranges::contains(unit.focus_file().lexical().modules,
+                            LexicalInfo::ModuleDeclaration::Kind::Declaration,
+                            &LexicalInfo::ModuleDeclaration::kind);
 }
 
 }  // namespace

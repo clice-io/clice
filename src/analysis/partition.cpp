@@ -16,17 +16,40 @@ bool is_keyword(llvm::StringRef word) {
 bool is_module_name(llvm::StringRef name) {
     llvm::SmallVector<llvm::StringRef> parts;
     name.split(parts, '.');
-    return ranges::all_of(parts, [](llvm::StringRef part) {
-        return !part.empty() && (llvm::isAlpha(part.front()) || part.front() == '_') &&
-               ranges::all_of(part, [](char c) { return llvm::isAlnum(c) || c == '_'; }) &&
-               !is_keyword(part) && part != "module" && part != "import";
-    });
+    for(auto part: parts) {
+        if(part.empty() || (!llvm::isAlpha(part.front()) && part.front() != '_')) {
+            return false;
+        }
+        for(char c: part) {
+            if(!llvm::isAlnum(c) && c != '_') {
+                return false;
+            }
+        }
+        if(is_keyword(part) || part == "module" || part == "import") {
+            return false;
+        }
+    }
+    return true;
+}
+
+static std::string directory_module(llvm::StringRef path, std::uint32_t depth) {
+    llvm::StringRef dir(path::parent(path, path::Style::Posix));
+    if(dir.empty()) {
+        return ".";
+    }
+    if(depth == 0) {
+        return dir.str();
+    }
+    llvm::SmallVector<llvm::StringRef> segments;
+    dir.split(segments, '/');
+    segments.truncate(std::min<std::size_t>(depth, segments.size()));
+    return llvm::join(segments, "/");
 }
 
 std::expected<Partition, std::string> partition(const Facts& facts, const PartitionSpec& spec) {
     Partition result;
     llvm::StringMap<std::uint32_t> ids;
-    auto module_id = [&](llvm::StringRef name) {
+    auto module_id = [&result, &ids](llvm::StringRef name) {
         auto [it, inserted] =
             ids.try_emplace(name, static_cast<std::uint32_t>(result.modules.size()));
         if(inserted) {
@@ -47,20 +70,6 @@ std::expected<Partition, std::string> partition(const Facts& facts, const Partit
         }
     }
 
-    auto directory = [&](llvm::StringRef path) {
-        llvm::StringRef dir(path::parent(path, path::Style::Posix));
-        if(dir.empty()) {
-            return std::string(".");
-        }
-        if(spec.depth == 0) {
-            return dir.str();
-        }
-        llvm::SmallVector<llvm::StringRef> segments;
-        dir.split(segments, '/');
-        segments.truncate(std::min<std::size_t>(spec.depth, segments.size()));
-        return llvm::join(segments, "/");
-    };
-
     // The names whose glob matches a file; a directory module that happens to
     // share one stays the program's.
     llvm::StringSet<> matched_names;
@@ -71,7 +80,8 @@ std::expected<Partition, std::string> partition(const Facts& facts, const Partit
             matched_names.insert(matched->first);
         }
         result.module_of.push_back(module_id(
-            matched != globs.end() ? matched->first : llvm::StringRef(directory(file.path))));
+            matched != globs.end() ? matched->first
+                                   : llvm::StringRef(directory_module(file.path, spec.depth))));
     }
 
     for(llvm::StringRef move: spec.moves) {

@@ -21,10 +21,12 @@ async::task<codec::raw_value, ipc::Error> stop_reply(GateStop stop) {
     co_return codec::raw_value{"null"};
 }
 
+namespace {
+
 /// The indexed symbol a hierarchy item names, or the error saying it names
 /// none.
 template <typename Item>
-static std::expected<index::SymbolHash, ipc::Error>
+std::expected<index::SymbolHash, ipc::Error>
     item_symbol(const ServedProject& project, Fid path_id, const Item& item, llvm::StringRef kind) {
     auto symbol = feature::item_symbol(project.query(),
                                        path_id,
@@ -36,6 +38,27 @@ static std::expected<index::SymbolHash, ipc::Error>
     }
     return *symbol;
 }
+
+async::task<std::optional<GateStop>>
+    compile_definition_candidates(std::shared_ptr<ServedProject> project,
+                                  Ticket ticket,
+                                  Fid path_id,
+                                  protocol::Position position) {
+    auto cursor = project->cursor_at(path_id, position);
+    if(!cursor) {
+        co_return std::nullopt;
+    }
+    auto candidates = project->query_all().unserved_definition_files(*cursor);
+    if(candidates.empty() || !co_await project->compile_files(candidates)) {
+        co_return std::nullopt;
+    }
+    if(ticket.session && !ticket.fresh()) {
+        co_return GateStop{content_modified()};
+    }
+    co_return std::nullopt;
+}
+
+}  // namespace
 
 void LSPClient::register_navigation() {
     // The index answers navigation for a document that is not open, whose
@@ -77,7 +100,8 @@ void LSPClient::register_navigation() {
             // The eager index query is safe for dirty documents too:
             // freshness clause 4 serves their shard only while the buffer is
             // byte-identical, and rejects the mixed-view lookup otherwise.
-            auto index_definition = [&]() -> std::vector<protocol::Location> {
+            auto index_definition =
+                [&project, path_id, &position, encoding]() -> std::vector<protocol::Location> {
                 auto cursor = project.cursor_at(path_id, position);
                 if(!cursor) {
                     return {};
@@ -85,21 +109,8 @@ void LSPClient::register_navigation() {
                 return feature::to_locations(feature::definition(project.query_all(), *cursor),
                                              encoding);
             };
-            auto compile_definition_candidates = [&]() -> async::task<std::optional<GateStop>> {
-                auto cursor = project.cursor_at(path_id, position);
-                if(!cursor) {
-                    co_return std::nullopt;
-                }
-                auto candidates = project.query_all().unserved_definition_files(*cursor);
-                if(candidates.empty() || !co_await project.compile_files(candidates)) {
-                    co_return std::nullopt;
-                }
-                if(session && !ticket.fresh()) {
-                    co_return GateStop{content_modified()};
-                }
-                co_return std::nullopt;
-            };
-            if(auto stop = co_await compile_definition_candidates()) {
+            if(auto stop =
+                   co_await compile_definition_candidates(served, ticket, path_id, position)) {
                 co_return co_await stop_reply(std::move(*stop));
             }
             if(auto result = index_definition(); !result.empty()) {
@@ -159,7 +170,8 @@ void LSPClient::register_navigation() {
             // completed — a failed compile leaves the latest one non-current
             // and the caches stale.
             if(project.current(path_id)) {
-                if(auto stop = co_await compile_definition_candidates()) {
+                if(auto stop =
+                       co_await compile_definition_candidates(served, ticket, path_id, position)) {
                     co_return co_await stop_reply(std::move(*stop));
                 }
                 if(auto retry = index_definition(); !retry.empty()) {
@@ -376,9 +388,12 @@ void LSPClient::register_navigation() {
             // documents, the one being edited, stands for them.
             auto ordered = server.projects;
             ranges::stable_partition(ordered, [&](const std::shared_ptr<ServedProject>& project) {
-                return ranges::any_of(server.documents, [&](const auto& entry) {
-                    return entry.second.owner == project.get();
-                });
+                for(const auto& [_, document]: server.documents) {
+                    if(document.owner == project.get()) {
+                        return true;
+                    }
+                }
+                return false;
             });
             llvm::SmallVector<std::vector<feature::WorkspaceSymbol>> ranked;
             for(auto& project: ordered) {

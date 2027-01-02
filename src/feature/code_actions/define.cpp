@@ -60,9 +60,7 @@ bool qualifiable(const clang::FunctionDecl* decl) {
 /// needs `inline`.
 bool defined_once(const clang::FunctionDecl* decl) {
     return !decl->isTemplated() &&
-           ranges::none_of(
-               decl->redecls(),
-               [](const clang::FunctionDecl* each) { return each->isInlineSpecified(); }) &&
+           ranges::none_of(decl->redecls(), &clang::FunctionDecl::isInlineSpecified) &&
            !decl->isConstexpr() && !decl->isConsteval() && decl->isExternallyVisible();
 }
 
@@ -1027,32 +1025,63 @@ bool seen_at(CompilationUnit& unit,
              llvm::ArrayRef<const clang::NamedDecl*> uses,
              clang::SourceLocation point,
              const clang::CXXRecordDecl* record) {
-    auto before = [&](const clang::Decl* decl, clang::SourceLocation at) {
+    auto before = [&unit](const clang::Decl* decl, clang::SourceLocation at) {
         auto location = decl->getLocation();
         return location.isInvalid() || unit.is_builtin_file(unit.produced_at(location).file) ||
                unit.before(location, at);
     };
-    auto member = [&](const clang::NamedDecl* decl) {
+    auto end = record ? outermost_record(record)->getBraceRange().getEnd() : point;
+    for(const auto* decl: uses) {
+        auto needed = requirements(unit.context(), decl);
+        bool visible = false;
         for(const clang::DeclContext* context = record;
             context && llvm::isa<clang::CXXRecordDecl>(context);
             context = context->getParent()) {
             if(decl->getDeclContext()->Equals(context)) {
-                return true;
+                visible = true;
+                break;
             }
         }
+        if(!visible) {
+            for(const auto* redecl: needed.front()->redecls()) {
+                if(before(redecl, point)) {
+                    visible = true;
+                    break;
+                }
+            }
+        }
+        if(!visible) {
+            return false;
+        }
+        for(const auto* required: views::drop(needed, 1)) {
+            if(!before(required, llvm::isa<clang::TagDecl>(required) ? end : point)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool add_needed_definition(CompilationUnit& unit,
+                           clang::QualType type,
+                           const clang::TagDecl*& last) {
+    auto* record = type->isDependentType() ? nullptr : type->getAsCXXRecordDecl();
+    if(!record) {
+        return true;
+    }
+    const clang::TagDecl* definition = record->getDefinition();
+    if(auto* specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
+       specialization && !specialization->isExplicitSpecialization()) {
+        definition = pattern_definition(unit, specialization);
+    }
+    if(!definition) {
         return false;
-    };
-    auto end = record ? outermost_record(record)->getBraceRange().getEnd() : point;
-    return ranges::all_of(uses, [&](const clang::NamedDecl* decl) {
-        auto needed = requirements(unit.context(), decl);
-        auto declared = [&](const clang::Decl* redecl) {
-            return before(redecl, point);
-        };
-        return (member(decl) || ranges::any_of(needed.front()->redecls(), declared)) &&
-               ranges::all_of(views::drop(needed, 1), [&](const clang::Decl* required) {
-                   return before(required, llvm::isa<clang::TagDecl>(required) ? end : point);
-               });
-    });
+    }
+    if(definition->getEndLoc().isValid() &&
+       (!last || unit.before(last->getEndLoc(), definition->getEndLoc()))) {
+        last = definition;
+    }
+    return true;
 }
 
 /// The last definition of the classes a definition of the function needs
@@ -1064,30 +1093,11 @@ bool seen_at(CompilationUnit& unit,
 std::optional<const clang::TagDecl*> last_needed_definition(CompilationUnit& unit,
                                                             const clang::FunctionDecl* decl) {
     const clang::TagDecl* last = nullptr;
-    auto need = [&](clang::QualType type) {
-        auto* record = type->isDependentType() ? nullptr : type->getAsCXXRecordDecl();
-        if(!record) {
-            return true;
-        }
-        const clang::TagDecl* definition = record->getDefinition();
-        if(auto* specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
-           specialization && !specialization->isExplicitSpecialization()) {
-            definition = pattern_definition(unit, specialization);
-        }
-        if(!definition) {
-            return false;
-        }
-        if(definition->getEndLoc().isValid() &&
-           (!last || unit.before(last->getEndLoc(), definition->getEndLoc()))) {
-            last = definition;
-        }
-        return true;
-    };
-    if(!need(decl->getReturnType())) {
+    if(!add_needed_definition(unit, decl->getReturnType(), last)) {
         return std::nullopt;
     }
     for(const auto* param: decl->parameters()) {
-        if(!need(param->getType())) {
+        if(!add_needed_definition(unit, param->getType(), last)) {
             return std::nullopt;
         }
     }
@@ -1259,9 +1269,9 @@ DefineRequest in_private_fragment(CompilationUnit& unit,
     auto focus = unit.focus_file();
     auto content = focus.content();
     const auto& lexical = focus.lexical();
-    auto fragment = ranges::find_if(lexical.modules, [](const auto& module) {
-        return module.kind == LexicalInfo::ModuleDeclaration::Kind::PrivateFragment;
-    });
+    auto fragment = ranges::find(lexical.modules,
+                                 LexicalInfo::ModuleDeclaration::Kind::PrivateFragment,
+                                 &LexicalInfo::ModuleDeclaration::kind);
     std::optional<NamespaceBlock> block;
     if(auto blocks = fragment != lexical.modules.end() && !scope.empty()
                          ? namespace_blocks(content, lexical)

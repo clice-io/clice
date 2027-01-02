@@ -426,8 +426,9 @@ clang::QualType PseudoInstantiator::rewrite_type(clang::QualType type, Policy po
                 /// A parameter pack (`void(Ts...)`) splices its bound
                 /// elements into the parameter list.
                 if(auto PET = param->getAs<clang::PackExpansionType>()) {
-                    auto splice = [&](llvm::ArrayRef<clang::TemplateArgument> elements) {
-                        for(auto& element: elements) {
+                    auto splice = [this, &params, &changed, &representable](
+                                      llvm::ArrayRef<clang::TemplateArgument> elements) {
+                        for(const auto& element: elements) {
                             if(element.getKind() != clang::TemplateArgument::Type ||
                                element.getAsType()->isVoidType()) {
                                 representable = false;
@@ -523,32 +524,33 @@ clang::QualType PseudoInstantiator::rewrite_type(clang::QualType type, Policy po
     return result;
 }
 
+static bool has_known_shape(clang::QualType base) {
+    switch(base.getCanonicalType()->getTypeClass()) {
+        case clang::Type::Builtin: return !base->isDependentType();
+        case clang::Type::Pointer:
+        case clang::Type::MemberPointer:
+        case clang::Type::LValueReference:
+        case clang::Type::RValueReference:
+        case clang::Type::Record:
+        case clang::Type::Enum:
+        case clang::Type::InjectedClassName:
+        case clang::Type::TemplateSpecialization:
+        case clang::Type::ConstantArray:
+        case clang::Type::IncompleteArray:
+        case clang::Type::DependentSizedArray:
+        case clang::Type::FunctionProto: return true;
+        default: return false;
+    }
+}
+
 clang::QualType PseudoInstantiator::transformed(clang::UnaryTransformType::UTTKind kind,
                                                 clang::QualType base) {
     using Kind = clang::UnaryTransformType;
-    auto shaped = [&] {
-        switch(base.getCanonicalType()->getTypeClass()) {
-            case clang::Type::Builtin: return !base->isDependentType();
-            case clang::Type::Pointer:
-            case clang::Type::MemberPointer:
-            case clang::Type::LValueReference:
-            case clang::Type::RValueReference:
-            case clang::Type::Record:
-            case clang::Type::Enum:
-            case clang::Type::InjectedClassName:
-            case clang::Type::TemplateSpecialization:
-            case clang::Type::ConstantArray:
-            case clang::Type::IncompleteArray:
-            case clang::Type::DependentSizedArray:
-            case clang::Type::FunctionProto: return true;
-            default: return false;
-        }
-    };
-    if(!shaped()) {
+    if(!has_known_shape(base)) {
         return clang::QualType();
     }
     auto value = base.getNonReferenceType();
-    auto without = [&](unsigned removed) {
+    auto without = [this, base](unsigned removed) {
         auto quals = base.getQualifiers();
         quals.removeCVRQualifiers(removed);
         return context.getQualifiedType(base.getUnqualifiedType(), quals);

@@ -100,7 +100,7 @@ struct FieldBytes {
     llvm::SmallVector<std::pair<std::string, std::uint64_t>> fields;
 
     void add(llvm::StringRef name, std::uint64_t bytes) {
-        auto it = ranges::find_if(fields, [&](const auto& field) { return field.first == name; });
+        auto it = ranges::find(fields, name, &std::pair<std::string, std::uint64_t>::first);
         if(it == fields.end()) {
             fields.emplace_back(name.str(), bytes);
         } else {

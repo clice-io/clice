@@ -45,14 +45,13 @@ std::expected<llvm::SmallVector<std::string>, std::string> read_lines(llvm::Stri
     return result;
 }
 
-/// The modules, imported ones first and by name otherwise; a cycle is the
-/// partition's to break.
-std::expected<std::vector<std::string>, std::string>
-    import_order(const llvm::StringMap<std::vector<std::string>>& imports) {
+struct ImportOrder {
+    const llvm::StringMap<std::vector<std::string>>& imports;
     std::vector<std::string> order;
-    llvm::StringSet<> done;
+    llvm::StringSet<> done{};
     std::vector<std::string> path;
-    auto visit = [&](auto& self, llvm::StringRef name) -> std::expected<void, std::string> {
+
+    std::expected<void, std::string> visit(llvm::StringRef name) {
         if(done.contains(name)) {
             return {};
         }
@@ -63,7 +62,7 @@ std::expected<std::vector<std::string>, std::string>
         }
         path.push_back(name.str());
         for(auto& imported: imports.at(name)) {
-            if(auto visited = self(self, imported); !visited) {
+            if(auto visited = visit(imported); !visited) {
                 return visited;
             }
         }
@@ -71,18 +70,25 @@ std::expected<std::vector<std::string>, std::string>
         done.insert(name);
         order.push_back(name.str());
         return {};
-    };
+    }
+};
+
+/// The modules, imported ones first and by name otherwise; a cycle is the
+/// partition's to break.
+std::expected<std::vector<std::string>, std::string>
+    import_order(const llvm::StringMap<std::vector<std::string>>& imports) {
+    ImportOrder sort{.imports = imports};
     std::vector<std::string> names;
     for(auto& entry: imports) {
         names.push_back(entry.first().str());
     }
     ranges::sort(names);
     for(auto& name: names) {
-        if(auto visited = visit(visit, name); !visited) {
+        if(auto visited = sort.visit(name); !visited) {
             return std::unexpected(visited.error());
         }
     }
-    return order;
+    return std::move(sort.order);
 }
 
 /// Names an enum without a name by the type of an enumerator, which a
@@ -203,6 +209,59 @@ void drop_mirrors(Wrapping& wrapping) {
     for(auto& module: wrapping.plan.modules) {
         module.mirrors.clear();
     }
+}
+
+// The names a mirror can shadow: inside it, as no `..` or absolute path
+// is; each also tells the root the header is found under.
+llvm::SmallVector<std::string> mirrorable_names(llvm::StringRef root,
+                                                const InterfaceHeader& header,
+                                                llvm::StringSet<>& roots) {
+    llvm::SmallVector<std::string> names;
+    for(auto& name: header.names) {
+        std::string spelled(name);
+        path::normalize(spelled, path::DotDot::Fold, path::Style::Posix);
+        if(spelled.empty() || spelled.starts_with("../") || spelled.contains('\\') ||
+           path::is_absolute(spelled)) {
+            continue;
+        }
+        auto file = path::join(root, header.file);
+        if(file.ends_with("/" + spelled)) {
+            roots.insert(llvm::StringRef(file).drop_back(spelled.size() + 1));
+        }
+        names.push_back(std::move(spelled));
+    }
+    return names;
+}
+
+// Adds the alias declarations and the using-declarations exporting
+// `names`; whether one names an enumeration without a name.
+bool export_names(Exports& exports,
+                  llvm::ArrayRef<InterfaceAlias> aliases,
+                  llvm::ArrayRef<InterfaceExport> names) {
+    auto scope_of = [](llvm::StringRef qualified) {
+        auto separator = qualified.rfind("::");
+        return separator == llvm::StringRef::npos ? std::pair{llvm::StringRef(), qualified}
+                                                  : std::pair{qualified.take_front(separator),
+                                                              qualified.drop_front(separator + 2)};
+    };
+    for(auto& alias: aliases) {
+        auto [scope, alias_name] = scope_of(alias.name);
+        exports[scope.str()].aliases.insert(
+            std::format("namespace {} = {};", alias_name.str(), alias.target));
+    }
+    bool unnamed = false;
+    for(auto& entry: names) {
+        auto& lines = exports[scope_of(entry.name).first.str()].names;
+        switch(entry.form) {
+            case ExportForm::Name: lines.insert(std::format("using ::{};", entry.name)); break;
+            case ExportForm::Enum: lines.insert(std::format("using enum ::{};", entry.name)); break;
+            case ExportForm::EnumOf:
+                lines.insert(std::format("using enum unnamed_enum<decltype(::{})>;", entry.name));
+                unnamed = true;
+                break;
+        }
+    }
+    return unnamed;
 }
 
 }  // namespace
@@ -337,6 +396,9 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
                    ? std::format("\"{}\"", path::join(root, header.file))
                    : header.include;
     };
+    auto kind_of = [&](llvm::StringRef name) {
+        return partition.kinds[partition.module_named(name)];
+    };
 
     assert(interfaces.size() == partition.modules.size());
     // The modules standing before every generated one: the standard library,
@@ -366,12 +428,11 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
                 break;
         }
     }
-    ranges::sort(given, [&](const Interface* lhs, const Interface* rhs) {
-        auto kind = [&](const Interface* interface) {
-            return partition.kinds[partition.module_named(interface->module)];
+    ranges::sort(given, {}, [&](const Interface* interface) {
+        return std::pair<bool, std::string_view>{
+            kind_of(interface->module) != ModuleKind::External,
+            interface->module,
         };
-        return std::pair{kind(lhs) != ModuleKind::External, lhs->module} <
-               std::pair{kind(rhs) != ModuleKind::External, rhs->module};
     });
 
     Wrapping result;
@@ -381,7 +442,7 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
         for(auto& imported: interface->imports) {
             if(generated.contains(imported)) {
                 list.push_back(imported);
-            } else if(partition.kinds[partition.module_named(imported)] == ModuleKind::Program) {
+            } else if(kind_of(imported) == ModuleKind::Program) {
                 result.plan.warnings.push_back(
                     std::format("{} imports the program's {}: dropped", name.str(), imported));
             }
@@ -459,62 +520,10 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
         }
     }
 
-    // The names a mirror can shadow: inside it, as no `..` or absolute path
-    // is; each also tells the root the header is found under.
-    auto mirrorable = [&](const InterfaceHeader& header, llvm::StringSet<>& roots) {
-        llvm::SmallVector<std::string> names;
-        for(auto& name: header.names) {
-            std::string spelled(name);
-            path::normalize(spelled, path::DotDot::Fold, path::Style::Posix);
-            if(spelled.empty() || spelled.starts_with("../") || spelled.contains('\\') ||
-               path::is_absolute(spelled)) {
-                continue;
-            }
-            auto file = path::join(root, header.file);
-            if(file.ends_with("/" + spelled)) {
-                roots.insert(llvm::StringRef(file).drop_back(spelled.size() + 1));
-            }
-            names.push_back(std::move(spelled));
-        }
-        return names;
-    };
-    auto scope_of = [](llvm::StringRef qualified) {
-        auto separator = qualified.rfind("::");
-        return separator == llvm::StringRef::npos ? std::pair{llvm::StringRef(), qualified}
-                                                  : std::pair{qualified.take_front(separator),
-                                                              qualified.drop_front(separator + 2)};
-    };
-    // Adds the alias declarations and the using-declarations exporting
-    // `names`; whether one names an enumeration without a name.
-    auto export_names = [&](Exports& exports,
-                            llvm::ArrayRef<InterfaceAlias> aliases,
-                            llvm::ArrayRef<InterfaceExport> names) {
-        for(auto& alias: aliases) {
-            auto [scope, alias_name] = scope_of(alias.name);
-            exports[scope.str()].aliases.insert(
-                std::format("namespace {} = {};", alias_name.str(), alias.target));
-        }
-        bool unnamed = false;
-        for(auto& entry: names) {
-            auto& lines = exports[scope_of(entry.name).first.str()].names;
-            switch(entry.form) {
-                case ExportForm::Name: lines.insert(std::format("using ::{};", entry.name)); break;
-                case ExportForm::Enum:
-                    lines.insert(std::format("using enum ::{};", entry.name));
-                    break;
-                case ExportForm::EnumOf:
-                    lines.insert(
-                        std::format("using enum unnamed_enum<decltype(::{})>;", entry.name));
-                    unnamed = true;
-                    break;
-            }
-        }
-        return unnamed;
-    };
-    auto unit_text = [&](std::string unit,
-                         llvm::StringRef name,
-                         const Exports& exports,
-                         bool names_unnamed_enums) {
+    auto unit_text = [](std::string unit,
+                        llvm::StringRef name,
+                        const Exports& exports,
+                        bool names_unnamed_enums) {
         unit += std::format("\nexport module {};\n\n", name.str());
         if(names_unnamed_enums) {
             unit += std::format("{}\n\n", unnamed_enum.str());
@@ -526,7 +535,7 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
     // through its emptied headers, which its fragment includes. Its
     // internal-linkage entities stay with the headers holding them.
     for(auto* module: given) {
-        if(partition.kinds[partition.module_named(module->module)] != ModuleKind::Textual) {
+        if(kind_of(module->module) != ModuleKind::Textual) {
             continue;
         }
         auto& entry = result.plan.modules.emplace_back();
@@ -536,7 +545,7 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
         llvm::StringSet<> roots;
         for(auto& header: module->textual) {
             unit += std::format("#include {}\n", operand(header));
-            mirrorable(header, roots);
+            mirrorable_names(root, header, roots);
         }
         for(auto& root: roots) {
             entry.include_roots.push_back(root.first().str());
@@ -545,7 +554,8 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
         unit += undefine_exported(*module, module->kept_exports);
         Exports exports;
         auto unnamed = export_names(exports, module->aliases, module->kept_exports);
-        result.files.push_back({entry.source, unit_text(unit, entry.name, exports, unnamed)});
+        result.files.push_back(
+            {entry.source, unit_text(std::move(unit), entry.name, exports, unnamed)});
     }
 
     for(auto& name: *order) {
@@ -568,7 +578,7 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
         }
         // Switches the program defines ahead of including the library.
         for(auto& macro: interface.reads) {
-            if(partition.kinds[partition.module_named(macro.module)] == ModuleKind::Program) {
+            if(kind_of(macro.module) == ModuleKind::Program) {
                 unit += macro.directive + "\n";
             }
         }
@@ -577,7 +587,7 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
         // which the emptied headers no longer bring in.
         for(auto& header: interface.textual_uses) {
             unit += std::format("#include {}\n", operand(header));
-            mirrorable(header, roots);
+            mirrorable_names(root, header, roots);
         }
         unit += "\n";
         // By the name other files include an entry with, where one has an
@@ -593,7 +603,7 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
                                 spelled_by[include] > 1
                                     ? std::format("\"{}\"", path::join(root, entry.file))
                                     : include);
-            auto names = mirrorable(entry, roots);
+            auto names = mirrorable_names(root, entry, roots);
             if(names.empty() && mirrors) {
                 result.plan.warnings.push_back(
                     std::format("{}: {} is included by no name a mirror can empty",
@@ -612,7 +622,7 @@ std::expected<Wrapping, std::string> wrap(const Partition& partition,
 
         Exports exports;
         auto unnamed = export_names(exports, interface.aliases, interface.exports);
-        result.files.push_back({module.source, unit_text(unit, name, exports, unnamed)});
+        result.files.push_back({module.source, unit_text(std::move(unit), name, exports, unnamed)});
         result.files.push_back({std::format("{}.macros.h", name), macro_header(interface, false)});
         result.plan.mirrors.push_back(std::format("mirror/{}", name));
     }
@@ -733,30 +743,6 @@ std::expected<Wrapping, std::string> merge(llvm::ArrayRef<Configuration> configu
         }
     }
 
-    // Each configuration's file of a name, by the first condition holding.
-    auto dispatch = [&](llvm::StringRef file) {
-        std::string text;
-        for(auto [index, configuration]: views::enumerate(configurations)) {
-            text += std::format("#{} {}\n#include \"{}/{}\"\n",
-                                index == 0 ? "if" : "elif",
-                                configuration.condition,
-                                configuration.name,
-                                file.str());
-        }
-        return text +
-               "#else\n#error \"no configuration merged matches this compilation\"\n#endif\n";
-    };
-    auto condition = [&](llvm::ArrayRef<std::size_t> group) {
-        if(group.size() == 1) {
-            return configurations[group.front()].condition;
-        }
-        llvm::SmallVector<std::string> conditions;
-        for(auto index: group) {
-            conditions.push_back(std::format("({})", configurations[index].condition));
-        }
-        return llvm::join(conditions, " || ");
-    };
-
     llvm::StringMap<std::vector<std::string>> imports;
     for(auto& [module, list]: wrappers) {
         auto& imported = imports[module];
@@ -782,6 +768,20 @@ std::expected<Wrapping, std::string> merge(llvm::ArrayRef<Configuration> configu
     if(std_mirror) {
         result.plan.mirrors.push_back("mirror/std");
     }
+    // Each configuration's file of a name, by the first condition holding.
+    auto dispatch = [&](llvm::StringRef file) {
+        std::string text;
+        for(auto [index, configuration]: views::enumerate(configurations)) {
+            text += std::format("#{} {}\n#include \"{}/{}\"\n",
+                                index == 0 ? "if" : "elif",
+                                configuration.condition,
+                                configuration.name,
+                                file.str());
+        }
+        return text +
+               "#else\n#error \"no configuration merged matches this compilation\"\n#endif\n";
+    };
+
     for(auto& name: *order) {
         auto& module = result.plan.modules.emplace_back();
         module.name = name;
@@ -828,8 +828,17 @@ std::expected<Wrapping, std::string> merge(llvm::ArrayRef<Configuration> configu
             if(key.first == 0) {
                 unit += export_text(exports);
             } else {
-                unit +=
-                    std::format("#if {}\n{}#endif\n", condition(key.second), export_text(exports));
+                std::string condition;
+                if(key.second.size() == 1) {
+                    condition = configurations[key.second.front()].condition;
+                } else {
+                    llvm::SmallVector<std::string> conditions;
+                    for(auto index: key.second) {
+                        conditions.push_back(std::format("({})", configurations[index].condition));
+                    }
+                    condition = llvm::join(conditions, " || ");
+                }
+                unit += std::format("#if {}\n{}#endif\n", condition, export_text(exports));
             }
         }
         result.files.push_back({module.source, std::move(unit)});

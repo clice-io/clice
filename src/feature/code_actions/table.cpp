@@ -233,8 +233,7 @@ auto code_actions(CompilationUnit& unit,
     action::expand_macro(unit, selection, out);
     action::format_actions(unit, out, before);
     assert(ranges::all_of(out, [](const CodeAction& action) {
-        return ranges::any_of(code_action_kinds,
-                              [&](llvm::StringRef kind) { return kind == action.kind; });
+        return ranges::contains(code_action_kinds, std::string_view(action.kind));
     }));
     return out;
 }

@@ -25,6 +25,17 @@ auto searched_count(const Symbol& symbol) {
     return std::bit_width(symbol.reference_files.cardinality());
 }
 
+const Bitmap& symbol_files(const Symbol& symbol, SymbolFiles which) {
+    switch(which) {
+        case SymbolFiles::Naming: return symbol.reference_files;
+        case SymbolFiles::Declaring: return symbol.declaration_files;
+        case SymbolFiles::Defining: return symbol.definition_files;
+        case SymbolFiles::Instantiating: return symbol.instantiation_files;
+        case SymbolFiles::Exporting: return symbol.export_files;
+    }
+    std::unreachable();
+}
+
 }  // namespace
 
 const Symbol* ProjectIndex::symbol(SymbolHash hash) const {
@@ -63,17 +74,7 @@ bool ProjectIndex::for_each_file(SymbolHash hash,
     if(!found) {
         return false;
     }
-    auto files = [&]() -> const Bitmap& {
-        switch(which) {
-            case SymbolFiles::Naming: return found->reference_files;
-            case SymbolFiles::Declaring: return found->declaration_files;
-            case SymbolFiles::Defining: return found->definition_files;
-            case SymbolFiles::Instantiating: return found->instantiation_files;
-            case SymbolFiles::Exporting: return found->export_files;
-        }
-        std::unreachable();
-    };
-    for(auto path: files()) {
+    for(auto path: symbol_files(*found, which)) {
         if(auto file = fid_of(path); file.valid()) {
             visit(file);
         }
@@ -287,46 +288,47 @@ void ProjectIndex::update_symbols(Fid file, const Shard* before, const Shard* af
     if(after) {
         after->for_each_mention([&](const Mention& mention) { now.push_back(mention); });
     }
-    auto apply = [&](const Mention* old, const Mention* fresh) {
-        auto& either = fresh ? *fresh : *old;
-        if(old && fresh && *old == *fresh) {
-            return;
+    auto old = was.begin();
+    auto fresh = now.begin();
+    while(old != was.end() || fresh != now.end()) {
+        const Mention* prev = nullptr;
+        const Mention* next = nullptr;
+        if(fresh == now.end() || (old != was.end() && old->symbol < fresh->symbol)) {
+            prev = &*old;
+            ++old;
+        } else if(old == was.end() || fresh->symbol < old->symbol) {
+            next = &*fresh;
+            ++fresh;
+        } else {
+            prev = &*old;
+            next = &*fresh;
+            ++old;
+            ++fresh;
+        }
+        auto& either = next ? *next : *prev;
+        if(prev && next && *prev == *next) {
+            continue;
         }
         // Most symbols below external scope stay in their one file and
         // have no record: a read would remember each miss until the next
         // save.
-        if(either.local && !old && !holds(local_records, number_key(either.symbol))) {
-            return;
+        if(either.local && !prev && !holds(local_records, number_key(either.symbol))) {
+            continue;
         }
         auto* record = change_symbol(either.symbol, either.local);
         if(!record) {
-            return;
+            continue;
         }
         auto path = path_id(file);
         auto count = searched_count(*record);
-        bool moved = set_file(record->reference_files, path, fresh != nullptr);
-        bool declared = set_file(record->declaration_files, path, fresh && fresh->declares);
-        declared = set_file(record->definition_files, path, fresh && fresh->defines) || declared;
-        set_file(record->export_files, path, fresh && fresh->exports);
+        bool moved = set_file(record->reference_files, path, next != nullptr);
+        bool declared = set_file(record->declaration_files, path, next && next->declares);
+        declared = set_file(record->definition_files, path, next && next->defines) || declared;
+        set_file(record->export_files, path, next && next->exports);
         // The search files a symbol under the files declaring it, ranks it
         // lower without a definition and by how many files reference it.
         if(record->in_no_file() || declared || (moved && searched_count(*record) != count)) {
             symbol_changed(either.symbol, either.local, *record);
-        }
-    };
-    auto old = was.begin();
-    auto fresh = now.begin();
-    while(old != was.end() || fresh != now.end()) {
-        if(fresh == now.end() || (old != was.end() && old->symbol < fresh->symbol)) {
-            apply(&*old, nullptr);
-            ++old;
-        } else if(old == was.end() || fresh->symbol < old->symbol) {
-            apply(nullptr, &*fresh);
-            ++fresh;
-        } else {
-            apply(&*old, &*fresh);
-            ++old;
-            ++fresh;
         }
     }
 }
@@ -336,25 +338,25 @@ void ProjectIndex::update_symbols(Fid file,
                                   const InstantiationShard* after) {
     auto was = before ? before->named_symbols() : std::vector<SymbolHash>();
     auto now = after ? after->named_symbols() : std::vector<SymbolHash>();
-    auto apply = [&](SymbolHash hash, bool named) {
-        bool local = symbol(hash) == nullptr;
-        auto* record = change_symbol(hash, local);
-        if(!record) {
-            return;
-        }
-        if(set_file(record->instantiation_files, path_id(file), named) && record->in_no_file()) {
-            symbol_changed(hash, local, *record);
-        }
-    };
     std::vector<SymbolHash> gone;
     std::vector<SymbolHash> come;
     ranges::set_difference(was, now, std::back_inserter(gone));
     ranges::set_difference(now, was, std::back_inserter(come));
-    for(auto hash: gone) {
-        apply(hash, false);
-    }
-    for(auto hash: come) {
-        apply(hash, true);
+    for(auto [hashes, named]: {
+            std::pair{&gone, false},
+            std::pair{&come, true }
+    }) {
+        for(auto hash: *hashes) {
+            bool local = symbol(hash) == nullptr;
+            auto* record = change_symbol(hash, local);
+            if(!record) {
+                continue;
+            }
+            if(set_file(record->instantiation_files, path_id(file), named) &&
+               record->in_no_file()) {
+                symbol_changed(hash, local, *record);
+            }
+        }
     }
 }
 

@@ -473,9 +473,7 @@ void add_alias(HoverInfo& info,
     spelled_aliases(type, aliases);
     for(auto alias: aliases) {
         auto shown = shown_type(context, alias, options);
-        if(shown.aka && ranges::none_of(info.aliases, [&](const display::Type& known) {
-               return known.text == shown.text;
-           })) {
+        if(shown.aka && !ranges::contains(info.aliases, shown.text, &display::Type::text)) {
             info.aliases.push_back(std::move(shown));
         }
     }
@@ -668,9 +666,7 @@ void add_macros(HoverInfo& info,
         return;
     }
     for(const auto& macro: definition.attribute_macros) {
-        if(ranges::none_of(info.attribute_macros, [&](const display::AttributeMacro& known) {
-               return known.use == macro.use;
-           })) {
+        if(!ranges::contains(info.attribute_macros, macro.use, &display::AttributeMacro::use)) {
             info.attribute_macros.push_back(macro);
         }
     }
@@ -1447,42 +1443,41 @@ auto file_directive_hover(CompilationUnit& unit, std::uint32_t offset) -> std::o
     return std::nullopt;
 }
 
+/// The token as the expansion of `name` produced it, invalid if it comes
+/// from elsewhere. An argument substituted outside that expansion is the
+/// token it was before: the macro whose arguments hold the reference may
+/// copy it for each use of its parameter.
+auto produced_by_expansion(CompilationUnit& unit,
+                           clang::SourceLocation name,
+                           clang::SourceLocation token) -> clang::SourceLocation {
+    for(auto location = token; location.isMacroID();) {
+        auto level = unit.expansion_level(location);
+        if(level.argument) {
+            bool within = false;
+            for(auto at = level.start; at.isMacroID();) {
+                auto outer = unit.expansion_level(at);
+                if(!outer.argument && outer.start == name) {
+                    within = true;
+                    break;
+                }
+                at = outer.start;
+            }
+            if(!within) {
+                return produced_by_expansion(unit, name, level.spelling);
+            }
+        } else if(level.start == name) {
+            return token;
+        }
+        location = level.start;
+    }
+    return {};
+}
+
 /// The tokens the macro reference at `name` expands to, spelled, joined and
 /// laid out. Written in another macro's arguments, it is expanded within
 /// that macro's top-level expansion, whose tokens carry the chain of
 /// expansions they went through.
 auto expansion_preview(CompilationUnit& unit, clang::SourceLocation name) -> std::string {
-    /// Whether the location lies in the reference's expansion.
-    auto within = [&](clang::SourceLocation location) {
-        while(location.isMacroID()) {
-            auto level = unit.expansion_level(location);
-            if(!level.argument && level.start == name) {
-                return true;
-            }
-            location = level.start;
-        }
-        return false;
-    };
-
-    /// The token as the reference's expansion produced it, invalid if it
-    /// comes from elsewhere. An argument substituted outside that
-    /// expansion is the token it was before: the macro whose arguments
-    /// hold the reference may copy it for each use of its parameter.
-    auto produced = [&](this auto& self, clang::SourceLocation token) -> clang::SourceLocation {
-        for(auto location = token; location.isMacroID();) {
-            auto level = unit.expansion_level(location);
-            if(level.argument) {
-                if(!within(level.start)) {
-                    return self(level.spelling);
-                }
-            } else if(level.start == name) {
-                return token;
-            }
-            location = level.start;
-        }
-        return {};
-    };
-
     /// Joined until it holds `joined_limit` bytes, laid out, and shown up
     /// to `shown_lines` lines and `shown_characters` characters. Cut while
     /// joining, the text has its open brackets closed past a mark for the
@@ -1511,7 +1506,7 @@ auto expansion_preview(CompilationUnit& unit, clang::SourceLocation name) -> std
     auto& tokens = unit.focus_file().tokens();
     for(auto& expansion: tokens.expansions_overlapping(tokens.spelled_touching(name))) {
         for(const auto& token: expansion.expanded) {
-            auto at = produced(token.location());
+            auto at = produced_by_expansion(unit, name, token.location());
             if(at.isInvalid() || !seen.insert(at).second) {
                 continue;
             }
@@ -1603,6 +1598,30 @@ auto macro_card(CompilationUnit& unit,
     return info;
 }
 
+auto find_expansion_expr(const SelectionTree::Node* node,
+                         FocusFile focus,
+                         LocalSourceRange range,
+                         llvm::ArrayRef<clang::syntax::Token> expanded) -> const clang::Expr* {
+    if(const auto* found = node->get<clang::Expr>()) {
+        bool whole = false;
+        if(expanded.empty()) {
+            whole = focus.written_range(found->getSourceRange()) == range;
+        } else {
+            auto covered = focus.tokens().expanded(found->getSourceRange());
+            whole = covered.data() == expanded.data() && covered.size() == expanded.size();
+        }
+        if(whole) {
+            return found->IgnoreImplicit();
+        }
+    }
+    for(const auto* child: node->children) {
+        if(const auto* expr = find_expansion_expr(child, focus, range, expanded)) {
+            return expr;
+        }
+    }
+    return nullptr;
+}
+
 /// The type and value of what the reference to `macro` named at `name`
 /// expands to, when that is one whole expression.
 void add_expansion_value(CompilationUnit& unit,
@@ -1649,28 +1668,10 @@ void add_expansion_value(CompilationUnit& unit,
         selected.begin = std::min(selected.begin, invocation.begin);
         selected.end = std::max(selected.end, invocation.end);
     }
-    auto whole = [&](const clang::Expr& candidate) {
-        if(expanded.empty()) {
-            return focus.written_range(candidate.getSourceRange()) == range;
-        }
-        auto covered = tokens.expanded(candidate.getSourceRange());
-        return covered.data() == expanded.data() && covered.size() == expanded.size();
-    };
     auto tree = SelectionTree::create_right(unit, selected);
     const clang::Expr* expr = nullptr;
-    auto find = [&](this auto& self, const SelectionTree::Node* node) -> void {
-        if(const auto* found = node->get<clang::Expr>(); found && whole(*found)) {
-            expr = found->IgnoreImplicit();
-            return;
-        }
-        for(const auto* child: node->children) {
-            if(!expr) {
-                self(child);
-            }
-        }
-    };
     if(const auto* root = tree.common_ancestor()) {
-        find(root);
+        expr = find_expansion_expr(root, focus, range, expanded);
     }
     /// An unevaluated string, a `static_assert` message, has no type.
     if(!expr || expr->getType().isNull() || expr->getType()->isVoidType()) {
@@ -1743,6 +1744,22 @@ struct Targets {
     const Token* token = nullptr;
 };
 
+/// Whether `token` is a later token the occurrence's name owns: any
+/// token of `~Foo` or `operator==` names the function, `Foo` the
+/// destructor rather than the class.
+bool inside_owned_name(CompilationUnit& unit,
+                       const NameOccurrence& occurrence,
+                       clang::SourceLocation token) {
+    if(occurrence.name_end.isInvalid() || !occurrence.owns_whole_name()) {
+        return false;
+    }
+    auto at = unit.written_at(token);
+    auto begin = unit.written_at(occurrence.location);
+    auto end = unit.written_at(occurrence.name_end);
+    return at.file == begin.file && at.file == end.file && begin.offset < at.offset &&
+           at.offset <= end.offset;
+}
+
 /// The declarations the hovered token refers to, straight from the semantic
 /// map: names anchored at the token are collected from its owner chain (the
 /// emitting node is always an ancestor-or-self of the token's innermost
@@ -1756,20 +1773,6 @@ auto decls_at(CompilationUnit& unit, llvm::ArrayRef<Token> touched) -> Targets {
     auto focus = unit.focus_file();
     llvm::SmallVector<const clang::NamedDecl*, 4> decls;
     Targets separated;
-
-    /// Whether the token is a later token the occurrence's name owns: any
-    /// token of `~Foo` or `operator==` names the function, `Foo` the
-    /// destructor rather than the class.
-    auto inside = [&](const NameOccurrence& occurrence, clang::SourceLocation token) {
-        if(occurrence.name_end.isInvalid() || !occurrence.owns_whole_name()) {
-            return false;
-        }
-        auto at = unit.written_at(token);
-        auto begin = unit.written_at(occurrence.location);
-        auto end = unit.written_at(occurrence.name_end);
-        return at.file == begin.file && at.file == end.file && begin.offset < at.offset &&
-               at.offset <= end.offset;
-    };
 
     for(const auto& token: views::reverse(touched)) {
         auto kind = focus.kind(token);
@@ -1806,7 +1809,7 @@ auto decls_at(CompilationUnit& unit, llvm::ArrayRef<Token> touched) -> Targets {
                         if(seen.insert(occurrence.decl).second) {
                             decls.push_back(occurrence.decl);
                         }
-                    } else if(inside(occurrence, location) &&
+                    } else if(inside_owned_name(unit, occurrence, location) &&
                               !ranges::contains(named, occurrence.decl)) {
                         named.push_back(occurrence.decl);
                     }

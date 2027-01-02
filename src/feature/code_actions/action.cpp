@@ -378,7 +378,7 @@ struct SpelledNames : clang::RecursiveASTVisitor<SpelledNames> {
                 return nameable = context->Encloses(from);
             }
             if(context->isTranslationUnit()) {
-                roots.emplace_back(root->getName(), entity_of(root));
+                roots.push_back({root->getName(), entity_of(root)});
                 return true;
             }
             member = llvm::cast<clang::Decl>(context);
@@ -405,12 +405,17 @@ struct SpelledNames : clang::RecursiveASTVisitor<SpelledNames> {
         return false;
     }
 
+    struct Root {
+        llvm::StringRef name;
+        const clang::Decl* entity;
+    };
+
     const clang::DeclContext* from;
     const clang::DeclContext* access;
     bool nameable = true;
     /// The first component of each name printed from the global scope,
     /// with the entity it denotes there.
-    llvm::SmallVector<std::pair<llvm::StringRef, const clang::Decl*>, 4> roots;
+    llvm::SmallVector<Root, 4> roots;
     /// `std::nullptr_t` is printed for the type of `nullptr`, declared or not.
     bool null_pointer = false;
     /// The compiler's names for the types of `sizeof` and pointer
@@ -488,6 +493,47 @@ std::optional<llvm::StringMap<std::string>> standard_spellings(clang::ASTContext
     return spellings;
 }
 
+std::optional<std::string> spell_name(clang::ASTContext& context,
+                                      const llvm::StringMap<std::string>& spellings,
+                                      const SpelledNames& names,
+                                      llvm::ArrayRef<const clang::NamespaceDecl*> namespaces,
+                                      const clang::DeclContext* from,
+                                      llvm::ArrayRef<llvm::StringRef> components) {
+    auto full = llvm::join(components, "::");
+    if(auto spelling = spellings.find(full); spelling != spellings.end()) {
+        return spelling->second;
+    }
+    const auto* root = ranges::find(names.roots, components[0], &SpelledNames::Root::name);
+    if(root == names.roots.end()) {
+        return full;
+    }
+    for(auto depth = std::min(namespaces.size(), components.size() - 1); depth > 0; depth -= 1) {
+        auto prefix = namespaces.take_front(depth);
+        if(!ranges::equal(prefix,
+                          components.take_front(depth),
+                          {},
+                          &clang::NamespaceDecl::getName)) {
+            continue;
+        }
+        auto* name = &context.Idents.get(components[depth]);
+        auto expected = lookup_qualified(prefix.back(), name);
+        if(expected.size() == 1 && lookup_unqualified(from, name) == expected) {
+            return llvm::join(components.drop_front(depth), "::");
+        }
+    }
+    auto* first = &context.Idents.get(components[0]);
+    Entities expected{root->entity};
+    if(lookup_unqualified(from, first) == expected) {
+        return full;
+    }
+    // Where a variable or function hides the name in its own scope,
+    // only an elaborated specifier could reach it.
+    if(lookup_qualified(context.getTranslationUnitDecl(), first) == expected) {
+        return "::" + full;
+    }
+    return std::nullopt;
+}
+
 /// Respell the names of a type printed fully qualified for `from`. A name
 /// drops the namespaces enclosing `from` when the shortened name still
 /// finds the same entity there, and is anchored at the global scope when
@@ -512,46 +558,6 @@ std::optional<std::string> respell(clang::ASTContext& context,
     }
     ranges::reverse(namespaces);
 
-    auto spell = [&](llvm::ArrayRef<llvm::StringRef> components) -> std::optional<std::string> {
-        auto joined = [&](std::size_t skipped) {
-            return llvm::join(components.drop_front(skipped), "::");
-        };
-        if(auto spelling = spellings->find(joined(0)); spelling != spellings->end()) {
-            return spelling->second;
-        }
-        const auto* root = ranges::find_if(names.roots, [&](const auto& entry) {
-            return entry.first == components[0];
-        });
-        if(root == names.roots.end()) {
-            return joined(0);
-        }
-        for(auto depth = std::min(namespaces.size(), components.size() - 1); depth > 0;
-            depth -= 1) {
-            auto prefix = llvm::ArrayRef(namespaces).take_front(depth);
-            if(!ranges::equal(prefix, components.take_front(depth), [](auto* ns, auto component) {
-                   return ns->getName() == component;
-               })) {
-                continue;
-            }
-            auto* name = &context.Idents.get(components[depth]);
-            auto expected = lookup_qualified(prefix.back(), name);
-            if(expected.size() == 1 && lookup_unqualified(from, name) == expected) {
-                return joined(depth);
-            }
-        }
-        auto* first = &context.Idents.get(components[0]);
-        Entities expected{root->second};
-        if(lookup_unqualified(from, first) == expected) {
-            return joined(0);
-        }
-        // Where a variable or function hides the name in its own scope,
-        // only an elaborated specifier could reach it.
-        if(lookup_qualified(context.getTranslationUnitDecl(), first) == expected) {
-            return "::" + joined(0);
-        }
-        return std::nullopt;
-    };
-
     // A name after `::`, `.` or `->` continues a name or an expression
     // already respelled.
     std::string result;
@@ -560,7 +566,8 @@ std::optional<std::string> respell(clang::ASTContext& context,
         result += printed.slice(copied, name.range.begin);
         if(name.continues) {
             result += printed.slice(name.range.begin, name.range.end);
-        } else if(auto spelled = spell(name.components)) {
+        } else if(auto spelled =
+                      spell_name(context, *spellings, names, namespaces, from, name.components)) {
             result += *spelled;
         } else {
             return std::nullopt;
@@ -864,10 +871,13 @@ bool holds_directive(const LexicalInfo& lexical, LocalSourceRange range) {
 
 bool splits_conditional(const LexicalInfo& lexical, LocalSourceRange range) {
     using enum LexicalInfo::Directive::Kind;
-    return ranges::any_of(lexical.directives, [&](const auto& directive) {
-        return ranges::contains(std::array{If, Else, EndIf}, directive.kind) &&
-               directive.range.begin >= range.begin && directive.range.begin < range.end;
-    });
+    for(const auto& directive: lexical.directives) {
+        if(ranges::contains(std::array{If, Else, EndIf}, directive.kind) &&
+           range.contains(directive.range.begin)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::optional<LocalSourceRange> declaration_removal(llvm::StringRef content,
@@ -1033,9 +1043,10 @@ std::string separated(CompilationUnit& unit, LocalSourceRange range, std::string
        index < tokens.size() && tokens[index].range.begin == range.end) {
         after = tokens[index].text(content);
     }
-    auto run_together = [&](llvm::StringRef left, llvm::StringRef right) {
+    const auto& dialect = unit.lang_options();
+    auto run_together = [&dialect](llvm::StringRef left, llvm::StringRef right) {
         auto joined = (left + right).str();
-        Lexer lexer(joined, unit.lang_options(), {.keep_comments = true});
+        Lexer lexer(joined, dialect, {.keep_comments = true});
         for(auto token = lexer.advance(); !token.is_eof() && token.range.begin < left.size();
             token = lexer.advance()) {
             if(token.range.end > left.size()) {

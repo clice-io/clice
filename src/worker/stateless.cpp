@@ -360,6 +360,27 @@ static worker::PrecompiledBuildResult
                               /*internal_error=*/false);
 }
 
+static worker::LocatedMessage
+    locate_tidy_message(CompilationUnit& unit,
+                        llvm::StringMap<clang::FileID>& files,
+                        const clang::tooling::DiagnosticMessage& message) {
+    worker::LocatedMessage located{.message = message.Message};
+    if(message.FilePath.empty()) {
+        return located;
+    }
+    auto [it, inserted] = files.try_emplace(message.FilePath);
+    if(inserted) {
+        it->second = unit.file_id(message.FilePath);
+    }
+    auto fid = it->second;
+    auto position = unit.positions(fid).position(message.FileOffset, PositionEncoding::UTF8);
+    located.file = unit.file_path(fid).str();
+    located.line = position->line + 1;
+    located.column = position->character + 1;
+    located.offset = message.FileOffset;
+    return located;
+}
+
 /// The batch tidy pass's findings, each where it is: unlike the LSP path,
 /// which folds header diagnostics onto their include line, the CLI reports
 /// them in their own files. Lines and columns count from 1, columns in
@@ -370,26 +391,8 @@ static void collect_tidy_diagnostics(CompilationUnit& unit,
     // By the name clang-tidy reports a file by: the one its lookup reached
     // it by.
     llvm::StringMap<clang::FileID> files;
-    auto locate = [&](const clang::tooling::DiagnosticMessage& message) {
-        worker::LocatedMessage located{.message = message.Message};
-        if(message.FilePath.empty()) {
-            return located;
-        }
-        auto [it, inserted] = files.try_emplace(message.FilePath);
-        if(inserted) {
-            it->second = unit.file_id(message.FilePath);
-        }
-        auto fid = it->second;
-        auto position = unit.positions(fid).position(message.FileOffset, PositionEncoding::UTF8);
-        located.file = unit.file_path(fid).str();
-        located.line = position->line + 1;
-        located.column = position->character + 1;
-        located.offset = message.FileOffset;
-        return located;
-    };
-
     for(auto& finding: unit.take_tidy_findings()) {
-        auto location = locate(finding.Message);
+        auto location = locate_tidy_message(unit, files, finding.Message);
         auto& diagnostic = out.emplace_back(worker::TidyDiagnostic{
             .file = std::move(location.file),
             .line = location.line,
@@ -403,7 +406,7 @@ static void collect_tidy_diagnostics(CompilationUnit& unit,
             .check = std::move(finding.DiagnosticName),
         });
         for(auto& note: finding.Notes) {
-            diagnostic.notes.push_back(locate(note));
+            diagnostic.notes.push_back(locate_tidy_message(unit, files, note));
         }
     }
 }

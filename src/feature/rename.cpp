@@ -497,55 +497,39 @@ std::vector<Outdated> outdated_files(const index::IndexQuery& query,
     return outdated;
 }
 
-/// The plan of a rename to `renamed_to`; without one, where the old name
-/// is spelled alone (spelled_name).
-RenamePlan plan_rename(const index::IndexQuery& serving,
-                       FileTable& files,
-                       const RenameTarget& target,
-                       std::optional<llvm::StringRef> renamed_to,
-                       const RenameScope& scope,
-                       const RenameBatch& batch,
-                       llvm::ArrayRef<Outdated> outdated) {
-    auto& root = target.symbol.symbol;
-    bool macro = root.kind == SymbolKind::Macro;
-    // A rename edits names as the text spells them: a macro's also where
-    // the expansions of a body resolve one to it.
-    auto query = macro ? serving : serving.written_only();
-    llvm::StringRef new_name = renamed_to.value_or(llvm::StringRef());
-    RenamePlan plan{.old_name = written_name(root).str(), .new_name = new_name.str()};
-    llvm::StringRef old_name = plan.old_name;
-    if(renamed_to) {
-        if(new_name == old_name) {
-            return plan;
-        }
-        if(auto invalid = invalid_identifier(new_name)) {
-            plan.conflicts.push_back(std::move(*invalid));
-            return plan;
-        }
-        if(macro && new_name == "defined") {
-            plan.conflicts.push_back("`defined` cannot name a macro");
-            return plan;
-        }
-    }
-    llvm::DenseSet<index::SymbolHash> group;
-    for(auto& member: target.group) {
-        group.insert(member.symbol.hash);
-    }
-    // Another rename of the batch giving a symbol the same name changes its
-    // tokens alike: a token it shares with this rename's is no obstacle.
-    auto renamed_alike = [&](index::SymbolHash symbol) {
-        auto other = batch.renamed.find(symbol);
-        return other != batch.renamed.end() && other->second == new_name;
-    };
-
-    // The text every entry of a file indexes, and its positions.
+struct Planner {
+    /// The text every entry of a file indexes, and its positions.
     struct Text {
         std::optional<std::string> text;
         std::optional<SourceText> source;
     };
 
-    llvm::DenseMap<Fid, std::unique_ptr<Text>> texts;
-    auto text_of = [&](Fid file) -> Text& {
+    /// Another renamable symbol of the old name the token names too, and
+    /// how: an instantiation or a variant of a shared header compiled under
+    /// other definitions names it for certain, and the token can neither
+    /// change nor stay; an overload a dependent call leaves open may be the
+    /// one it calls. A guess names nothing.
+    struct Shared {
+        index::SymbolHash symbol;
+        bool certain;
+    };
+
+    const index::IndexQuery& serving;
+    const index::IndexQuery& query;
+    FileTable& files;
+    const RenameScope& scope;
+    const RenameBatch& batch;
+    const llvm::DenseSet<index::SymbolHash>& group;
+    RenamePlan& plan;
+
+    llvm::DenseMap<Fid, std::unique_ptr<Text>> texts{};
+    llvm::StringSet<> stale{};
+    llvm::StringSet<> unindexed{};
+    llvm::DenseSet<Fid> outside{};
+    std::map<std::pair<Fid, std::uint32_t>, RenameEdit> edits;
+    std::set<std::pair<Fid, std::uint32_t>> held;
+
+    Text& text_of(Fid file) {
         auto& slot = texts[file];
         if(!slot) {
             slot = std::make_unique<Text>();
@@ -555,25 +539,23 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             }
         }
         return *slot;
-    };
+    }
 
-    // Another renamable symbol of the old name the token names too, and
-    // how: an instantiation or a variant of a shared header compiled under
-    // other definitions names it for certain, and the token can neither
-    // change nor stay; an overload a dependent call leaves open may be the
-    // one it calls. A guess names nothing.
-    struct Shared {
-        index::SymbolHash symbol;
-        bool certain;
-    };
-    auto other_of_old_name = [&](index::SymbolHash symbol, Fid file) {
-        if(group.contains(symbol) || renamed_alike(symbol)) {
+    bool other_of_old_name(index::SymbolHash symbol, Fid file) const {
+        if(group.contains(symbol)) {
+            return false;
+        }
+        // Another rename of the batch giving a symbol the same name changes its
+        // tokens alike: a token it shares with this rename's is no obstacle.
+        if(auto other = batch.renamed.find(symbol);
+           other != batch.renamed.end() && other->second == plan.new_name) {
             return false;
         }
         auto info = query.symbol_info(symbol, file);
-        return info && info->name == old_name && renamable(info->kind);
-    };
-    auto shared_with = [&](const index::Site& site, std::uint32_t offset) -> std::optional<Shared> {
+        return info && info->name == plan.old_name && renamable(info->kind);
+    }
+
+    std::optional<Shared> shared_with(const index::Site& site, std::uint32_t offset) const {
         auto file = site.file;
         if(auto instantiated = instantiated_names(serving, file, offset)) {
             for(auto symbol: instantiated->symbols) {
@@ -603,12 +585,9 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             }
         }
         return candidate;
-    };
+    }
 
-    llvm::StringSet<> stale;
-    llvm::StringSet<> unindexed;
-    llvm::DenseSet<Fid> outside;
-    auto refuse_outside = [&](Fid file, llvm::StringRef path) {
+    void refuse_outside(Fid file, llvm::StringRef path) {
         if(!outside.insert(file).second) {
             return;
         }
@@ -620,24 +599,24 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
                 : std::format("it would change {}, which is not a source of the project (a system "
                               "header, a dependency or a generated file)",
                               path));
-    };
-    std::map<std::pair<Fid, std::uint32_t>, RenameEdit> edits;
-    std::set<std::pair<Fid, std::uint32_t>> held;
-    auto note = [&](const index::Site& site, std::uint32_t offset, std::string reason) {
+    }
+
+    void note(const index::Site& site, std::uint32_t offset, std::string reason) {
         if(!held.insert({site.file, offset}).second) {
             return;
         }
         auto& text = text_of(site.file);
         plan.unconfirmed.push_back({
-            .site = token_site(*text.source, site.file, site.path, offset, old_name.size()),
+            .site = token_site(*text.source, site.file, site.path, offset, plan.old_name.size()),
             .reason = std::move(reason),
             .line = preview_line(*text.source, offset),
         });
-    };
-    auto add_edit = [&](const index::Site& site,
-                        std::uint32_t offset,
-                        index::SymbolHash symbol,
-                        RelationKind kind) {
+    }
+
+    void add_edit(const index::Site& site,
+                  std::uint32_t offset,
+                  index::SymbolHash symbol,
+                  RelationKind kind) {
         auto file = site.file;
         auto& text = text_of(file);
         if(auto shared = shared_with(site, offset)) {
@@ -654,7 +633,7 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             if(!held.insert({file, offset}).second) {
                 return;
             }
-            auto token = token_site(*text.source, file, site.path, offset, old_name.size());
+            auto token = token_site(*text.source, file, site.path, offset, plan.old_name.size());
             if(renamed != batch.renamed.end()) {
                 plan.conflicts.push_back(
                     std::format("the name at {} also refers to `{}`, which another rename makes "
@@ -662,13 +641,13 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
                                 where(token),
                                 name,
                                 renamed->second));
-            } else if(renamed_to) {
+            } else if(!plan.new_name.empty()) {
                 plan.conflicts.push_back(
                     std::format("the name at {} also refers to `{}` in another instantiation or "
                                 "build configuration: rename both to `{}` in one list of renames",
                                 where(token),
                                 name,
-                                new_name));
+                                plan.new_name));
             } else {
                 plan.conflicts.push_back(
                     std::format("the name at {} also refers to `{}` in another instantiation or "
@@ -681,16 +660,16 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
         edits.try_emplace(
             {file, offset},
             RenameEdit{
-                .site = token_site(*text.source, file, site.path, offset, old_name.size()),
+                .site = token_site(*text.source, file, site.path, offset, plan.old_name.size()),
                 .symbol = symbol,
                 .kind = kind,
             });
-    };
-    // The offsets of the old name a site spells; none when the file's index
-    // is not current, or the site spells another name — a keyword (the
-    // destructor `delete` runs) or a macro's invocation, which a note lists.
-    const auto& cxx_keywords = keywords(cxx());
-    auto spelled_at = [&](const index::Site& site) -> llvm::SmallVector<std::uint32_t, 1> {
+    }
+
+    /// The offsets of the old name a site spells; none when the file's index
+    /// is not current, or the site spells another name — a keyword (the
+    /// destructor `delete` runs) or a macro's invocation, which a note lists.
+    llvm::SmallVector<std::uint32_t, 1> spelled_at(const index::Site& site) {
         auto& text = text_of(site.file);
         if(!text.text) {
             if(!scope.editable(files.resolve(site.file))) {
@@ -700,60 +679,64 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             (query.project().shard(site.file) ? stale : unindexed).insert(site.path);
             return {};
         }
-        auto offsets = spellings(*text.text, site.range.begin, site.range.end, old_name);
+        auto offsets = spellings(*text.text, site.range.begin, site.range.end, plan.old_name);
         auto written = llvm::StringRef(*text.text).slice(site.range.begin, site.range.end);
         if(offsets.empty() && ranges::any_of(written, is_identifier_char) &&
-           keyword_kind(written, cxx_keywords) == clang::tok::identifier) {
+           keyword_kind(written, keywords(cxx())) == clang::tok::identifier) {
             note(site,
                  site.range.begin,
                  std::format("the name is written here as `{}`", std::string_view(written)));
         }
         return offsets;
-    };
-
-    // A constructor is called by a name of the class it constructs — its
-    // own, an alias's, a class's inheriting it — whose own references hold
-    // those spelling the class: its uses are no edits of their own.
-    auto uses_renamed = [](const index::IndexQuery::Located& member) {
-        return index::name_form(member.symbol.flags) != index::NameForm::Constructor;
-    };
-    // The files the rename's own entries lie in.
-    llvm::DenseSet<Fid> tied;
-    for(auto& member: target.group) {
-        for(auto kind: {RelationKind::Definition,
-                        RelationKind::Declaration,
-                        RelationKind::Reference,
-                        RelationKind::Candidate}) {
-            if(kind == RelationKind::Reference && !uses_renamed(member)) {
-                continue;
-            }
-            for(auto& site: query.sites(member.symbol.hash, member.site.file, kind)) {
-                tied.insert(site.file);
-                for(auto offset: spelled_at(site)) {
-                    add_edit(site, offset, member.symbol.hash, kind);
-                }
-            }
-        }
     }
-    if(macro) {
-        // The macro's name where no definition resolves it: one the files
-        // defining or using the macro spell is the macro's.
-        auto unresolved = EntityTable::unresolved_macro(old_name);
-        for(auto& site: query.sites(unresolved, target.symbol.site.file, RelationKind::Reference)) {
-            if(!tied.contains(site.file)) {
-                if(text_of(site.file).text) {
-                    note(site,
-                         site.range.begin,
-                         "a directive names it where no #define of it reaches, or in a block "
-                         "the preprocessor skips");
+
+    void collect_edits(const RenameTarget& target, bool macro) {
+        const auto& root = target.symbol.symbol;
+        // A constructor is called by a name of the class it constructs — its
+        // own, an alias's, a class's inheriting it — whose own references hold
+        // those spelling the class: its uses are no edits of their own.
+        auto uses_renamed = [](const index::IndexQuery::Located& member) {
+            return index::name_form(member.symbol.flags) != index::NameForm::Constructor;
+        };
+        // The files the rename's own entries lie in.
+        llvm::DenseSet<Fid> tied;
+        for(auto& member: target.group) {
+            for(auto kind: {RelationKind::Definition,
+                            RelationKind::Declaration,
+                            RelationKind::Reference,
+                            RelationKind::Candidate}) {
+                if(kind == RelationKind::Reference && !uses_renamed(member)) {
+                    continue;
                 }
-                continue;
-            }
-            for(auto offset: spelled_at(site)) {
-                add_edit(site, offset, root.hash, RelationKind::Reference);
+                for(auto& site: query.sites(member.symbol.hash, member.site.file, kind)) {
+                    tied.insert(site.file);
+                    for(auto offset: spelled_at(site)) {
+                        add_edit(site, offset, member.symbol.hash, kind);
+                    }
+                }
             }
         }
-    } else {
+        if(macro) {
+            // The macro's name where no definition resolves it: one the files
+            // defining or using the macro spell is the macro's.
+            auto unresolved = EntityTable::unresolved_macro(plan.old_name);
+            for(auto& site:
+                query.sites(unresolved, target.symbol.site.file, RelationKind::Reference)) {
+                if(!tied.contains(site.file)) {
+                    if(text_of(site.file).text) {
+                        note(site,
+                             site.range.begin,
+                             "a directive names it where no #define of it reaches, or in a block "
+                             "the preprocessor skips");
+                    }
+                    continue;
+                }
+                for(auto offset: spelled_at(site)) {
+                    add_edit(site, offset, root.hash, RelationKind::Reference);
+                }
+            }
+            return;
+        }
         // A name in a template is the symbol's where its instantiations
         // resolve it so; one in a #define body names something else in
         // another expansion; the resolver's guesses confirm nothing.
@@ -786,76 +769,79 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
         }
     }
 
-    llvm::DenseSet<Fid> edited;
-    for(auto& [key, edit]: edits) {
-        auto file = key.first;
-        if(!edited.insert(file).second) {
-            continue;
-        }
-        auto path = files.resolve(file);
-        if(!scope.editable(path)) {
-            refuse_outside(file, edit.site.path);
-            continue;
-        }
-        // The edits are offsets into the text the index was built from.
-        auto current = scope.read(path);
-        if(!current || *current != *text_of(file).text) {
-            stale.insert(edit.site.path);
-        }
-    }
-    // A local or a parameter is out of another file's reach but through a
-    // macro it defines.
-    bool function_local = root.scope == index::SymbolScope::FunctionLocal;
-    for(auto& entry: outdated) {
-        bool foreign = function_local && entry.file != target.symbol.site.file;
-        for(auto name: {old_name, new_name}) {
-            if(auto it = entry.spelled.find(name);
-               it != entry.spelled.end() && (!foreign || it->second)) {
-                stale.insert(entry.path);
+    llvm::DenseSet<Fid> finalize_edits(const RenameTarget& target,
+                                       llvm::ArrayRef<Outdated> outdated) {
+        llvm::DenseSet<Fid> edited;
+        for(auto& [key, edit]: edits) {
+            auto file = key.first;
+            if(!edited.insert(file).second) {
+                continue;
+            }
+            auto path = files.resolve(file);
+            if(!scope.editable(path)) {
+                refuse_outside(file, edit.site.path);
+                continue;
+            }
+            // The edits are offsets into the text the index was built from.
+            auto current = scope.read(path);
+            if(!current || *current != *text_of(file).text) {
+                stale.insert(edit.site.path);
             }
         }
-    }
-    if(scope.units_pending) {
-        plan.warnings.push_back(
-            "some units of the build are not indexed yet: what they name is not renamed");
-    }
+        // A local or a parameter is out of another file's reach but through a
+        // macro it defines.
+        bool function_local = target.symbol.symbol.scope == index::SymbolScope::FunctionLocal;
+        for(auto& entry: outdated) {
+            bool foreign = function_local && entry.file != target.symbol.site.file;
+            for(llvm::StringRef name:
+                std::array<llvm::StringRef, 2>{plan.old_name, plan.new_name}) {
+                if(auto it = entry.spelled.find(name);
+                   it != entry.spelled.end() && (!foreign || it->second)) {
+                    stale.insert(entry.path);
+                }
+            }
+        }
+        if(scope.units_pending) {
+            plan.warnings.push_back(
+                "some units of the build are not indexed yet: what they name is not renamed");
+        }
 
-    for(auto& [key, edit]: edits) {
-        plan.edits.push_back(std::move(edit));
+        for(auto& edit: views::values(edits)) {
+            plan.edits.push_back(std::move(edit));
+        }
+        ranges::sort(plan.edits, [](const RenameEdit& lhs, const RenameEdit& rhs) {
+            return std::tie(lhs.site.path, lhs.site.range.begin) <
+                   std::tie(rhs.site.path, rhs.site.range.begin);
+        });
+        ranges::sort(plan.unconfirmed, [](const RenameNote& lhs, const RenameNote& rhs) {
+            return std::tie(lhs.site.path, lhs.site.range.begin) <
+                   std::tie(rhs.site.path, rhs.site.range.begin);
+        });
+        for(auto& entry: stale) {
+            plan.stale.push_back(entry.getKey().str());
+        }
+        ranges::sort(plan.stale);
+        for(auto& entry: unindexed) {
+            plan.unindexed.push_back(entry.getKey().str());
+        }
+        ranges::sort(plan.unindexed);
+        return edited;
     }
-    ranges::sort(plan.edits, [](const RenameEdit& lhs, const RenameEdit& rhs) {
-        return std::tie(lhs.site.path, lhs.site.range.begin) <
-               std::tie(rhs.site.path, rhs.site.range.begin);
-    });
-    ranges::sort(plan.unconfirmed, [](const RenameNote& lhs, const RenameNote& rhs) {
-        return std::tie(lhs.site.path, lhs.site.range.begin) <
-               std::tie(rhs.site.path, rhs.site.range.begin);
-    });
-    for(auto& entry: stale) {
-        plan.stale.push_back(entry.getKey().str());
-    }
-    ranges::sort(plan.stale);
-    for(auto& entry: unindexed) {
-        plan.unindexed.push_back(entry.getKey().str());
-    }
-    ranges::sort(plan.unindexed);
-    if(!renamed_to) {
-        return plan;
-    }
+};
 
-    // What the new name would collide with — among the symbols bearing it
-    // once the batch is done: those named so that no rename of the batch
-    // renames, and those its renames name so.
+/// Symbols bearing `new_name` once `batch` is done: those named so that no
+/// rename of the batch renames, and those its renames name so.
+std::vector<index::IndexQuery::Located>
+    named_after_batch(const index::IndexQuery& query,
+                      llvm::StringRef new_name,
+                      const llvm::DenseSet<index::SymbolHash>& group,
+                      const llvm::DenseSet<Fid>& edited,
+                      const RenameBatch& batch) {
     std::vector<index::IndexQuery::Located> named;
     llvm::DenseSet<index::SymbolHash> listed;
-    auto list = [&](index::IndexQuery::Located hit) {
-        if(!batch.renamed.contains(hit.symbol.hash)) {
-            named.push_back(std::move(hit));
-        }
-    };
     for(auto& hit: all_named(query, new_name)) {
-        if(listed.insert(hit.symbol.hash).second) {
-            list(std::move(hit));
+        if(listed.insert(hit.symbol.hash).second && !batch.renamed.contains(hit.symbol.hash)) {
+            named.push_back(std::move(hit));
         }
     }
     for(auto file: edited) {
@@ -864,12 +850,12 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             continue;
         }
         source->shard->for_each_relation([&](index::SymbolHash hash, const index::Relation&) {
-            if(!listed.insert(hash).second) {
+            if(!listed.insert(hash).second || batch.renamed.contains(hash)) {
                 return true;
             }
             if(auto info = query.symbol_info(hash, file); info && info->name == new_name) {
                 if(auto located = query.resolve(hash, file)) {
-                    list(std::move(*located));
+                    named.push_back(std::move(*located));
                 }
             }
             return true;
@@ -882,6 +868,74 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             }
         }
     }
+    return named;
+}
+
+/// The scope a name is looked up in: an unscoped enumerator's is its
+/// enum's.
+index::SymbolHash scope_of(const index::IndexQuery& query,
+                           const index::SymbolInfo& symbol,
+                           Fid anchor) {
+    if(symbol.kind == SymbolKind::EnumMember &&
+       index::has_flag(symbol.flags, index::SymbolFlags::Completable)) {
+        if(auto owner = query.symbol_info(symbol.parent, anchor)) {
+            return owner->parent;
+        }
+    }
+    return symbol.parent;
+}
+
+/// A function's parameters and locals belong to the declaration whose
+/// name precedes them most closely in their file: another declaration's
+/// never meet the renamed symbol.
+std::pair<Fid, std::optional<std::uint32_t>> declaration_of(const index::IndexQuery& query,
+                                                            index::SymbolHash home,
+                                                            const index::Site& site) {
+    std::optional<std::uint32_t> nearest;
+    for(auto kind: {RelationKind::Definition, RelationKind::Declaration}) {
+        for(auto& declared: query.sites(home, site.file, kind)) {
+            if(declared.file == site.file && declared.range.begin < site.range.begin &&
+               (!nearest || declared.range.begin > *nearest)) {
+                nearest = declared.range.begin;
+            }
+        }
+    }
+    return std::pair(site.file, nearest);
+}
+
+/// The classes above and below `root`: a member of one hides or is hidden
+/// by the renamed member, where a sibling's never meets it.
+llvm::DenseSet<index::SymbolHash> related_classes(const index::IndexQuery& query,
+                                                  const index::IndexQuery::Located& root) {
+    llvm::DenseSet<index::SymbolHash> hierarchy{root.symbol.hash};
+    for(bool up: {true, false}) {
+        std::vector<index::IndexQuery::Located> pending{root};
+        while(!pending.empty()) {
+            auto next = std::move(pending.back());
+            pending.pop_back();
+            auto types = type_hierarchy(query, next.symbol.hash, next.site.file, {});
+            for(auto& type: up ? types.supertypes : types.subtypes) {
+                if(hierarchy.insert(type.symbol.hash).second) {
+                    pending.push_back(std::move(type));
+                }
+            }
+        }
+    }
+    return hierarchy;
+}
+
+void check_collisions(const index::IndexQuery& query,
+                      const RenameTarget& target,
+                      const llvm::DenseSet<index::SymbolHash>& group,
+                      const llvm::DenseSet<Fid>& edited,
+                      const RenameBatch& batch,
+                      RenamePlan& plan) {
+    const auto& root = target.symbol.symbol;
+    bool macro = root.kind == SymbolKind::Macro;
+    llvm::StringRef old_name = plan.old_name;
+    llvm::StringRef new_name = plan.new_name;
+
+    auto named = named_after_batch(query, new_name, group, edited, batch);
     // A category is indexed after its class (`Shape(Extras)`): another of
     // the class's by the new name would be declared twice.
     if(llvm::StringRef indexed = root.name; indexed != old_name) {
@@ -895,9 +949,10 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
             }
         }
     }
-    auto reserved = [&](bool global) {
-        // Both languages reserve `__x` and `_X` everywhere, and `_x` at
-        // file and global namespace scope.
+
+    // Both languages reserve `__x` and `_X` everywhere, and `_x` at file
+    // and global namespace scope.
+    auto check_reserved = [&plan, new_name](bool global) {
         if(new_name.contains("__") ||
            (new_name.starts_with("_") &&
             (global || (new_name.size() > 1 && clang::isUppercase(new_name[1]))))) {
@@ -907,7 +962,7 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
     };
 
     if(macro) {
-        reserved(true);
+        check_reserved(true);
         // A macro has no scope: it replaces every name it is spelled as.
         for(auto& other: named) {
             if(group.contains(other.symbol.hash)) {
@@ -933,149 +988,158 @@ RenamePlan plan_rename(const index::IndexQuery& serving,
                             std::string_view(new_name),
                             where(tested.front())));
         }
-    } else {
-        // The scope a name is looked up in: an unscoped enumerator's is its
-        // enum's.
-        auto scope_of = [&](const index::SymbolInfo& symbol, Fid anchor) {
-            if(symbol.kind == SymbolKind::EnumMember &&
-               index::has_flag(symbol.flags, index::SymbolFlags::Completable)) {
-                if(auto owner = query.symbol_info(symbol.parent, anchor)) {
-                    return owner->parent;
-                }
-            }
-            return symbol.parent;
-        };
-        auto anchor = target.symbol.site.file;
-        auto home = scope_of(root, anchor);
+        return;
+    }
 
-        // The classes above and below the scope: a member of one hides or is
-        // hidden by the renamed member, where a sibling's never meets it.
-        llvm::DenseSet<index::SymbolHash> hierarchy;
-        auto parent = query.symbol_info(home, anchor);
-        if(parent && class_like(parent->kind)) {
-            auto renamed = batch.renamed.find(home);
-            if((renamed == batch.renamed.end() ? parent->name : renamed->second) == new_name) {
-                plan.conflicts.push_back(std::format("`{}` names the class the member belongs to",
-                                                     std::string_view(new_name)));
-            }
-            if(auto located = query.resolve(home, anchor)) {
-                hierarchy.insert(located->symbol.hash);
-                for(bool up: {true, false}) {
-                    std::vector<index::IndexQuery::Located> pending{*located};
-                    while(!pending.empty()) {
-                        auto next = std::move(pending.back());
-                        pending.pop_back();
-                        auto types = type_hierarchy(query, next.symbol.hash, next.site.file, {});
-                        for(auto& type: up ? types.supertypes : types.subtypes) {
-                            if(hierarchy.insert(type.symbol.hash).second) {
-                                pending.push_back(std::move(type));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        bool local = parent && function_like(parent->kind);
-        // A function's parameters and locals belong to the declaration whose
-        // name precedes them most closely in their file: another declaration's
-        // never meet the renamed symbol.
-        auto declaration_of = [&](const index::Site& site) {
-            std::optional<std::uint32_t> nearest;
-            for(auto kind: {RelationKind::Definition, RelationKind::Declaration}) {
-                for(auto& declared: query.sites(home, site.file, kind)) {
-                    if(declared.file == site.file && declared.range.begin < site.range.begin &&
-                       (!nearest || declared.range.begin > *nearest)) {
-                        nearest = declared.range.begin;
-                    }
-                }
-            }
-            return std::pair(site.file, nearest);
-        };
-        std::pair<Fid, std::optional<std::uint32_t>> declaration;
-        if(local) {
-            declaration = declaration_of(target.symbol.site);
-        }
-        reserved(home == 0);
+    auto anchor = target.symbol.site.file;
+    auto home = scope_of(query, root, anchor);
 
-        for(auto& other: named) {
-            auto& symbol = other.symbol;
-            if(group.contains(symbol.hash)) {
+    llvm::DenseSet<index::SymbolHash> hierarchy;
+    auto parent = query.symbol_info(home, anchor);
+    if(parent && class_like(parent->kind)) {
+        auto renamed = batch.renamed.find(home);
+        if((renamed == batch.renamed.end() ? parent->name : renamed->second) == new_name) {
+            plan.conflicts.push_back(std::format("`{}` names the class the member belongs to",
+                                                 std::string_view(new_name)));
+        }
+        if(auto located = query.resolve(home, anchor)) {
+            hierarchy = related_classes(query, *located);
+        }
+    }
+    bool local = parent && function_like(parent->kind);
+    std::pair<Fid, std::optional<std::uint32_t>> declaration;
+    if(local) {
+        declaration = declaration_of(query, home, target.symbol.site);
+    }
+    check_reserved(home == 0);
+
+    for(auto& other: named) {
+        auto& symbol = other.symbol;
+        if(group.contains(symbol.hash)) {
+            continue;
+        }
+        if(symbol.kind == SymbolKind::Macro) {
+            plan.conflicts.push_back(
+                std::format("`{}` is a macro ({}): it would expand in place of the new name",
+                            std::string_view(new_name),
+                            where(other.site)));
+            continue;
+        }
+        auto other_home = scope_of(query, symbol, other.site.file);
+        if(other_home == home) {
+            if(local && declaration_of(query, home, other.site) != declaration) {
                 continue;
             }
-            if(symbol.kind == SymbolKind::Macro) {
-                plan.conflicts.push_back(
-                    std::format("`{}` is a macro ({}): it would expand in place of the new name",
-                                std::string_view(new_name),
-                                where(other.site)));
-                continue;
-            }
-            auto other_home = scope_of(symbol, other.site.file);
-            if(other_home == home) {
-                if(local && declaration_of(other.site) != declaration) {
+            if(function_like(symbol.kind) && function_like(root.kind)) {
+                // Overloads of the old name renamed alike stay overloads.
+                if(symbol.name == old_name) {
                     continue;
                 }
-                if(function_like(symbol.kind) && function_like(root.kind)) {
-                    // Overloads of the old name renamed alike stay overloads.
-                    if(symbol.name == old_name) {
-                        continue;
-                    }
-                    // LIMITATION: the index tells no overloads apart by their
-                    // parameters: a function renamed onto another with the same
-                    // parameters makes a redefinition, yet the rename only warns
-                    // of the clash instead of refusing.
-                    plan.warnings.push_back(
-                        std::format("`{}` already names a function in the same scope ({}): the "
-                                    "renamed function overloads it, which fails to build in C or "
-                                    "when their parameters are the same",
-                                    std::string_view(new_name),
-                                    where(other.site)));
-                } else if(local) {
-                    // LIMITATION: other locals clash only within one block, and
-                    // the index records no blocks: a local renamed to the name of
-                    // a parameter or another local in its scope, or a function to
-                    // a name a caller's local hides, is renamed and fails to build.
-                    if(symbol.kind == root.kind &&
-                       (root.kind == SymbolKind::Parameter || root.kind == SymbolKind::Label)) {
-                        plan.conflicts.push_back(
-                            std::format("`{}` already names a {} of the same function ({})",
-                                        std::string_view(new_name),
-                                        root.kind == SymbolKind::Label ? "label" : "parameter",
-                                        where(other.site)));
-                    }
-                } else if(symbol.kind == SymbolKind::Namespace &&
-                          root.kind == SymbolKind::Namespace) {
-                    plan.conflicts.push_back(std::format(
-                        "a namespace `{}` already exists in the same scope ({}); merging namespaces "
-                        "is not supported",
-                        std::string_view(new_name),
-                        where(other.site)));
-                } else {
+                // LIMITATION: the index tells no overloads apart by their
+                // parameters: a function renamed onto another with the same
+                // parameters makes a redefinition, yet the rename only warns
+                // of the clash instead of refusing.
+                plan.warnings.push_back(
+                    std::format("`{}` already names a function in the same scope ({}): the "
+                                "renamed function overloads it, which fails to build in C or "
+                                "when their parameters are the same",
+                                std::string_view(new_name),
+                                where(other.site)));
+            } else if(local) {
+                // LIMITATION: other locals clash only within one block, and
+                // the index records no blocks: a local renamed to the name of
+                // a parameter or another local in its scope, or a function to
+                // a name a caller's local hides, is renamed and fails to build.
+                if(symbol.kind == root.kind &&
+                   (root.kind == SymbolKind::Parameter || root.kind == SymbolKind::Label)) {
                     plan.conflicts.push_back(
-                        std::format("`{}` is already declared in the same scope ({})",
+                        std::format("`{}` already names a {} of the same function ({})",
                                     std::string_view(new_name),
+                                    root.kind == SymbolKind::Label ? "label" : "parameter",
                                     where(other.site)));
                 }
-                continue;
-            }
-            if(class_like(root.kind) && group.contains(other_home)) {
+            } else if(symbol.kind == SymbolKind::Namespace && root.kind == SymbolKind::Namespace) {
                 plan.conflicts.push_back(std::format(
-                    "`{}` is a member of the renamed class ({}), which may not share its "
-                    "name",
+                    "a namespace `{}` already exists in the same scope ({}); merging namespaces "
+                    "is not supported",
                     std::string_view(new_name),
                     where(other.site)));
-                continue;
+            } else {
+                plan.conflicts.push_back(
+                    std::format("`{}` is already declared in the same scope ({})",
+                                std::string_view(new_name),
+                                where(other.site)));
             }
-            if(hierarchy.contains(other_home)) {
-                plan.conflicts.push_back(std::format(
-                    "`{}` is a member of {} ({}), which the renamed member would hide or "
-                    "be hidden by",
-                    std::string_view(new_name),
-                    query.qualified_name(other_home, other.site.file),
-                    where(other.site)));
-            }
+            continue;
+        }
+        if(class_like(root.kind) && group.contains(other_home)) {
+            plan.conflicts.push_back(
+                std::format("`{}` is a member of the renamed class ({}), which may not share its "
+                            "name",
+                            std::string_view(new_name),
+                            where(other.site)));
+            continue;
+        }
+        if(hierarchy.contains(other_home)) {
+            plan.conflicts.push_back(
+                std::format("`{}` is a member of {} ({}), which the renamed member would hide or "
+                            "be hidden by",
+                            std::string_view(new_name),
+                            query.qualified_name(other_home, other.site.file),
+                            where(other.site)));
+        }
+    }
+}
+
+/// The plan of a rename to `renamed_to`; without one, where the old name
+/// is spelled alone (spelled_name).
+RenamePlan plan_rename(const index::IndexQuery& serving,
+                       FileTable& files,
+                       const RenameTarget& target,
+                       std::optional<llvm::StringRef> renamed_to,
+                       const RenameScope& scope,
+                       const RenameBatch& batch,
+                       llvm::ArrayRef<Outdated> outdated) {
+    const auto& root = target.symbol.symbol;
+    bool macro = root.kind == SymbolKind::Macro;
+    llvm::StringRef new_name = renamed_to.value_or(llvm::StringRef());
+    RenamePlan plan{.old_name = written_name(root).str(), .new_name = new_name.str()};
+    if(renamed_to) {
+        if(new_name == plan.old_name) {
+            return plan;
+        }
+        if(auto invalid = invalid_identifier(new_name)) {
+            plan.conflicts.push_back(std::move(*invalid));
+            return plan;
+        }
+        if(macro && new_name == "defined") {
+            plan.conflicts.push_back("`defined` cannot name a macro");
+            return plan;
         }
     }
 
+    // A rename edits names as the text spells them: a macro's also where
+    // the expansions of a body resolve one to it.
+    auto query = macro ? serving : serving.written_only();
+    llvm::DenseSet<index::SymbolHash> group;
+    for(auto& member: target.group) {
+        group.insert(member.symbol.hash);
+    }
+
+    Planner planner{
+        .serving = serving,
+        .query = query,
+        .files = files,
+        .scope = scope,
+        .batch = batch,
+        .group = group,
+        .plan = plan,
+    };
+    planner.collect_edits(target, macro);
+    auto edited = planner.finalize_edits(target, outdated);
+    if(renamed_to) {
+        check_collisions(query, target, group, edited, batch, plan);
+    }
     return plan;
 }
 

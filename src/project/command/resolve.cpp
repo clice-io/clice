@@ -17,6 +17,21 @@ namespace clice {
 
 namespace {
 
+std::string command_origin(const FileTable& files, const Resolution& resolution) {
+    switch(resolution.ref.source) {
+        case CommandSource::Database: return "its database entry";
+        case CommandSource::Host:
+            return std::format("its host {}{}",
+                               files.resolve(resolution.host),
+                               resolution.in_context ? ", in the host's context" : "");
+        case CommandSource::Fallback: return "clice's default command";
+        case CommandSource::Default: return "a rule's default_command";
+        case CommandSource::Borrowed:
+            return std::format("the command of {}", files.resolve(resolution.candidate.from()));
+    }
+    std::unreachable();
+}
+
 /// Where the file's command came from, logged when the command differs
 /// from the last one the file logged; the frontend's arguments, which run
 /// to kilobytes, at debug.
@@ -25,20 +40,7 @@ void log_command(Project& project, Fid file, const Resolution& resolution) {
         return;
     }
     auto& files = project.file_table;
-    auto from = [&]() -> std::string {
-        switch(resolution.ref.source) {
-            case CommandSource::Database: return "its database entry";
-            case CommandSource::Host:
-                return std::format("its host {}{}",
-                                   files.resolve(resolution.host),
-                                   resolution.in_context ? ", in the host's context" : "");
-            case CommandSource::Fallback: return "clice's default command";
-            case CommandSource::Default: return "a rule's default_command";
-            case CommandSource::Borrowed:
-                return std::format("the command of {}", files.resolve(resolution.candidate.from()));
-        }
-        std::unreachable();
-    }();
+    auto from = command_origin(files, resolution);
     auto arguments = join_command(resolution.arguments);
     auto hash = llvm::xxh3_64bits(std::format("{}\n{}\n{}", from, resolution.directory, arguments));
     auto logged = std::exchange(project.logged_commands[file], hash);

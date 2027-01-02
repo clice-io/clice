@@ -76,6 +76,89 @@ std::string json_problem(simdjson::error_code error) {
     return message.take_front(message.find("This is a fatal")).trim().rtrim('.').str();
 }
 
+struct Reader {
+    llvm::StringRef path;
+
+    llvm::StringRef json_buf;
+
+    simdjson::ondemand::parser& parser;
+
+    simdjson::ondemand::document& doc;
+
+    /// Why the last read of an entry's value failed.
+    simdjson::error_code read_error{};
+
+    std::uint32_t index = 0;
+
+    std::uint32_t skipped = 0;
+
+    bool broken = false;
+
+    // The document reads as the entries are taken: a broken structure shows
+    // as the entry it falls in failing to read, at the place it is.
+    void report_invalid(simdjson::error_code error) {
+        const char* at = nullptr;
+        if(doc.current_location().get(at)) {
+            LOG_GUIDANCE("The compilation database {} is not valid JSON ({}); it is not loaded",
+                         path,
+                         json_problem(error));
+            return;
+        }
+        auto before = json_buf.take_front(at - json_buf.data());
+        auto line_start = before.rfind('\n');
+        auto column =
+            line_start == llvm::StringRef::npos ? before.size() + 1 : before.size() - line_start;
+        LOG_GUIDANCE(
+            "The compilation database {} is not valid JSON at line {}, column {} ({}); it is not "
+            "loaded",
+            path,
+            before.count('\n') + 1,
+            column,
+            json_problem(error));
+    }
+
+    // An entry's strings: views of the database's own bytes when they hold
+    // no escape, else unescaped into the entry's storage. simdjson's own
+    // get_string writes every string of the document into one buffer, as
+    // large as the database by its end.
+    template <typename Value>
+    std::optional<std::string_view> text_of(Value&& value, std::string& storage) {
+        simdjson::ondemand::raw_json_string raw;
+        if((read_error = value.get_raw_json_string().get(raw))) {
+            return std::nullopt;
+        }
+        const char* first = raw.raw();
+        const char* end = json_buf.data() + json_buf.size();
+        auto* quote = static_cast<const char*>(std::memchr(first, '"', end - first));
+        if(!std::memchr(first, '\\', quote - first)) {
+            return std::string_view(first, quote - first);
+        }
+        const char* last = first;
+        for(; *last != '"'; last += 1) {
+            if(*last == '\\') {
+                last += 1;
+            }
+        }
+        storage.resize(last - first + json_padding);
+        auto* out = reinterpret_cast<std::uint8_t*>(storage.data());
+        std::string_view text;
+        if((read_error = parser.unescape(raw, out).get(text))) {
+            return std::nullopt;
+        }
+        return text;
+    }
+
+    void skip_entry(llvm::StringRef reason) {
+        if(simdjson::is_fatal(read_error)) {
+            report_invalid(read_error);
+            broken = true;
+            return;
+        }
+        LOG_WARN("Skipping entry {} of the compilation database {}: {}", index, path, reason);
+        skipped += 1;
+    }
+};
+
 }  // namespace
 
 std::string per_file_option(const CommandTable& commands,
@@ -233,9 +316,6 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
     };
     // An entry holding a byte the repair replaced is skipped.
     auto repaired = repaired_database_text(observed->text);
-    auto damaged = [&](llvm::StringRef value) {
-        return repaired && value.contains("\xEF\xBF\xBD");
-    };
     auto& json_buf = repaired ? *repaired : observed->text;
     // The padding is the text's own spaces: simdjson reads past a string's
     // end in wide blocks, and a string's spare capacity is no memory to read.
@@ -248,33 +328,12 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
                      json_problem(error));
         return std::nullopt;
     }
-    // The document reads as the entries are taken: a broken structure shows
-    // as the entry it falls in failing to read, at the place it is.
-    auto invalid = [&](simdjson::error_code error) {
-        const char* at = nullptr;
-        if(doc.current_location().get(at)) {
-            LOG_GUIDANCE("The compilation database {} is not valid JSON ({}); it is not loaded",
-                         path,
-                         json_problem(error));
-            return;
-        }
-        auto before = llvm::StringRef(json_buf).take_front(at - json_buf.data());
-        auto line_start = before.rfind('\n');
-        auto column =
-            line_start == llvm::StringRef::npos ? before.size() + 1 : before.size() - line_start;
-        LOG_GUIDANCE(
-            "The compilation database {} is not valid JSON at line {}, column {} ({}); it is not "
-            "loaded",
-            path,
-            before.count('\n') + 1,
-            column,
-            json_problem(error));
-    };
+    Reader reader{.path = path, .json_buf = json_buf, .parser = json_parser, .doc = doc};
 
     simdjson::ondemand::array arr;
     if(auto error = doc.get_array().get(arr)) {
         if(simdjson::is_fatal(error)) {
-            invalid(error);
+            reader.report_invalid(error);
             return std::nullopt;
         }
         // PowerShell's ConvertTo-Json writes a one-entry array as the entry.
@@ -321,80 +380,37 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
     // maps, once asked: such entries read as written.
     llvm::StringSet<> unmapped;
 
-    // An entry's strings: views of the database's own bytes when they hold
-    // no escape, else unescaped into the entry's storage. simdjson's own
-    // get_string writes every string of the document into one buffer, as
-    // large as the database by its end.
     std::string dir_storage, file_storage, command_storage, arg_storage;
-    // Why the last read of an entry's value failed.
-    simdjson::error_code read_error{};
-    auto text_of = [&](auto&& value, std::string& storage) -> std::optional<std::string_view> {
-        simdjson::ondemand::raw_json_string raw;
-        if((read_error = value.get_raw_json_string().get(raw))) {
-            return std::nullopt;
-        }
-        const char* first = raw.raw();
-        const char* end = json_buf.data() + json_buf.size();
-        auto* quote = static_cast<const char*>(std::memchr(first, '"', end - first));
-        if(!std::memchr(first, '\\', quote - first)) {
-            return std::string_view(first, quote - first);
-        }
-        const char* last = first;
-        for(; *last != '"'; last += 1) {
-            if(*last == '\\') {
-                last += 1;
-            }
-        }
-        storage.resize(last - first + json_padding);
-        auto* out = reinterpret_cast<std::uint8_t*>(storage.data());
-        std::string_view text;
-        if((read_error = json_parser.unescape(raw, out).get(text))) {
-            return std::nullopt;
-        }
-        return text;
-    };
 
     // The tokens of the entry at hand, their storage kept for the next.
     std::vector<std::string> args;
     llvm::SmallVector<std::string_view> views;
     llvm::StringMap<Spelling> working_dirs;
     llvm::DenseMap<SharedKey, CommandID> shared;
-    std::uint32_t index = 0;
-    std::uint32_t skipped = 0;
-    bool broken = false;
-    auto skip_entry = [&](llvm::StringRef reason) {
-        if(simdjson::is_fatal(read_error)) {
-            invalid(read_error);
-            broken = true;
-            return;
-        }
-        LOG_WARN("Skipping entry {} of the compilation database {}: {}", index, path, reason);
-        skipped += 1;
-    };
     for(auto element: arr) {
-        if(broken) {
+        if(reader.broken) {
             break;
         }
-        auto skip = llvm::make_scope_exit([&] { index += 1; });
+        auto skip = llvm::make_scope_exit([&] { reader.index += 1; });
 
         simdjson::ondemand::object obj;
-        if((read_error = element.get_object().get(obj))) {
-            skip_entry("it is not an object");
+        if((reader.read_error = element.get_object().get(obj))) {
+            reader.skip_entry("it is not an object");
             continue;
         }
 
         std::string_view dir_sv, file_sv;
-        if(auto text = text_of(obj["directory"], dir_storage)) {
+        if(auto text = reader.text_of(obj["directory"], dir_storage)) {
             dir_sv = *text;
         } else {
-            skip_entry("it has no \"directory\"");
+            reader.skip_entry("it has no \"directory\"");
             continue;
         }
 
-        if(auto text = text_of(obj["file"], file_storage)) {
+        if(auto text = reader.text_of(obj["file"], file_storage)) {
             file_sv = *text;
         } else {
-            skip_entry("it has no \"file\"");
+            reader.skip_entry("it has no \"file\"");
             continue;
         }
 
@@ -404,7 +420,7 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
             bool malformed = false;
             std::size_t count = 0;
             for(auto arg_val: args_arr) {
-                auto text = text_of(arg_val, arg_storage);
+                auto text = reader.text_of(arg_val, arg_storage);
                 if(!text) {
                     malformed = true;
                     break;
@@ -417,8 +433,8 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
                 count += 1;
             }
             args.resize(count);
-            if(malformed && simdjson::is_fatal(read_error)) {
-                invalid(read_error);
+            if(malformed && simdjson::is_fatal(reader.read_error)) {
+                reader.report_invalid(reader.read_error);
                 return std::nullopt;
             }
             if(malformed || args.empty()) {
@@ -426,19 +442,22 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
             }
         } else {
             std::string_view cmd_sv;
-            if(auto text = text_of(obj["command"], command_storage)) {
+            if(auto text = reader.text_of(obj["command"], command_storage)) {
                 cmd_sv = *text;
             } else {
-                skip_entry("it has neither \"arguments\" nor \"command\"");
+                reader.skip_entry("it has neither \"arguments\" nor \"command\"");
                 continue;
             }
             command = llvm::StringRef(cmd_sv.data(), cmd_sv.size());
         }
 
         llvm::StringRef file_ref(file_sv.data(), file_sv.size());
-        if(damaged(dir_sv) || damaged(file_ref) ||
-           (command ? damaged(*command) : ranges::any_of(args, damaged))) {
-            skip_entry(std::format("{} holds bytes that are not UTF-8", file_ref));
+        auto damaged = [](llvm::StringRef value) {
+            return value.contains("\xEF\xBF\xBD");
+        };
+        if(repaired && (damaged(dir_sv) || damaged(file_ref) ||
+                        (command ? damaged(*command) : ranges::any_of(args, damaged)))) {
+            reader.skip_entry(std::format("{} holds bytes that are not UTF-8", file_ref));
             continue;
         }
 
@@ -545,18 +564,18 @@ std::optional<std::size_t> CompilationDatabase::load_source(SourceID id) {
             continue;
         }
         new_entries.push_back(
-            {.file = path_id, .command = *normalized, .source = id, .ordinal = index});
+            {.file = path_id, .command = *normalized, .source = id, .ordinal = reader.index});
     }
 
-    if(broken) {
+    if(reader.broken) {
         return std::nullopt;
     }
-    if(skipped != 0) {
+    if(reader.skipped != 0) {
         LOG_GUIDANCE("{} of the compilation database {} {} skipped; the log names {}",
-                     counted(skipped, "entry", "entries"),
+                     counted(reader.skipped, "entry", "entries"),
                      path,
-                     skipped == 1 ? "is" : "are",
-                     skipped == 1 ? "it" : "them");
+                     reader.skipped == 1 ? "is" : "are",
+                     reader.skipped == 1 ? "it" : "them");
     }
 
     if(auto option = per_file_option(command_table, new_entries); !option.empty()) {
