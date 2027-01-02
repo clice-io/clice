@@ -229,6 +229,15 @@ struct UnresolvedNameRequest {
     std::string scope;
     std::string name;
 
+    /// Whether the user opened the name with a global `::` qualifier
+    /// (`::printf`, `::myns::Widget`), anchoring index lookup to the root
+    /// scope.
+    bool absolute = false;
+
+    /// Whether `scope` was inferred from an unqualified standard name
+    /// (`vector` → `"std::"`) rather than written in the source.
+    bool inferred_scope = false;
+
     /// The header the standard library declares the name in, for one of its
     /// names: what an include brings, not a header the index finds.
     std::optional<std::string> standard_header;

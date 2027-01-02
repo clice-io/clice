@@ -111,7 +111,7 @@ bool decl_matches_diagnostic(std::uint32_t diag_id, const clang::NamedDecl* memb
         case diag::err_no_template_suggest:
         case diag::err_no_member_template:
         case diag::err_no_member_template_suggest:
-            return llvm::isa<clang::TemplateDecl>(underlying);
+            return llvm::isa<clang::ClassTemplateDecl, clang::TypeAliasTemplateDecl>(underlying);
         case diag::err_undeclared_var_use:
         case diag::err_undeclared_var_use_suggest:
         case diag::err_undeclared_use:
@@ -228,6 +228,58 @@ std::optional<std::size_t> call_arguments(llvm::ArrayRef<Token> tokens) {
     return std::nullopt;
 }
 
+/// Whether the token at `end` ends a non-identifier nested-name-specifier
+/// (`Box<int>::`, `Box<Foo<int>>::`, `decltype(x)::`) rather than a statement
+/// or expression before a global `::` (`if (b) ::f()`, `template<class T> ::T`).
+bool is_type_qualifier(FocusFile& focus, llvm::ArrayRef<Token> tokens, std::size_t end) {
+    auto kind = focus.kind(tokens[end]);
+    if(kind == clang::tok::r_paren) {
+        int depth = 1;
+        for(auto i = code_before(tokens, end); i; i = code_before(tokens, *i)) {
+            auto k = focus.kind(tokens[*i]);
+            if(k == clang::tok::r_paren) {
+                depth += 1;
+            } else if(k == clang::tok::l_paren && --depth == 0) {
+                auto before = code_before(tokens, *i);
+                return before && focus.kind(tokens[*before]) == clang::tok::kw_decltype;
+            }
+        }
+        return false;
+    }
+    if(kind == clang::tok::greater || kind == clang::tok::greatergreater) {
+        int angles = kind == clang::tok::greatergreater ? 2 : 1;
+        int parens = 0;
+        for(auto i = code_before(tokens, end); i; i = code_before(tokens, *i)) {
+            auto k = focus.kind(tokens[*i]);
+            if(k == clang::tok::r_paren) {
+                parens += 1;
+            } else if(k == clang::tok::l_paren) {
+                if(parens == 0) {
+                    return false;
+                }
+                parens -= 1;
+            } else if(parens > 0) {
+                continue;
+            } else if(k == clang::tok::semi || k == clang::tok::l_brace ||
+                      k == clang::tok::r_brace) {
+                return false;
+            } else if(k == clang::tok::greater) {
+                angles += 1;
+            } else if(k == clang::tok::greatergreater) {
+                angles += 2;
+            } else if(k == clang::tok::less) {
+                angles -= 1;
+                if(angles <= 0) {
+                    auto before = code_before(tokens, *i);
+                    return before && focus.kind(tokens[*before]) == clang::tok::identifier;
+                }
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
 /// None for a member named through `.`, `->`, or a non-identifier `::`
 /// qualifier (`Box<int>::foo`, `decltype(x)::foo`).
 std::optional<QualifiedName>
@@ -272,8 +324,7 @@ std::optional<QualifiedName>
     bool global = false;
     if(is(access, clang::tok::coloncolon)) {
         auto before = code_before(tokens, *access);
-        // `Box<int>::foo` or `decltype(x)::foo` names a member of that type.
-        if(is(before, clang::tok::greater) || is(before, clang::tok::r_paren)) {
+        if(before && is_type_qualifier(focus, tokens, *before)) {
             return std::nullopt;
         }
         global = true;
@@ -548,8 +599,8 @@ std::optional<Importer> importer_of(CompilationUnit& unit, std::optional<std::ui
         return loc.isValid() && (!before_loc || unit.before(loc, *before_loc));
     };
 
-    auto own = unit.module_name();
-    auto own_primary = llvm::StringRef(own).split(':').first;
+    auto own = named ? unit.module_name() : llvm::StringRef();
+    auto own_primary = own.split(':').first;
     llvm::SmallVector<const clang::Module*, 8> worklist;
     bool has_import = false;
     for(const auto* import: unit.context().local_imports()) {
@@ -665,6 +716,7 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
     UnresolvedNameRequest reaching{
         .scope = name->scope,
         .name = name->name,
+        .absolute = name->global,
         .insertion = include_insertion(unit),
         .importer = importer_of(unit, name->range.begin),
         .import_offset = import_insertion(content, dialect),
@@ -709,6 +761,7 @@ void add_include(CompilationUnit& unit, LocalSourceRange selection, std::vector<
         }
         auto standard = reaching;
         standard.scope = scope.str();
+        standard.inferred_scope = name->scope.empty() && !scope.empty();
         standard.standard_header = header->name().str();
         if(language == stdlib::Lang::CXX) {
             if(!scope.empty()) {

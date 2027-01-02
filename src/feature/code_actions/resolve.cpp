@@ -313,7 +313,7 @@ void reach_name(const UnresolvedNameRequest& request,
         index::Locator symbol_query;
         symbol_query.mode = index::Locator::Mode::Exact;
         symbol_query.pattern = request.name;
-        symbol_query.absolute = request.standard_header.has_value();
+        symbol_query.absolute = request.absolute || request.standard_header.has_value();
         for(auto segment: llvm::split(llvm::StringRef(request.scope), "::")) {
             if(!segment.empty()) {
                 symbol_query.scope.push_back({.name = segment.str()});
@@ -336,9 +336,6 @@ void reach_name(const UnresolvedNameRequest& request,
     // module re-exporting it as any other name, else the project's or
     // toolchain's standard module (`std` or `std.compat`).
     if(request.standard_header) {
-        if(already_imported(request.standard_module)) {
-            return;
-        }
         auto exported =
             ranges::find_if(named, [](const auto& each) { return !each.second.module.empty(); });
         auto reach = exported != named.end() ? exported->second : index::ModuleReach{};
@@ -347,7 +344,10 @@ void reach_name(const UnresolvedNameRequest& request,
             (inputs.has_std_module && inputs.has_std_module(request.standard_module)))) {
             reach.module = request.standard_module;
         }
-        if(already_imported(reach.module)) {
+        if(already_imported(request.standard_module) || already_imported(reach.module)) {
+            if(!request.inferred_scope) {
+                include(*request.standard_header);
+            }
             return;
         }
         if(!imported(reach) || request.standard_module == "std.compat") {

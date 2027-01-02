@@ -52,6 +52,30 @@ compiles = true
  vector<int> items;
 '''
 
+[[answers.global_pf.code_actions]]
+kind = "quickfix"
+title = "Add import std.compat;"
+compiles = true
+
+[answers.global_pf.code_actions.edits]
+"global_printf.cpp" = '''
+ import std;
++import std.compat;
+
+ void use_global_printf() {
+'''
+
+[[answers.global_pf.code_actions]]
+kind = "quickfix"
+title = "Add #include <cstdio>"
+compiles = true
+
+[answers.global_pf.code_actions.edits]
+"global_printf.cpp" = '''
++#include <cstdio>
+ import std;
+'''
+
 [[answers.log_pf.code_actions]]
 kind = "quickfix"
 title = "change 'printf' to 'log_api::printf'"
@@ -99,6 +123,17 @@ compiles = true
 [answers.macro.code_actions.edits]
 "macro.cpp" = '''
 +#include <cstdint>
+ import std;
+'''
+
+[[answers.missing_deque.code_actions]]
+kind = "quickfix"
+title = "Add #include <deque>"
+compiles = true
+
+[answers.missing_deque.code_actions.edits]
+"missing_deque.cpp" = '''
++#include <deque>
  import std;
 '''
 

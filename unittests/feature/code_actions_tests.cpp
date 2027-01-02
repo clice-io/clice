@@ -195,16 +195,22 @@ ZEST_CASE(StdModuleCandidates) {
     ZEXPECT(titles(resolve(uint64_req, {"std"})) ==
             std::vector<std::string>{"Add #include <cstdint>"});
 
-    // Unqualified C++ symbol when `std` is already imported (directly or via
-    // `std.compat`): neither duplicates `import std;` nor suggests `#include`.
+    // Unqualified C++ symbol when `std` is already imported: neither duplicates
+    // `import std;` nor suggests `#include`. When the user explicitly qualified
+    // `std::` and it still failed (e.g. a symbol omitted by `std`), suppress
+    // `import std;` but still offer the portable header.
     feature::UnresolvedNameRequest vector_req{
         .scope = "std::",
         .name = "vector",
+        .inferred_scope = true,
         .standard_header = "<vector>",
         .standard_module = "std",
         .importer = feature::Importer{.uses_modules = true, .imported = {"std"}},
     };
     ZEXPECT(resolve(vector_req, {"std", "std.compat"}).empty());
+    vector_req.inferred_scope = false;
+    ZEXPECT(titles(resolve(vector_req, {"std", "std.compat"})) ==
+            std::vector<std::string>{"Add #include <vector>"});
 
     // Qualified `std::vector` in a module unit without `import std;`: discovers
     // toolchain `std` even with an empty dependency graph.
@@ -220,9 +226,10 @@ ZEST_CASE(StdModuleCandidates) {
 }
 
 /// Implicit `std::align_val_t` (invalid SourceLocation), function templates in
-/// type position (`std::size`), non-identifier `::` qualifiers
-/// (`Box<int>::uint64_t`), and global `::vector` never crash or emit invalid
-/// `std::` qualification edits.
+/// type/template position (`std::size`), non-identifier `::` qualifiers
+/// (`Box<int>::uint64_t`, `Box<Box<int>>::uint64_t`, `decltype(p)::uint64_t`),
+/// global `::vector`, and global `::` after `if (...)` / `template<...>`
+/// never crash or drop valid fixes.
 ZEST_CASE(VisibleInStdGuards) {
     TempDir dir;
     auto file = [&](llvm::StringRef name) {
@@ -244,12 +251,20 @@ using uint64_t = unsigned long;
 template <class T>
 struct Box {};
 
-void f() {
+template <class T>
+::§(tmpl_u64)uint64_t templ_fn(T);
+
+void f(bool b) {
     int* p = new int;
     §(align)align_val_t a;
     §(size_type)size n;
+    §(size_tmpl)size<int> buf;
     Box<int>::§(box_u64)uint64_t x;
+    Box<Box<int>>::§(nested_u64)uint64_t y;
+    decltype(p)::§(decltype_u64)uint64_t d;
     ::§(global_vec)vector<int> z;
+    if(b)
+        ::§(if_pf)printf("x");
 }
 )");
     ZASSERT(compile());
@@ -272,12 +287,30 @@ void f() {
     auto size_titles = titles_at("size_type");
     ZEXPECT(!ranges::contains(size_titles, "Change 'size' to 'std::size'"));
 
+    auto size_tmpl_titles = titles_at("size_tmpl");
+    ZEXPECT(!ranges::contains(size_tmpl_titles, "Change 'size' to 'std::size'"));
+
     auto box_titles = titles_at("box_u64");
     ZEXPECT(!ranges::contains(box_titles, "Change 'uint64_t' to 'std::uint64_t'"));
+    ZEXPECT(!ranges::contains(box_titles, "Add #include <cstdint>"));
+
+    auto nested_titles = titles_at("nested_u64");
+    ZEXPECT(!ranges::contains(nested_titles, "Change 'uint64_t' to 'std::uint64_t'"));
+    ZEXPECT(!ranges::contains(nested_titles, "Add #include <cstdint>"));
+
+    auto decltype_titles = titles_at("decltype_u64");
+    ZEXPECT(!ranges::contains(decltype_titles, "Change 'uint64_t' to 'std::uint64_t'"));
+    ZEXPECT(!ranges::contains(decltype_titles, "Add #include <cstdint>"));
 
     auto global_vec_titles = titles_at("global_vec");
     ZEXPECT(!ranges::contains(global_vec_titles, "Change 'vector' to 'std::vector'"));
     ZEXPECT(!ranges::contains(global_vec_titles, "Add #include <vector>"));
+
+    auto if_pf_titles = titles_at("if_pf");
+    ZEXPECT(ranges::contains(if_pf_titles, "Add #include <cstdio>"));
+
+    auto tmpl_u64_titles = titles_at("tmpl_u64");
+    ZEXPECT(ranges::contains(tmpl_u64_titles, "Add #include <cstdint>"));
 }
 
 /// End-to-end `add_include` + `resolve_actions` skips internal toolchain
