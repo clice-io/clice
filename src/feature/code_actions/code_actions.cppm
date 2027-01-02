@@ -213,11 +213,11 @@ struct Importer {
         if(target == module) {
             return true;
         }
-        auto [primary, partition] = target.split(':');
+        auto primary = target.split(':').first;
         if(primary != llvm::StringRef(module).split(':').first) {
             return ranges::contains(imported, primary);
         }
-        return !partition.empty() && ranges::contains(imported, target);
+        return ranges::contains(imported, target);
     }
 };
 

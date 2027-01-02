@@ -79,8 +79,7 @@ compiles = true
 [[answers.log_pf.code_actions]]
 kind = "quickfix"
 title = "change 'printf' to 'log_api::printf'"
-compiles = false
-errors = ["cannot initialize a parameter of type 'int' with an lvalue of type 'const char[2]'"]
+compiles = true
 
 [answers.log_pf.code_actions.edits]
 "log_printf.cpp" = '''

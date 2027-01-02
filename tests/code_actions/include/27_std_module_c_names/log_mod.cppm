@@ -2,6 +2,6 @@ export module log_mod;
 
 export namespace log_api {
 
-void printf(int);
+void printf(const char*);
 
 }

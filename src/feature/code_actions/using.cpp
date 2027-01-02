@@ -85,8 +85,8 @@ std::optional<TextReplacement> using_insertion(CompilationUnit& unit,
         return std::nullopt;
     }
     auto declared_at = [&](std::uint32_t at) {
-        return unit.before(target->getCanonicalDecl()->getLocation(),
-                           unit.create_location(focus.file(), at));
+        auto loc = target->getCanonicalDecl()->getLocation();
+        return loc.isValid() && unit.before(loc, unit.create_location(focus.file(), at));
     };
     std::optional<std::uint32_t> after;
     for(const auto* decl: scope->decls()) {

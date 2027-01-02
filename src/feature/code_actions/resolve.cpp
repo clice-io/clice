@@ -365,7 +365,7 @@ void reach_name(const UnresolvedNameRequest& request,
             auto chain = inputs.query->container_chain(symbol, inputs.file);
             skip_toolchain = request.skip_toolchain_scope->empty()
                                  ? chain.empty()
-                                 : (!chain.empty() && chain.front().name == "std");
+                                 : (chain.size() == 1 && chain.front().name == "std");
         }
         for(auto header: index::declaring_headers(*inputs.query, symbol, inputs.file)) {
             if(auto argument = inputs.include_argument(header, skip_toolchain)) {

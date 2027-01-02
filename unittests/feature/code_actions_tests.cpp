@@ -283,6 +283,7 @@ void f(bool b) {
 
     auto align_titles = titles_at("align");
     ZEXPECT(!ranges::contains(align_titles, "Change 'align_val_t' to 'std::align_val_t'"));
+    ZEXPECT(!ranges::contains(align_titles, "Add 'using std::align_val_t;'"));
 
     auto size_titles = titles_at("size_type");
     ZEXPECT(!ranges::contains(size_titles, "Change 'size' to 'std::size'"));
@@ -322,18 +323,30 @@ ZEST_CASE(ScopedToolchainAndStandardIndex) {
         return CanonicalPath(Spelling::absolute(dir.path(name))).str();
     };
     llvm::StringRef u64_hdr = "typedef unsigned long uint64_t;\n";
+    llvm::StringRef std_opt_hdr =
+        "namespace std { inline namespace __1 { template <class T> struct optional {}; } }\n";
+    llvm::StringRef exp_opt_hdr =
+        "namespace std::experimental { template <class T> struct optional {}; }\n";
     llvm::StringRef acme_hdr = "namespace acme { template <class T> struct optional {}; }\n";
     dir.touch("toolchain/_types/_uint64_t.h", u64_hdr);
+    dir.touch("toolchain/__optional", std_opt_hdr);
+    dir.touch("toolchain/experimental/optional", exp_opt_hdr);
     dir.touch("toolchain/acme/optional.hpp", acme_hdr);
 
     Tester indexed;
     indexed.kind = CompilationKind::Whole;
     indexed.add_file(file("toolchain/_types/_uint64_t.h"), u64_hdr);
+    indexed.add_file(file("toolchain/__optional"), std_opt_hdr);
+    indexed.add_file(file("toolchain/experimental/optional"), exp_opt_hdr);
     indexed.add_file(file("toolchain/acme/optional.hpp"), acme_hdr);
     indexed.add_focus(file("indexed.cpp"), R"(
 #include "toolchain/_types/_uint64_t.h"
+#include "toolchain/__optional"
+#include "toolchain/experimental/optional"
 #include "toolchain/acme/optional.hpp"
 uint64_t a;
+std::optional<int> s;
+std::experimental::optional<int> e;
 acme::optional<int> b;
 )");
     ZASSERT(indexed.compile());
@@ -351,7 +364,9 @@ acme::optional<int> b;
 
     add_focus(file("use.cpp"), R"(
 namespace acme {}
+namespace std::experimental {}
 using namespace acme;
+using namespace std::experimental;
 §(u64)uint64_t a;
 §(opt)optional<int> b;
 )");
@@ -391,6 +406,8 @@ using namespace acme;
 
     auto opt_titles = titles_at("opt");
     ZEXPECT(ranges::contains(opt_titles, "Add #include <optional>"));
+    ZEXPECT(!ranges::contains(opt_titles, "Add #include <__optional>"));
+    ZEXPECT(ranges::contains(opt_titles, "Add #include <experimental/optional>"));
     ZEXPECT(ranges::contains(opt_titles, "Add #include <acme/optional.hpp>"));
 }
 

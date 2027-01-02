@@ -512,7 +512,8 @@ std::optional<TextReplacement> utility_include(CompilationUnit& unit, clang::Sou
     for(auto* decl: context.getTranslationUnitDecl()->lookup(&context.Idents.get("std"))) {
         auto* ns = llvm::dyn_cast<clang::NamespaceDecl>(decl);
         if(ns && ranges::any_of(ns->lookup(&context.Idents.get("move")), [&](const auto* move) {
-               return unit.before(move->getLocation(), at);
+               auto loc = move->getLocation();
+               return loc.isValid() && unit.before(loc, at);
            })) {
             return std::nullopt;
         }
