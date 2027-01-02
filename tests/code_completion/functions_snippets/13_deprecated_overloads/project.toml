@@ -1,0 +1,2 @@
+# -isystem lets a library overload share exact score with a local deprecated one.
+flags = ["-isystem", "sys"]

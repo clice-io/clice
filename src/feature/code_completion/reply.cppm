@@ -243,6 +243,7 @@ private:
         std::string bundled_insert;
         bool bundled_snippet = false;
         const clang::NamedDecl* documented = nullptr;
+        bool best_deprecated = false;
         bool dot_to_arrow = false;
     };
 
