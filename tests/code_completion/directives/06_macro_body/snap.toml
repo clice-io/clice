@@ -58,13 +58,14 @@ incomplete = true
 [answers.dot_member.completion]
 items = [
     { label = "capacity()", kind = "Method", detail = "int", insert = "capacity()", replace = "local_item.⟦⟧" },
+    { label = "reset()", kind = "Method", detail = "void", insert = "reset()", replace = "local_item.⟦⟧" },
     { label = "count", kind = "Field", detail = "int", insert = "count", replace = "local_item.⟦⟧" },
-    { label = "template", kind = "Keyword", insert = "template", replace = "local_item.⟦⟧" },
 ]
 
 [answers.dot_to_arrow.completion]
 items = [
     { label = "capacity()", kind = "Method", detail = "int", insert = "->capacity()", replace = "local_ptr⟦.⟧" },
+    { label = "reset()", kind = "Method", detail = "void", insert = "->reset()", replace = "local_ptr⟦.⟧" },
     { label = "count", kind = "Field", detail = "int", insert = "->count", replace = "local_ptr⟦.⟧" },
 ]
 
@@ -75,6 +76,16 @@ items = [
         kind = "Variable",
         insert = "alpha_param",
         replace = "#define USE_PARAMS(alpha_param, beta_param) ⟦alpha_⟧",
+    },
+]
+
+[answers.cast_param.completion]
+items = [
+    {
+        label = "ArgType",
+        kind = "Variable",
+        insert = "ArgType",
+        replace = "#define CAST_PARAM(ArgType) static_cast<⟦ArgT⟧>(0)",
     },
 ]
 
@@ -118,11 +129,39 @@ items = [
     },
 ]
 
-[answers.type_param_member.completion]
+[answers.comment_stringize.completion]
+items = []
+
+[answers.literal_stringize.completion]
+items = []
+
+[answers.next_line_paren.completion]
 items = [
-    { label = "size() const", kind = "Method", detail = "int", insert = "size()", replace = "boxed.⟦⟧" },
-    { label = "value", kind = "Field", detail = "T", insert = "value", replace = "boxed.⟦⟧" },
-    { label = "template", kind = "Keyword", insert = "template", replace = "boxed.⟦⟧" },
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define NEXT_LINE_PAREN io::⟦flu⟧",
+    },
+]
+
+[answers.spliced_paren.completion]
+items = [
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print",
+        replace = 'io::⟦pri⟧                                                                        \',
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println",
+        replace = 'io::⟦pri⟧                                                                        \',
+    },
 ]
 
 [answers.global_obj_scope.completion]
@@ -223,11 +262,21 @@ items = [
         insert = "member_field",
         replace = "#define IN_CLASS(k) this->⟦⟧",
     },
-    { label = "template", kind = "Keyword", insert = "template", replace = "#define IN_CLASS(k) this->⟦⟧" },
 ]
 
 [answers.in_class_no_leak.completion]
 items = []
+
+[answers.in_aligned_class.completion]
+items = [
+    {
+        label = "aligned_field",
+        kind = "Field",
+        detail = "int",
+        insert = "aligned_field",
+        replace = "#define IN_ALIGNED_CLASS(k) this->⟦⟧",
+    },
+]
 
 [answers.in_func_local.completion]
 items = [
@@ -239,16 +288,17 @@ items = [
         replace = "#define IN_FUNC(inner_param) outer_item.⟦⟧",
     },
     {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        replace = "#define IN_FUNC(inner_param) outer_item.⟦⟧",
+    },
+    {
         label = "count",
         kind = "Field",
         detail = "int",
         insert = "count",
-        replace = "#define IN_FUNC(inner_param) outer_item.⟦⟧",
-    },
-    {
-        label = "template",
-        kind = "Keyword",
-        insert = "template",
         replace = "#define IN_FUNC(inner_param) outer_item.⟦⟧",
     },
 ]
@@ -291,6 +341,113 @@ items = [
 ]
 incomplete = true
 
+[answers.in_extern_c_func.completion]
+items = [
+    {
+        label = "capacity()",
+        kind = "Method",
+        detail = "int",
+        insert = "capacity()",
+        replace = "#define IN_EXTERN_C_FUNC(arg) item.⟦⟧",
+    },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        replace = "#define IN_EXTERN_C_FUNC(arg) item.⟦⟧",
+    },
+    {
+        label = "count",
+        kind = "Field",
+        detail = "int",
+        insert = "count",
+        replace = "#define IN_EXTERN_C_FUNC(arg) item.⟦⟧",
+    },
+]
+
+[answers.in_extern_cxx.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define IN_EXTERN_CXX(arg) io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define IN_EXTERN_CXX(arg) io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define IN_EXTERN_CXX(arg) io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.in_trailing_enum_fn.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define IN_TRAILING_ENUM_FN(k) io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define IN_TRAILING_ENUM_FN(k) io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define IN_TRAILING_ENUM_FN(k) io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.in_angle_cmp_fn.completion]
+items = [
+    {
+        label = "capacity()",
+        kind = "Method",
+        detail = "int",
+        insert = "capacity()",
+        replace = "#define IN_ANGLE_CMP_FN(k) cmp_item.⟦⟧",
+    },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        replace = "#define IN_ANGLE_CMP_FN(k) cmp_item.⟦⟧",
+    },
+    {
+        label = "count",
+        kind = "Field",
+        detail = "int",
+        insert = "count",
+        replace = "#define IN_ANGLE_CMP_FN(k) cmp_item.⟦⟧",
+    },
+    { label = "template", kind = "Keyword", insert = "template", replace = "#define IN_ANGLE_CMP_FN(k) cmp_item.⟦⟧" },
+]
+
 [answers.top_level_ns.completion]
 items = [
     {
@@ -315,6 +472,34 @@ items = [
         insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
         snippet = true,
         replace = "#define OPEN_NS namespace custom_ns { io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.inline_ns_macro.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define OPEN_INLINE_NS inline namespace custom_inline_ns { io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define OPEN_INLINE_NS inline namespace custom_inline_ns { io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define OPEN_INLINE_NS inline namespace custom_inline_ns { io::⟦⟧",
     },
 ]
 incomplete = true
@@ -347,5 +532,117 @@ items = [
 ]
 incomplete = true
 
+[answers.trailing_ret_fn.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define DEF_TRAIL(name) auto get_##name() -> int { return io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define DEF_TRAIL(name) auto get_##name() -> int { return io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define DEF_TRAIL(name) auto get_##name() -> int { return io::⟦⟧",
+    },
+]
+incomplete = true
+
+[answers.out_of_line_method.completion]
+items = [
+    {
+        label = "capacity()",
+        kind = "Method",
+        detail = "int",
+        insert = "capacity()",
+        replace = "#define IMPL_RESET() void Item::reset() { this->⟦⟧",
+    },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        replace = "#define IMPL_RESET() void Item::reset() { this->⟦⟧",
+    },
+    {
+        label = "count",
+        kind = "Field",
+        detail = "int",
+        insert = "count",
+        replace = "#define IMPL_RESET() void Item::reset() { this->⟦⟧",
+    },
+]
+
+[answers.extern_c_fn_macro.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = '#define DEF_C_API(name) extern "C" int api_##name() { io::⟦⟧',
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = '#define DEF_C_API(name) extern "C" int api_##name() { io::⟦⟧',
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = '#define DEF_C_API(name) extern "C" int api_##name() { io::⟦⟧',
+    },
+]
+incomplete = true
+
+[answers.stmt_guard_macro.completion]
+items = [
+    {
+        label = "flush()",
+        kind = "Function",
+        detail = "int",
+        insert = "flush()",
+        replace = "#define GUARD_CALL(cond, x) if(cond) OTHER_SCOPE(x) { io::⟦⟧",
+    },
+    {
+        label = "print(const char *text)",
+        kind = "Function",
+        detail = "void",
+        insert = "print(${1:const char *text})",
+        snippet = true,
+        replace = "#define GUARD_CALL(cond, x) if(cond) OTHER_SCOPE(x) { io::⟦⟧",
+    },
+    {
+        label = "println(const char *fmt, const char *name, int value)",
+        kind = "Function",
+        detail = "void",
+        insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
+        snippet = true,
+        replace = "#define GUARD_CALL(cond, x) if(cond) OTHER_SCOPE(x) { io::⟦⟧",
+    },
+]
+incomplete = true
+
 [answers.inactive_branch.completion]
+items = []
+
+[answers.inactive_stringize.completion]
 items = []

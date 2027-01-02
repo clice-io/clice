@@ -432,12 +432,22 @@ std::optional<MacroBody> macro_body_at(llvm::StringRef text,
         }
     }
 
-    // Lex the full buffer to verify the `#define` is a real directive and not
-    // inside a block comment or raw string literal.
+    // Lex the full buffer (retaining comments) to verify the `#define` is a
+    // real directive and the cursor does not lie inside a comment or literal.
     llvm::SmallVector<Token, 32> tokens;
     {
-        Lexer lexer(text, dialect);
+        Lexer lexer(text, dialect, {.keep_comments = true});
         for(auto token = lexer.advance(); !token.is_eof(); token = lexer.advance()) {
+            if(token.kind == clang::tok::comment) {
+                auto spelling = token.text(text);
+                bool closed_block =
+                    spelling.starts_with("/*") && spelling.size() >= 4 && spelling.ends_with("*/");
+                if(token.range.begin < offset &&
+                   (offset < token.range.end || (!closed_block && offset == token.range.end))) {
+                    return std::nullopt;
+                }
+                continue;
+            }
             if(token.is_at_start_of_line) {
                 if(token.range.begin > offset) {
                     break;
@@ -448,7 +458,8 @@ std::optional<MacroBody> macro_body_at(llvm::StringRef text,
         }
     }
     if(tokens.size() < 3 || !tokens[0].is_directive_hash() || !tokens[1].is_identifier() ||
-       unspliced(tokens[1].text(text)) != "define" || !tokens[2].is_identifier()) {
+       unspliced(tokens[1].text(text)) != "define" || !tokens[2].is_identifier() ||
+       logical_line_begin(text, tokens.front().range.begin) != line_begin) {
         return std::nullopt;
     }
 
@@ -458,8 +469,6 @@ std::optional<MacroBody> macro_body_at(llvm::StringRef text,
         if(offset > directive_end) {
             return std::nullopt;
         }
-    } else if(logical_line_begin(text, tokens.front().range.begin) != line_begin) {
-        return std::nullopt;
     }
 
     llvm::SmallVector<Token, 32> words;
@@ -508,10 +517,25 @@ std::optional<MacroBody> macro_body_at(llvm::StringRef text,
     }
 
     for(const auto& token: def->body) {
-        if(token.is_header_name() && token.range.begin < offset &&
-           (offset < token.range.end ||
-            (offset == token.range.end && !token.text(text).ends_with('>') &&
-             !token.text(text).ends_with('"')))) {
+        if(token.range.begin >= offset) {
+            break;
+        }
+        auto spelling = token.text(text);
+        if(token.is_header_name()) {
+            bool closed =
+                spelling.size() >= 2 && (spelling.ends_with('>') || spelling.ends_with('"'));
+            if(offset < token.range.end || (!closed && offset == token.range.end)) {
+                return std::nullopt;
+            }
+        } else if(clang::tok::isLiteral(token.kind) && token.kind != clang::tok::numeric_constant) {
+            char quote = clang::tok::isStringLiteral(token.kind) ? '"' : '\'';
+            bool closed = spelling.size() >= 2 && spelling.ends_with(quote);
+            if(offset < token.range.end || (!closed && offset == token.range.end)) {
+                return std::nullopt;
+            }
+        } else if(token.kind == clang::tok::unknown &&
+                  (spelling.contains('"') || spelling.contains('\'')) &&
+                  offset <= token.range.end) {
             return std::nullopt;
         }
     }

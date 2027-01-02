@@ -162,13 +162,49 @@ ZEST_CASE(DetectsReplacementList) {
         ZEXPECT(!feature::macro_body_at(raw, rat, cpp).has_value());
     }
 
-    // Stringification `#param` detection.
+    // Stringification `#param` detection and comment/literal exclusions.
     {
         std::string text = "#define STR(alpha, beta) foo(#al)";
         auto at = static_cast<std::uint32_t>(text.find("#al")) + 3;
         auto body = feature::macro_body_at(text, at, cpp);
         ZASSERT(body.has_value());
         ZEXPECT(body->stringizing);
+
+        std::string line_comment = "#define STR(alpha, beta) # // al";
+        ZEXPECT(!feature::macro_body_at(line_comment,
+                                        static_cast<std::uint32_t>(line_comment.size()),
+                                        cpp)
+                     .has_value());
+
+        std::string block_comment = "#define STR(alpha, beta) # /* al */";
+        ZEXPECT(!feature::macro_body_at(block_comment,
+                                        static_cast<std::uint32_t>(block_comment.find("al")) + 2,
+                                        cpp)
+                     .has_value());
+
+        std::string str_lit = R"(#define STR(alpha, beta) # "al")";
+        ZEXPECT(!feature::macro_body_at(str_lit,
+                                        static_cast<std::uint32_t>(str_lit.find("al")) + 2,
+                                        cpp)
+                     .has_value());
+
+        std::string unclosed_lit = R"(#define STR(alpha, beta) # "al)";
+        ZEXPECT(!feature::macro_body_at(unclosed_lit,
+                                        static_cast<std::uint32_t>(unclosed_lit.size()),
+                                        cpp)
+                     .has_value());
+
+        std::string nested_comment = "#define M(x) /*\n#define FAKE(y) io::\n*/";
+        ZEXPECT(!feature::macro_body_at(nested_comment,
+                                        static_cast<std::uint32_t>(nested_comment.find("::")) + 2,
+                                        cpp)
+                     .has_value());
+
+        std::string nested_raw = "#define M(x) R\"(\n#define FAKE(y) io::\n)\"";
+        ZEXPECT(!feature::macro_body_at(nested_raw,
+                                        static_cast<std::uint32_t>(nested_raw.find("::")) + 2,
+                                        cpp)
+                     .has_value());
     }
 }
 
@@ -210,6 +246,7 @@ ZEST_CASE(WrittenScopeAndAccessInsideMacro) {
 
 ZEST_CASE(SynthesizesAndMapsOffsets) {
     const auto& cpp = dialect_of("main.cpp");
+    const auto& c_dialect = dialect_of("plain.c");
 
     // Preserve UTF-8 BOM + preamble prefix verbatim, sanitize `#x`, `##`,
     // `__VA_OPT__`, and map `.` back to its exact original offset.
@@ -231,7 +268,7 @@ ZEST_CASE(SynthesizesAndMapsOffsets) {
                                                                  macro->directive_begin)));
         auto synth_text = vfs::without_bom(synth->bytes);
         ZEXPECT(synth_text.contains(R"(foo("", var_x,)"));
-        ZEXPECT(synth_text.contains("__VA_ARGS__"));
+        ZEXPECT(synth_text.contains("void __clice_macro() { "));
 
         // The `.` right before `synth->offset` maps back to the original `.`.
         auto mapped = synth->map_range({synth->offset - 1, synth->offset});
@@ -240,66 +277,111 @@ ZEST_CASE(SynthesizesAndMapsOffsets) {
         ZEXPECT(mapped->end == dot + 1);
     }
 
-    // Type-parameter heuristic vs comparison operators.
+    // Active `#param|` at the cursor strips `#` while preserving the identifier
+    // prefix for Clang; earlier `#x` still becomes `""`.
     {
-        std::string text = "#define VEC(T, a, b) (a < b && b > 0); std::vector<T> v; v.";
-        auto offset = static_cast<std::uint32_t>(text.size());
+        std::string text = "#define S(x, y) f(#x, #y)";
+        auto offset = static_cast<std::uint32_t>(text.find("#y")) + 2;
         auto macro = feature::macro_body_at(text, offset, cpp);
         ZASSERT(macro.has_value());
+        ZEXPECT(macro->stringizing);
         CompilationInput input;
         auto synth = feature::synthesize_macro_body(input, text, offset, *macro, cpp);
         ZASSERT(synth.has_value());
-        ZEXPECT(llvm::StringRef(synth->bytes).contains("typename T"));
-        ZEXPECT(!llvm::StringRef(synth->bytes).contains("typename b"));
+        ZEXPECT(llvm::StringRef(synth->bytes).contains(R"(f("",  y)"));
     }
 
-    // Keyword parameters are filtered out of synthetic parameter lists.
+    // Enclosing scope classification: extern "C" function -> Block, extern
+    // "C++" / export block -> Namespace, alignas/attribute class -> Class,
+    // trailing return enum/struct -> Block, template comparison -> Block.
+    auto check_wrapper =
+        [&](std::string text, llvm::StringRef expected_wrapper, const clang::LangOptions& dialect) {
+            auto offset = static_cast<std::uint32_t>(text.find("BODY")) + 4;
+            auto macro = feature::macro_body_at(text, offset, dialect);
+            ZASSERT(macro.has_value());
+            CompilationInput input;
+            auto synth = feature::synthesize_macro_body(input, text, offset, *macro, dialect);
+            ZASSERT(synth.has_value());
+            auto tail = llvm::StringRef(synth->bytes).drop_front(macro->directive_begin);
+            ZEXPECT(tail.starts_with(expected_wrapper));
+        };
+
+    check_wrapper("extern \"C\" void foo() {\n#define M(x) BODY\n}", "{ ", cpp);
+    check_wrapper("extern \"C++\" {\n#define M(x) BODY\n}", "void __clice_macro() { ", cpp);
+    check_wrapper("export {\n#define M(x) BODY\n}", "void __clice_macro() { ", cpp);
+    check_wrapper("struct alignas(16) Foo {\n#define M() BODY\n};", "void __clice_macro() { ", cpp);
+    check_wrapper("struct [[deprecated(\"old\")]] Foo {\n#define M() BODY\n};",
+                  "void __clice_macro() { ",
+                  cpp);
+    check_wrapper("auto f() -> enum Kind {\n#define M() BODY\n}", "{ ", cpp);
+    check_wrapper("auto g() -> struct Pair {\n#define M() BODY\n}", "{ ", cpp);
+    check_wrapper("template <bool B = sizeof(int) < 8>\nvoid f() {\n#define M() BODY\n}",
+                  "{ ",
+                  cpp);
+
+    // Top-level declarations are emitted bare; statement macros stay wrapped.
+    check_wrapper("#define M() void Widget::reset() { BODY", " void Widget::reset() { ", cpp);
+    check_wrapper("#define M() auto f() -> int { BODY", " auto f() -> int { ", cpp);
+    check_wrapper("#define M() inline namespace ns { BODY", " inline namespace ns { ", cpp);
+    check_wrapper("#define M() extern \"C\" int api() { BODY", " extern \"C\" int api() { ", cpp);
+    check_wrapper("#define M(c, x) if(c) SCOPE(x) { BODY", "void __clice_macro() { ", cpp);
+
+    // Enum and C struct/union enclosing scopes return nullopt (known
+    // limitations).
     {
-        std::string text = "#define KW(class, x) x";
-        auto offset = static_cast<std::uint32_t>(text.size());
-        auto macro = feature::macro_body_at(text, offset, cpp);
-        ZASSERT(macro.has_value());
+        std::string in_enum = "enum E {\n#define IN_ENUM 1\n};";
+        auto m_enum =
+            feature::macro_body_at(in_enum, static_cast<std::uint32_t>(in_enum.find("1")) + 1, cpp);
+        ZASSERT(m_enum.has_value());
         CompilationInput input;
-        auto synth = feature::synthesize_macro_body(input, text, offset, *macro, cpp);
-        ZASSERT(synth.has_value());
-        ZEXPECT(!llvm::StringRef(synth->bytes).contains("&& class"));
-        ZEXPECT(llvm::StringRef(synth->bytes).contains("&& x"));
+        ZEXPECT(!feature::synthesize_macro_body(input,
+                                                in_enum,
+                                                static_cast<std::uint32_t>(in_enum.find("1")) + 1,
+                                                *m_enum,
+                                                cpp)
+                     .has_value());
+
+        std::string in_c_struct = "struct S {\n#define IN_C_STRUCT 1\n};";
+        auto at = static_cast<std::uint32_t>(in_c_struct.find("1")) + 1;
+        auto m_c = feature::macro_body_at(in_c_struct, at, c_dialect);
+        ZASSERT(m_c.has_value());
+        ZEXPECT(
+            !feature::synthesize_macro_body(input, in_c_struct, at, *m_c, c_dialect).has_value());
     }
 
-    // Enum enclosing scope returns nullopt (known limitation).
+    // Reference scan catches direct calls, indirect calls through earlier
+    // macros, and calls after an inactive `#undef`, while skipping unused
+    // macros.
     {
-        std::string text = "enum E {\n#define IN_ENUM 1\n};";
-        auto offset = static_cast<std::uint32_t>(text.find("1")) + 1;
-        auto macro = feature::macro_body_at(text, offset, cpp);
-        ZASSERT(macro.has_value());
         CompilationInput input;
-        ZEXPECT(!feature::synthesize_macro_body(input, text, offset, *macro, cpp).has_value());
-    }
-
-    // Invocation detection respects `#undef`.
-    {
-        std::string invoked = "#define F(x) x.\nvoid g() { F(1); }";
+        std::string direct = "#define F(x) x.\nvoid g() { F(1); }";
         auto m1 =
-            feature::macro_body_at(invoked, static_cast<std::uint32_t>(invoked.find('.')) + 1, cpp);
+            feature::macro_body_at(direct, static_cast<std::uint32_t>(direct.find('.')) + 1, cpp);
         ZASSERT(m1.has_value());
-        CompilationInput input;
-        ZEXPECT(feature::macro_invoked_after(invoked, *m1, input, cpp));
+        ZEXPECT(feature::macro_referenced_elsewhere(direct, *m1, input, cpp));
 
-        std::string undefed = "#define F(x) x.\n#undef F\nvoid g() { F(1); }";
-        auto m2 =
-            feature::macro_body_at(undefed, static_cast<std::uint32_t>(undefed.find('.')) + 1, cpp);
+        std::string indirect = "#define WRAP(s) READ(s)\n#define READ(x) x.\nvoid g() { WRAP(1); }";
+        auto m2 = feature::macro_body_at(indirect,
+                                         static_cast<std::uint32_t>(indirect.find('.')) + 1,
+                                         cpp);
         ZASSERT(m2.has_value());
-        ZEXPECT(!feature::macro_invoked_after(undefed, *m2, input, cpp));
+        ZEXPECT(feature::macro_referenced_elsewhere(indirect, *m2, input, cpp));
+
+        std::string unused = "#define UNUSED(x) x.\nvoid g() {}";
+        auto m3 =
+            feature::macro_body_at(unused, static_cast<std::uint32_t>(unused.find('.')) + 1, cpp);
+        ZASSERT(m3.has_value());
+        ZEXPECT(!feature::macro_referenced_elsewhere(unused, *m3, input, cpp));
     }
 
-    // Pathological inputs: deeply nested `#if` (> 64), stray `\`, extra `}`,
-    // unclosed string literal never hang or crash.
+    // Pathological inputs: deeply nested `#if` (> 64), stray `\`, extra `}`
+    // never hang or crash.
     {
         std::string nested;
         for(int i = 0; i < 80; i += 1) {
             nested += "#if 1\n";
         }
-        nested += "void f() {\n#define DEEP(x) x} \"unclosed \\";
+        nested += "void f() {\n#define DEEP(x) x} \\";
         auto offset = static_cast<std::uint32_t>(nested.size());
         auto macro = feature::macro_body_at(nested, offset, cpp);
         ZASSERT(macro.has_value());

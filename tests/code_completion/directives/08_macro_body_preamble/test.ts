@@ -19,7 +19,8 @@ test("preamble macro reuses PCH", async (t) => {
 });
 
 // Auto-include inside a multi-line `#define` in the preamble inserts the
-// `#include` after existing leading `#include`s and never inside the macro.
+// `#include` after existing leading `#include`s and never inside the macro,
+// and ignores inactive `export module` declarations inside `#if 0`.
 test("auto include places header outside macro body", async (t) => {
     const s = await t.start();
     await s.diagnostics("main.cpp");
@@ -38,12 +39,47 @@ test("auto include places header outside macro body", async (t) => {
     await t.show("top_without_includes", s.completion(t.at("main.cpp", "    extra::comp|")), {
         parts: ["insert", "edits"],
     });
+    s.edit("main.cpp", {
+        replace: "#define TOP_MACRO(x) \\\n    extra::comp\n",
+        with: '#if 0\nexport module fake;\n#endif\n#include "io.h"\n#define RUN_INACTIVE_MOD(x) extra::comp\n',
+    });
+    await t.show("inactive_module_include", s.completion(t.at("main.cpp", "extra::comp|")), {
+        parts: ["insert", "edits"],
+    });
+    s.edit("main.cpp", {
+        replace:
+            '#if 0\nexport module fake;\n#endif\n#include "io.h"\n#define RUN_INACTIVE_MOD(x) extra::comp\n\nint main_anchor = io::flush();\n',
+        with: "#define RUN_MOD(x) demo_val",
+    });
+    await t.show("eof_import_no_newline", s.completion(t.at("main.cpp", "demo_val|")), {
+        parts: ["insert", "edits"],
+    });
 });
 
-// Macro body completion works in C translation units too.
+// Multiline statement snippets inside `#define` carry `\` line continuations.
+test("statement snippets splice newlines inside macro", async (t) => {
+    const s = await t.start({
+        config: { code_completion: { statement_snippets: true } },
+        capabilities: {
+            textDocument: { completion: { completionItem: { snippetSupport: true } } },
+        },
+    });
+    await s.diagnostics("main.cpp");
+    s.edit("main.cpp", {
+        after: '#include "io.h"\n',
+        insert: "#define LOOP(x) whi\n",
+    });
+    await t.show("while_snippet", s.completion(t.at("main.cpp", "#define LOOP(x) whi|")), {
+        parts: ["insert"],
+    });
+});
+
+// Macro body completion works in C translation units and stays silent inside a
+// C struct body where no synthetic function wrapper is valid.
 test("C macro body completion", async (t) => {
     const s = await t.start();
     await s.diagnostics("plain.c");
     await t.show("c_member", s.completion(t.marker("c_member")));
     await t.show("c_global", s.completion(t.marker("c_global")));
+    await t.show("in_c_struct", s.completion(t.marker("in_c_struct")));
 });

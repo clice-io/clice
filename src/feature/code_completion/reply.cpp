@@ -806,7 +806,22 @@ Reply::Reply(Completing& completing,
     completing(completing), sema(completing.unit.sema()), context(context), prefix(prefix),
     matcher(prefix.spelling), edit(std::move(edit)) {
     auto text = completing.text;
-    auto after = text.drop_front(prefix.whole.end).ltrim();
+    auto rest =
+        completing.macro
+            ? text.slice(prefix.whole.end,
+                         std::min<std::size_t>(completing.macro->directive_end, text.size()))
+            : text.drop_front(prefix.whole.end);
+    auto after = rest.ltrim();
+    if(completing.macro) {
+        while(after.starts_with("\\")) {
+            auto spliced = after.drop_front(1).ltrim(" \t");
+            if(spliced.consume_front("\r\n") || spliced.consume_front("\n")) {
+                after = spliced.ltrim();
+            } else {
+                break;
+            }
+        }
+    }
     follows = after.starts_with("(")   ? Follows::Parenthesis
               : after.starts_with("<") ? Follows::Angle
               : after.starts_with(":") ? Follows::Colon
@@ -834,15 +849,22 @@ Reply::Reply(Completing& completing,
     if(completing.designating) {
         auto& [order, may_follow, classes] = designators;
         auto& ast = sema.getASTContext();
-        auto written =
-            completing.synthesized
-                ? written_designators(focus.content(),
-                                      completing.synthesized->offset -
-                                          std::min<std::uint32_t>(
-                                              completing.synthesized->offset,
-                                              static_cast<std::uint32_t>(prefix.spelling.size())),
-                                      sema.getLangOpts())
-                : written_designators(text, prefix.typed.begin, sema.getLangOpts());
+        auto written = [&] {
+            if(completing.synthesized) {
+                auto end =
+                    completing.synthesized->offset -
+                    std::min<std::uint32_t>(completing.synthesized->offset,
+                                            static_cast<std::uint32_t>(prefix.spelling.size()));
+                return written_designators(focus.content(), end, sema.getLangOpts());
+            }
+            if(completing.macro && prefix.typed.begin >= completing.macro->body_begin) {
+                auto body = text.substr(completing.macro->body_begin);
+                return written_designators(body,
+                                           prefix.typed.begin - completing.macro->body_begin,
+                                           sema.getLangOpts());
+            }
+            return written_designators(text, prefix.typed.begin, sema.getLangOpts());
+        }();
         llvm::SmallVector<clang::QualType, 2> aggregates(completing.aggregates);
         if(aggregates.empty()) {
             aggregates.push_back(context.getBaseType());
@@ -1153,11 +1175,17 @@ void Reply::add_candidates(llvm::MutableArrayRef<clang::CodeCompletionResult> ca
 }
 
 void Reply::add_macro_params() {
-    if(!completing.macro || !completing.macro->function_like || !unqualified() ||
-       (completing.synthesized && completing.synthesized->params_in_ast)) {
+    if(!completing.macro || !completing.macro->function_like ||
+       (!unqualified() && !completing.macro->stringizing)) {
         return;
     }
     llvm::StringSet<> seen;
+    for(const auto& entry: items) {
+        seen.insert(entry.item.label);
+    }
+    for(const auto& entry: pending) {
+        seen.insert(entry.item.label);
+    }
     auto offer = [&](llvm::StringRef name) {
         if(name.empty() || !seen.insert(name).second) {
             return;
@@ -1285,10 +1313,24 @@ void Reply::add_keyword_pattern(const clang::CodeCompletionString& pattern, unsi
     if(completing.options.statement_snippets && completing.client.snippets) {
         auto snippet = build_snippet(pattern);
         bool has_snippet = !snippet.empty();
+        auto insert = has_snippet ? std::move(snippet) : pattern_text(pattern, /*whole=*/true);
+        if(completing.macro && insert.contains('\n')) {
+            llvm::StringRef continuation = has_snippet ? " \\\\\n" : " \\\n";
+            std::string continued;
+            continued.reserve(insert.size() + 16);
+            for(std::size_t idx = 0; idx < insert.size(); idx += 1) {
+                if(insert[idx] == '\n' && idx + 1 < insert.size()) {
+                    continued += continuation;
+                } else {
+                    continued += insert[idx];
+                }
+            }
+            insert = std::move(continued);
+        }
         add_item({
             .label = label,
             .kind = protocol::CompletionItemKind::Snippet,
-            .insert = has_snippet ? std::move(snippet) : pattern_text(pattern, /*whole=*/true),
+            .insert = std::move(insert),
             .snippet = has_snippet,
             .signature = pattern_tail(pattern),
             .relevance = priority_weight(priority),
@@ -1570,14 +1612,6 @@ void Reply::add_declaration(clang::CodeCompletionResult& candidate, float releva
 
 void Reply::render(clang::CodeCompletionResult& candidate, Candidate item) {
     auto* declaration = candidate.Declaration;
-    if(completing.synthesized &&
-       completing.synthesized->is_macro_param(declaration, completing.unit)) {
-        // Hide the synthetic placeholder type (`__clice_T0 &&`, `auto &&`,
-        // `int`) and skip documentation lookup for synthesized parameters.
-        item.documented = nullptr;
-        add_item(item);
-        return;
-    }
     auto& options = completing.options;
     auto& client = completing.client;
     auto& allocator = completing.info.getAllocator();

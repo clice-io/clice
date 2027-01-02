@@ -1,7 +1,6 @@
 module clice;
 
 import :feature.code_completion.cursor;
-import :feature.code_completion.macro_body;
 import :feature.code_completion;
 import :index.query.reach;
 import :index.query.locate;
@@ -156,15 +155,6 @@ auto code_complete(const CompletionInputs& inputs)
 
     auto macro = offset && completing.directive == "define" ? macro_body_at(text, *offset, dialect)
                                                             : std::nullopt;
-    if(macro && macro->stringizing) {
-        return macro_param_completion(*macro,
-                                      text,
-                                      *offset,
-                                      positions,
-                                      inputs.encoding,
-                                      inputs.options,
-                                      inputs.client);
-    }
 
     // A number names nothing.
     // LIMITATION: the index is asked for the scope as written, before the
@@ -172,7 +162,8 @@ auto code_complete(const CompletionInputs& inputs)
     // naming the namespace, a name a header the file does not include
     // declares there is not offered.
     if(auto prefix = offset ? std::optional(Prefix::from(text, *offset)) : std::nullopt;
-       prefix && inputs.options.all_scopes && (completing.directive.empty() || macro.has_value()) &&
+       prefix && inputs.options.all_scopes &&
+       (completing.directive.empty() || (macro && !macro->stringizing)) &&
        !prefix->spelling.empty() && !clang::isDigit(prefix->spelling.front())) {
         auto compile = offer_names(inputs.query,
                                    inputs.graph,

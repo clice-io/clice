@@ -5,12 +5,39 @@ struct Widget {
     void render();
 };
 
+struct Point {
+    int x;
+    int y;
+    int z;
+};
+
+template <typename T>
+struct Box {
+    T value;
+    int size() const;
+};
+
+template <int N>
+struct Storage {
+    int capacity() const;
+};
+
 int helper();
 
 }  // namespace api
 
+// Indirect invocation through an earlier wrapper macro still uses Tier 1.
+#define WRAP_WIDGET(s) READ_INDIRECT(s)
+#define READ_INDIRECT(x) x.w§(indirect_invoked)
+
 // Invoked with a concrete Widget argument: native expansion deduces `x` as Widget.
 #define USE_WIDGET(x) x.§(invoked_member)
+
+// Inactive `#undef` inside `#if 0` does not block native expansion below.
+#define USE_AFTER_DEAD_UNDEF(x) x.r§(after_dead_undef)
+#if 0
+#undef USE_AFTER_DEAD_UNDEF
+#endif
 
 // Invoked with a Widget pointer: `.` -> `->` fix-it maps back to the macro body.
 #define USE_WIDGET_PTR(p) p.§(invoked_dot_to_arrow)
@@ -24,6 +51,18 @@ int helper();
 // Invoked inside a function referencing caller's local variable.
 #define READ_CALLER_LOCAL() caller_widget.§(invoked_caller_local)
 
+// Invoked designated-initializer macro filters already-written fields.
+#define MAKE_PT(a) api::Point{ .x = a, .§(invoked_designator) }
+
+// Invoked template macros resolve both type and non-type template arguments.
+#define MAKE_BOX(T)                                                                                \
+    api::Box<T> boxed{};                                                                           \
+    boxed.§(invoked_type_param)
+
+#define USE_STORAGE(N)                                                                             \
+    api::Storage<N> store{};                                                                       \
+    store.§(invoked_nontype_param)
+
 // Invoked with wrong argument count while editing: falls back to synthetic body.
 #define MISMATCHED_ARGS(a, b) api::§(mismatched_fallback)
 
@@ -32,7 +71,9 @@ struct Panel {
 };
 
 void drive_member(api::Widget value) {
+    WRAP_WIDGET(value);
     USE_WIDGET(value);
+    USE_AFTER_DEAD_UNDEF(value);
 }
 
 void drive_ptr(api::Widget* ptr) {
@@ -46,6 +87,16 @@ void drive_param(api::Widget value) {
 void drive_local() {
     api::Widget caller_widget{};
     READ_CALLER_LOCAL();
+    auto pt = MAKE_PT(1);
+    (void)pt;
+}
+
+void drive_box() {
+    MAKE_BOX(int)
+}
+
+void drive_storage() {
+    USE_STORAGE(4)
 }
 
 void drive_mismatch() {

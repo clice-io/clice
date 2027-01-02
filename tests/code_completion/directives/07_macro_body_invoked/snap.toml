@@ -1,3 +1,8 @@
+[answers.indirect_invoked.completion]
+items = [
+    { label = "width", kind = "Field", detail = "int", insert = "width", replace = "#define READ_INDIRECT(x) x.⟦w⟧" },
+]
+
 [answers.invoked_member.completion]
 items = [
     {
@@ -8,6 +13,17 @@ items = [
         replace = "#define USE_WIDGET(x) x.⟦⟧",
     },
     { label = "width", kind = "Field", detail = "int", insert = "width", replace = "#define USE_WIDGET(x) x.⟦⟧" },
+]
+
+[answers.after_dead_undef.completion]
+items = [
+    {
+        label = "render()",
+        kind = "Method",
+        detail = "void",
+        insert = "render()",
+        replace = "#define USE_AFTER_DEAD_UNDEF(x) x.⟦r⟧",
+    },
 ]
 
 [answers.invoked_dot_to_arrow.completion]
@@ -29,6 +45,21 @@ items = [
 
 [answers.invoked_in_class.completion]
 items = [
+    {
+        label = "Box<typename T>",
+        kind = "Class",
+        insert = "Box<${1:typename T}>",
+        snippet = true,
+        replace = "#define DECL_FIELD() api::⟦⟧",
+    },
+    { label = "Point", kind = "Class", insert = "Point", replace = "#define DECL_FIELD() api::⟦⟧" },
+    {
+        label = "Storage<int N>",
+        kind = "Class",
+        insert = "Storage<${1:int N}>",
+        snippet = true,
+        replace = "#define DECL_FIELD() api::⟦⟧",
+    },
     { label = "Widget", kind = "Class", insert = "Widget", replace = "#define DECL_FIELD() api::⟦⟧" },
     {
         label = "helper()",
@@ -58,8 +89,52 @@ items = [
     },
 ]
 
+[answers.invoked_designator.completion]
+items = [
+    {
+        label = "y",
+        kind = "Field",
+        detail = "int",
+        insert = "y",
+        replace = "#define MAKE_PT(a) api::Point{ .x = a, .⟦⟧ }",
+    },
+    {
+        label = "z",
+        kind = "Field",
+        detail = "int",
+        insert = "z",
+        replace = "#define MAKE_PT(a) api::Point{ .x = a, .⟦⟧ }",
+    },
+]
+
+[answers.invoked_type_param.completion]
+items = [
+    { label = "size() const", kind = "Method", detail = "int", insert = "size()", replace = "boxed.⟦⟧" },
+    { label = "value", kind = "Field", detail = "int", insert = "value", replace = "boxed.⟦⟧" },
+]
+
+[answers.invoked_nontype_param.completion]
+items = [
+    { label = "capacity() const", kind = "Method", detail = "int", insert = "capacity()", replace = "store.⟦⟧" },
+]
+
 [answers.mismatched_fallback.completion]
 items = [
+    {
+        label = "Box<typename T>",
+        kind = "Class",
+        insert = "Box<${1:typename T}>",
+        snippet = true,
+        replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧",
+    },
+    { label = "Point", kind = "Class", insert = "Point", replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧" },
+    {
+        label = "Storage<int N>",
+        kind = "Class",
+        insert = "Storage<${1:int N}>",
+        snippet = true,
+        replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧",
+    },
     { label = "Widget", kind = "Class", insert = "Widget", replace = "#define MISMATCHED_ARGS(a, b) api::⟦⟧" },
     {
         label = "helper()",

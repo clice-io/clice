@@ -3,12 +3,9 @@ module clice;
 import :compile.compilation;
 import :feature.code_completion.cursor;
 import :feature.code_completion.macro_body;
-import :feature.code_completion;
-import :support.fuzzy_matcher;
 import :support.text;
 import :syntax.lexer;
 import :syntax.lexical_scan;
-import :syntax.position;
 import :syntax.token;
 import :vfs.file_system;
 
@@ -18,25 +15,36 @@ namespace {
 
 enum class EnclosingScope : std::uint8_t {
     Namespace,
-    ExternC,
     Class,
-    LocalClass,
     Block,
     Enum,
 };
 
+bool is_decl_paren_keyword(TokenKind kind, llvm::StringRef spelling) {
+    return kind == clang::tok::kw_alignas || kind == clang::tok::kw_decltype ||
+           kind == clang::tok::kw_sizeof || kind == clang::tok::kw_noexcept ||
+           kind == clang::tok::kw_requires || spelling == "__attribute__" ||
+           spelling == "__attribute" || spelling == "__declspec";
+}
+
+/// Lexical tracker for the brace scope enclosing a `#define` directive.
 struct OpenScopes {
     explicit OpenScopes(const clang::LangOptions& dialect) :
         dialect(dialect), words(keywords(dialect)) {}
 
     void reset_decl() {
         saw_namespace = false;
-        saw_extern_c = false;
         saw_record = false;
         saw_enum = false;
+        saw_colon = false;
+        saw_func_params = false;
         after_using = false;
         after_extern = false;
         after_template = false;
+        prev_decl_paren = false;
+        prev_can_open_template = false;
+        bracket_depth = 0;
+        template_angle_depth = 0;
     }
 
     bool in_block() const {
@@ -64,7 +72,6 @@ struct OpenScopes {
                         stack = conditionals[cond_depth - 1];
                         reset_decl();
                         paren_depth = 0;
-                        template_angle_depth = 0;
                     } else if(kind == EndIf && cond_depth > 0) {
                         cond_depth -= 1;
                         if(cond_depth < conditionals.size()) {
@@ -78,58 +85,14 @@ struct OpenScopes {
                 continue;
             }
 
-            if(token.kind == clang::tok::l_paren) {
-                if(paren_depth == 0 && template_angle_depth == 0) {
-                    saw_record = false;
-                    saw_enum = false;
-                }
-                paren_depth += 1;
-                after_using = false;
-                after_extern = false;
-                after_template = false;
-                continue;
-            }
-            if(token.kind == clang::tok::r_paren) {
-                if(paren_depth > 0) {
-                    paren_depth -= 1;
-                }
-                if(paren_depth == 0 && template_angle_depth == 0) {
-                    saw_record = false;
-                    saw_enum = false;
-                }
-                continue;
-            }
-
-            if(after_template && token.kind == clang::tok::less) {
-                after_template = false;
-                template_angle_depth = 1;
-                continue;
-            }
-            if(template_angle_depth > 0) {
-                if(paren_depth == 0) {
-                    if(token.kind == clang::tok::less) {
-                        template_angle_depth += 1;
-                    } else if(token.kind == clang::tok::greater) {
-                        template_angle_depth -= 1;
-                    } else if(token.kind == clang::tok::greatergreater) {
-                        template_angle_depth -= std::min<std::uint32_t>(template_angle_depth, 2);
-                    }
-                }
-                continue;
-            }
-
             if(token.kind == clang::tok::l_brace) {
                 EnclosingScope kind = EnclosingScope::Block;
                 if(saw_enum) {
                     kind = EnclosingScope::Enum;
                 } else if(saw_record) {
-                    kind = in_block() ? EnclosingScope::LocalClass : EnclosingScope::Class;
-                } else if(!in_block()) {
-                    if(saw_namespace) {
-                        kind = EnclosingScope::Namespace;
-                    } else if(saw_extern_c) {
-                        kind = EnclosingScope::ExternC;
-                    }
+                    kind = EnclosingScope::Class;
+                } else if(saw_namespace && !in_block()) {
+                    kind = EnclosingScope::Namespace;
                 }
                 stack.push_back(kind);
                 reset_decl();
@@ -148,28 +111,101 @@ struct OpenScopes {
                 reset_decl();
                 continue;
             }
+
+            if(token.kind == clang::tok::l_paren) {
+                if(paren_depth == 0 && template_angle_depth == 0 && bracket_depth == 0 &&
+                   !saw_colon && !prev_decl_paren) {
+                    saw_namespace = false;
+                    saw_record = false;
+                    saw_enum = false;
+                    saw_func_params = true;
+                }
+                paren_depth += 1;
+                after_using = false;
+                after_extern = false;
+                after_template = false;
+                prev_decl_paren = false;
+                prev_can_open_template = false;
+                continue;
+            }
+            if(token.kind == clang::tok::r_paren) {
+                if(paren_depth > 0) {
+                    paren_depth -= 1;
+                }
+                prev_decl_paren = false;
+                prev_can_open_template = false;
+                continue;
+            }
             if(paren_depth > 0) {
                 continue;
             }
 
+            if(token.kind == clang::tok::l_square) {
+                bracket_depth += 1;
+                prev_decl_paren = false;
+                prev_can_open_template = false;
+                continue;
+            }
+            if(token.kind == clang::tok::r_square) {
+                if(bracket_depth > 0) {
+                    bracket_depth -= 1;
+                }
+                prev_decl_paren = false;
+                prev_can_open_template = false;
+                continue;
+            }
+
+            if(after_template && token.kind == clang::tok::less) {
+                after_template = false;
+                template_angle_depth = 1;
+                prev_decl_paren = false;
+                prev_can_open_template = false;
+                continue;
+            }
+            if(template_angle_depth > 0) {
+                if(token.kind == clang::tok::less && prev_can_open_template) {
+                    template_angle_depth += 1;
+                } else if(token.kind == clang::tok::greater) {
+                    template_angle_depth -= 1;
+                } else if(token.kind == clang::tok::greatergreater) {
+                    template_angle_depth -= std::min<std::uint32_t>(template_angle_depth, 2);
+                }
+                auto tk = lexed_kind(token, text, words);
+                prev_can_open_template =
+                    tk == clang::tok::identifier || tk == clang::tok::kw_template;
+                prev_decl_paren = false;
+                continue;
+            }
+
+            if(token.kind == clang::tok::colon && bracket_depth == 0 && (saw_record || saw_enum)) {
+                saw_colon = true;
+                prev_decl_paren = false;
+                continue;
+            }
             if(token.kind == clang::tok::equal) {
+                saw_namespace = false;
                 saw_record = false;
                 saw_enum = false;
                 after_using = false;
                 after_extern = false;
                 after_template = false;
+                prev_decl_paren = false;
                 continue;
             }
 
             if(after_extern) {
                 after_extern = false;
-                if(token.kind == clang::tok::string_literal && token.text(text) == R"("C")") {
-                    saw_extern_c = true;
+                if(clang::tok::isStringLiteral(token.kind)) {
+                    saw_namespace = true;
+                    prev_decl_paren = false;
                     continue;
                 }
             }
 
             auto kind = lexed_kind(token, text, words);
+            auto spelling = token.is_identifier() ? unspliced(token.text(text)) : std::string();
+            prev_decl_paren = is_decl_paren_keyword(kind, spelling);
+
             if(kind == clang::tok::kw_using) {
                 after_using = true;
                 after_template = false;
@@ -188,12 +224,19 @@ struct OpenScopes {
                 after_extern = true;
                 continue;
             }
+            if(kind == clang::tok::kw_export && !in_block() && !saw_func_params) {
+                saw_namespace = true;
+                continue;
+            }
             if(kind == clang::tok::kw_template) {
                 after_template = true;
                 continue;
             }
             after_template = false;
 
+            if(saw_func_params || bracket_depth > 0 || saw_colon) {
+                continue;
+            }
             if(kind == clang::tok::kw_enum) {
                 saw_enum = true;
             } else if((kind == clang::tok::kw_class || kind == clang::tok::kw_struct ||
@@ -209,31 +252,22 @@ struct OpenScopes {
     }
 
     const clang::LangOptions& dialect;
-
     const clang::IdentifierTable& words;
-
     llvm::SmallVector<EnclosingScope, 8> stack;
-
     llvm::SmallVector<llvm::SmallVector<EnclosingScope, 8>, 4> conditionals;
-
     bool saw_namespace = false;
-
-    bool saw_extern_c = false;
-
     bool saw_record = false;
-
     bool saw_enum = false;
-
+    bool saw_colon = false;
+    bool saw_func_params = false;
     bool after_using = false;
-
     bool after_extern = false;
-
     bool after_template = false;
-
+    bool prev_decl_paren = false;
+    bool prev_can_open_template = false;
     std::uint32_t paren_depth = 0;
-
+    std::uint32_t bracket_depth = 0;
     std::uint32_t template_angle_depth = 0;
-
     std::uint32_t cond_depth = 0;
 };
 
@@ -244,8 +278,7 @@ EnclosingScope enclosing_scope(const CompilationInput& input,
     OpenScopes scopes(dialect);
     for(const auto& path: input.forced_includes) {
         if(auto it = input.buffers.find(path); it != input.buffers.end()) {
-            llvm::StringRef buf = it->second;
-            buf = buf.drop_front(vfs::bom_length(buf));
+            auto buf = vfs::without_bom(it->second);
             scopes.read(buf, static_cast<std::uint32_t>(buf.size()));
         }
     }
@@ -253,43 +286,16 @@ EnclosingScope enclosing_scope(const CompilationInput& input,
     return scopes.current();
 }
 
-/// Whether `text` (from `start` onward) references `macro_name` as an
-/// identifier before an `#undef` or redefinition of the same macro.
-bool text_invokes_macro(llvm::StringRef text,
-                        std::uint32_t start,
-                        llvm::StringRef macro_name,
-                        const clang::LangOptions& dialect,
-                        bool& redefined_or_undef) {
-    auto rest = text.substr(start);
-    Lexer lexer(rest, dialect);
+bool has_identifier(llvm::StringRef text,
+                    llvm::StringRef name,
+                    const clang::LangOptions& dialect,
+                    LocalSourceRange skip = {}) {
+    Lexer lexer(text, dialect);
     for(auto token = lexer.advance(); !token.is_eof(); token = lexer.advance()) {
-        if(token.is_eod()) {
+        if(skip.length() > 0 && token.range.begin >= skip.begin && token.range.end <= skip.end) {
             continue;
         }
-        if(token.is_directive_hash()) {
-            auto kw = lexer.advance();
-            if(kw.is_eod() || kw.is_eof()) {
-                continue;
-            }
-            if(kw.is_identifier()) {
-                auto directive = unspliced(kw.text(rest));
-                if(directive == "undef" || directive == "define") {
-                    auto name = lexer.advance();
-                    if(!name.is_eod() && !name.is_eof() && name.is_identifier() &&
-                       unspliced(name.text(rest)) == macro_name) {
-                        redefined_or_undef = true;
-                        return false;
-                    }
-                    // For `#define OTHER ...`, scan its body too: another
-                    // macro may expand `macro_name` when invoked later.
-                    if(directive == "define") {
-                        continue;
-                    }
-                }
-            }
-            continue;
-        }
-        if(token.is_identifier() && unspliced(token.text(rest)) == macro_name) {
+        if(token.is_identifier() && unspliced(token.text(text)) == name) {
             return true;
         }
     }
@@ -308,7 +314,7 @@ struct BodyEdit {
 
 /// Sanitize preprocessor-only operators inside `body` (`#param`, `##`,
 /// `__VA_OPT__(...)`, stray `\`) and return the sanitized text along with
-/// verbatim copy runs relative to `body` (caller shifts by offsets).
+/// verbatim copy runs relative to `body`.
 std::pair<std::string, std::vector<SyntheticRun>>
     sanitize_body(llvm::StringRef body,
                   const MacroBody& macro,
@@ -341,14 +347,19 @@ std::pair<std::string, std::vector<SyntheticRun>>
             continue;
         }
 
-        // Stringification `#param` -> `""` in function-like macros; stray `#`
-        // -> `" "`.
+        // Stringification `#param` -> `""` in function-like macros, except for
+        // the active `#param|` at the cursor which strips `#` to preserve the
+        // identifier prefix for Clang's completion point.
         if(tok.kind == clang::tok::hash) {
             if(macro.function_like) {
                 if(auto next = next_code(i); next && code_tokens[*next].is_identifier()) {
-                    edits.push_back({tok.range.begin, code_tokens[*next].range.end, R"("")"});
-                    consumed[*next] = true;
-                    continue;
+                    bool at_cursor =
+                        macro.stringizing && code_tokens[*next].range.end == body.size();
+                    if(!at_cursor) {
+                        edits.push_back({tok.range.begin, code_tokens[*next].range.end, R"("")"});
+                        consumed[*next] = true;
+                        continue;
+                    }
                 }
             }
             edits.push_back({tok.range.begin, tok.range.end, " "});
@@ -428,147 +439,63 @@ std::pair<std::string, std::vector<SyntheticRun>>
     return {std::move(out), std::move(runs)};
 }
 
-/// Heuristic: whether macro parameter `param` is clearly used as a type name
-/// in `tokens` (e.g. `std::vector<T>`, `static_cast<T>`, `T::`, `new T`,
-/// `using X = T`, `typedef T X`).
-bool param_used_as_type(llvm::StringRef param,
-                        llvm::StringRef body,
-                        llvm::ArrayRef<Token> tokens,
-                        const clang::IdentifierTable& words) {
-    auto is_cast_kw = [](TokenKind kind) {
-        return kind == clang::tok::kw_static_cast || kind == clang::tok::kw_reinterpret_cast ||
-               kind == clang::tok::kw_dynamic_cast || kind == clang::tok::kw_const_cast;
-    };
-    auto is_type_arg_terminator = [](TokenKind kind) {
-        return kind == clang::tok::greater || kind == clang::tok::greatergreater ||
-               kind == clang::tok::comma || kind == clang::tok::ellipsis;
-    };
-
-    for(std::size_t i = 0; i < tokens.size(); i += 1) {
-        if(!tokens[i].is_identifier() || unspliced(tokens[i].text(body)) != param) {
-            continue;
-        }
-        // `P::`
-        if(i + 1 < tokens.size() && tokens[i + 1].kind == clang::tok::coloncolon) {
-            return true;
-        }
-        // `new P`, `typedef P ...`, or `using X = P`
-        if(i > 0) {
-            auto prev = lexed_kind(tokens[i - 1], body, words);
-            if(prev == clang::tok::kw_new || prev == clang::tok::kw_typedef) {
-                return true;
-            }
-            if(tokens[i - 1].kind == clang::tok::equal && i >= 3 &&
-               lexed_kind(tokens[i - 3], body, words) == clang::tok::kw_using) {
-                return true;
-            }
-        }
-        // Inside `< ... P ... >` of a template-id or C++ cast.
-        if(i > 0 && i + 1 < tokens.size()) {
-            auto prev = lexed_kind(tokens[i - 1], body, words);
-            auto next = lexed_kind(tokens[i + 1], body, words);
-            bool valid_prev = prev == clang::tok::less || prev == clang::tok::comma ||
-                              prev == clang::tok::kw_const || prev == clang::tok::kw_volatile ||
-                              prev == clang::tok::kw_typename || prev == clang::tok::kw_class ||
-                              prev == clang::tok::kw_struct;
-            bool valid_next = is_type_arg_terminator(next) || next == clang::tok::star ||
-                              next == clang::tok::amp || next == clang::tok::kw_const ||
-                              next == clang::tok::kw_volatile || next == clang::tok::l_square ||
-                              (next == clang::tok::ampamp && i + 2 < tokens.size() &&
-                               is_type_arg_terminator(tokens[i + 2].kind));
-            if(!valid_prev || !valid_next) {
-                continue;
-            }
-            std::optional<std::size_t> open_angle;
-            std::uint32_t depth = 0;
-            for(std::size_t j = i; j > 0; j -= 1) {
-                auto k = tokens[j - 1].kind;
-                if(k == clang::tok::semi || k == clang::tok::l_brace || k == clang::tok::r_brace) {
-                    break;
-                }
-                if(k == clang::tok::greater) {
-                    depth += 1;
-                } else if(k == clang::tok::less) {
-                    if(depth == 0) {
-                        open_angle = j - 1;
-                        break;
-                    }
-                    depth -= 1;
-                }
-            }
-            if(open_angle && *open_angle > 0) {
-                auto before_angle = lexed_kind(tokens[*open_angle - 1], body, words);
-                bool cast_or_template =
-                    is_cast_kw(before_angle) || before_angle == clang::tok::identifier;
-                if(cast_or_template) {
-                    std::uint32_t adepth = 1;
-                    bool invalid_op = false;
-                    for(std::size_t j = *open_angle + 1; j < tokens.size(); j += 1) {
-                        auto k = tokens[j].kind;
-                        if(k == clang::tok::semi || k == clang::tok::l_brace ||
-                           k == clang::tok::r_brace || k == clang::tok::pipepipe ||
-                           k == clang::tok::equalequal || k == clang::tok::exclaimequal ||
-                           k == clang::tok::lessequal || k == clang::tok::greaterequal ||
-                           k == clang::tok::equal || k == clang::tok::question) {
-                            invalid_op = true;
-                            break;
-                        }
-                        if(k == clang::tok::ampamp &&
-                           !(j + 1 < tokens.size() && is_type_arg_terminator(tokens[j + 1].kind))) {
-                            invalid_op = true;
-                            break;
-                        }
-                        if(k == clang::tok::less) {
-                            adepth += 1;
-                        } else if(k == clang::tok::greater) {
-                            adepth -= 1;
-                            if(adepth == 0) {
-                                return true;
-                            }
-                        } else if(k == clang::tok::greatergreater) {
-                            adepth -= std::min<std::uint32_t>(adepth, 2);
-                            if(adepth == 0) {
-                                return true;
-                            }
-                        }
-                    }
-                    if(invalid_op) {
-                        continue;
-                    }
-                }
-            }
-        }
+bool is_statement_keyword(TokenKind kind) {
+    switch(kind) {
+        case clang::tok::kw_if:
+        case clang::tok::kw_else:
+        case clang::tok::kw_for:
+        case clang::tok::kw_while:
+        case clang::tok::kw_do:
+        case clang::tok::kw_switch:
+        case clang::tok::kw_try:
+        case clang::tok::kw_catch:
+        case clang::tok::kw_return:
+        case clang::tok::kw_break:
+        case clang::tok::kw_continue:
+        case clang::tok::kw_goto:
+        case clang::tok::kw_throw:
+        case clang::tok::kw_co_return:
+        case clang::tok::kw_co_yield: return true;
+        default: return false;
     }
-    return false;
 }
 
-enum class BodyForm : std::uint8_t {
-    Statements,
-    TopLevelNamespace,
-    TopLevelFunctionDef,
-};
-
-/// Classify macro bodies written at namespace scope that cannot live inside a
-/// synthetic function body (`namespace foo { ...` or `int foo() { ...`).
-BodyForm classify_top_level_body(llvm::StringRef body,
-                                 llvm::ArrayRef<Token> tokens,
-                                 const clang::IdentifierTable& words) {
+/// Whether a macro body written at namespace or class scope is itself a
+/// top-level declaration (`namespace ...`, `extern "C" ...`, or a function
+/// definition `... name(...) [qualifiers / -> ret] { ...`) that must be
+/// emitted bare rather than wrapped inside `void __clice_macro() { ... }`.
+bool is_bare_top_level(EnclosingScope scope,
+                       llvm::StringRef body,
+                       llvm::ArrayRef<Token> tokens,
+                       const clang::IdentifierTable& words) {
     if(tokens.empty()) {
-        return BodyForm::Statements;
+        return false;
     }
-    if(lexed_kind(tokens.front(), body, words) == clang::tok::kw_namespace) {
-        return BodyForm::TopLevelNamespace;
+    if(scope == EnclosingScope::Namespace) {
+        std::size_t head = 0;
+        while(head < tokens.size()) {
+            auto k = lexed_kind(tokens[head], body, words);
+            if(k == clang::tok::kw_inline || k == clang::tok::kw_export) {
+                head += 1;
+                continue;
+            }
+            if(k == clang::tok::kw_namespace) {
+                return true;
+            }
+            if(k == clang::tok::kw_extern && head + 1 < tokens.size() &&
+               clang::tok::isStringLiteral(tokens[head + 1].kind)) {
+                return true;
+            }
+            break;
+        }
     }
 
-    // Look for a top-level `{` immediately following a function declarator
-    // `... name(...) [qualifiers/trailing-return] {` (excluding control flow
-    // statements and lambdas).
     std::uint32_t brace_depth = 0;
-    std::uint32_t stmt_start = 0;
+    std::size_t stmt_start = 0;
     for(std::size_t i = 0; i < tokens.size(); i += 1) {
         auto k = tokens[i].kind;
         if(k == clang::tok::semi && brace_depth == 0) {
-            stmt_start = static_cast<std::uint32_t>(i + 1);
+            stmt_start = i + 1;
             continue;
         }
         if(k == clang::tok::r_brace && brace_depth > 0) {
@@ -582,53 +509,103 @@ BodyForm classify_top_level_body(llvm::StringRef body,
             brace_depth += 1;
             continue;
         }
-        // Walk backwards from `{` over optional trailing qualifiers to find `)`.
-        std::size_t j = i;
-        while(j > stmt_start) {
-            auto prev_kind = lexed_kind(tokens[j - 1], body, words);
-            if(prev_kind == clang::tok::kw_const || prev_kind == clang::tok::kw_volatile ||
-               prev_kind == clang::tok::kw_noexcept || prev_kind == clang::tok::amp ||
-               prev_kind == clang::tok::ampamp) {
-                j -= 1;
+        if(stmt_start < i && is_statement_keyword(lexed_kind(tokens[stmt_start], body, words))) {
+            brace_depth += 1;
+            continue;
+        }
+
+        // Find the first function-declarator `(...)` in `[stmt_start, i)`.
+        std::uint32_t pdepth = 0;
+        std::uint32_t bdepth = 0;
+        bool saw_equal = false;
+        std::optional<std::size_t> open_paren;
+        std::optional<std::size_t> close_paren;
+        for(std::size_t j = stmt_start; j < i; j += 1) {
+            auto tk = tokens[j].kind;
+            if(tk == clang::tok::l_square) {
+                bdepth += 1;
                 continue;
             }
-            if(tokens[j - 1].is_identifier()) {
-                auto text = unspliced(tokens[j - 1].text(body));
-                if(text == "override" || text == "final") {
-                    j -= 1;
+            if(tk == clang::tok::r_square) {
+                if(bdepth > 0) {
+                    bdepth -= 1;
+                }
+                continue;
+            }
+            if(tk == clang::tok::equal && pdepth == 0 && bdepth == 0) {
+                saw_equal = true;
+                break;
+            }
+            if(tk == clang::tok::l_paren) {
+                if(pdepth == 0 && bdepth == 0 && !open_paren && j > stmt_start) {
+                    auto prev_kind = lexed_kind(tokens[j - 1], body, words);
+                    auto prev_text = tokens[j - 1].is_identifier()
+                                         ? unspliced(tokens[j - 1].text(body))
+                                         : std::string();
+                    bool has_return_or_qual =
+                        j - 1 > stmt_start ||
+                        (scope == EnclosingScope::Class && prev_kind == clang::tok::identifier);
+                    if(has_return_or_qual && !is_decl_paren_keyword(prev_kind, prev_text) &&
+                       prev_kind == clang::tok::identifier) {
+                        open_paren = j;
+                    }
+                }
+                pdepth += 1;
+            } else if(tk == clang::tok::r_paren && pdepth > 0) {
+                pdepth -= 1;
+                if(pdepth == 0 && open_paren && !close_paren) {
+                    close_paren = j;
+                    break;
+                }
+            }
+        }
+
+        if(!saw_equal && open_paren && close_paren) {
+            // Confirm only function qualifiers, trailing return (`-> ...`), or
+            // ctor initializer (`: ...`) lie between `)` and `{`.
+            bool valid_trailer = true;
+            std::uint32_t tdepth = 0;
+            for(std::size_t j = *close_paren + 1; j < i; j += 1) {
+                auto tk = lexed_kind(tokens[j], body, words);
+                if(tk == clang::tok::arrow || tk == clang::tok::colon) {
+                    break;
+                }
+                if(tk == clang::tok::l_paren) {
+                    tdepth += 1;
                     continue;
                 }
-            }
-            break;
-        }
-        if(j > stmt_start && tokens[j - 1].kind == clang::tok::r_paren) {
-            // Find matching `(`.
-            std::uint32_t pdepth = 1;
-            std::size_t open = j - 1;
-            while(open > stmt_start && pdepth > 0) {
-                open -= 1;
-                if(tokens[open].kind == clang::tok::r_paren) {
-                    pdepth += 1;
-                } else if(tokens[open].kind == clang::tok::l_paren) {
-                    pdepth -= 1;
+                if(tk == clang::tok::r_paren) {
+                    if(tdepth == 0) {
+                        valid_trailer = false;
+                        break;
+                    }
+                    tdepth -= 1;
+                    continue;
                 }
-            }
-            if(pdepth == 0 && open > stmt_start) {
-                auto callee = lexed_kind(tokens[open - 1], body, words);
-                bool control_or_lambda =
-                    callee == clang::tok::kw_if || callee == clang::tok::kw_for ||
-                    callee == clang::tok::kw_while || callee == clang::tok::kw_switch ||
-                    callee == clang::tok::kw_catch || callee == clang::tok::r_square;
-                // Require at least a return type / specifier before the name.
-                if(!control_or_lambda && callee == clang::tok::identifier &&
-                   open - 1 > stmt_start) {
-                    return BodyForm::TopLevelFunctionDef;
+                if(tdepth > 0) {
+                    continue;
                 }
+                if(tk == clang::tok::kw_const || tk == clang::tok::kw_volatile ||
+                   tk == clang::tok::kw_noexcept || tk == clang::tok::kw_throw ||
+                   tk == clang::tok::amp || tk == clang::tok::ampamp) {
+                    continue;
+                }
+                if(tokens[j].is_identifier()) {
+                    auto word = unspliced(tokens[j].text(body));
+                    if(word == "override" || word == "final") {
+                        continue;
+                    }
+                }
+                valid_trailer = false;
+                break;
+            }
+            if(valid_trailer) {
+                return true;
             }
         }
         brace_depth += 1;
     }
-    return BodyForm::Statements;
+    return false;
 }
 
 }  // namespace
@@ -657,39 +634,22 @@ bool SynthesizedMacro::is_internal_decl(const clang::NamedDecl* decl, Compilatio
         return false;
     }
     auto* id = decl->getIdentifier();
-    if(!id) {
-        return true;
-    }
-    auto name = id->getName();
-    return decl->isImplicit() || name == "__clice_macro" || name.starts_with("__clice_T");
+    return !id || decl->isImplicit() || id->getName() == "__clice_macro";
 }
 
-bool SynthesizedMacro::is_macro_param(const clang::NamedDecl* decl, CompilationUnit& unit) const {
-    if(!decl || decl->getLocation().isInvalid() || is_internal_decl(decl, unit)) {
-        return false;
-    }
-    auto at = unit.written_at(decl->getLocation());
-    return at.file == unit.focus_file().file() && prologue.begin <= at.offset &&
-           at.offset < prologue.end;
-}
-
-bool macro_invoked_after(llvm::StringRef text,
-                         const MacroBody& macro,
-                         const CompilationInput& input,
-                         const clang::LangOptions& dialect) {
-    bool stopped = false;
-    if(text_invokes_macro(text, macro.directive_end, macro.name, dialect, stopped)) {
+bool macro_referenced_elsewhere(llvm::StringRef text,
+                                const MacroBody& macro,
+                                const CompilationInput& input,
+                                const clang::LangOptions& dialect) {
+    if(has_identifier(text, macro.name, dialect, {macro.directive_begin, macro.directive_end})) {
         return true;
     }
-    if(stopped || input.suffix.empty()) {
-        return false;
-    }
-    // Check header-context suffix buffers (host code after `#include`).
-    if(auto it = input.buffers.find(input.suffix); it != input.buffers.end()) {
-        llvm::StringRef buf = it->second;
-        buf = buf.drop_front(vfs::bom_length(buf));
-        if(text_invokes_macro(buf, 0, macro.name, dialect, stopped)) {
-            return true;
+    if(!input.suffix.empty()) {
+        if(auto it = input.buffers.find(input.suffix); it != input.buffers.end()) {
+            auto buf = vfs::without_bom(it->second);
+            if(has_identifier(buf, macro.name, dialect)) {
+                return true;
+            }
         }
     }
     return false;
@@ -705,9 +665,9 @@ std::optional<SynthesizedMacro> synthesize_macro_body(const CompilationInput& in
     assert(offset >= macro.body_begin && offset <= text.size());
 
     auto scope = enclosing_scope(input, text, macro.directive_begin, dialect);
-    if(scope == EnclosingScope::Enum) {
-        // LIMITATION: macro bodies written inside an enum definition cannot be
-        // wrapped in a synthetic function or block.
+    if(scope == EnclosingScope::Enum || (scope == EnclosingScope::Class && !dialect.CPlusPlus)) {
+        // LIMITATION: macro bodies inside an enum (or a C struct/union) cannot
+        // be wrapped in a synthetic function or block.
         return std::nullopt;
     }
 
@@ -715,163 +675,14 @@ std::optional<SynthesizedMacro> synthesize_macro_body(const CompilationInput& in
     llvm::SmallVector<Token, 32> body_tokens;
     auto [sanitized, runs] = sanitize_body(body_slice, macro, dialect, body_tokens);
 
-    const auto& words = keywords(dialect);
-    std::vector<std::string> type_params;
-    std::vector<std::string> value_params;
-    llvm::StringSet<> seen_params;
-
-    auto add_param = [&](llvm::StringRef name) {
-        if(name.empty() || !seen_params.insert(name).second) {
-            return;
-        }
-        // Preprocessor parameter lists allow language keywords (e.g.
-        // `#define F(class)`), which would break a synthetic declaration.
-        if(keyword_kind(name, words) != clang::tok::identifier) {
-            return;
-        }
-        if(param_used_as_type(name, body_slice, body_tokens, words)) {
-            type_params.push_back(name.str());
-        } else {
-            value_params.push_back(name.str());
-        }
-    };
-    for(const auto& param: macro.params) {
-        add_param(param);
-    }
-    if(macro.variadic) {
-        add_param("__VA_ARGS__");
-    }
-
-    BodyForm form = BodyForm::Statements;
-    if(scope == EnclosingScope::Namespace || scope == EnclosingScope::ExternC) {
-        form = classify_top_level_body(body_slice, body_tokens, words);
-    }
-
-    std::string prefix_code;
-    std::string suffix_code;
-
-    if(form == BodyForm::TopLevelNamespace) {
-        // Bare namespace declaration at namespace scope.
-    } else if(form == BodyForm::TopLevelFunctionDef) {
-        if(dialect.CPlusPlus) {
-            if(scope == EnclosingScope::ExternC && !type_params.empty()) {
-                prefix_code += R"(extern "C++" { )";
-                suffix_code = " }";
-            }
-            if(!type_params.empty()) {
-                prefix_code += "template <";
-                for(auto [idx, name]: views::enumerate(type_params)) {
-                    if(idx != 0) {
-                        prefix_code += ", ";
-                    }
-                    prefix_code += "typename ";
-                    prefix_code += name;
-                }
-                prefix_code += "> ";
-            }
-            prefix_code += "struct __clice_macro { ";
-            suffix_code = " };" + suffix_code;
-        }
-    } else if(scope == EnclosingScope::Block) {
-        if(type_params.empty() && value_params.empty()) {
-            prefix_code = "{ ";
-            suffix_code = " }";
-        } else if(dialect.CPlusPlus14) {
-            prefix_code = "(void)[&]";
-            if(dialect.CPlusPlus20 && !type_params.empty()) {
-                prefix_code += "<";
-                for(auto [idx, name]: views::enumerate(type_params)) {
-                    if(idx != 0) {
-                        prefix_code += ", ";
-                    }
-                    prefix_code += "typename ";
-                    prefix_code += name;
-                }
-                prefix_code += ">";
-            }
-            prefix_code += "(";
-            for(auto [idx, name]: views::enumerate(value_params)) {
-                if(idx != 0) {
-                    prefix_code += ", ";
-                }
-                prefix_code += "auto&& ";
-                prefix_code += name;
-            }
-            prefix_code += ") { ";
-            if(!dialect.CPlusPlus20) {
-                for(const auto& name: type_params) {
-                    prefix_code += "using ";
-                    prefix_code += name;
-                    prefix_code += " = int; ";
-                }
-            }
-            suffix_code = " };";
-        } else {
-            prefix_code = "{ ";
-            for(const auto& name: type_params) {
-                prefix_code += "typedef int ";
-                prefix_code += name;
-                prefix_code += "; ";
-            }
-            for(const auto& name: value_params) {
-                prefix_code += "int ";
-                prefix_code += name;
-                prefix_code += " = 0; ";
-            }
-            suffix_code = " }";
-        }
-    } else {
-        // Namespace, ExternC, Class, LocalClass.
-        bool can_template = dialect.CPlusPlus && scope != EnclosingScope::LocalClass;
-        bool has_params = !type_params.empty() || !value_params.empty();
-
-        if(can_template && has_params) {
-            if(scope == EnclosingScope::ExternC) {
-                prefix_code += R"(extern "C++" { )";
-                suffix_code = " }";
-            }
-            prefix_code += "template <";
-            bool first_tparam = true;
-            for(const auto& name: type_params) {
-                if(!first_tparam) {
-                    prefix_code += ", ";
-                }
-                first_tparam = false;
-                prefix_code += "typename ";
-                prefix_code += name;
-            }
-            for(std::size_t idx = 0; idx < value_params.size(); idx += 1) {
-                if(!first_tparam) {
-                    prefix_code += ", ";
-                }
-                first_tparam = false;
-                prefix_code += std::format("typename __clice_T{}", idx);
-            }
-            prefix_code += "> void __clice_macro(";
-            for(auto [idx, name]: views::enumerate(value_params)) {
-                if(idx != 0) {
-                    prefix_code += ", ";
-                }
-                prefix_code += std::format("__clice_T{}&& {}", idx, name);
-            }
-            prefix_code += ") { ";
-            suffix_code = " }" + suffix_code;
-        } else {
-            prefix_code += "void __clice_macro(";
-            for(auto [idx, name]: views::enumerate(value_params)) {
-                if(idx != 0) {
-                    prefix_code += ", ";
-                }
-                prefix_code += "int ";
-                prefix_code += name;
-            }
-            prefix_code += ") { ";
-            for(const auto& name: type_params) {
-                prefix_code += dialect.CPlusPlus ? std::format("using {} = int; ", name)
-                                                 : std::format("typedef int {}; ", name);
-            }
-            suffix_code = " }";
-        }
+    llvm::StringRef prefix_code;
+    llvm::StringRef suffix_code;
+    if(scope == EnclosingScope::Block) {
+        prefix_code = "{ ";
+        suffix_code = " }";
+    } else if(!is_bare_top_level(scope, body_slice, body_tokens, keywords(dialect))) {
+        prefix_code = "void __clice_macro() { ";
+        suffix_code = " }";
     }
 
     auto body_synth_begin = macro.directive_begin + static_cast<std::uint32_t>(prefix_code.size());
@@ -885,7 +696,6 @@ std::optional<SynthesizedMacro> synthesize_macro_body(const CompilationInput& in
         .prologue = {macro.directive_begin, body_synth_begin},
         .runs = std::move(runs),
         .directive_begin = macro.directive_begin,
-        .params_in_ast = form == BodyForm::Statements,
     };
 
     result.bytes.reserve(bom + macro.directive_begin + prefix_code.size() + sanitized.size() +
@@ -895,61 +705,6 @@ std::optional<SynthesizedMacro> synthesize_macro_body(const CompilationInput& in
     result.bytes.append(sanitized);
     result.bytes.append(suffix_code);
     return result;
-}
-
-protocol::CompletionList macro_param_completion(const MacroBody& macro,
-                                                llvm::StringRef text,
-                                                std::uint32_t offset,
-                                                const PositionMap& map,
-                                                PositionEncoding encoding,
-                                                const CodeCompletionOptions& options,
-                                                const CompletionClient& client) {
-    auto prefix = Prefix::from(text, offset);
-    auto typed = map.range(prefix.typed, encoding);
-    auto whole = map.range(prefix.whole, encoding);
-    if(!typed || !whole) {
-        return {};
-    }
-
-    std::vector<llvm::StringRef> names;
-    llvm::StringSet<> seen;
-    for(const auto& param: macro.params) {
-        if(!param.empty() && seen.insert(param).second) {
-            names.push_back(param);
-        }
-    }
-    if(macro.variadic && seen.insert("__VA_ARGS__").second) {
-        names.push_back("__VA_ARGS__");
-    }
-
-    FuzzyMatcher matcher(prefix.spelling);
-    std::vector<protocol::CompletionItem> items;
-    for(auto [index, name]: views::enumerate(names)) {
-        auto score = matcher.match(name);
-        if(!score) {
-            continue;
-        }
-        protocol::CompletionItem item{
-            .label = name.str(),
-            .kind = protocol::CompletionItemKind::Variable,
-            .sort_text = sort_text(*score * priority_weight(clang::CCP_LocalDeclaration),
-                                   static_cast<std::uint32_t>(index)),
-        };
-        if(client.insert_replace && prefix.whole != prefix.typed) {
-            item.text_edit = protocol::InsertReplaceEdit{
-                .new_text = name.str(),
-                .insert = *typed,
-                .replace = *whole,
-            };
-        } else {
-            item.text_edit = protocol::TextEdit{
-                .range = *whole,
-                .new_text = name.str(),
-            };
-        }
-        items.push_back(std::move(item));
-    }
-    return completion_list(std::move(items), at_most(options.limit));
 }
 
 }  // namespace clice::feature

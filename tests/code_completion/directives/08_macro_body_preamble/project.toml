@@ -3,4 +3,5 @@ compiles = true
 [units]
 "main.cpp" = []
 "extra.cpp" = []
+"mod.cppm" = []
 "plain.c" = ["-std=c17"]

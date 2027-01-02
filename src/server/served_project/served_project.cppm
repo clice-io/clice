@@ -1324,6 +1324,9 @@ async::task<typename protocol::RequestTraits<Params>::Result, ipc::Error>
     params.directory = resolution.directory;
     params.arguments = resolution.arguments;
     params.settings = project.settings;
+    if constexpr(std::same_as<Params, worker::CompletionParams>) {
+        params.names.dialect = dialect_key(dialect(path_id));
+    }
 
     // LIMITATION: a completion, or another request built here, right after
     // an edit of the preamble (a comment there included) waits for the whole

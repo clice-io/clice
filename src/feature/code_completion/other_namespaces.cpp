@@ -268,6 +268,11 @@ void Reply::add_other_namespaces() {
     }
 
     auto import_at = action::import_insertion(completing.text, sema.getLangOpts());
+    if(completing.macro && import_at > completing.macro->directive_begin &&
+       (import_at <= completing.macro->directive_end ||
+        (import_at == completing.text.size() && !completing.text.ends_with('\n')))) {
+        import_at = completing.macro->directive_begin;
+    }
     auto& language = sema.getLangOpts();
     auto importer = action::importer_of(completing.unit);
     // A global module fragment imports nothing.

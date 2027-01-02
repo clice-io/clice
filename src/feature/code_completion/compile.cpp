@@ -295,6 +295,13 @@ public:
         if(completed) {
             *completed = true;
         }
+        if(completing.macro && completing.macro->stringizing) {
+            if(auto reply = Reply::open(completing, context)) {
+                reply->add_macro_params();
+                output = reply->finish();
+            }
+            return;
+        }
         candidates_offered = candidate_count != 0;
         completing.more_names = typed_names && typed_names->more();
         if(candidate_count == 0 && completing.names.candidates.empty() &&
@@ -1149,17 +1156,6 @@ auto code_complete(CompilationParams params,
             offset = clamped;
             orig_source.emplace(it->second);
             orig_source->set_dialect(dialect);
-            if(macro->stringizing) {
-                return {
-                    .list = macro_param_completion(*macro,
-                                                   orig_source->text(),
-                                                   offset,
-                                                   orig_source->positions(),
-                                                   encoding,
-                                                   options,
-                                                   client),
-                };
-            }
         }
     }
 
@@ -1210,7 +1206,8 @@ auto code_complete(CompilationParams params,
     } else {
         const auto& dialect = orig_source->dialect();
         bool completed = false;
-        if(macro_invoked_after(orig_source->text(), *macro, params.input, dialect)) {
+        if(!macro->stringizing &&
+           macro_referenced_elsewhere(orig_source->text(), *macro, params.input, dialect)) {
             CompilationParams native_params{
                 .kind = params.kind,
                 .input = params.input,
@@ -1302,7 +1299,7 @@ auto code_complete(CompilationParams params,
             orig_source ? action::include_insertion(
                               orig_source->text(),
                               orig_source->lexical(),
-                              unit->lang_options().CPlusPlusModules && !unit->borrows_context() &&
+                              unit->is_named_module() &&
                                   ranges::any_of(
                                       orig_source->lexical().modules,
                                       [](const auto& m) {
