@@ -1,6 +1,6 @@
 ---
 name: cpp-style
-description: Read before writing, modifying or reviewing any C++ code — redundancy (the rule we care most about), modules and files, errors and defense, async, logging, naming, words, templates, API preferences.
+description: Read before writing, modifying or reviewing any C++ code — redundancy (the rule we care most about), modules and files, errors and defense, async, logging, naming, words, templates, lambdas, API preferences.
 ---
 
 # clice C++ Coding Style
@@ -22,11 +22,13 @@ defending against ghosts.
 - **One way to do each thing.** Don't leave an old path alive next to its
   replacement "just in case" — migrate all callers and delete it in the
   same change.
-- **Re-read after every change.** Edits leave residue: conditions that
-  became constant, variables read once, branches that now collapse,
-  `else` after `return`, a helper with one remaining caller. Fold them
-  before you're done — simplification that removes a concept beats one
-  that merely shortens lines.
+- **Re-read after every change.** Fold constant conditions, unnecessary
+  variables, redundant branches, `else` after `return`, and trivial
+  wrappers. Review each new helper against its callers. Inline a short
+  operation used once unless its name hides a substantial decision.
+  Keep a repeated operation local when only one function needs it and
+  extraction would add more argument passing than clarity. A small
+  duplicate is preferable to an abstraction that explains nothing.
 - **Delete, don't comment out.** Git history is the archive.
 - **One behavior difference is one options field.** Two behaviors of the
   same logic are selected by a boolean in an options struct
@@ -295,10 +297,46 @@ Domain words with one meaning each — use them only in that meaning:
 - Prefer `[[maybe_unused]]` over `(void)` for intentionally unused variables or parameters.
 - Arithmetic counters step with `x += 1` / `x -= 1`, in `for` heads too — never `++`/`--`; split fused forms like `if(++x > n)` into two statements. Iterators and other types without `+=` are exempt.
 
+## Lambdas
+
+- **Keep short operations near their uses.** Short callbacks, predicates
+  and named local helpers are welcome. A few lines called several times
+  within one function often read best as a local lambda. Capture mutable
+  state explicitly where practical; use `[&]` only when the captures and
+  their lifetimes are obvious nearby.
+- **Do not bury algorithms in lambdas.** Extract recursive lambdas,
+  nested named helpers and substantial multi-step logic. Review bodies
+  over roughly 10–15 lines for extraction. A short callback required by
+  an API may stay inside a helper.
+- **Choose the smallest scope that fits.** Use a file-local function for
+  an independent algorithm or a rule shared by different callers, placed
+  near its users. For a short body, a signature as long as the body or
+  several repeated context arguments usually means keep it local.
+- **Group state only when it belongs together.** Use a small file-local
+  `struct` when several operations maintain one invariant or a recursive
+  traversal carries substantial state. Keep temporary state local to the
+  operation that needs it.
+- **Prefer named coroutine functions.** Make ownership across suspension
+  explicit and check the lifetime of every borrowed argument and capture.
+
 ## Modern C++ Usage
 
 - Use C++20/23 APIs whenever possible. Do NOT use `<iostream>` facilities (`std::cout`, `std::cin`, `std::cerr`, etc.). Also do NOT use C-style I/O (`printf`, `fprintf`, etc.).
-- Prefer `ranges` / `views` APIs over raw loops and traditional `<algorithm>` calls.
+- **Use `ranges` and `views` for clear single steps.** Prefer ranges
+  algorithms over iterator pairs. Use member-pointer projections for
+  direct member access (`ranges::contains(sites, anchor, &Site::file)`,
+  `ranges::sort(items, {}, &Item::offset)`) and structured bindings for
+  map entries (`for(auto& [_, value]: map)`). Keep short predicates
+  inline when a projection does not fit.
+- **Use loops for control flow.** For multi-level searches, early exits
+  and mutation, write the traversal directly at the point of use. Avoid
+  nesting predicate lambdas inside other algorithm predicates — turn one
+  level into a loop. A simple `contains` or projected lookup inside a
+  predicate is fine.
+- **Simplify the whole expression.** Do not introduce a file-local
+  helper merely to remove a lambda or satisfy a ranges preference;
+  extract a search only when it earns an independent name under the
+  lambda rules above.
 - Range helpers come from the standard library, never LLVM's `STLExtras`: `ranges::contains` not `llvm::is_contained` (a set or map uses its own `.contains()`), `ranges::any_of` / `find_if` / `sort` not `llvm::`'s, `views::enumerate` / `zip` / `reverse` / `transform` not `llvm::enumerate` / `zip` / `reverse` / `map_range`. Only `llvm::concat` (C++26 in the standard) and `llvm::interleave` stay.
 - Prefer LLVM's efficient data structures (e.g., `llvm::SmallVector`, `llvm::DenseMap`, `llvm::StringMap`, `llvm::StringRef`) over their `std` counterparts when appropriate.
 - The operating system is reached through kotatsu: paths, files and directories through `fs` (`kotatsu::fs`), the environment, programs and processes through `sys` (`kotatsu::sys`), never `llvm::sys` or `std::filesystem`. LLVM stays where an interface takes its types — `llvm::vfs` for clang's file manager, a `llvm::MemoryBuffer` clang or the index adopts, filled from an `fs::File`. Crashes are `sys::on_crash`'s and the trace `sys::write_stacktrace`'s, never LLVM's signal handling: clang's outputs are not registered for removal on a crash, which would install LLVM's handlers over them.
