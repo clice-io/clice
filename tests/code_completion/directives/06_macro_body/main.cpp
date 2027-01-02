@@ -3,6 +3,7 @@ namespace io {
 void println(const char* fmt, const char* name, int value);
 void print(const char* text);
 int flush();
+int shadowed_fn();
 
 }  // namespace io
 
@@ -10,6 +11,7 @@ struct Item {
     int count;
     int capacity();
     void reset();
+    int operator+(int n);
 };
 
 enum Kind { kFirst, kSecond };
@@ -51,6 +53,9 @@ inline int global_metric = 7;
 #define PASTED_NO_CORRUPT()                                                                        \
     Item local_item{};                                                                             \
     local_item.cap_ ## ac§(pasted_no_corrupt)
+#define PASTED_LEFT_NO_CORRUPT()                                                                   \
+    Item local_item{};                                                                             \
+    local_item.cap§(pasted_left_no_corrupt) ## acity
 #define USE_EXISTING(x) EXISTING_§(other_macro)
 #define NO_SYNTHETIC_LEAK(x) __clice§(no_synthetic_leak)
 
@@ -124,12 +129,31 @@ void angle_cmp_fn() {
 #define IN_ANGLE_CMP_FN(k) cmp_item.§(in_angle_cmp_fn)
 }
 
+template <int N, bool B = N < 8>
+struct AngleCmpClass {
+    int cmp_field;
+#define IN_ANGLE_CMP_CLASS(k) this->§(in_angle_cmp_class)
+};
+
+struct CondBase {};
+struct CondClass
+#if 1
+    : CondBase
+#else
+    : CondBase
+#endif
+{
+    int cond_field;
+#define IN_COND_CLASS(k) this->§(in_cond_class)
+};
+
 // Top-level declaration macros (bare) vs statement macros (wrapped).
 #define OPEN_NS namespace custom_ns { io::§(top_level_ns)
 #define OPEN_INLINE_NS inline namespace custom_inline_ns { io::§(inline_ns_macro)
 #define DEF_GETTER(name) int get_##name() { return io::§(top_level_fn)
 #define DEF_TRAIL(name) auto get_##name() -> int { return io::§(trailing_ret_fn)
 #define IMPL_RESET() void Item::reset() { this->§(out_of_line_method)
+#define IMPL_OP_ADD() int Item::operator+(int n) { return this->§(out_of_line_operator)
 #define DEF_C_API(name) extern "C" int api_##name() { io::§(extern_c_fn_macro)
 #define GUARD_CALL(cond, x) if(cond) OTHER_SCOPE(x) { io::§(stmt_guard_macro)
 

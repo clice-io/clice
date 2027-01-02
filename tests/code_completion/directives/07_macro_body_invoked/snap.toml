@@ -140,8 +140,7 @@ items = [
     {
         label = "field(int)",
         kind = "Field",
-        insert = "field(${1:int})",
-        snippet = true,
+        insert = "field",
         replace = "#define INIT_CTOR ⟦field⟧{0}",
         insert_range = "#define INIT_CTOR ⟦fi⟧eld{0}",
     },

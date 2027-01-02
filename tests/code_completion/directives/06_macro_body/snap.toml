@@ -24,6 +24,14 @@ items = [
         replace = '#define DEBUG_LOG(my_val) io::⟦println⟧("%s = %d", #my_val, my_val)',
         insert_range = '#define DEBUG_LOG(my_val) io::⟦⟧println("%s = %d", #my_val, my_val)',
     },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn",
+        replace = '#define DEBUG_LOG(my_val) io::⟦println⟧("%s = %d", #my_val, my_val)',
+        insert_range = '#define DEBUG_LOG(my_val) io::⟦⟧println("%s = %d", #my_val, my_val)',
+    },
 ]
 incomplete = true
 
@@ -50,6 +58,13 @@ items = [
         detail = "void",
         insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
         snippet = true,
+        replace = 'io::⟦⟧                                                                 \',
+    },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
         replace = 'io::⟦⟧                                                                 \',
     },
 ]
@@ -100,6 +115,9 @@ items = [
 ]
 
 [answers.pasted_no_corrupt.completion]
+items = []
+
+[answers.pasted_left_no_corrupt.completion]
 items = []
 
 [answers.other_macro.completion]
@@ -212,6 +230,13 @@ items = [
         snippet = true,
         replace = "#define GLOBAL_OBJ ::io::⟦⟧",
     },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
+        replace = "#define GLOBAL_OBJ ::io::⟦⟧",
+    },
 ]
 incomplete = true
 
@@ -238,6 +263,13 @@ items = [
         detail = "void",
         insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
         snippet = true,
+        replace = "#define GLOBAL_FN(x) ::io::⟦⟧",
+    },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
         replace = "#define GLOBAL_FN(x) ::io::⟦⟧",
     },
 ]
@@ -271,6 +303,13 @@ items = [
         detail = "void",
         insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
         snippet = true,
+        replace = "#define KEYWORD_PARAM(class, safe_arg) io::⟦⟧",
+    },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
         replace = "#define KEYWORD_PARAM(class, safe_arg) io::⟦⟧",
     },
 ]
@@ -361,6 +400,13 @@ items = [
         snippet = true,
         replace = "#define IN_EXTERN_C(arg) io::⟦⟧",
     },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
+        replace = "#define IN_EXTERN_C(arg) io::⟦⟧",
+    },
 ]
 incomplete = true
 
@@ -414,6 +460,13 @@ items = [
         snippet = true,
         replace = "#define IN_EXTERN_CXX(arg) io::⟦⟧",
     },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
+        replace = "#define IN_EXTERN_CXX(arg) io::⟦⟧",
+    },
 ]
 incomplete = true
 
@@ -440,6 +493,13 @@ items = [
         detail = "void",
         insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
         snippet = true,
+        replace = "#define IN_TRAILING_ENUM_FN(k) io::⟦⟧",
+    },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
         replace = "#define IN_TRAILING_ENUM_FN(k) io::⟦⟧",
     },
 ]
@@ -471,6 +531,29 @@ items = [
     { label = "template", kind = "Keyword", insert = "template", replace = "#define IN_ANGLE_CMP_FN(k) cmp_item.⟦⟧" },
 ]
 
+[answers.in_angle_cmp_class.completion]
+items = [
+    {
+        label = "cmp_field",
+        kind = "Field",
+        detail = "int",
+        insert = "cmp_field",
+        replace = "#define IN_ANGLE_CMP_CLASS(k) this->⟦⟧",
+    },
+    { label = "template", kind = "Keyword", insert = "template", replace = "#define IN_ANGLE_CMP_CLASS(k) this->⟦⟧" },
+]
+
+[answers.in_cond_class.completion]
+items = [
+    {
+        label = "cond_field",
+        kind = "Field",
+        detail = "int",
+        insert = "cond_field",
+        replace = "#define IN_COND_CLASS(k) this->⟦⟧",
+    },
+]
+
 [answers.top_level_ns.completion]
 items = [
     {
@@ -494,6 +577,13 @@ items = [
         detail = "void",
         insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
         snippet = true,
+        replace = "#define OPEN_NS namespace custom_ns { io::⟦⟧",
+    },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
         replace = "#define OPEN_NS namespace custom_ns { io::⟦⟧",
     },
 ]
@@ -524,6 +614,13 @@ items = [
         snippet = true,
         replace = "#define OPEN_INLINE_NS inline namespace custom_inline_ns { io::⟦⟧",
     },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
+        replace = "#define OPEN_INLINE_NS inline namespace custom_inline_ns { io::⟦⟧",
+    },
 ]
 incomplete = true
 
@@ -534,6 +631,13 @@ items = [
         kind = "Function",
         detail = "int",
         insert = "flush()",
+        replace = "#define DEF_GETTER(name) int get_##name() { return io::⟦⟧",
+    },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
         replace = "#define DEF_GETTER(name) int get_##name() { return io::⟦⟧",
     },
     {
@@ -562,6 +666,13 @@ items = [
         kind = "Function",
         detail = "int",
         insert = "flush()",
+        replace = "#define DEF_TRAIL(name) auto get_##name() -> int { return io::⟦⟧",
+    },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
         replace = "#define DEF_TRAIL(name) auto get_##name() -> int { return io::⟦⟧",
     },
     {
@@ -608,6 +719,31 @@ items = [
     },
 ]
 
+[answers.out_of_line_operator.completion]
+items = [
+    {
+        label = "capacity()",
+        kind = "Method",
+        detail = "int",
+        insert = "capacity()",
+        replace = "#define IMPL_OP_ADD() int Item::operator+(int n) { return this->⟦⟧",
+    },
+    {
+        label = "count",
+        kind = "Field",
+        detail = "int",
+        insert = "count",
+        replace = "#define IMPL_OP_ADD() int Item::operator+(int n) { return this->⟦⟧",
+    },
+    {
+        label = "reset()",
+        kind = "Method",
+        detail = "void",
+        insert = "reset()",
+        replace = "#define IMPL_OP_ADD() int Item::operator+(int n) { return this->⟦⟧",
+    },
+]
+
 [answers.extern_c_fn_macro.completion]
 items = [
     {
@@ -631,6 +767,13 @@ items = [
         detail = "void",
         insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
         snippet = true,
+        replace = '#define DEF_C_API(name) extern "C" int api_##name() { io::⟦⟧',
+    },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
         replace = '#define DEF_C_API(name) extern "C" int api_##name() { io::⟦⟧',
     },
 ]
@@ -659,6 +802,13 @@ items = [
         detail = "void",
         insert = "println(${1:const char *fmt}, ${2:const char *name}, ${3:int value})",
         snippet = true,
+        replace = "#define GUARD_CALL(cond, x) if(cond) OTHER_SCOPE(x) { io::⟦⟧",
+    },
+    {
+        label = "shadowed_fn()",
+        kind = "Function",
+        detail = "int",
+        insert = "shadowed_fn()",
         replace = "#define GUARD_CALL(cond, x) if(cond) OTHER_SCOPE(x) { io::⟦⟧",
     },
 ]

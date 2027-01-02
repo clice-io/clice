@@ -242,6 +242,21 @@ ZEST_CASE(WrittenScopeAndAccessInsideMacro) {
         ZEXPECT(
             !feature::follows_access_operator(text, static_cast<std::uint32_t>(text.size()), cpp));
     }
+
+    // Ordinary code after a multi-line block comment containing `#define` keeps
+    // normal access-operator and written-scope recognition.
+    {
+        std::string text = "/*\n#define FAKE */ s.";
+        ZEXPECT(
+            feature::follows_access_operator(text, static_cast<std::uint32_t>(text.size()), cpp));
+
+        std::string scoped = "/*\n#define FAKE */ std::val";
+        auto scope =
+            feature::written_scope(scoped, static_cast<std::uint32_t>(scoped.find("val")), cpp);
+        ZASSERT(scope.has_value());
+        ZEXPECT(scope->segments.size() == 1u);
+        ZEXPECT(scope->segments[0] == "std");
+    }
 }
 
 ZEST_CASE(SynthesizesAndMapsOffsets) {
@@ -291,17 +306,23 @@ ZEST_CASE(SynthesizesAndMapsOffsets) {
         ZEXPECT(llvm::StringRef(synth->bytes).contains(R"("err: " "",  + y)"));
     }
 
-    // Active `a ## b|` at the cursor is not glued so completion cannot corrupt
-    // the pasted identifier.
+    // Active `a ## b` operands on either side of `##` are skipped so
+    // completion cannot corrupt pasted tokens; GNU `, ## __VA_ARGS__` stays
+    // active.
     {
-        std::string text = "#define GET() obj.get_ ## va";
-        auto offset = static_cast<std::uint32_t>(text.size());
-        auto macro = feature::macro_body_at(text, offset, cpp);
-        ZASSERT(macro.has_value());
-        CompilationInput input;
-        auto synth = feature::synthesize_macro_body(input, text, offset, *macro, cpp);
-        ZASSERT(synth.has_value());
-        ZEXPECT(!llvm::StringRef(synth->bytes).contains("get_va"));
+        std::string right = "#define GET() obj.get_ ## va";
+        ZEXPECT(!feature::macro_body_at(right, static_cast<std::uint32_t>(right.size()), cpp)
+                     .has_value());
+
+        std::string left = "#define GET() obj.cap ## acity";
+        ZEXPECT(!feature::macro_body_at(left, static_cast<std::uint32_t>(left.find("cap")) + 3, cpp)
+                     .has_value());
+
+        std::string gnu_va = "#define LOG(f, ...) p(f, ## __VA_)";
+        auto va_body = feature::macro_body_at(gnu_va,
+                                              static_cast<std::uint32_t>(gnu_va.find("__VA_")) + 5,
+                                              cpp);
+        ZASSERT(va_body.has_value());
     }
 
     // Unbalanced braces inside `#if 0` do not corrupt enclosing scopes after
@@ -344,9 +365,25 @@ ZEST_CASE(SynthesizesAndMapsOffsets) {
     check_wrapper("template <bool B = sizeof(int) < 8>\nvoid f() {\n#define M() BODY\n}",
                   "{ ",
                   cpp);
+    check_wrapper("template <int N, bool B = N < 8>\nstruct S {\n#define M() BODY\n};",
+                  "void __clice_macro() { ",
+                  cpp);
+    check_wrapper("template <int N, bool B = N < 8>\nclass S {\n#define M() BODY\n};",
+                  "void __clice_macro() { ",
+                  cpp);
+    check_wrapper(
+        "struct Base {};\nstruct S\n#if 1\n: Base\n#else\n: Base\n#endif\n{\n#define M() BODY\n};",
+        "void __clice_macro() { ",
+        cpp);
 
     // Top-level declarations are emitted bare; statement macros stay wrapped.
     check_wrapper("#define M() void Widget::reset() { BODY", " void Widget::reset() { ", cpp);
+    check_wrapper("#define M() int Widget::operator+(int n) { BODY",
+                  " int Widget::operator+(int n) { ",
+                  cpp);
+    check_wrapper("#define M() int Widget::operator()(int n) { BODY",
+                  " int Widget::operator()(int n) { ",
+                  cpp);
     check_wrapper("#define M() auto f() -> int { BODY", " auto f() -> int { ", cpp);
     check_wrapper("#define M() inline namespace ns { BODY", " inline namespace ns { ", cpp);
     check_wrapper("#define M() extern \"C\" int api() { BODY", " extern \"C\" int api() { ", cpp);

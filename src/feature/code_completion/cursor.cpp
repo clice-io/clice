@@ -28,10 +28,21 @@ static std::optional<std::uint32_t> code_line_begin(llvm::StringRef text,
             if(auto macro = macro_body_at(text, offset, dialect)) {
                 return macro->body_begin;
             }
-            // Still on the `#define` keyword, macro name or parameter list
-            // (or inside a comment/raw string): check whether the hash is a
-            // real directive by only blocking if `offset` lies on the `#define`
-            // line itself rather than inside a comment.
+            // Only block when the `#` is a real directive; if a multi-line
+            // comment or raw string merely contained `#define` before ending on
+            // this line (`/*\n#define FAKE */ s.|`), resume scanning after it.
+            auto hash_offset = line_begin + first.range.begin;
+            Lexer full(text, dialect, {.keep_comments = true});
+            for(auto token = full.advance(); !token.is_eof() && token.range.begin <= hash_offset;
+                token = full.advance()) {
+                if(token.range.begin == hash_offset && token.is_directive_hash()) {
+                    return std::nullopt;
+                }
+                if(token.range.begin < hash_offset && token.range.end > hash_offset) {
+                    return token.range.end <= offset ? std::optional(token.range.end)
+                                                     : std::nullopt;
+                }
+            }
             return std::nullopt;
         }
     }
@@ -537,6 +548,22 @@ std::optional<MacroBody> macro_body_at(llvm::StringRef text,
                   (spelling.contains('"') || spelling.contains('\'')) &&
                   offset <= token.range.end) {
             return std::nullopt;
+        }
+    }
+
+    auto is_pasteable = [](const Token& token) {
+        return token.is_identifier() || token.kind == clang::tok::numeric_constant;
+    };
+    for(std::size_t i = 0; i < def->body.size(); i += 1) {
+        const auto& token = def->body[i];
+        if(token.range.begin <= offset && offset <= token.range.end && is_pasteable(token)) {
+            bool left_of_paste =
+                i + 1 < def->body.size() && def->body[i + 1].kind == clang::tok::hashhash;
+            bool right_of_paste = i >= 2 && def->body[i - 1].kind == clang::tok::hashhash &&
+                                  is_pasteable(def->body[i - 2]);
+            if(left_of_paste || right_of_paste) {
+                return std::nullopt;
+            }
         }
     }
 

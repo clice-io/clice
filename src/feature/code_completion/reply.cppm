@@ -192,9 +192,8 @@ public:
 
     void add_candidates(llvm::MutableArrayRef<clang::CodeCompletionResult> candidates);
 
-    /// In a function-like `#define` replacement list whose parameters are not
-    /// declared in the AST (native expansion-point completion or top-level
-    /// declaration wrappers), offer the macro's parameters on unqualified names.
+    /// In a function-like `#define` replacement list, offer the macro's
+    /// parameters on unqualified names.
     void add_macro_params();
 
     /// Where a member declaration starts, as Sema offers its override
@@ -340,6 +339,8 @@ private:
     void add_requirement(const clang::CodeCompletionString& pattern, unsigned priority);
 
     void add_macro(clang::CodeCompletionResult& candidate);
+
+    bool shadows_macro_param(llvm::StringRef name) const;
 
     bool left_out(const clang::CodeCompletionResult& candidate,
                   const clang::CXXRecordDecl* naming) const;

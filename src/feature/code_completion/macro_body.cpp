@@ -29,22 +29,36 @@ bool is_decl_paren_keyword(TokenKind kind, llvm::StringRef spelling) {
 
 /// Lexical tracker for the brace scope enclosing a `#define` directive.
 struct OpenScopes {
+    struct State {
+        bool saw_namespace = false;
+        bool saw_record = false;
+        bool saw_enum = false;
+        bool saw_colon = false;
+        bool saw_func_params = false;
+        bool after_using = false;
+        bool after_extern = false;
+        bool after_template = false;
+        bool prev_decl_paren = false;
+        bool prev_can_open_template = false;
+        bool after_greater = false;
+        bool has_template_template = false;
+        std::uint32_t paren_depth = 0;
+        std::uint32_t bracket_depth = 0;
+        std::uint32_t template_angle_depth = 0;
+    };
+
+    struct Frame {
+        llvm::SmallVector<EnclosingScope, 8> stack;
+        State state;
+    };
+
     explicit OpenScopes(const clang::LangOptions& dialect) :
         dialect(dialect), words(keywords(dialect)) {}
 
     void reset_decl() {
-        saw_namespace = false;
-        saw_record = false;
-        saw_enum = false;
-        saw_colon = false;
-        saw_func_params = false;
-        after_using = false;
-        after_extern = false;
-        after_template = false;
-        prev_decl_paren = false;
-        prev_can_open_template = false;
-        bracket_depth = 0;
-        template_angle_depth = 0;
+        auto saved_paren = state.paren_depth;
+        state = {};
+        state.paren_depth = saved_paren;
     }
 
     bool in_block() const {
@@ -102,7 +116,7 @@ struct OpenScopes {
                                         nested -= 1;
                                     } else if(skind == Else && nested == 0) {
                                         if(cond_depth < 64) {
-                                            conditionals.push_back(stack);
+                                            conditionals.push_back({stack, state});
                                         }
                                         cond_depth += 1;
                                         lexer.advance_until(clang::tok::eod);
@@ -116,14 +130,13 @@ struct OpenScopes {
                             continue;
                         }
                         if(cond_depth < 64) {
-                            conditionals.push_back(stack);
+                            conditionals.push_back({stack, state});
                         }
                         cond_depth += 1;
                         continue;
                     } else if(kind == Else && cond_depth > 0 && cond_depth <= conditionals.size()) {
-                        stack = conditionals[cond_depth - 1];
-                        reset_decl();
-                        paren_depth = 0;
+                        stack = conditionals[cond_depth - 1].stack;
+                        state = conditionals[cond_depth - 1].state;
                     } else if(kind == EndIf && cond_depth > 0) {
                         cond_depth -= 1;
                         if(cond_depth < conditionals.size()) {
@@ -139,162 +152,187 @@ struct OpenScopes {
 
             if(token.kind == clang::tok::l_brace) {
                 EnclosingScope kind = EnclosingScope::Block;
-                if(saw_enum) {
+                if(state.saw_enum) {
                     kind = EnclosingScope::Enum;
-                } else if(saw_record) {
+                } else if(state.saw_record) {
                     kind = EnclosingScope::Class;
-                } else if(saw_namespace && !in_block()) {
+                } else if(state.saw_namespace && !in_block()) {
                     kind = EnclosingScope::Namespace;
                 }
                 stack.push_back(kind);
-                reset_decl();
-                paren_depth = 0;
+                state = {};
                 continue;
             }
             if(token.kind == clang::tok::r_brace) {
                 if(!stack.empty()) {
                     stack.pop_back();
                 }
-                reset_decl();
-                paren_depth = 0;
+                state = {};
                 continue;
             }
-            if(token.kind == clang::tok::semi && paren_depth == 0) {
+            if(token.kind == clang::tok::semi && state.paren_depth == 0) {
                 reset_decl();
                 continue;
             }
 
             if(token.kind == clang::tok::l_paren) {
-                if(paren_depth == 0 && template_angle_depth == 0 && bracket_depth == 0 &&
-                   !saw_colon && !prev_decl_paren) {
-                    saw_namespace = false;
-                    saw_record = false;
-                    saw_enum = false;
-                    saw_func_params = true;
+                if(state.paren_depth == 0 && state.template_angle_depth == 0 &&
+                   state.bracket_depth == 0 && !state.saw_colon && !state.prev_decl_paren) {
+                    state.saw_namespace = false;
+                    state.saw_record = false;
+                    state.saw_enum = false;
+                    state.saw_func_params = true;
                 }
-                paren_depth += 1;
-                after_using = false;
-                after_extern = false;
-                after_template = false;
-                prev_decl_paren = false;
-                prev_can_open_template = false;
+                state.paren_depth += 1;
+                state.after_using = false;
+                state.after_extern = false;
+                state.after_template = false;
+                state.prev_decl_paren = false;
+                state.prev_can_open_template = false;
+                state.after_greater = false;
                 continue;
             }
             if(token.kind == clang::tok::r_paren) {
-                if(paren_depth > 0) {
-                    paren_depth -= 1;
+                if(state.paren_depth > 0) {
+                    state.paren_depth -= 1;
                 }
-                prev_decl_paren = false;
-                prev_can_open_template = false;
+                state.prev_decl_paren = false;
+                state.prev_can_open_template = false;
+                state.after_greater = false;
                 continue;
             }
-            if(paren_depth > 0) {
+            if(state.paren_depth > 0) {
                 continue;
             }
 
             if(token.kind == clang::tok::l_square) {
-                bracket_depth += 1;
-                prev_decl_paren = false;
-                prev_can_open_template = false;
+                state.bracket_depth += 1;
+                state.prev_decl_paren = false;
+                state.prev_can_open_template = false;
+                state.after_greater = false;
                 continue;
             }
             if(token.kind == clang::tok::r_square) {
-                if(bracket_depth > 0) {
-                    bracket_depth -= 1;
+                if(state.bracket_depth > 0) {
+                    state.bracket_depth -= 1;
                 }
-                prev_decl_paren = false;
-                prev_can_open_template = false;
+                state.prev_decl_paren = false;
+                state.prev_can_open_template = false;
+                state.after_greater = false;
                 continue;
             }
 
-            if(after_template && token.kind == clang::tok::less) {
-                after_template = false;
-                template_angle_depth = 1;
-                prev_decl_paren = false;
-                prev_can_open_template = false;
+            if(state.after_template && token.kind == clang::tok::less) {
+                state.after_template = false;
+                state.template_angle_depth = 1;
+                state.has_template_template = false;
+                state.prev_decl_paren = false;
+                state.prev_can_open_template = false;
+                state.after_greater = false;
                 continue;
             }
-            if(template_angle_depth > 0) {
-                if(token.kind == clang::tok::less && prev_can_open_template) {
-                    template_angle_depth += 1;
-                } else if(token.kind == clang::tok::greater) {
-                    template_angle_depth -= 1;
-                } else if(token.kind == clang::tok::greatergreater) {
-                    template_angle_depth -= std::min<std::uint32_t>(template_angle_depth, 2);
-                }
+            if(state.template_angle_depth > 0) {
                 auto tk = lexed_kind(token, text, words);
-                prev_can_open_template =
-                    tk == clang::tok::identifier || tk == clang::tok::kw_template;
-                prev_decl_paren = false;
-                continue;
+                // Recover when an unparenthesized comparison (`N < 8`) left
+                // `template_angle_depth > 0` past the closing `>` of the
+                // template header.
+                if(state.after_greater &&
+                   (tk == clang::tok::kw_struct || tk == clang::tok::kw_union ||
+                    tk == clang::tok::kw_enum ||
+                    (tk == clang::tok::kw_class && !state.has_template_template))) {
+                    state.template_angle_depth = 0;
+                    state.after_greater = false;
+                    state.has_template_template = false;
+                } else {
+                    bool closed = false;
+                    if(token.kind == clang::tok::less && state.prev_can_open_template) {
+                        state.template_angle_depth += 1;
+                    } else if(token.kind == clang::tok::greater) {
+                        state.template_angle_depth -= 1;
+                        closed = true;
+                    } else if(token.kind == clang::tok::greatergreater) {
+                        state.template_angle_depth -=
+                            std::min<std::uint32_t>(state.template_angle_depth, 2);
+                        closed = true;
+                    }
+                    if(tk == clang::tok::kw_template) {
+                        state.has_template_template = true;
+                    }
+                    state.after_greater = closed;
+                    state.prev_can_open_template =
+                        tk == clang::tok::identifier || tk == clang::tok::kw_template;
+                    state.prev_decl_paren = false;
+                    continue;
+                }
             }
 
-            if(token.kind == clang::tok::colon && bracket_depth == 0 && (saw_record || saw_enum)) {
-                saw_colon = true;
-                prev_decl_paren = false;
+            if(token.kind == clang::tok::colon && state.bracket_depth == 0 &&
+               (state.saw_record || state.saw_enum)) {
+                state.saw_colon = true;
+                state.prev_decl_paren = false;
                 continue;
             }
             if(token.kind == clang::tok::equal) {
-                saw_namespace = false;
-                saw_record = false;
-                saw_enum = false;
-                after_using = false;
-                after_extern = false;
-                after_template = false;
-                prev_decl_paren = false;
+                state.saw_namespace = false;
+                state.saw_record = false;
+                state.saw_enum = false;
+                state.after_using = false;
+                state.after_extern = false;
+                state.after_template = false;
+                state.prev_decl_paren = false;
                 continue;
             }
 
-            if(after_extern) {
-                after_extern = false;
+            if(state.after_extern) {
+                state.after_extern = false;
                 if(clang::tok::isStringLiteral(token.kind)) {
-                    saw_namespace = true;
-                    prev_decl_paren = false;
+                    state.saw_namespace = true;
+                    state.prev_decl_paren = false;
                     continue;
                 }
             }
 
             auto kind = lexed_kind(token, text, words);
             auto spelling = token.is_identifier() ? unspliced(token.text(text)) : std::string();
-            prev_decl_paren = is_decl_paren_keyword(kind, spelling);
+            state.prev_decl_paren = is_decl_paren_keyword(kind, spelling);
 
             if(kind == clang::tok::kw_using) {
-                after_using = true;
-                after_template = false;
+                state.after_using = true;
+                state.after_template = false;
                 continue;
             }
             if(kind == clang::tok::kw_namespace) {
-                if(!after_using) {
-                    saw_namespace = true;
+                if(!state.after_using) {
+                    state.saw_namespace = true;
                 }
-                after_using = false;
+                state.after_using = false;
                 continue;
             }
-            after_using = false;
+            state.after_using = false;
 
             if(kind == clang::tok::kw_extern) {
-                after_extern = true;
+                state.after_extern = true;
                 continue;
             }
-            if(kind == clang::tok::kw_export && !in_block() && !saw_func_params) {
-                saw_namespace = true;
+            if(kind == clang::tok::kw_export && !in_block() && !state.saw_func_params) {
+                state.saw_namespace = true;
                 continue;
             }
             if(kind == clang::tok::kw_template) {
-                after_template = true;
+                state.after_template = true;
                 continue;
             }
-            after_template = false;
+            state.after_template = false;
 
-            if(saw_func_params || bracket_depth > 0 || saw_colon) {
+            if(state.saw_func_params || state.bracket_depth > 0 || state.saw_colon) {
                 continue;
             }
             if(kind == clang::tok::kw_enum) {
-                saw_enum = true;
+                state.saw_enum = true;
             } else if((kind == clang::tok::kw_class || kind == clang::tok::kw_struct ||
                        kind == clang::tok::kw_union) &&
-                      !saw_enum) {
-                saw_record = true;
+                      !state.saw_enum) {
+                state.saw_record = true;
             }
         }
     }
@@ -306,20 +344,8 @@ struct OpenScopes {
     const clang::LangOptions& dialect;
     const clang::IdentifierTable& words;
     llvm::SmallVector<EnclosingScope, 8> stack;
-    llvm::SmallVector<llvm::SmallVector<EnclosingScope, 8>, 4> conditionals;
-    bool saw_namespace = false;
-    bool saw_record = false;
-    bool saw_enum = false;
-    bool saw_colon = false;
-    bool saw_func_params = false;
-    bool after_using = false;
-    bool after_extern = false;
-    bool after_template = false;
-    bool prev_decl_paren = false;
-    bool prev_can_open_template = false;
-    std::uint32_t paren_depth = 0;
-    std::uint32_t bracket_depth = 0;
-    std::uint32_t template_angle_depth = 0;
+    llvm::SmallVector<Frame, 4> conditionals;
+    State state;
     std::uint32_t cond_depth = 0;
 };
 
@@ -382,6 +408,19 @@ std::pair<std::string, std::vector<SyntheticRun>>
     auto next_code = [&](std::size_t idx) -> std::optional<std::size_t> {
         return idx + 1 < code_tokens.size() ? std::optional(idx + 1) : std::nullopt;
     };
+
+    // Pre-match parentheses in one linear pass so unmatched `__VA_OPT__(`
+    // openers never scan quadratically.
+    std::vector<std::optional<std::size_t>> matching_rparen(code_tokens.size());
+    llvm::SmallVector<std::size_t, 16> open_parens;
+    for(std::size_t i = 0; i < code_tokens.size(); i += 1) {
+        if(code_tokens[i].kind == clang::tok::l_paren) {
+            open_parens.push_back(i);
+        } else if(code_tokens[i].kind == clang::tok::r_paren && !open_parens.empty()) {
+            matching_rparen[open_parens.back()] = i;
+            open_parens.pop_back();
+        }
+    }
 
     std::vector<BodyEdit> edits;
     llvm::SmallVector<bool, 32> consumed(code_tokens.size(), false);
@@ -451,19 +490,10 @@ std::pair<std::string, std::vector<SyntheticRun>>
                lparen && code_tokens[*lparen].kind == clang::tok::l_paren) {
                 edits.push_back({tok.range.begin, code_tokens[*lparen].range.end, " "});
                 consumed[*lparen] = true;
-                std::uint32_t depth = 1;
-                for(std::size_t j = *lparen + 1; j < code_tokens.size(); j += 1) {
-                    if(code_tokens[j].kind == clang::tok::l_paren) {
-                        depth += 1;
-                    } else if(code_tokens[j].kind == clang::tok::r_paren) {
-                        depth -= 1;
-                        if(depth == 0) {
-                            edits.push_back(
-                                {code_tokens[j].range.begin, code_tokens[j].range.end, " "});
-                            consumed[j] = true;
-                            break;
-                        }
-                    }
+                if(auto rparen = matching_rparen[*lparen]) {
+                    edits.push_back(
+                        {code_tokens[*rparen].range.begin, code_tokens[*rparen].range.end, " "});
+                    consumed[*rparen] = true;
                 }
             }
         }
@@ -580,10 +610,16 @@ bool is_bare_top_level(EnclosingScope scope,
         std::uint32_t pdepth = 0;
         std::uint32_t bdepth = 0;
         bool saw_equal = false;
+        std::optional<std::size_t> operator_pos;
         std::optional<std::size_t> open_paren;
         std::optional<std::size_t> close_paren;
         for(std::size_t j = stmt_start; j < i; j += 1) {
             auto tk = tokens[j].kind;
+            if(pdepth == 0 && bdepth == 0 && !operator_pos &&
+               lexed_kind(tokens[j], body, words) == clang::tok::kw_operator) {
+                operator_pos = j;
+                continue;
+            }
             if(tk == clang::tok::l_square) {
                 bdepth += 1;
                 continue;
@@ -594,22 +630,30 @@ bool is_bare_top_level(EnclosingScope scope,
                 }
                 continue;
             }
-            if(tk == clang::tok::equal && pdepth == 0 && bdepth == 0) {
+            if(tk == clang::tok::equal && pdepth == 0 && bdepth == 0 && !operator_pos) {
                 saw_equal = true;
                 break;
             }
             if(tk == clang::tok::l_paren) {
                 if(pdepth == 0 && bdepth == 0 && !open_paren && j > stmt_start) {
-                    auto prev_kind = lexed_kind(tokens[j - 1], body, words);
-                    auto prev_text = tokens[j - 1].is_identifier()
-                                         ? unspliced(tokens[j - 1].text(body))
-                                         : std::string();
-                    bool has_return_or_qual =
-                        j - 1 > stmt_start ||
-                        (scope == EnclosingScope::Class && prev_kind == clang::tok::identifier);
-                    if(has_return_or_qual && !is_decl_paren_keyword(prev_kind, prev_text) &&
-                       prev_kind == clang::tok::identifier) {
-                        open_paren = j;
+                    if(operator_pos) {
+                        // For `operator()(...)`, skip the `()` forming the
+                        // operator name itself and capture the parameter list.
+                        if(j > *operator_pos + 1) {
+                            open_paren = j;
+                        }
+                    } else {
+                        auto prev_kind = lexed_kind(tokens[j - 1], body, words);
+                        auto prev_text = tokens[j - 1].is_identifier()
+                                             ? unspliced(tokens[j - 1].text(body))
+                                             : std::string();
+                        bool has_return_or_qual =
+                            j - 1 > stmt_start ||
+                            (scope == EnclosingScope::Class && prev_kind == clang::tok::identifier);
+                        if(has_return_or_qual && !is_decl_paren_keyword(prev_kind, prev_text) &&
+                           prev_kind == clang::tok::identifier) {
+                            open_paren = j;
+                        }
                     }
                 }
                 pdepth += 1;

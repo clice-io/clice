@@ -504,12 +504,19 @@ bool in_global_fragment(llvm::StringRef content,
 
 /// Whether `text` starts with a brace group the next initializer's `,`,
 /// a pack's `...` or the constructor's body follows, rather than with the
-/// body itself.
-bool braced_initializer(llvm::StringRef text, const clang::LangOptions& options) {
+/// body itself. At the end of a macro replacement list (`at_macro_end`), a
+/// non-empty brace group (`field{0}`) or one adjacent to the name (`field{}`)
+/// initializes the member rather than opening an empty constructor body
+/// (`Foo() : fi| {}`).
+bool braced_initializer(llvm::StringRef text,
+                        const clang::LangOptions& options,
+                        bool at_macro_end = false,
+                        bool adjacent = false) {
     Lexer lexer(text, options);
     if(lexer.advance().kind != clang::tok::l_brace) {
         return false;
     }
+    bool has_inner = false;
     for(std::uint32_t depth = 1; depth != 0;) {
         auto token = lexer.advance();
         if(token.is_eof()) {
@@ -517,11 +524,17 @@ bool braced_initializer(llvm::StringRef text, const clang::LangOptions& options)
         }
         if(token.kind == clang::tok::l_brace) {
             depth += 1;
+            has_inner = true;
         } else if(token.kind == clang::tok::r_brace) {
             depth -= 1;
+        } else {
+            has_inner = true;
         }
     }
     auto next = lexer.advance().kind;
+    if(next == clang::tok::eof && at_macro_end) {
+        return has_inner || adjacent;
+    }
     return next == clang::tok::comma || next == clang::tok::l_brace || next == clang::tok::ellipsis;
 }
 
@@ -828,7 +841,10 @@ Reply::Reply(Completing& completing,
         }
         if(completing.macro) {
             std::string copy(after);
-            return braced_initializer(copy, sema.getLangOpts());
+            return braced_initializer(copy,
+                                      sema.getLangOpts(),
+                                      /*at_macro_end=*/true,
+                                      /*adjacent=*/rest.starts_with("{"));
         }
         return braced_initializer(after, sema.getLangOpts());
     };
@@ -1325,17 +1341,22 @@ void Reply::add_keyword_pattern(const clang::CodeCompletionString& pattern, unsi
         bool has_snippet = !snippet.empty();
         auto insert = has_snippet ? std::move(snippet) : pattern_text(pattern, /*whole=*/true);
         if(completing.macro && insert.contains('\n')) {
-            llvm::StringRef continuation = has_snippet ? " \\\\\n" : " \\\n";
-            std::string continued;
-            continued.reserve(insert.size() + 16);
-            for(std::size_t idx = 0; idx < insert.size(); idx += 1) {
-                if(insert[idx] == '\n' && idx + 1 < insert.size()) {
-                    continued += continuation;
-                } else {
-                    continued += insert[idx];
-                }
+            while(insert.ends_with('\n')) {
+                insert.pop_back();
             }
-            insert = std::move(continued);
+            if(insert.contains('\n')) {
+                llvm::StringRef continuation = has_snippet ? " \\\\\n" : " \\\n";
+                std::string continued;
+                continued.reserve(insert.size() + 16);
+                for(char c: insert) {
+                    if(c == '\n') {
+                        continued += continuation;
+                    } else {
+                        continued += c;
+                    }
+                }
+                insert = std::move(continued);
+            }
         }
         add_item({
             .label = label,
@@ -1409,11 +1430,15 @@ void Reply::add_requirement(const clang::CodeCompletionString& pattern, unsigned
     add_item(item);
 }
 
+bool Reply::shadows_macro_param(llvm::StringRef name) const {
+    return completing.macro && completing.macro->function_like &&
+           (ranges::contains(completing.macro->params, name) ||
+            (completing.macro->variadic && name == "__VA_ARGS__"));
+}
+
 void Reply::add_macro(clang::CodeCompletionResult& candidate) {
     auto macro_name = candidate.Macro->getName();
-    if(unqualified() && completing.macro && completing.macro->function_like &&
-       (ranges::contains(completing.macro->params, macro_name) ||
-        (completing.macro->variadic && macro_name == "__VA_ARGS__"))) {
+    if(unqualified() && shadows_macro_param(macro_name)) {
         return;
     }
     if(!match(macro_name)) {
@@ -1456,13 +1481,9 @@ bool Reply::left_out(const clang::CodeCompletionResult& candidate,
        completing.synthesized->is_internal_decl(declaration, completing.unit)) {
         return true;
     }
-    if(unqualified() && completing.macro && completing.macro->function_like &&
-       declaration->getIdentifier()) {
-        auto decl_name = declaration->getIdentifier()->getName();
-        if(ranges::contains(completing.macro->params, decl_name) ||
-           (completing.macro->variadic && decl_name == "__VA_ARGS__")) {
-            return true;
-        }
+    if(unqualified() && declaration->getIdentifier() &&
+       shadows_macro_param(declaration->getIdentifier()->getName())) {
+        return true;
     }
     // The members `.` reaches on an object with an `operator->`
     // are not what its `->` asks for.
